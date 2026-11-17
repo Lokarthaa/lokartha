@@ -30,19 +30,18 @@ Rahasia hanya disimpan di `.env`, yang tidak pernah di-commit. Isi `POSTGRES_PAS
 
 Semua dijalankan dari root repo dengan `bun run <skrip>`.
 
-| Skrip           | Fungsi                                                                              |
-| --------------- | ----------------------------------------------------------------------------------- |
-| `typecheck`     | Menjalankan `tsc --noEmit` di root, lalu `typecheck` di setiap paket `@lokartha/*`. |
-| `test`          | Menjalankan semua test dengan `vitest run`.                                         |
-| `lint`          | Menjalankan `biome lint .`.                                                         |
-| `fmt`           | Memformat semua file dengan `biome format --write .`.                               |
-| `check:ts`      | Biome CI, typecheck, dan test.                                                      |
-| `check`         | Verifikasi akhir sebelum commit dan push. Saat ini sama dengan `check:ts`.          |
-| `hooks:install` | Memasang git hook lefthook (pre-commit, commit-msg, pre-push).                      |
-| `db:up`         | Menjalankan Postgres lokal lewat Docker Compose dan menunggu sampai sehat.          |
-| `db:down`       | Menghentikan Postgres lokal.                                                        |
-
-`check:contracts` (`forge fmt --check`, `forge build`, `forge test`) akan ditambahkan bersama setup Foundry, yang belum ada. Setelah itu `bun run check` ikut menjalankannya.
+| Skrip             | Fungsi                                                                              |
+| ----------------- | ----------------------------------------------------------------------------------- |
+| `typecheck`       | Menjalankan `tsc --noEmit` di root, lalu `typecheck` di setiap paket `@lokartha/*`. |
+| `test`            | Menjalankan semua test dengan `vitest run`.                                         |
+| `lint`            | Menjalankan `biome lint .`.                                                         |
+| `fmt`             | Memformat semua file dengan `biome format --write .`.                               |
+| `check:ts`        | Biome CI, typecheck, dan test.                                                      |
+| `check:contracts` | `forge fmt --check`, `forge build` (peringatan dianggap gagal), dan `forge test`.   |
+| `check`           | Verifikasi akhir sebelum push: `check:ts` lalu `check:contracts`.                   |
+| `hooks:install`   | Memasang git hook lefthook (pre-commit, commit-msg, pre-push).                      |
+| `db:up`           | Menjalankan Postgres lokal lewat Docker Compose dan menunggu sampai sehat.          |
+| `db:down`         | Menghentikan Postgres lokal.                                                        |
 
 ## Aturan commit
 
@@ -62,14 +61,16 @@ Ringkasan dari PRD MVP Mikro bagian 11.1. commitlint dan hook menegakkan formatn
 Sudah ada:
 
 ```
+contracts/          Foundry: OpenZeppelin v5.6.1 dan forge-std (submodule di lib/)
 packages/shared/    tipe dan konstanta bersama (@lokartha/shared)
+scripts/            skrip pemeriksaan kontrak
 .github/            workflow CI
 ```
 
 Direncanakan pada milestone berikutnya (lihat bagian 6 PRD MVP Mikro):
 
 ```
-contracts/          (direncanakan) Foundry: src/, test/, script/
+contracts/src/      (direncanakan) kontrak M1
 apps/web/           (direncanakan) Next.js
 apps/api/           (direncanakan) Hono di Bun
 apps/indexer/       (direncanakan) Envio HyperIndex
