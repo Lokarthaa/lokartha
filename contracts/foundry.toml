@@ -11,6 +11,8 @@ libs = ["lib"]
 solc_version = "0.8.38"
 evm_version = "osaka"
 optimizer = true
+# PRD 11: the build must be warning-free, so compiler warnings fail the build.
+deny = "warnings"
 
 [fuzz]
 runs = 256
