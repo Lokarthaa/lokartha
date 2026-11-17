@@ -26,6 +26,7 @@ GEMINI.md
 .cursor/
 .codex/
 .windsurf/
+.superpowers/
 
 # OS and editor
 .DS_Store
