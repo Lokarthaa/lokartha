@@ -6,14 +6,20 @@
   "engines": {
     "node": ">=22.15"
   },
-  "workspaces": ["packages/*", "apps/*"],
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json && bun run --filter '@lokartha/*' typecheck",
     "test": "vitest run",
-    "check:ts": "bun run typecheck && bun run test",
+    "lint": "biome lint .",
+    "fmt": "biome format --write .",
+    "check:ts": "biome ci . && bun run typecheck && bun run test",
     "check": "bun run check:ts"
   },
   "devDependencies": {
+    "@biomejs/biome": "~2.6.8",
     "@types/node": "~26.6.6",
     "typescript": "~7.0.2",
     "vitest": "~5.1.0"
