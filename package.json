@@ -8,8 +8,9 @@
   },
   "workspaces": ["packages/*", "apps/*"],
   "scripts": {
-    "typecheck": "tsc --noEmit -p tsconfig.json",
-    "check:ts": "bun run typecheck",
+    "typecheck": "tsc --noEmit -p tsconfig.json && bun run --filter '@lokartha/*' typecheck",
+    "test": "vitest run",
+    "check:ts": "bun run typecheck && bun run test",
     "check": "bun run check:ts"
   },
   "devDependencies": {
