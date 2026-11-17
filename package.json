@@ -17,7 +17,9 @@
     "fmt": "biome format --write .",
     "check:ts": "biome ci . && bun run typecheck && bun run test",
     "check": "bun run check:ts",
-    "hooks:install": "lefthook install"
+    "hooks:install": "lefthook install",
+    "db:up": "docker compose up -d --wait",
+    "db:down": "docker compose down"
   },
   "devDependencies": {
     "@biomejs/biome": "~2.6.8",
