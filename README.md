@@ -4,9 +4,7 @@ Lokartha adalah platform pinjaman UMKM lewat koperasi. Penilaian kelayakan memak
 
 ## Dokumen
 
-- [PRD MVP Mikro](docs/PRD-Lokartha-MVP-mikro.md) adalah acuan utama: pool koperasi untuk warung dan usaha mikro.
-- [PRD MVP](docs/PRD-Lokartha-MVP.md) adalah acuan untuk segmen Kecil dan Menengah.
-- Spec dan rencana implementasi per milestone ada di [docs/superpowers](docs/superpowers).
+PRD (MVP Mikro sebagai acuan utama, MVP untuk segmen Kecil dan Menengah), spec, dan rencana implementasi per milestone disimpan lokal di `docs/` dan tidak di-commit.
 
 ## Prasyarat
 
@@ -48,7 +46,7 @@ Semua dijalankan dari root repo dengan `bun run <skrip>`.
 
 ## Aturan commit
 
-Ringkasan dari [PRD MVP Mikro bagian 11.1](docs/PRD-Lokartha-MVP-mikro.md); commitlint dan hook menegakkannya.
+Ringkasan dari PRD MVP Mikro bagian 11.1. commitlint dan hook menegakkan formatnya.
 
 - Format [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/): `<type>(<scope>): <deskripsi>`.
 - `type`: `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`, `ci`, `chore`, `style`, `revert`.
@@ -57,7 +55,7 @@ Ringkasan dari [PRD MVP Mikro bagian 11.1](docs/PRD-Lokartha-MVP-mikro.md); comm
 - Tanpa trailer `Co-Authored-By` dan tanpa atribusi AI apa pun, di commit maupun deskripsi PR. Aturan ini dijaga penulis commit; commitlint tidak memeriksanya.
 - Satu commit untuk satu fitur atau perubahan logis yang selesai. Test, lint, dan typecheck harus lolos sebelum commit.
 - Dilarang `--no-verify` dan force push ke `main`.
-- File instruksi agent (`CLAUDE.md`, `AGENTS.md`, dan sejenisnya) sengaja masuk `.gitignore` dan tidak pernah di-commit.
+- File instruksi agent (`CLAUDE.md`, `AGENTS.md`, dan sejenisnya), `docs/`, dan `tooling/` sengaja masuk `.gitignore` dan tidak pernah di-commit.
 
 ## Struktur folder
 
@@ -65,12 +63,10 @@ Sudah ada:
 
 ```
 packages/shared/    tipe dan konstanta bersama (@lokartha/shared)
-tooling/            konfigurasi commitlint dan test pemeriksa repo
-docs/               PRD, spec, dan rencana implementasi per milestone
 .github/            workflow CI
 ```
 
-Direncanakan pada milestone berikutnya (lihat bagian 6 [PRD MVP Mikro](docs/PRD-Lokartha-MVP-mikro.md)):
+Direncanakan pada milestone berikutnya (lihat bagian 6 PRD MVP Mikro):
 
 ```
 contracts/          (direncanakan) Foundry: src/, test/, script/
