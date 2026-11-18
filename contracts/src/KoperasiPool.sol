@@ -3,11 +3,25 @@ pragma solidity 0.8.38;
 
 import {Initializable} from "@openzeppelin/contracts/proxy/utils/Initializable.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
-import {IKoperasiPool} from "./interfaces/IKoperasiPool.sol";
+import {IAttestationRegistry} from "./interfaces/IAttestationRegistry.sol";
+import {ApproveInput, IKoperasiPool, Loan} from "./interfaces/IKoperasiPool.sol";
 import {IKoperasiPoolFactory} from "./interfaces/IKoperasiPoolFactory.sol";
 import {IPoolGovernance} from "./interfaces/IPoolGovernance.sol";
-import {MintKind, Roles} from "./types/LokarthaTypes.sol";
+import {LoanMath} from "./libraries/LoanMath.sol";
+import {
+    Action,
+    Grade,
+    Limits,
+    LoanStatus,
+    MintKind,
+    PoolParams,
+    Roles,
+    Score,
+    SignedApproval,
+    SignerRole
+} from "./types/LokarthaTypes.sol";
 
 /// @title KoperasiPool
 /// @notice Lending pool of one koperasi. Deposits arrive only as bridge mints into this contract;
@@ -15,6 +29,8 @@ import {MintKind, Roles} from "./types/LokarthaTypes.sol";
 /// @dev Deployed once as an implementation and cloned (EIP-1167) per koperasi. Uses transient-storage
 ///      reentrancy protection because the constructor-based guard would not initialize a clone's storage.
 contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient {
+    using SafeERC20 for IERC20;
+
     IKoperasiPoolFactory private _factory;
     IPoolGovernance private _governance;
     IERC20 private _token;
@@ -26,6 +42,8 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     uint256 private _outstandingPrincipal;
     uint256 private _pendingWithdrawals;
 
+    mapping(bytes32 loanId => Loan) private _loans;
+
     /// @notice A deposit was credited to the pool.
     /// @param amount Amount credited, in token units.
     /// @param ref Single-use bridge reference of the deposit.
@@ -36,6 +54,43 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     /// @notice The pool's own pause flag was cleared.
     /// @param by The admin.
     event PoolUnpaused(address indexed by);
+
+    /// @notice A loan application was registered.
+    /// @param loanId Loan identifier (the application reference).
+    /// @param applicationCommitment Salted commitment over the application.
+    /// @param consentCommitment Salted commitment over the borrower consent.
+    event LoanSubmitted(bytes32 indexed loanId, bytes32 applicationCommitment, bytes32 consentCommitment);
+    /// @notice An Officer started reviewing a loan.
+    /// @param loanId Loan identifier.
+    event ReviewStarted(bytes32 indexed loanId);
+    /// @notice A loan was approved.
+    /// @param loanId Loan identifier.
+    /// @param principal Approved principal, in token units.
+    /// @param termWeeks Number of weekly installments.
+    /// @param aprBps Effective annual rate fixed for this loan, in basis points.
+    /// @param isOverride Whether the principal exceeds the scored recommended limit.
+    event LoanApproved(bytes32 indexed loanId, uint256 principal, uint8 termWeeks, uint16 aprBps, bool isOverride);
+    /// @notice A loan was rejected.
+    /// @param loanId Loan identifier.
+    /// @param decisionCommitment Salted commitment over the decision record.
+    event LoanRejected(bytes32 indexed loanId, bytes32 decisionCommitment);
+    /// @notice An Officer asked for the borrower data to be verified again.
+    /// @param loanId Loan identifier.
+    /// @param reasonCommitment Salted commitment over the reason.
+    event ReverificationRequested(bytes32 indexed loanId, bytes32 reasonCommitment);
+    /// @notice The borrower's confirmation of the terms was recorded.
+    /// @param loanId Loan identifier.
+    /// @param termsCommitment Salted commitment over the confirmed terms.
+    event TermsConfirmed(bytes32 indexed loanId, bytes32 termsCommitment);
+    /// @notice An approved loan was cancelled before disbursement.
+    /// @param loanId Loan identifier.
+    event LoanCancelled(bytes32 indexed loanId);
+    /// @notice A loan was disbursed to the off-ramp.
+    /// @param loanId Loan identifier.
+    /// @param principal Principal sent, in token units.
+    /// @param totalDue Principal plus interest over the schedule, in token units.
+    /// @param offRampRef Off-chain payout reference.
+    event LoanDisbursed(bytes32 indexed loanId, uint256 principal, uint256 totalDue, bytes32 offRampRef);
 
     /// @notice An address argument is zero.
     error ZeroAddress();
@@ -49,6 +104,50 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     error DepositHasLoanId();
     /// @notice Repayments are not handled yet.
     error RepaymentNotSupported();
+    /// @notice The caller does not hold the OPERATOR role.
+    error NotOperator();
+    /// @notice The pool or the whole system is paused.
+    error Paused();
+    /// @notice The loan is not in a status that allows this action.
+    /// @param current The status the loan is in.
+    error InvalidStatus(LoanStatus current);
+    /// @notice A commitment argument is zero.
+    error ZeroCommitment();
+    /// @notice The score was issued for another application.
+    error ScoreApplicationMismatch();
+    /// @notice Grade D loans cannot be approved.
+    error GradeDeclined();
+    /// @notice The attestation ids do not hash to the score's `attestationsHash`.
+    error AttestationsHashMismatch();
+    /// @notice An approval needs at least one attestation.
+    error NoAttestations();
+    /// @notice The attestation is unknown, expired or belongs to another application.
+    /// @param id The attestation id.
+    error AttestationInvalid(bytes32 id);
+    /// @notice The term is outside 2 to 12 weeks.
+    error InvalidTermWeeks();
+    /// @notice The principal is outside Rp2 million to Rp25 million.
+    error PrincipalOutOfRange();
+    /// @notice The principal exceeds the recommended limit by more than the override allowance.
+    error ExceedsOverrideLimit();
+    /// @notice The principal exceeds the share of the pool value one loan may take.
+    error ExceedsPoolLimit();
+    /// @notice The borrower's terms were already confirmed.
+    error TermsAlreadyConfirmed();
+    /// @notice The borrower's terms are not confirmed yet.
+    error TermsNotConfirmed();
+    /// @notice The pool does not hold enough idle cash for the principal.
+    error InsufficientIdleCash();
+
+    modifier onlyOperator() {
+        _requireOperator();
+        _;
+    }
+
+    modifier whenNotPaused() {
+        if (paused()) revert Paused();
+        _;
+    }
 
     constructor() {
         _disableInitializers();
@@ -87,6 +186,152 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
 
         _idleCash += amount;
         emit Funded(amount, ref);
+    }
+
+    /// @inheritdoc IKoperasiPool
+    function submit(bytes32 applicationRef, bytes32 applicationCommitment, bytes32 consentCommitment)
+        external
+        onlyOperator
+        whenNotPaused
+    {
+        if (applicationCommitment == bytes32(0) || consentCommitment == bytes32(0)) revert ZeroCommitment();
+        _factory.consumeLoanId(applicationRef);
+
+        Loan storage loan = _loans[applicationRef];
+        loan.status = LoanStatus.Submitted;
+        loan.applicationCommitment = applicationCommitment;
+        loan.consentCommitment = consentCommitment;
+        // forge-lint: disable-next-line(reentrancy-events)
+        emit LoanSubmitted(applicationRef, applicationCommitment, consentCommitment);
+    }
+
+    /// @inheritdoc IKoperasiPool
+    function startReview(bytes32 loanId, SignedApproval calldata officer) external onlyOperator whenNotPaused {
+        Loan storage loan = _loans[loanId];
+        _requireStatus(loan, LoanStatus.Submitted);
+        _verifyOfficer(Action.StartReview, loanId, bytes32(0), officer);
+
+        loan.status = LoanStatus.UnderReview;
+        // forge-lint: disable-next-line(reentrancy-events)
+        emit ReviewStarted(loanId);
+    }
+
+    /// @inheritdoc IKoperasiPool
+    /// @dev Order: status, scorer signature (burns the nonce), score and attestation checks, signer approvals.
+    ///      The approvals bind the score digest, so the signers approve this exact score.
+    function approve(
+        bytes32 loanId,
+        ApproveInput calldata input,
+        Score calldata score,
+        bytes calldata scoreSig,
+        bytes32[] calldata attestationIds,
+        SignedApproval[] calldata approvals
+    ) external onlyOperator whenNotPaused {
+        Loan storage loan = _loans[loanId];
+        _requireStatus(loan, LoanStatus.UnderReview);
+        if (input.decisionCommitment == bytes32(0)) revert ZeroCommitment();
+
+        bytes32 scoreDigest = _factory.consumeScore(score, scoreSig);
+        PoolParams memory params = _governance.getParams();
+        _checkScore(loanId, score, attestationIds);
+        _checkTerms(input, score.recommendedLimit, params);
+        _verifyApproval(loanId, input, scoreDigest, approvals, params.singleApprovalLimit);
+
+        uint16 aprBps = params.aprBps[uint8(score.grade)];
+        bool isOverride = input.principal > score.recommendedLimit;
+        loan.status = LoanStatus.Approved;
+        loan.grade = score.grade;
+        loan.termWeeks = input.termWeeks;
+        loan.aprBps = aprBps;
+        loan.featureCommitment = score.featureCommitment;
+        loan.attestationsHash = score.attestationsHash;
+        loan.decisionCommitment = input.decisionCommitment;
+        loan.recommendedLimit = score.recommendedLimit;
+        loan.principal = input.principal;
+        // forge-lint: disable-next-line(reentrancy-events)
+        emit LoanApproved(loanId, input.principal, input.termWeeks, aprBps, isOverride);
+    }
+
+    /// @inheritdoc IKoperasiPool
+    function reject(bytes32 loanId, bytes32 decisionCommitment, SignedApproval calldata officer) external onlyOperator {
+        Loan storage loan = _loans[loanId];
+        LoanStatus status = loan.status;
+        if (status != LoanStatus.Submitted && status != LoanStatus.UnderReview) revert InvalidStatus(status);
+        if (decisionCommitment == bytes32(0)) revert ZeroCommitment();
+        _verifyOfficer(Action.Reject, loanId, keccak256(abi.encode(decisionCommitment)), officer);
+
+        loan.status = LoanStatus.Rejected;
+        // forge-lint: disable-next-line(reentrancy-events)
+        emit LoanRejected(loanId, decisionCommitment);
+    }
+
+    /// @inheritdoc IKoperasiPool
+    function requestReverification(bytes32 loanId, bytes32 reasonCommitment, SignedApproval calldata officer)
+        external
+        onlyOperator
+    {
+        _requireStatus(_loans[loanId], LoanStatus.UnderReview);
+        if (reasonCommitment == bytes32(0)) revert ZeroCommitment();
+        _verifyOfficer(Action.Reverify, loanId, keccak256(abi.encode(reasonCommitment)), officer);
+
+        // forge-lint: disable-next-line(reentrancy-events)
+        emit ReverificationRequested(loanId, reasonCommitment);
+    }
+
+    /// @inheritdoc IKoperasiPool
+    function confirmTerms(bytes32 loanId, bytes32 termsCommitment) external onlyOperator {
+        Loan storage loan = _loans[loanId];
+        _requireStatus(loan, LoanStatus.Approved);
+        if (termsCommitment == bytes32(0)) revert ZeroCommitment();
+        if (loan.termsCommitment != bytes32(0)) revert TermsAlreadyConfirmed();
+
+        loan.termsCommitment = termsCommitment;
+        emit TermsConfirmed(loanId, termsCommitment);
+    }
+
+    /// @inheritdoc IKoperasiPool
+    function cancel(bytes32 loanId, SignedApproval calldata officer) external onlyOperator {
+        Loan storage loan = _loans[loanId];
+        _requireStatus(loan, LoanStatus.Approved);
+        _verifyOfficer(Action.Cancel, loanId, bytes32(0), officer);
+
+        loan.status = LoanStatus.Cancelled;
+        // forge-lint: disable-next-line(reentrancy-events)
+        emit LoanCancelled(loanId);
+    }
+
+    /// @inheritdoc IKoperasiPool
+    /// @dev The installment follows the effective (annuity) schedule of {LoanMath}.
+    function disburse(bytes32 loanId, bytes32 offRampRef) external nonReentrant onlyOperator whenNotPaused {
+        Loan storage loan = _loans[loanId];
+        _requireStatus(loan, LoanStatus.Approved);
+        if (loan.termsCommitment == bytes32(0)) revert TermsNotConfirmed();
+        uint256 principal = loan.principal;
+        if (_idleCash < principal) revert InsufficientIdleCash();
+
+        uint8 termWeeks = loan.termWeeks;
+        uint256 installment = LoanMath.weeklyInstallment(principal, loan.aprBps, termWeeks);
+        uint256 totalDue = installment * termWeeks;
+
+        loan.status = LoanStatus.Active;
+        loan.weeklyInstallment = installment;
+        loan.totalDue = totalDue;
+        loan.totalInterest = totalDue - principal;
+        loan.disbursedAt = block.timestamp;
+        loan.scheduleStart = block.timestamp;
+        loan.scheduleWeeks = termWeeks;
+        loan.scheduleDue = totalDue;
+        _idleCash -= principal;
+        _outstandingPrincipal += principal;
+        // forge-lint: disable-next-line(reentrancy-events)
+        emit LoanDisbursed(loanId, principal, totalDue, offRampRef);
+
+        _token.safeTransfer(_governance.offRamp(), principal);
+    }
+
+    /// @inheritdoc IKoperasiPool
+    function getLoan(bytes32 loanId) external view returns (Loan memory) {
+        return _loans[loanId];
     }
 
     /// @notice Pause this pool. PAUSER only.
@@ -154,5 +399,66 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     /// @return The koperasi reference.
     function koperasiRef() external view returns (bytes32) {
         return _koperasiRef;
+    }
+
+    function _requireOperator() private view {
+        if (!_factory.hasRole(Roles.OPERATOR, msg.sender)) revert NotOperator();
+    }
+
+    function _requireStatus(Loan storage loan, LoanStatus expected) private view {
+        LoanStatus current = loan.status;
+        if (current != expected) revert InvalidStatus(current);
+    }
+
+    /// @dev Verifies a single Officer approval of `action` on `loanId`.
+    function _verifyOfficer(Action action, bytes32 loanId, bytes32 paramsHash, SignedApproval calldata officer)
+        private
+    {
+        SignedApproval[] memory approvals = new SignedApproval[](1);
+        approvals[0] = officer;
+        SignerRole[] memory required = new SignerRole[](1);
+        required[0] = SignerRole.Officer;
+        _governance.verifyApprovals(action, loanId, paramsHash, approvals, required);
+    }
+
+    /// @dev Score belongs to this application, is not grade D, and its attestations are the signed set and fresh.
+    function _checkScore(bytes32 loanId, Score calldata score, bytes32[] calldata attestationIds) private view {
+        if (score.applicationRef != loanId) revert ScoreApplicationMismatch();
+        if (score.grade == Grade.D) revert GradeDeclined();
+        uint256 count = attestationIds.length;
+        if (count == 0) revert NoAttestations();
+        if (keccak256(abi.encodePacked(attestationIds)) != score.attestationsHash) revert AttestationsHashMismatch();
+
+        // The set is bounded by what the scorer signed in `attestationsHash`.
+        IAttestationRegistry registry = IAttestationRegistry(_factory.attestations());
+        for (uint256 i = 0; i < count; ++i) {
+            // forge-lint: disable-next-line(calls-loop, require-revert-in-loop)
+            if (!registry.isValidFor(attestationIds[i], loanId)) revert AttestationInvalid(attestationIds[i]);
+        }
+    }
+
+    /// @dev Term and principal bounds, the override allowance and the share of the pool value.
+    function _checkTerms(ApproveInput calldata input, uint256 recommendedLimit, PoolParams memory params) private view {
+        if (input.termWeeks < Limits.MIN_WEEKS || input.termWeeks > Limits.MAX_WEEKS) revert InvalidTermWeeks();
+        uint256 principal = input.principal;
+        if (principal < Limits.MIN_PRINCIPAL || principal > Limits.MAX_PRINCIPAL) revert PrincipalOutOfRange();
+        if (principal > recommendedLimit * params.maxOverrideBps / Limits.BPS) revert ExceedsOverrideLimit();
+        if (principal > poolValue() * params.maxLoanBps / Limits.BPS) revert ExceedsPoolLimit();
+    }
+
+    /// @dev An Officer approval, plus a Manager approval above the single-approval limit.
+    function _verifyApproval(
+        bytes32 loanId,
+        ApproveInput calldata input,
+        bytes32 scoreDigest,
+        SignedApproval[] calldata approvals,
+        uint256 singleApprovalLimit
+    ) private {
+        SignerRole[] memory required = new SignerRole[](input.principal > singleApprovalLimit ? 2 : 1);
+        required[0] = SignerRole.Officer;
+        if (required.length == 2) required[1] = SignerRole.Manager;
+        bytes32 paramsHash =
+            keccak256(abi.encode(input.principal, input.termWeeks, input.decisionCommitment, scoreDigest));
+        _governance.verifyApprovals(Action.Approve, loanId, paramsHash, approvals, required);
     }
 }

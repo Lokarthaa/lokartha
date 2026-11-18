@@ -1,7 +1,46 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.38;
 
-import {MintKind} from "../types/LokarthaTypes.sol";
+import {Grade, LoanStatus, MintKind, Score, SignedApproval} from "../types/LokarthaTypes.sol";
+
+/// @notice Terms the cooperative approves for a loan.
+/// @param principal Approved principal, in token units.
+/// @param termWeeks Number of weekly installments, 2 to 12.
+/// @param decisionCommitment Salted commitment over the off-chain decision record, nonzero.
+struct ApproveInput {
+    uint256 principal;
+    uint8 termWeeks;
+    bytes32 decisionCommitment;
+}
+
+/// @notice On-chain record of a loan. Holds only commitments and amounts, never personal data.
+/// @dev Amounts are token units. `weeklyInstallment`, `totalDue` and `totalInterest` are set at disbursement.
+struct Loan {
+    LoanStatus status;
+    Grade grade;
+    uint8 termWeeks;
+    uint8 scheduleWeeks;
+    uint8 restructureCount;
+    uint16 aprBps;
+    bytes32 applicationCommitment;
+    bytes32 consentCommitment;
+    bytes32 featureCommitment;
+    bytes32 attestationsHash;
+    bytes32 decisionCommitment;
+    bytes32 termsCommitment;
+    uint256 recommendedLimit;
+    uint256 principal;
+    uint256 weeklyInstallment;
+    uint256 totalDue;
+    uint256 totalInterest;
+    uint256 paid;
+    uint256 principalRepaid;
+    uint256 writtenDown;
+    uint256 disbursedAt;
+    uint256 scheduleStart;
+    uint256 scheduleDue;
+    uint256 paidSinceSchedule;
+}
 
 /// @title IKoperasiPool
 /// @notice Callback surface a pool exposes to MockIDRX.
@@ -40,4 +79,69 @@ interface IKoperasiPool {
     /// @notice The governance clone of this pool.
     /// @return The governance address.
     function governance() external view returns (address);
+
+    /// @notice Registers a loan application. OPERATOR only; reverts while paused.
+    /// @dev `applicationRef` becomes the loan id and is single-use across all pools.
+    /// @param applicationRef Opaque application reference, nonzero and never used before.
+    /// @param applicationCommitment Salted commitment over the application, nonzero.
+    /// @param consentCommitment Salted commitment over the borrower consent, nonzero.
+    function submit(bytes32 applicationRef, bytes32 applicationCommitment, bytes32 consentCommitment) external;
+
+    /// @notice Moves a submitted loan into review. OPERATOR only; reverts while paused.
+    /// @param loanId Loan identifier.
+    /// @param officer `StartReview` approval from an Officer.
+    function startReview(bytes32 loanId, SignedApproval calldata officer) external;
+
+    /// @notice Approves a loan under review. OPERATOR only; reverts while paused.
+    /// @dev Needs a scorer-signed score, valid attestations and the signer approvals of the `Approve` action
+    ///      (an Officer, plus a Manager when the principal exceeds the single-approval limit).
+    /// @param loanId Loan identifier.
+    /// @param input Approved terms.
+    /// @param score Scorer-signed credit score of this application.
+    /// @param scoreSig Scorer signature over the score.
+    /// @param attestationIds Attestation ids whose packed hash is `score.attestationsHash`.
+    /// @param approvals Signer approvals, positional against the roles required.
+    function approve(
+        bytes32 loanId,
+        ApproveInput calldata input,
+        Score calldata score,
+        bytes calldata scoreSig,
+        bytes32[] calldata attestationIds,
+        SignedApproval[] calldata approvals
+    ) external;
+
+    /// @notice Rejects a submitted loan or one under review. OPERATOR only.
+    /// @param loanId Loan identifier.
+    /// @param decisionCommitment Salted commitment over the decision record, nonzero.
+    /// @param officer `Reject` approval from an Officer.
+    function reject(bytes32 loanId, bytes32 decisionCommitment, SignedApproval calldata officer) external;
+
+    /// @notice Records that an Officer asked for the borrower data to be verified again. OPERATOR only.
+    /// @dev Only valid while under review; emits an event and leaves the status unchanged.
+    /// @param loanId Loan identifier.
+    /// @param reasonCommitment Salted commitment over the reason, nonzero.
+    /// @param officer `Reverify` approval from an Officer.
+    function requestReverification(bytes32 loanId, bytes32 reasonCommitment, SignedApproval calldata officer) external;
+
+    /// @notice Records the commitment of the terms the borrower confirmed off-chain. OPERATOR only.
+    /// @dev Only valid once, while the loan is approved.
+    /// @param loanId Loan identifier.
+    /// @param termsCommitment Salted commitment over the confirmed terms, nonzero.
+    function confirmTerms(bytes32 loanId, bytes32 termsCommitment) external;
+
+    /// @notice Cancels an approved loan before disbursement. OPERATOR only.
+    /// @param loanId Loan identifier.
+    /// @param officer `Cancel` approval from an Officer.
+    function cancel(bytes32 loanId, SignedApproval calldata officer) external;
+
+    /// @notice Sends the principal of an approved, confirmed loan to the pool's off-ramp. OPERATOR only;
+    ///         reverts while paused.
+    /// @param loanId Loan identifier.
+    /// @param offRampRef Off-chain payout reference, for reconciliation.
+    function disburse(bytes32 loanId, bytes32 offRampRef) external;
+
+    /// @notice The loan record.
+    /// @param loanId Loan identifier.
+    /// @return The loan; status {LoanStatus.None} when it does not exist.
+    function getLoan(bytes32 loanId) external view returns (Loan memory);
 }

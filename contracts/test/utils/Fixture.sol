@@ -7,9 +7,11 @@ import {KoperasiPool} from "../../src/KoperasiPool.sol";
 import {KoperasiPoolFactory} from "../../src/KoperasiPoolFactory.sol";
 import {MockIDRX} from "../../src/MockIDRX.sol";
 import {PoolGovernance} from "../../src/PoolGovernance.sol";
-import {IAttestationRegistry} from "../../src/interfaces/IAttestationRegistry.sol";
+import {AttestationInput, IAttestationRegistry} from "../../src/interfaces/IAttestationRegistry.sol";
+import {ApproveInput} from "../../src/interfaces/IKoperasiPool.sol";
 import {
     Action,
+    Grade,
     Limits,
     MintKind,
     PoolParams,
@@ -52,7 +54,8 @@ abstract contract Fixture is Test {
     address internal operatorAddr = makeAddr("operator");
     address internal bridgeAddr = makeAddr("bridge");
     address internal pauserAddr = makeAddr("pauser");
-    address internal attestorAddr = makeAddr("attestor");
+    address internal attestorAddr;
+    uint256 internal attestorPk;
     address internal scorerAddr;
     uint256 internal scorerPk;
     address internal offRampAddr = makeAddr("offRamp");
@@ -69,6 +72,7 @@ abstract contract Fixture is Test {
 
     constructor() {
         (scorerAddr, scorerPk) = makeAddrAndKey("scorer");
+        (attestorAddr, attestorPk) = makeAddrAndKey("attestor");
         (officer, officerPk) = makeAddrAndKey("officer");
         (officer2, officer2Pk) = makeAddrAndKey("officer2");
         (manager, managerPk) = makeAddrAndKey("manager");
@@ -167,6 +171,80 @@ abstract contract Fixture is Test {
             )
         );
         return _sign(pk, keccak256(abi.encodePacked("\x19\x01", domain, structHash)));
+    }
+
+    /// @dev Next unused value for approval and score nonces; one counter serves every signer.
+    uint256 private _nextNonce = 1;
+
+    /// @dev Returns a fresh nonce.
+    function freshNonce() internal returns (uint256) {
+        return _nextNonce++;
+    }
+
+    /// @dev Records a dev attestation for `applicationRef` with `nullifier`, signed by the attestor.
+    function recordAttestation(bytes32 applicationRef, bytes32 nullifier) internal returns (bytes32 id) {
+        AttestationInput memory a = AttestationInput({
+            applicationRef: applicationRef,
+            commitment: keccak256(abi.encode("commitment", nullifier)),
+            periodEnd: uint64(vm.getBlockTimestamp() - 1 days),
+            nullifier: nullifier,
+            verifierKind: 0,
+            deadline: vm.getBlockTimestamp() + 1 hours
+        });
+        id = attestations.record(a, _sign(attestorPk, attestations.digest(a)));
+    }
+
+    /// @dev Takes a loan through submit, review, approval and terms confirmation, leaving it `Approved`.
+    ///      Adds the Manager approval when `principal` exceeds the single-approval limit.
+    function originate(bytes32 loanId, Grade grade, uint256 recommendedLimit, uint256 principal, uint8 termWeeks)
+        internal
+    {
+        vm.startPrank(operatorAddr);
+        koperasiPool.submit(loanId, keccak256("application"), keccak256("consent"));
+        koperasiPool.startReview(loanId, _poolApproval(officerPk, Action.StartReview, loanId, bytes32(0)));
+        vm.stopPrank();
+
+        bytes32[] memory ids = new bytes32[](1);
+        ids[0] = recordAttestation(loanId, keccak256(abi.encode("nullifier", loanId)));
+        Score memory score = Score({
+            applicationRef: loanId,
+            grade: grade,
+            recommendedLimit: recommendedLimit,
+            recommendedWeeks: termWeeks,
+            featureCommitment: keccak256("features"),
+            attestationsHash: keccak256(abi.encodePacked(ids)),
+            rulesVersion: keccak256("rules-v1"),
+            nonce: freshNonce(),
+            deadline: vm.getBlockTimestamp() + 1 hours
+        });
+        ApproveInput memory input =
+            ApproveInput({principal: principal, termWeeks: termWeeks, decisionCommitment: keccak256("decision")});
+        SignedApproval[] memory approvals = _approveApprovals(loanId, input, factory.scoreDigest(score));
+
+        vm.startPrank(operatorAddr);
+        koperasiPool.approve(loanId, input, score, signScore(scorerPk, address(factory), score), ids, approvals);
+        koperasiPool.confirmTerms(loanId, keccak256("terms"));
+        vm.stopPrank();
+    }
+
+    /// @dev Officer approval of `Approve`, plus a Manager approval above the single-approval limit.
+    function _approveApprovals(bytes32 loanId, ApproveInput memory input, bytes32 scoreDigest)
+        private
+        returns (SignedApproval[] memory approvals)
+    {
+        bytes32 paramsHash =
+            keccak256(abi.encode(input.principal, input.termWeeks, input.decisionCommitment, scoreDigest));
+        bool needsManager = input.principal > defaultParams().singleApprovalLimit;
+        approvals = new SignedApproval[](needsManager ? 2 : 1);
+        approvals[0] = _poolApproval(officerPk, Action.Approve, loanId, paramsHash);
+        if (needsManager) approvals[1] = _poolApproval(managerPk, Action.Approve, loanId, paramsHash);
+    }
+
+    function _poolApproval(uint256 pk, Action a, bytes32 subject, bytes32 paramsHash)
+        private
+        returns (SignedApproval memory)
+    {
+        return signApproval(pk, address(poolGovernance), address(koperasiPool), a, subject, paramsHash, freshNonce());
     }
 
     function _sign(uint256 pk, bytes32 digest) private pure returns (bytes memory) {
