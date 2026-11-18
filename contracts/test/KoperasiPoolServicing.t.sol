@@ -2,6 +2,7 @@
 pragma solidity 0.8.38;
 
 import {KoperasiPool} from "../src/KoperasiPool.sol";
+import {MockIDRX} from "../src/MockIDRX.sol";
 import {PoolGovernance} from "../src/PoolGovernance.sol";
 import {Loan} from "../src/interfaces/IKoperasiPool.sol";
 import {Action, Grade, LoanStatus, MintKind, PoolParams, SignedApproval} from "../src/types/LokarthaTypes.sol";
@@ -144,7 +145,7 @@ contract KoperasiPoolServicingTest is Fixture {
     function test_repay_revertsOnReusedPaymentRef() public {
         bytes32 ref = keccak256("pay-1");
         repay(LOAN, INSTALLMENT, ref);
-        vm.expectRevert();
+        vm.expectRevert(MockIDRX.RefAlreadyUsed.selector);
         repay(LOAN, INSTALLMENT, ref);
         assertEq(koperasiPool.getLoan(LOAN).paid, INSTALLMENT);
     }
@@ -303,7 +304,7 @@ contract KoperasiPoolServicingTest is Fixture {
         vm.warp(START_TIME + 10 days);
         SignedApproval memory a = _officerApproval(Action.Restructure, LOAN, _restructureHash(4, REASON));
         vm.prank(operatorAddr);
-        vm.expectRevert();
+        vm.expectRevert(abi.encodeWithSelector(PoolGovernance.InvalidSignature.selector, officer));
         koperasiPool.restructure(LOAN, 5, REASON, a);
     }
 

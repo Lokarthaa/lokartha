@@ -12,7 +12,6 @@ import {
     Grade,
     Limits,
     LoanStatus,
-    MintKind,
     PoolParams,
     Score,
     SignedApproval,
@@ -244,7 +243,7 @@ contract ScenariosTest is Fixture {
 
         // nothing moved
         (,,, uint8 state) = koperasiPool.getWithdrawal(payoutRef);
-        assertEq(state, 0);
+        assertEq(state, uint8(WithdrawalState.None));
         assertEq(koperasiPool.pendingWithdrawals(), 0);
         assertEq(koperasiPool.idleCash(), POOL_FUNDS);
 

@@ -300,7 +300,8 @@ contract PoolGovernanceChangesTest is Fixture {
         bytes memory payload = hex"1234";
         SignedApproval[] memory approvals = _managerSupervisor(ChangeKind.SetOffRamp, payload);
         vm.prank(operator);
-        vm.expectRevert();
+        // abi.decode of a malformed payload reverts without data.
+        vm.expectRevert(bytes(""));
         gov.proposeChange(ChangeKind.SetOffRamp, payload, approvals);
     }
 
