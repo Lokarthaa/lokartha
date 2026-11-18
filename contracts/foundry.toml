@@ -21,3 +21,8 @@ ignored_warnings_from = ["lib"]
 runs = 256
 
 [fmt]
+
+[invariant]
+runs = 64
+depth = 64
+fail_on_revert = false
