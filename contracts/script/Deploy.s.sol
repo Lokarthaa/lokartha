@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.38;
 
-import {Script} from "forge-std/Script.sol";
+import {Script, console} from "forge-std/Script.sol";
+import {VmSafe} from "forge-std/Vm.sol";
 import {AttestationRegistry} from "../src/AttestationRegistry.sol";
 import {KoperasiPool} from "../src/KoperasiPool.sol";
 import {KoperasiPoolFactory} from "../src/KoperasiPoolFactory.sol";
@@ -38,7 +39,7 @@ struct Deployment {
 /// @dev Role plan (MVP): deployer holds DEFAULT_ADMIN_ROLE and ADMIN; relayer is OPERATOR; bridge is BRIDGE;
 ///      PAUSER is also the deployer for the MVP (a separate pauser key is out of scope). The five role keys
 ///      must be distinct (PRD 11.3). {deploy} is environment-free so tests can call it; {run} reads the keys,
-///      broadcasts and writes `deployments/<chainId>.json`.
+///      broadcasts and, only under `--broadcast`, writes `deployments/<chainId>.json`.
 contract Deploy is Script {
     /// @dev Two role holders share the same address.
     error DuplicateRoleAddress();
@@ -47,7 +48,7 @@ contract Deploy is Script {
 
     /// @notice Reads the role keys from the environment, deploys under broadcast and writes the deployment file.
     /// @dev Required env: DEPLOYER_PRIVATE_KEY, RELAYER_PRIVATE_KEY, ATTESTOR_PRIVATE_KEY, SCORER_PRIVATE_KEY,
-    ///      BRIDGE_PRIVATE_KEY. Only the deployer key signs; the other keys are used to derive addresses.
+    ///      BRIDGE_PRIVATE_KEY. A dry run (no `--broadcast`) leaves no file on disk. Only the deployer key signs; the other keys are used to derive addresses.
     function run() external returns (Deployment memory d) {
         uint256 deployerKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
         DeployConfig memory cfg = DeployConfig({
@@ -62,7 +63,11 @@ contract Deploy is Script {
         d = deploy(cfg);
         vm.stopBroadcast();
 
-        _write(cfg, d);
+        if (vm.isContext(VmSafe.ForgeContext.ScriptBroadcast)) {
+            _write(cfg, d);
+        } else {
+            console.log("dry run: deployment file not written");
+        }
     }
 
     /// @notice Deploys every contract and grants the roles. Must be executed as `cfg.deployer`.

@@ -56,7 +56,7 @@ bun run contracts:deploy:local
 bun run contracts:demo:local
 ```
 
-Skrip ini memakai kunci pengembangan bawaan anvil yang bersifat publik. Kunci itu hanya untuk anvil lokal dan tidak boleh dipakai di jaringan mana pun yang nyata. Demo hanya berjalan di chain 31337 dan membuat koperasi bernama tetap, jadi jalankan ulang `anvil` sebelum mengulang demo. Untuk Base Sepolia, isi kelima kunci peran di `.env` (semuanya harus berbeda), lalu jalankan `forge script script/Deploy.s.sol --rpc-url $BASE_SEPOLIA_RPC_URL` dari `contracts/` (tambahkan `--broadcast` bila sudah yakin). Perintah `bun run abi:export` membutuhkan `forge build` lebih dulu.
+Skrip ini memakai kunci pengembangan bawaan anvil yang bersifat publik. Kunci itu hanya untuk anvil lokal dan tidak boleh dipakai di jaringan mana pun yang nyata. Demo hanya berjalan di chain 31337 dan membuat koperasi bernama tetap, jadi jalankan ulang `anvil` sebelum mengulang demo. Untuk Base Sepolia, isi kelima kunci peran di `.env` (semuanya harus berbeda), lalu jalankan `forge script script/Deploy.s.sol --rpc-url $BASE_SEPOLIA_RPC_URL` dari `contracts/` (tambahkan `--broadcast` bila sudah yakin; tanpa `--broadcast` tidak ada file deployment yang ditulis). Hasil broadcast non-lokal di `contracts/broadcast/` dan `contracts/deployments/<chainId>.json` sengaja tidak di-ignore, supaya catatan deployment Base Sepolia yang nyata bisa di-commit. Perintah `bun run abi:export` membutuhkan `forge build` lebih dulu.
 
 ## Aturan commit
 

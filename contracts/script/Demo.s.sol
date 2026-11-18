@@ -12,6 +12,7 @@ import {ApproveInput} from "../src/interfaces/IKoperasiPool.sol";
 import {
     Action,
     Grade,
+    LoanStatus,
     Limits,
     MintKind,
     PoolParams,
@@ -32,6 +33,9 @@ import {
 contract Demo is Script {
     /// @dev The script was started on a chain other than anvil.
     error AnvilOnly();
+    /// @dev The demo loan did not reach `Active`.
+    /// @param status The status the loan ended in.
+    error LoanNotActive(LoanStatus status);
 
     uint256 internal constant ANVIL_CHAIN_ID = 31337;
     /// @dev Mnemonic of anvil's default accounts. Public test material; never use outside a local anvil.
@@ -68,7 +72,9 @@ contract Demo is Script {
 
         console.log("pool", address(pool));
         console.log("governance", address(governance));
-        console.log("loan status (6 = Active)", uint8(pool.getLoan(LOAN_ID).status));
+        LoanStatus status = pool.getLoan(LOAN_ID).status;
+        if (status != LoanStatus.Active) revert LoanNotActive(status);
+        console.log("loan Active");
     }
 
     function _createKoperasi(KoperasiPoolFactory factory) private returns (KoperasiPool, PoolGovernance) {

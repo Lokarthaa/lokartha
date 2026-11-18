@@ -1,17 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { koperasiPoolAbi, mockIdrxAbi } from "./index";
+import {
+  attestationRegistryAbi,
+  koperasiPoolAbi,
+  koperasiPoolFactoryAbi,
+  mockIdrxAbi,
+  poolGovernanceAbi,
+} from "./index";
 
-const hasFunction = (
-  abi: readonly { type: string; name?: string }[],
-  name: string,
-) => abi.some((item) => item.type === "function" && item.name === name);
+type AbiItem = { type: string; name?: string };
+
+const cases: [string, readonly AbiItem[], string][] = [
+  ["mockIdrxAbi", mockIdrxAbi, "mintToPool"],
+  ["attestationRegistryAbi", attestationRegistryAbi, "record"],
+  ["poolGovernanceAbi", poolGovernanceAbi, "verifyApprovals"],
+  ["koperasiPoolAbi", koperasiPoolAbi, "disburse"],
+  ["koperasiPoolFactoryAbi", koperasiPoolFactoryAbi, "createPool"],
+];
 
 describe("contract abis", () => {
-  it("exposes the pool disburse function", () => {
-    expect(hasFunction(koperasiPoolAbi, "disburse")).toBe(true);
-  });
-
-  it("exposes the token mintToPool function", () => {
-    expect(hasFunction(mockIdrxAbi, "mintToPool")).toBe(true);
+  it.each(cases)("%s is non-empty and has %s", (_name, abi, fn) => {
+    expect(abi.length).toBeGreaterThan(0);
+    expect(abi.some((i) => i.type === "function" && i.name === fn)).toBe(true);
   });
 });
