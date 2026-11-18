@@ -4,12 +4,11 @@ pragma solidity 0.8.38;
 import {Test} from "forge-std/Test.sol";
 import {MockIDRX} from "../src/MockIDRX.sol";
 import {IPoolRegistry} from "../src/interfaces/IPoolRegistry.sol";
-import {IKoperasiPool} from "../src/interfaces/IKoperasiPool.sol";
 import {MintKind, Roles} from "../src/types/LokarthaTypes.sol";
 import {MockPoolRegistry} from "./utils/MockPoolRegistry.sol";
 
 /// @dev Pool double that records the arguments of the last `onMint` call.
-contract RecordingPool is IKoperasiPool {
+contract RecordingPool {
     uint256 public calls;
     uint256 public lastAmount;
     MintKind public lastKind;

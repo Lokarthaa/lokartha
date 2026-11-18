@@ -16,4 +16,28 @@ interface IKoperasiPool {
     /// @notice Whether the pool is paused. Governance refuses to execute changes while it is.
     /// @return True when the pool is paused.
     function paused() external view returns (bool);
+
+    /// @notice Cash held by the pool and not committed to a withdrawal.
+    /// @return Idle cash, in token units.
+    function idleCash() external view returns (uint256);
+
+    /// @notice Principal lent out and not yet repaid or written down.
+    /// @return Outstanding principal, in token units.
+    function outstandingPrincipal() external view returns (uint256);
+
+    /// @notice Funds reserved for withdrawal requests that are not yet paid out.
+    /// @return Pending withdrawals, in token units.
+    function pendingWithdrawals() external view returns (uint256);
+
+    /// @notice Pool value: idle cash plus outstanding principal.
+    /// @return The pool value, in token units.
+    function poolValue() external view returns (uint256);
+
+    /// @notice Recipient of the pool's service fees.
+    /// @return The fee recipient address.
+    function feeRecipient() external view returns (address);
+
+    /// @notice The governance clone of this pool.
+    /// @return The governance address.
+    function governance() external view returns (address);
 }
