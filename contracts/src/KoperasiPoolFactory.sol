@@ -14,7 +14,7 @@ import {IKoperasiPoolFactory} from "./interfaces/IKoperasiPoolFactory.sol";
 import {IPoolGovernance} from "./interfaces/IPoolGovernance.sol";
 import {IPoolRegistry} from "./interfaces/IPoolRegistry.sol";
 import {IRoleRegistry} from "./interfaces/IRoleRegistry.sol";
-import {PoolParams, Roles, Score, Signers} from "./types/LokarthaTypes.sol";
+import {InitialRoles, PoolParams, Roles, Score, Signers} from "./types/LokarthaTypes.sol";
 
 /// @title KoperasiPoolFactory
 /// @notice Holds Lokartha's global roles and the registry of koperasi pools. Each koperasi gets one
@@ -80,6 +80,8 @@ contract KoperasiPoolFactory is AccessControl, EIP712, IKoperasiPoolFactory {
 
     /// @notice An address argument is zero.
     error ZeroAddress();
+    /// @notice The role admin and the operational admin must be different addresses.
+    error RoleAdminIsAdmin();
     /// @notice The koperasi reference is zero.
     error ZeroRef();
     /// @notice A pool already exists for this koperasi reference.
@@ -103,14 +105,21 @@ contract KoperasiPoolFactory is AccessControl, EIP712, IKoperasiPoolFactory {
         _;
     }
 
-    /// @param admin Receives DEFAULT_ADMIN_ROLE and {Roles.ADMIN}; grants every other role.
+    /// @dev The role admin (a cold key) holds only DEFAULT_ADMIN_ROLE: it grants and revokes every role and sets the
+    ///      scorer, but cannot create pools or unpause. The operational admin holds only {Roles.ADMIN}, so it cannot
+    ///      grant itself OPERATOR or BRIDGE. The other roles are handed out here, once, to `initialRoles`.
+    /// @param roleAdmin Receives DEFAULT_ADMIN_ROLE only, nonzero and different from `admin`.
+    /// @param admin Receives {Roles.ADMIN} only, nonzero.
+    /// @param initialRoles Initial holders of {Roles.OPERATOR}, {Roles.BRIDGE} and {Roles.PAUSER}, all nonzero.
     /// @param poolImpl KoperasiPool implementation to clone.
     /// @param governanceImpl PoolGovernance implementation to clone.
     /// @param token_ The MockIDRX token the pools hold.
     /// @param attestations_ The attestation registry.
     /// @param scorer_ Initial scorer address.
     constructor(
+        address roleAdmin,
         address admin,
+        InitialRoles memory initialRoles,
         address poolImpl,
         address governanceImpl,
         MockIDRX token_,
@@ -118,16 +127,22 @@ contract KoperasiPoolFactory is AccessControl, EIP712, IKoperasiPoolFactory {
         address scorer_
     ) EIP712("Lokartha Pool Factory", "1") {
         if (
-            admin == address(0) || poolImpl == address(0) || governanceImpl == address(0)
-                || address(token_) == address(0) || address(attestations_) == address(0) || scorer_ == address(0)
+            roleAdmin == address(0) || admin == address(0) || initialRoles.operator == address(0)
+                || initialRoles.bridge == address(0) || initialRoles.pauser == address(0) || poolImpl == address(0)
+                || governanceImpl == address(0) || address(token_) == address(0) || address(attestations_) == address(0)
+                || scorer_ == address(0)
         ) revert ZeroAddress();
+        if (roleAdmin == admin) revert RoleAdminIsAdmin();
         POOL_IMPLEMENTATION = poolImpl;
         GOVERNANCE_IMPLEMENTATION = governanceImpl;
         _TOKEN = token_;
         _ATTESTATIONS = attestations_;
         scorer = scorer_;
-        _grantRole(DEFAULT_ADMIN_ROLE, admin);
+        _grantRole(DEFAULT_ADMIN_ROLE, roleAdmin);
         _grantRole(Roles.ADMIN, admin);
+        _grantRole(Roles.OPERATOR, initialRoles.operator);
+        _grantRole(Roles.BRIDGE, initialRoles.bridge);
+        _grantRole(Roles.PAUSER, initialRoles.pauser);
         emit ScorerSet(address(0), scorer_);
     }
 

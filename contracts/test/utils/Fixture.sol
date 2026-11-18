@@ -13,10 +13,10 @@ import {
     Action,
     ChangeKind,
     Grade,
+    InitialRoles,
     Limits,
     MintKind,
     PoolParams,
-    Roles,
     Score,
     SignedApproval,
     Signers
@@ -51,6 +51,7 @@ abstract contract Fixture is Test {
     bytes32 internal constant WITHDRAWAL_ACCOUNT_REF = keccak256("withdrawal-account-1");
 
     // Role holders, set by {deployAll}.
+    address internal roleAdminAddr = makeAddr("roleAdmin");
     address internal adminAddr = makeAddr("admin");
     address internal operatorAddr = makeAddr("operator");
     address internal bridgeAddr = makeAddr("bridge");
@@ -89,7 +90,9 @@ abstract contract Fixture is Test {
         poolImpl = new KoperasiPool();
         governanceImpl = new PoolGovernance();
         factory = new KoperasiPoolFactory(
+            roleAdminAddr,
             adminAddr,
+            InitialRoles({operator: operatorAddr, bridge: bridgeAddr, pauser: pauserAddr}),
             address(poolImpl),
             address(governanceImpl),
             token,
@@ -98,14 +101,10 @@ abstract contract Fixture is Test {
         );
         token.setRegistry(factory);
 
-        vm.startPrank(adminAddr);
-        factory.grantRole(Roles.OPERATOR, operatorAddr);
-        factory.grantRole(Roles.BRIDGE, bridgeAddr);
-        factory.grantRole(Roles.PAUSER, pauserAddr);
+        vm.prank(adminAddr);
         (address poolAddr, address governanceAddr) = factory.createPool(
             KOPERASI_REF, defaultSigners(), defaultParams(), offRampAddr, feeRecipientAddr, WITHDRAWAL_ACCOUNT_REF
         );
-        vm.stopPrank();
         koperasiPool = KoperasiPool(poolAddr);
         poolGovernance = PoolGovernance(governanceAddr);
     }

@@ -102,6 +102,14 @@ struct Signers {
     address[] supervisors;
 }
 
+/// @notice Holders of the operational roles the factory grants in its constructor. DEFAULT_ADMIN_ROLE and
+///         {Roles.ADMIN} are separate constructor arguments, so nobody operational can grant roles later.
+struct InitialRoles {
+    address operator;
+    address bridge;
+    address pauser;
+}
+
 /// @notice AccessControl role ids shared by all contracts.
 library Roles {
     bytes32 internal constant ADMIN = keccak256("LOKARTHA_ADMIN");

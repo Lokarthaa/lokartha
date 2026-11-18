@@ -1175,7 +1175,8 @@ contract PoolHandler is Fixture {
         uint256 i = poolSeed % 2;
         uint256 kind = kindSeed % 8;
         address actor = actors[actorSeed % 5];
-        if (kind <= 2 || kind == 7) actor = _other(adminAddr, actorSeed);
+        // Kinds 0 and 1 need DEFAULT_ADMIN_ROLE, which none of the five actors holds (the operational ADMIN included).
+        if (kind == 2 || kind == 7) actor = _other(adminAddr, actorSeed);
         _begin();
         bool ok;
         bytes4 sel;

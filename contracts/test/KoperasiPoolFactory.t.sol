@@ -7,7 +7,7 @@ import {Initializable} from "@openzeppelin/contracts/proxy/utils/Initializable.s
 import {KoperasiPool} from "../src/KoperasiPool.sol";
 import {KoperasiPoolFactory} from "../src/KoperasiPoolFactory.sol";
 import {IAttestationRegistry} from "../src/interfaces/IAttestationRegistry.sol";
-import {Grade, MintKind, PoolParams, Roles, Score, Signers} from "../src/types/LokarthaTypes.sol";
+import {Grade, InitialRoles, MintKind, PoolParams, Roles, Score, Signers} from "../src/types/LokarthaTypes.sol";
 import {Fixture} from "./utils/Fixture.sol";
 
 contract KoperasiPoolFactoryTest is Fixture {
@@ -116,9 +116,62 @@ contract KoperasiPoolFactoryTest is Fixture {
         vm.stopPrank();
     }
 
-    function test_constructor_grantsAdminRoles() public view {
-        assertTrue(factory.hasRole(factory.DEFAULT_ADMIN_ROLE(), adminAddr));
+    function test_constructor_separatesRoleAdminFromAdmin() public view {
+        bytes32 defaultAdmin = factory.DEFAULT_ADMIN_ROLE();
+        assertTrue(factory.hasRole(defaultAdmin, roleAdminAddr));
+        assertFalse(factory.hasRole(Roles.ADMIN, roleAdminAddr));
         assertTrue(factory.hasRole(Roles.ADMIN, adminAddr));
+        assertFalse(factory.hasRole(defaultAdmin, adminAddr));
+        assertTrue(factory.hasRole(Roles.OPERATOR, operatorAddr));
+        assertTrue(factory.hasRole(Roles.BRIDGE, bridgeAddr));
+        assertTrue(factory.hasRole(Roles.PAUSER, pauserAddr));
+        assertEq(factory.getRoleAdmin(Roles.OPERATOR), defaultAdmin);
+        assertEq(factory.getRoleAdmin(Roles.BRIDGE), defaultAdmin);
+        assertEq(factory.getRoleAdmin(Roles.PAUSER), defaultAdmin);
+        assertEq(factory.getRoleAdmin(Roles.ADMIN), defaultAdmin);
+    }
+
+    /// @dev Regression of the final review PoC: the operational ADMIN used to hold DEFAULT_ADMIN_ROLE and could
+    ///      grant itself OPERATOR (and BRIDGE, which mints tokens).
+    function test_adminCannotGrantItselfOperatorOrBridge() public {
+        bytes32 defaultAdmin = factory.DEFAULT_ADMIN_ROLE();
+        vm.startPrank(adminAddr);
+        vm.expectRevert(
+            abi.encodeWithSelector(IAccessControl.AccessControlUnauthorizedAccount.selector, adminAddr, defaultAdmin)
+        );
+        factory.grantRole(Roles.OPERATOR, adminAddr);
+        vm.expectRevert(
+            abi.encodeWithSelector(IAccessControl.AccessControlUnauthorizedAccount.selector, adminAddr, defaultAdmin)
+        );
+        factory.grantRole(Roles.BRIDGE, adminAddr);
+        vm.expectRevert(
+            abi.encodeWithSelector(IAccessControl.AccessControlUnauthorizedAccount.selector, adminAddr, defaultAdmin)
+        );
+        factory.grantRole(defaultAdmin, adminAddr);
+        vm.stopPrank();
+        assertFalse(factory.hasRole(Roles.OPERATOR, adminAddr));
+        assertFalse(factory.hasRole(Roles.BRIDGE, adminAddr));
+    }
+
+    function test_roleAdminCanGrantAndRevokeRoles() public {
+        address newOperator = makeAddr("newOperator");
+        vm.startPrank(roleAdminAddr);
+        factory.grantRole(Roles.OPERATOR, newOperator);
+        assertTrue(factory.hasRole(Roles.OPERATOR, newOperator));
+        factory.revokeRole(Roles.OPERATOR, operatorAddr);
+        vm.stopPrank();
+        assertFalse(factory.hasRole(Roles.OPERATOR, operatorAddr));
+    }
+
+    function test_constructor_revertsWhenRoleAdminEqualsAdmin() public {
+        IAttestationRegistry att = IAttestationRegistry(address(attestations));
+        vm.expectRevert(KoperasiPoolFactory.RoleAdminIsAdmin.selector);
+        new KoperasiPoolFactory(
+            adminAddr, adminAddr, _initialRoles(), address(poolImpl), address(governanceImpl), token, att, scorerAddr
+        );
+    }
+
+    function test_constructor_storesWiring() public view {
         assertEq(factory.token(), address(token));
         assertEq(factory.attestations(), address(attestations));
         assertEq(factory.scorer(), scorerAddr);
@@ -127,14 +180,35 @@ contract KoperasiPoolFactoryTest is Fixture {
 
     function test_constructor_revertsOnZeroAddress() public {
         IAttestationRegistry att = IAttestationRegistry(address(attestations));
+        address pi = address(poolImpl);
+        address gi = address(governanceImpl);
+        InitialRoles memory roles = _initialRoles();
         vm.expectRevert(KoperasiPoolFactory.ZeroAddress.selector);
-        new KoperasiPoolFactory(address(0), address(poolImpl), address(governanceImpl), token, att, scorerAddr);
+        new KoperasiPoolFactory(address(0), adminAddr, roles, pi, gi, token, att, scorerAddr);
         vm.expectRevert(KoperasiPoolFactory.ZeroAddress.selector);
-        new KoperasiPoolFactory(adminAddr, address(0), address(governanceImpl), token, att, scorerAddr);
+        new KoperasiPoolFactory(roleAdminAddr, address(0), roles, pi, gi, token, att, scorerAddr);
         vm.expectRevert(KoperasiPoolFactory.ZeroAddress.selector);
-        new KoperasiPoolFactory(adminAddr, address(poolImpl), address(0), token, att, scorerAddr);
+        new KoperasiPoolFactory(roleAdminAddr, adminAddr, roles, address(0), gi, token, att, scorerAddr);
         vm.expectRevert(KoperasiPoolFactory.ZeroAddress.selector);
-        new KoperasiPoolFactory(adminAddr, address(poolImpl), address(governanceImpl), token, att, address(0));
+        new KoperasiPoolFactory(roleAdminAddr, adminAddr, roles, pi, address(0), token, att, scorerAddr);
+        vm.expectRevert(KoperasiPoolFactory.ZeroAddress.selector);
+        new KoperasiPoolFactory(roleAdminAddr, adminAddr, roles, pi, gi, token, att, address(0));
+
+        roles.operator = address(0);
+        vm.expectRevert(KoperasiPoolFactory.ZeroAddress.selector);
+        new KoperasiPoolFactory(roleAdminAddr, adminAddr, roles, pi, gi, token, att, scorerAddr);
+        roles = _initialRoles();
+        roles.bridge = address(0);
+        vm.expectRevert(KoperasiPoolFactory.ZeroAddress.selector);
+        new KoperasiPoolFactory(roleAdminAddr, adminAddr, roles, pi, gi, token, att, scorerAddr);
+        roles = _initialRoles();
+        roles.pauser = address(0);
+        vm.expectRevert(KoperasiPoolFactory.ZeroAddress.selector);
+        new KoperasiPoolFactory(roleAdminAddr, adminAddr, roles, pi, gi, token, att, scorerAddr);
+    }
+
+    function _initialRoles() private view returns (InitialRoles memory) {
+        return InitialRoles({operator: operatorAddr, bridge: bridgeAddr, pauser: pauserAddr});
     }
 
     // -- deposits ----------------------------------------------------------------
@@ -273,7 +347,7 @@ contract KoperasiPoolFactoryTest is Fixture {
 
     // -- scorer ---------------------------------------------------------------------
 
-    function test_setScorer_adminOnly() public {
+    function test_setScorer_roleAdminOnly() public {
         address newScorer = makeAddr("newScorer");
         vm.prank(operatorAddr);
         vm.expectRevert(
@@ -281,13 +355,20 @@ contract KoperasiPoolFactoryTest is Fixture {
         );
         factory.setScorer(newScorer);
 
+        bytes32 defaultAdmin = factory.DEFAULT_ADMIN_ROLE();
+        vm.prank(adminAddr);
+        vm.expectRevert(
+            abi.encodeWithSelector(IAccessControl.AccessControlUnauthorizedAccount.selector, adminAddr, defaultAdmin)
+        );
+        factory.setScorer(newScorer);
+
         vm.expectEmit(true, true, false, true, address(factory));
         emit KoperasiPoolFactory.ScorerSet(scorerAddr, newScorer);
-        vm.prank(adminAddr);
+        vm.prank(roleAdminAddr);
         factory.setScorer(newScorer);
         assertEq(factory.scorer(), newScorer);
 
-        vm.prank(adminAddr);
+        vm.prank(roleAdminAddr);
         vm.expectRevert(KoperasiPoolFactory.ZeroAddress.selector);
         factory.setScorer(address(0));
     }
@@ -392,7 +473,7 @@ contract KoperasiPoolFactoryTest is Fixture {
     function test_consumeScore_followsScorerRotation() public {
         Score memory s = _score(1);
         bytes memory sig = signScore(scorerPk, address(factory), s);
-        vm.prank(adminAddr);
+        vm.prank(roleAdminAddr);
         factory.setScorer(makeAddr("newScorer"));
         vm.prank(address(koperasiPool));
         vm.expectRevert(KoperasiPoolFactory.InvalidScoreSignature.selector);

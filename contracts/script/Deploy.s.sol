@@ -9,20 +9,23 @@ import {KoperasiPoolFactory} from "../src/KoperasiPoolFactory.sol";
 import {MockIDRX} from "../src/MockIDRX.sol";
 import {PoolGovernance} from "../src/PoolGovernance.sol";
 import {IAttestationRegistry} from "../src/interfaces/IAttestationRegistry.sol";
-import {Roles} from "../src/types/LokarthaTypes.sol";
+import {InitialRoles} from "../src/types/LokarthaTypes.sol";
 
 /// @notice Addresses that hold a role in the deployed system.
-/// @param deployer DEFAULT_ADMIN, ADMIN and PAUSER on the factory; deploys MockIDRX and wires its registry.
+/// @param deployer ADMIN and PAUSER on the factory; deploys MockIDRX and wires its registry. It cannot grant roles.
 /// @param relayer OPERATOR on the factory.
 /// @param attestor ATTESTOR on the attestation registry.
 /// @param scorer Scorer address accepted by the factory.
 /// @param bridge BRIDGE on the factory.
+/// @param roleAdmin DEFAULT_ADMIN_ROLE on the factory: grants and revokes roles and sets the scorer. A cold key's
+///        address; the key itself never sits on the deploy host.
 struct DeployConfig {
     address deployer;
     address relayer;
     address attestor;
     address scorer;
     address bridge;
+    address roleAdmin;
 }
 
 /// @notice Contracts created by {Deploy.deploy}.
@@ -36,10 +39,12 @@ struct Deployment {
 
 /// @title Deploy
 /// @notice Deploys the Lokartha M1 system and assigns the operational roles.
-/// @dev Role plan (MVP): deployer holds DEFAULT_ADMIN_ROLE and ADMIN; relayer is OPERATOR; bridge is BRIDGE;
-///      PAUSER is also the deployer for the MVP (a separate pauser key is out of scope). The five role keys
-///      must be distinct (PRD 11.3). {deploy} is environment-free so tests can call it; {run} reads the keys,
-///      broadcasts and, only under `--broadcast`, writes `deployments/<chainId>.json`.
+/// @dev Role plan (MVP): the cold role admin holds only DEFAULT_ADMIN_ROLE; the deployer holds ADMIN and, for the MVP,
+///      PAUSER (a separate pauser key is out of scope); relayer is OPERATOR; bridge is BRIDGE. Only DEFAULT_ADMIN_ROLE
+///      can grant roles, so the factory constructor hands OPERATOR, BRIDGE and PAUSER out and the deployer never
+///      holds the power to grant them. The six addresses must be distinct (PRD 11.3). {deploy} is environment-free so
+///      tests can call it; {run} reads the keys, broadcasts and, only under `--broadcast`, writes
+///      `deployments/<chainId>.json`.
 contract Deploy is Script {
     /// @dev Two role holders share the same address.
     error DuplicateRoleAddress();
@@ -48,7 +53,8 @@ contract Deploy is Script {
 
     /// @notice Reads the role keys from the environment, deploys under broadcast and writes the deployment file.
     /// @dev Required env: DEPLOYER_PRIVATE_KEY, RELAYER_PRIVATE_KEY, ATTESTOR_PRIVATE_KEY, SCORER_PRIVATE_KEY,
-    ///      BRIDGE_PRIVATE_KEY. A dry run (no `--broadcast`) leaves no file on disk. Only the deployer key signs; the other keys are used to derive addresses.
+    ///      BRIDGE_PRIVATE_KEY, and ROLE_ADMIN_ADDRESS (an address, never a key). A dry run (no `--broadcast`) leaves
+    ///      no file on disk. Only the deployer key signs; the other keys are used to derive addresses.
     function run() external returns (Deployment memory d) {
         uint256 deployerKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
         DeployConfig memory cfg = DeployConfig({
@@ -56,7 +62,8 @@ contract Deploy is Script {
             relayer: vm.addr(vm.envUint("RELAYER_PRIVATE_KEY")),
             attestor: vm.addr(vm.envUint("ATTESTOR_PRIVATE_KEY")),
             scorer: vm.addr(vm.envUint("SCORER_PRIVATE_KEY")),
-            bridge: vm.addr(vm.envUint("BRIDGE_PRIVATE_KEY"))
+            bridge: vm.addr(vm.envUint("BRIDGE_PRIVATE_KEY")),
+            roleAdmin: vm.envAddress("ROLE_ADMIN_ADDRESS")
         });
 
         vm.startBroadcast(deployerKey);
@@ -70,8 +77,8 @@ contract Deploy is Script {
         }
     }
 
-    /// @notice Deploys every contract and grants the roles. Must be executed as `cfg.deployer`.
-    /// @param cfg Role addresses; all five must be nonzero and pairwise distinct.
+    /// @notice Deploys every contract and assigns the roles. Must be executed as `cfg.deployer`.
+    /// @param cfg Role addresses; all six must be nonzero and pairwise distinct.
     /// @return d The deployed contracts.
     function deploy(DeployConfig memory cfg) public returns (Deployment memory d) {
         _checkDistinct(cfg);
@@ -81,7 +88,9 @@ contract Deploy is Script {
         d.poolImplementation = new KoperasiPool();
         d.governanceImplementation = new PoolGovernance();
         d.factory = new KoperasiPoolFactory(
+            cfg.roleAdmin,
             cfg.deployer,
+            InitialRoles({operator: cfg.relayer, bridge: cfg.bridge, pauser: cfg.deployer}),
             address(d.poolImplementation),
             address(d.governanceImplementation),
             d.token,
@@ -89,14 +98,10 @@ contract Deploy is Script {
             cfg.scorer
         );
         d.token.setRegistry(d.factory);
-
-        d.factory.grantRole(Roles.OPERATOR, cfg.relayer);
-        d.factory.grantRole(Roles.BRIDGE, cfg.bridge);
-        d.factory.grantRole(Roles.PAUSER, cfg.deployer);
     }
 
     function _checkDistinct(DeployConfig memory c) private pure {
-        address[5] memory a = [c.deployer, c.relayer, c.attestor, c.scorer, c.bridge];
+        address[6] memory a = [c.deployer, c.relayer, c.attestor, c.scorer, c.bridge, c.roleAdmin];
         for (uint256 i = 0; i < a.length; ++i) {
             if (a[i] == address(0)) revert ZeroRoleAddress();
             for (uint256 j = i + 1; j < a.length; ++j) {
@@ -117,7 +122,8 @@ contract Deploy is Script {
         vm.serializeAddress(key, "relayer", cfg.relayer);
         vm.serializeAddress(key, "attestor", cfg.attestor);
         vm.serializeAddress(key, "scorer", cfg.scorer);
-        string memory json = vm.serializeAddress(key, "bridge", cfg.bridge);
+        vm.serializeAddress(key, "bridge", cfg.bridge);
+        string memory json = vm.serializeAddress(key, "roleAdmin", cfg.roleAdmin);
         vm.writeJson(json, string.concat("./deployments/", vm.toString(block.chainid), ".json"));
     }
 }
