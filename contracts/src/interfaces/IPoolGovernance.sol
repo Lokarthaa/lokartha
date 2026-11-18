@@ -96,7 +96,7 @@ interface IPoolGovernance {
     function executeChange(bytes32 changeId) external;
 
     /// @notice Cancel a pending change with the approval of any current signer. Works while paused, and
-    ///         also clears a change a recovery has voided.
+    ///         also clears a change a recovery has voided. A signer cannot cancel the change that removes itself.
     /// @param changeId Identifier of the change.
     /// @param approval `CancelChange` approval over `changeId` from any registered signer.
     function cancelChange(bytes32 changeId, SignedApproval calldata approval) external;
@@ -109,7 +109,8 @@ interface IPoolGovernance {
     /// @notice Replace all signers once the 7 day delay passed. OPERATOR only; reverts while paused.
     function executeRecovery() external;
 
-    /// @notice Cancel the pending recovery with the approval of any current (old) signer.
+    /// @notice Cancel the pending recovery with the approval of a current (old) Manager or Supervisor.
+    ///         An Officer cannot cancel a recovery.
     /// @param approval `CancelRecovery` approval over the recovery id.
     function cancelRecovery(SignedApproval calldata approval) external;
 }

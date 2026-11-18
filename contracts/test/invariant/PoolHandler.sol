@@ -895,6 +895,12 @@ contract PoolHandler is Fixture {
         return _pickChange(i, seed, true);
     }
 
+    /// @dev Whether pending change `id` of pool `i` removes `signer`.
+    function _removesSigner(uint256 i, bytes32 id, address signer) internal view returns (bool) {
+        (ChangeKind kind, bytes memory payload,) = govs[i].pendingChange(id);
+        return payload.length != 0 && kind == ChangeKind.RemoveSigner && abi.decode(payload, (address)) == signer;
+    }
+
     /// @dev Whether `kind` moves the payout destination and a recovery of pool `i` executed less than 7 days ago.
     function _inCooldown(uint256 i, ChangeKind kind) internal view returns (bool) {
         if (kind != ChangeKind.SetOffRamp && kind != ChangeKind.SetWithdrawalAccount) return false;
@@ -932,10 +938,13 @@ contract PoolHandler is Fixture {
         uint256 flaw = (modeSeed / 13) % 12;
         (SignedApproval memory ap, bytes4 asel) =
             _anySignerApproval(i, Action.CancelChange, id, signerSeed % 3, flaw > 5 ? 0 : flaw);
-        bytes4[] memory al = _a(PoolGovernance.ChangeNotPending.selector, asel);
+        bytes4[] memory al =
+            _a(PoolGovernance.ChangeNotPending.selector, PoolGovernance.CannotCancelOwnRemoval.selector, asel);
         (bool ok, bytes4 sel) =
             _call(actors[modeSeed % 5], address(govs[i]), abi.encodeCall(PoolGovernance.cancelChange, (id, ap)));
-        _settle("cancelChange", CAT_GOV, ok, sel, executableAt != 0 && asel == 0, al);
+        _settle(
+            "cancelChange", CAT_GOV, ok, sel, executableAt != 0 && asel == 0 && !_removesSigner(i, id, ap.signer), al
+        );
         _end(i, 0);
     }
 
@@ -996,7 +1005,8 @@ contract PoolHandler is Fixture {
         _collect();
     }
 
-    /// @notice Cancel the pending recovery with the approval of any current signer, from any caller.
+    /// @notice Cancel the pending recovery with the approval of a current Manager or Supervisor (an Officer is
+    ///         refused), from any caller.
     function cancelRecovery(uint256 poolSeed, uint256 signerSeed, uint256 modeSeed) external {
         uint256 i = poolSeed % 2;
         _begin();
@@ -1009,10 +1019,13 @@ contract PoolHandler is Fixture {
         uint256 flaw = (modeSeed / 5) % 12;
         (SignedApproval memory ap, bytes4 asel) =
             _anySignerApproval(i, Action.CancelRecovery, subject, signerSeed % 3, flaw > 5 ? 0 : flaw);
-        bytes4[] memory al = _a(PoolGovernance.NoPendingRecovery.selector, asel);
+        bytes4[] memory al =
+            _a(PoolGovernance.NoPendingRecovery.selector, PoolGovernance.WrongSignerRole.selector, asel);
         (bool ok, bytes4 sel) =
             _call(actors[modeSeed % 5], address(govs[i]), abi.encodeCall(PoolGovernance.cancelRecovery, (ap)));
-        _settle("cancelRecovery", CAT_GOV, ok, sel, pendingId != bytes32(0) && asel == 0, al);
+        // Officers (role index 0) cannot cancel a recovery; Managers and Supervisors can.
+        bool eligible = signerSeed % 3 != 0;
+        _settle("cancelRecovery", CAT_GOV, ok, sel, pendingId != bytes32(0) && asel == 0 && eligible, al);
         _end(i, 0);
     }
 

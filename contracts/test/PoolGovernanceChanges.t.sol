@@ -439,6 +439,41 @@ contract PoolGovernanceChangesTest is Fixture {
         _cancel(id, managerPk);
     }
 
+    /// @dev Regression of the final review PoC: a signer targeted by RemoveSigner could cancel its own removal.
+    function test_cancelChange_signerCannotCancelItsOwnRemoval() public {
+        bytes32 id = _propose(ChangeKind.RemoveSigner, abi.encode(officer));
+        SignedApproval memory own = _sign(officerPk, Action.CancelChange, id);
+        vm.expectRevert(PoolGovernance.CannotCancelOwnRemoval.selector);
+        gov.cancelChange(id, own);
+        (,, uint256 when) = gov.pendingChange(id);
+        assertTrue(when != 0);
+
+        // any other signer still can, of any role
+        _cancel(id, officer2Pk);
+        (,, when) = gov.pendingChange(id);
+        assertEq(when, 0);
+    }
+
+    function test_cancelChange_otherSignersCanCancelARemoval() public {
+        bytes32 id = _propose(ChangeKind.RemoveSigner, abi.encode(officer));
+        _cancel(id, managerPk);
+        id = _propose(ChangeKind.RemoveSigner, abi.encode(officer));
+        _cancel(id, supervisorPk);
+    }
+
+    function test_cancelChange_removalOfSomeoneElseCanBeCancelledByAnyOfficer() public {
+        bytes32 id = _propose(ChangeKind.RemoveSigner, abi.encode(officer2));
+        _cancel(id, officerPk);
+        (,, uint256 when) = gov.pendingChange(id);
+        assertEq(when, 0);
+    }
+
+    function test_cancelChange_ownPayloadOfOtherKindsIsNotRestricted() public {
+        // an AddSigner for the officer's own address is not a removal; the officer may cancel it
+        bytes32 id = _propose(ChangeKind.AddSigner, abi.encode(officer, SignerRole.Manager));
+        _cancel(id, officerPk);
+    }
+
     function test_cancelChange_nonSignerReverts() public {
         bytes32 id = _propose(ChangeKind.SetOffRamp, abi.encode(newOffRamp));
         SignedApproval memory a = _sign(strangerPk, Action.CancelChange, id);
@@ -791,7 +826,7 @@ contract PoolGovernanceChangesTest is Fixture {
     }
 
     function test_removeSigner_middleOfThreeKeepsStateConsistentThroughRecovery() public {
-        (address extra, uint256 extraPk) = makeAddrAndKey("extra");
+        (address extra,) = makeAddrAndKey("extra");
         _proposeAndExecute(ChangeKind.AddSigner, abi.encode(extra, SignerRole.Officer)); // [officer, officer2, extra]
         _proposeAndExecute(ChangeKind.RemoveSigner, abi.encode(officer2)); // middle element
 
@@ -801,7 +836,7 @@ contract PoolGovernanceChangesTest is Fixture {
 
         // the moved element is still removable, proving the array and mapping agree
         bytes32 id = _propose(ChangeKind.RemoveSigner, abi.encode(extra));
-        gov.cancelChange(id, _sign(extraPk, Action.CancelChange, id));
+        gov.cancelChange(id, _sign(officerPk, Action.CancelChange, id)); // not extra: it cannot veto its own removal
         _proposeAndExecute(ChangeKind.RemoveSigner, abi.encode(extra));
         assertEq(uint8(gov.roleOf(extra)), uint8(SignerRole.None));
         _proposeAndExecute(ChangeKind.AddSigner, abi.encode(extra, SignerRole.Officer));
@@ -814,13 +849,13 @@ contract PoolGovernanceChangesTest is Fixture {
         assertEq(uint8(gov.roleOf(supervisor)), uint8(SignerRole.None));
     }
 
-    function test_cancelRecovery_oldSignerCancels() public {
+    function test_cancelRecovery_managerCancels() public {
         bytes32 id = _proposeRecovery(_newSigners());
         vm.warp(vm.getBlockTimestamp() + 1 days);
 
-        SignedApproval memory a = _sign(officerPk, Action.CancelRecovery, id);
+        SignedApproval memory a = _sign(managerPk, Action.CancelRecovery, id);
         vm.expectEmit(true, true, false, false, address(gov));
-        emit PoolGovernance.RecoveryCancelled(id, officer);
+        emit PoolGovernance.RecoveryCancelled(id, manager);
         gov.cancelRecovery(a);
 
         (bytes32 pendingId,) = gov.pendingRecovery();
@@ -836,6 +871,30 @@ contract PoolGovernanceChangesTest is Fixture {
         assertTrue(id2 != id);
     }
 
+    function test_cancelRecovery_supervisorCancels() public {
+        bytes32 id = _proposeRecovery(_newSigners());
+        SignedApproval memory a = _sign(supervisorPk, Action.CancelRecovery, id);
+        vm.expectEmit(true, true, false, false, address(gov));
+        emit PoolGovernance.RecoveryCancelled(id, supervisor);
+        gov.cancelRecovery(a);
+        (bytes32 pendingId,) = gov.pendingRecovery();
+        assertEq(pendingId, bytes32(0));
+    }
+
+    /// @dev Regression of the final review PoC: a lone, possibly compromised Officer could cancel every recovery.
+    function test_cancelRecovery_officerCannotCancel() public {
+        bytes32 id = _proposeRecovery(_newSigners());
+        SignedApproval memory a = _sign(officerPk, Action.CancelRecovery, id);
+        vm.expectRevert(abi.encodeWithSelector(PoolGovernance.WrongSignerRole.selector, officer));
+        gov.cancelRecovery(a);
+        (bytes32 pendingId,) = gov.pendingRecovery();
+        assertEq(pendingId, id);
+
+        a = _sign(officer2Pk, Action.CancelRecovery, id);
+        vm.expectRevert(abi.encodeWithSelector(PoolGovernance.WrongSignerRole.selector, officer2));
+        gov.cancelRecovery(a);
+    }
+
     function test_cancelRecovery_newSignerCannotCancel() public {
         (, uint256 newOfficerPk) = makeAddrAndKey("newOfficer");
         bytes32 id = _proposeRecovery(_newSigners());
@@ -845,15 +904,15 @@ contract PoolGovernanceChangesTest is Fixture {
     }
 
     function test_cancelRecovery_noPendingReverts() public {
-        SignedApproval memory a = _sign(officerPk, Action.CancelRecovery, bytes32(0));
+        SignedApproval memory a = _sign(managerPk, Action.CancelRecovery, bytes32(0));
         vm.expectRevert(PoolGovernance.NoPendingRecovery.selector);
         gov.cancelRecovery(a);
     }
 
     function test_cancelRecovery_signatureForOtherActionReverts() public {
         bytes32 id = _proposeRecovery(_newSigners());
-        SignedApproval memory a = _sign(officerPk, Action.CancelChange, id);
-        vm.expectRevert(abi.encodeWithSelector(PoolGovernance.InvalidSignature.selector, officer));
+        SignedApproval memory a = _sign(managerPk, Action.CancelChange, id);
+        vm.expectRevert(abi.encodeWithSelector(PoolGovernance.InvalidSignature.selector, manager));
         gov.cancelRecovery(a);
     }
 

@@ -24,7 +24,7 @@ import {
 ///         approvals to this contract and acts on the result.
 ///         Signer, parameter, withdrawal-account and off-ramp changes are proposed by an operator with
 ///         manager and supervisor approval, wait {Limits.CHANGE_DELAY}, and can be cancelled by any signer.
-///         Lost signers are replaced through a {Limits.RECOVERY_DELAY} recovery that any old signer can cancel.
+///         Lost signers are replaced through a {Limits.RECOVERY_DELAY} recovery that any old Manager or Supervisor can cancel.
 /// @dev Deployed once as an implementation and cloned (EIP-1167) per pool. The EIP-712 domain uses
 ///      `address(this)`, so each clone has its own domain.
 contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
@@ -132,6 +132,8 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
     /// @notice The payout destination cannot be changed until `until`, because signers were recovered recently.
     /// @param until First timestamp a SetOffRamp or SetWithdrawalAccount change can be proposed.
     error RecoveryCooldown(uint256 until);
+    /// @notice A signer cannot cancel the change that removes itself.
+    error CannotCancelOwnRemoval();
     /// @notice The delay of the change or recovery has not elapsed.
     error TimelockNotElapsed();
     /// @notice A signer cannot be added with {SignerRole.None}.
@@ -329,8 +331,13 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
 
     /// @inheritdoc IPoolGovernance
     function cancelChange(bytes32 changeId, SignedApproval calldata approval) external {
-        if (_changes[changeId].executableAt == 0) revert ChangeNotPending();
+        PendingChange storage change = _changes[changeId];
+        if (change.executableAt == 0) revert ChangeNotPending();
         _verifyApproval(Action.CancelChange, changeId, bytes32(0), approval, SignerRole.None, false);
+        // A signer about to be removed must not be able to veto its own removal.
+        if (change.kind == ChangeKind.RemoveSigner && abi.decode(change.payload, (address)) == approval.signer) {
+            revert CannotCancelOwnRemoval();
+        }
 
         delete _changes[changeId];
         // The only external call is the ERC-1271 staticcall, which cannot change state or re-enter.
@@ -381,6 +388,9 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
         bytes32 recoveryId = _recoveryId;
         if (recoveryId == bytes32(0)) revert NoPendingRecovery();
         _verifyApproval(Action.CancelRecovery, recoveryId, bytes32(0), approval, SignerRole.None, false);
+        // One Officer alone must not be able to stall every recovery: Manager or Supervisor only.
+        SignerRole role = _roles[approval.signer];
+        if (role != SignerRole.Manager && role != SignerRole.Supervisor) revert WrongSignerRole(approval.signer);
 
         delete _recoveryId;
         delete _recoveryExecutableAt;
