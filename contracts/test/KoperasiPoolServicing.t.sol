@@ -52,7 +52,7 @@ contract KoperasiPoolServicingTest is Fixture {
             vm.expectEmit(true, false, false, false);
             emit LoanRepaid(loanId, INSTALLMENT, 0, 0, 0, keccak256(abi.encode("pay", i)));
             repay(loanId, INSTALLMENT, keccak256(abi.encode("pay", i)));
-            _assertEscrowInvariant();
+            assertEscrowInvariant();
         }
 
         assertEq(token.balanceOf(feeRecipientAddr), 912_960);
@@ -86,14 +86,14 @@ contract KoperasiPoolServicingTest is Fixture {
         assertEq(koperasiPool.outstandingPrincipal(), PRINCIPAL - (INSTALLMENT - interestPart));
         assertEq(token.balanceOf(feeRecipientAddr), fee);
         assertEq(koperasiPool.idleCash(), POOL_FUNDS - PRINCIPAL + INSTALLMENT - fee);
-        _assertEscrowInvariant();
+        assertEscrowInvariant();
     }
 
     function test_repay_noFeeTransferWhenFeeIsZero() public {
         repay(LOAN, INSTALLMENT, keccak256("pay-1"));
         assertEq(token.balanceOf(feeRecipientAddr), 0);
         assertEq(koperasiPool.idleCash(), POOL_FUNDS - PRINCIPAL + INSTALLMENT);
-        _assertEscrowInvariant();
+        assertEscrowInvariant();
     }
 
     function test_repay_inOnePaymentSettlesAndEmitsFullyRepaid() public {
@@ -106,7 +106,7 @@ contract KoperasiPoolServicingTest is Fixture {
 
         assertEq(uint8(koperasiPool.getLoan(LOAN).status), uint8(LoanStatus.Repaid));
         assertEq(koperasiPool.outstandingPrincipal(), 0);
-        _assertEscrowInvariant();
+        assertEscrowInvariant();
     }
 
     function test_repay_revertsAboveRemainingDue() public {
@@ -170,7 +170,7 @@ contract KoperasiPoolServicingTest is Fixture {
         factory.pauseAll();
         repay(LOAN, INSTALLMENT, keccak256("pay-2"));
         assertEq(koperasiPool.getLoan(LOAN).paid, 2 * INSTALLMENT);
-        _assertEscrowInvariant();
+        assertEscrowInvariant();
     }
 
     function test_onMint_repaymentFromNonTokenReverts() public {
@@ -244,7 +244,7 @@ contract KoperasiPoolServicingTest is Fixture {
         repay(LOAN, TOTAL_DUE - 100_000_000, keccak256("pay-2"));
         assertEq(uint8(koperasiPool.getLoan(LOAN).status), uint8(LoanStatus.Repaid));
         assertEq(koperasiPool.outstandingPrincipal(), 0);
-        _assertEscrowInvariant();
+        assertEscrowInvariant();
     }
 
     function test_restructure_revertsWhenNotPastDue() public {
@@ -393,7 +393,7 @@ contract KoperasiPoolServicingTest is Fixture {
         assertEq(koperasiPool.outstandingPrincipal(), 0);
         // writing down moves no cash
         assertEq(koperasiPool.idleCash(), POOL_FUNDS - PRINCIPAL);
-        _assertEscrowInvariant();
+        assertEscrowInvariant();
     }
 
     function test_writeDown_revertsAboveRemainingPrincipalOrZero() public {
@@ -463,7 +463,7 @@ contract KoperasiPoolServicingTest is Fixture {
         assertEq(token.balanceOf(feeRecipientAddr), 0);
         assertEq(koperasiPool.idleCash(), POOL_FUNDS - PRINCIPAL + TOTAL_DUE);
         assertEq(uint8(koperasiPool.getLoan(loanId).status), uint8(LoanStatus.Defaulted));
-        _assertEscrowInvariant();
+        assertEscrowInvariant();
     }
 
     function test_repay_afterWriteDownReducesRemainingPrincipalThenSurplusIsCash() public {
@@ -479,7 +479,7 @@ contract KoperasiPoolServicingTest is Fixture {
         assertEq(koperasiPool.outstandingPrincipal(), 0);
         assertEq(koperasiPool.idleCash(), POOL_FUNDS - PRINCIPAL + 450_000_000);
         assertEq(token.balanceOf(feeRecipientAddr), 0);
-        _assertEscrowInvariant();
+        assertEscrowInvariant();
 
         vm.expectRevert(
             abi.encodeWithSelector(KoperasiPool.RepaymentExceedsDue.selector, TOTAL_DUE, TOTAL_DUE - 450_000_000)
@@ -493,12 +493,8 @@ contract KoperasiPoolServicingTest is Fixture {
     function _useFeePool() private {
         PoolParams memory params = defaultParams();
         params.serviceFeeBps = 1000;
-        vm.prank(adminAddr);
-        (address poolAddr, address governanceAddr) = factory.createPool(
-            keccak256("koperasi-2"), defaultSigners(), params, offRampAddr, feeRecipientAddr, WITHDRAWAL_ACCOUNT_REF
-        );
-        koperasiPool = KoperasiPool(poolAddr);
-        poolGovernance = PoolGovernance(governanceAddr);
+        (KoperasiPool pool, PoolGovernance governance) = createPool(keccak256("koperasi-2"), params);
+        usePool(pool, governance);
         deposit(POOL_FUNDS, keccak256("deposit-fee-pool"));
     }
 
@@ -547,10 +543,5 @@ contract KoperasiPoolServicingTest is Fixture {
         SignedApproval memory a = _officerApproval(Action.WriteDown, loanId, _amountHash(amount));
         vm.prank(operatorAddr);
         koperasiPool.writeDown(loanId, amount, a);
-    }
-
-    /// @dev Invariant 1: the pool's token balance equals idle cash plus pending withdrawals.
-    function _assertEscrowInvariant() private view {
-        assertEq(token.balanceOf(address(koperasiPool)), koperasiPool.idleCash() + koperasiPool.pendingWithdrawals());
     }
 }

@@ -11,6 +11,7 @@ import {AttestationInput, IAttestationRegistry} from "../../src/interfaces/IAtte
 import {ApproveInput} from "../../src/interfaces/IKoperasiPool.sol";
 import {
     Action,
+    ChangeKind,
     Grade,
     Limits,
     MintKind,
@@ -280,5 +281,79 @@ abstract contract Fixture is Test {
         bytes32 structHash =
             keccak256(abi.encode(APPROVAL_TYPEHASH, pool, uint8(a), subject, paramsHash, nonce, deadline));
         return keccak256(abi.encodePacked("\x19\x01", domain, structHash));
+    }
+
+    // -- shared pool helpers ----------------------------------------------------------------
+
+    /// @dev Creates another pool through the factory with `params`, the fixture signers, off-ramp, fee recipient
+    ///      and withdrawal account. Does not select it; see {usePool}.
+    function createPool(bytes32 koperasiRef, PoolParams memory params)
+        internal
+        returns (KoperasiPool pool, PoolGovernance governance)
+    {
+        vm.prank(adminAddr);
+        (address poolAddr, address governanceAddr) = factory.createPool(
+            koperasiRef, defaultSigners(), params, offRampAddr, feeRecipientAddr, WITHDRAWAL_ACCOUNT_REF
+        );
+        return (KoperasiPool(poolAddr), PoolGovernance(governanceAddr));
+    }
+
+    /// @dev Points the fixture helpers ({deposit}, {repay}, {originate}, {signPool}...) at `pool`.
+    function usePool(KoperasiPool pool, PoolGovernance governance) internal {
+        koperasiPool = pool;
+        poolGovernance = governance;
+    }
+
+    /// @dev Signs `a` for the fixture pool with a fresh nonce.
+    function signPool(uint256 pk, Action a, bytes32 subject, bytes32 paramsHash)
+        internal
+        returns (SignedApproval memory)
+    {
+        return signApproval(pk, address(poolGovernance), address(koperasiPool), a, subject, paramsHash, freshNonce());
+    }
+
+    /// @dev Manager and Supervisor approvals of `Withdraw` for the withdrawal account currently registered.
+    function withdrawApprovals(uint256 amount, bytes32 payoutRef) internal returns (SignedApproval[] memory approvals) {
+        bytes32 paramsHash = keccak256(abi.encode(amount, poolGovernance.withdrawalAccountRef()));
+        approvals = new SignedApproval[](2);
+        approvals[0] = signPool(managerPk, Action.Withdraw, payoutRef, paramsHash);
+        approvals[1] = signPool(supervisorPk, Action.Withdraw, payoutRef, paramsHash);
+    }
+
+    /// @dev Requests a withdrawal as the operator, with Manager and Supervisor approvals.
+    function requestPoolWithdrawal(uint256 amount, bytes32 payoutRef) internal returns (bytes32) {
+        SignedApproval[] memory approvals = withdrawApprovals(amount, payoutRef);
+        vm.prank(operatorAddr);
+        return koperasiPool.requestWithdrawal(amount, payoutRef, approvals);
+    }
+
+    /// @dev Cancels a pending withdrawal with an approval of `signerPk`.
+    function cancelPoolWithdrawal(bytes32 requestId, uint256 signerPk) internal {
+        SignedApproval memory a = signPool(signerPk, Action.CancelWithdrawal, requestId, bytes32(0));
+        vm.prank(operatorAddr);
+        koperasiPool.cancelWithdrawal(requestId, a);
+    }
+
+    /// @dev Proposes a governance change as the operator, with Manager and Supervisor approvals.
+    function proposePoolChange(ChangeKind kind, bytes memory payload) internal returns (bytes32 changeId) {
+        bytes32 subject = keccak256(abi.encode(kind, keccak256(payload)));
+        SignedApproval[] memory approvals = new SignedApproval[](2);
+        approvals[0] = signPool(managerPk, Action.ProposeChange, subject, bytes32(0));
+        approvals[1] = signPool(supervisorPk, Action.ProposeChange, subject, bytes32(0));
+        vm.prank(operatorAddr);
+        changeId = poolGovernance.proposeChange(kind, payload, approvals);
+    }
+
+    /// @dev Proposes a governance change, waits out the delay and executes it.
+    function governPool(ChangeKind kind, bytes memory payload) internal {
+        bytes32 changeId = proposePoolChange(kind, payload);
+        vm.warp(vm.getBlockTimestamp() + Limits.CHANGE_DELAY);
+        vm.prank(operatorAddr);
+        poolGovernance.executeChange(changeId);
+    }
+
+    /// @dev Invariant 1: the pool's token balance equals idle cash plus pending withdrawals.
+    function assertEscrowInvariant() internal view {
+        assertEq(token.balanceOf(address(koperasiPool)), koperasiPool.idleCash() + koperasiPool.pendingWithdrawals());
     }
 }
