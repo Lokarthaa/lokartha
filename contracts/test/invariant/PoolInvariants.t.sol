@@ -160,7 +160,8 @@ contract PoolInvariantsTest is Test {
     // -- 7 ------------------------------------------------------------------------------------
 
     /// @dev Governance changes take effect at least 72 hours after proposal and recoveries after 7 days; changes
-    ///      need a Manager and a Supervisor; a change of a replaced signer set never executes.
+    ///      need a Manager and a Supervisor; a change of a replaced signer set never executes; no SetOffRamp or
+    ///      SetWithdrawalAccount is proposed within 7 days after a recovery.
     function invariant_07_changesAndRecoveriesWaitOutTheirDelay() public view {
         for (uint256 k; k < h.changeCount(); ++k) {
             ChangeGhost memory c = h.changeAt(k);
@@ -176,6 +177,7 @@ contract PoolInvariantsTest is Test {
         }
         assertEq(h.violations(h.CAT_GOV()), 0, "a governance rule was bypassed");
         assertFalse(h.staleChangeExecuted(), "a change of a replaced signer set executed");
+        assertFalse(h.payoutProposedInCooldown(), "payout destination proposed within the recovery cooldown");
     }
 
     // -- 8 ------------------------------------------------------------------------------------

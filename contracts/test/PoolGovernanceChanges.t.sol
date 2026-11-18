@@ -561,11 +561,12 @@ contract PoolGovernanceChangesTest is Fixture {
         assertEq(pendingId, bytes32(0));
         assertEq(when, 0);
 
-        // old signers are no longer recognized
-        SignedApproval[] memory approvals = _managerSupervisor(ChangeKind.SetOffRamp, abi.encode(newOffRamp));
+        // old signers are no longer recognized (SetParams: SetOffRamp is frozen during the recovery cooldown)
+        bytes memory payload = abi.encode(defaultParams());
+        SignedApproval[] memory approvals = _managerSupervisor(ChangeKind.SetParams, payload);
         vm.prank(operator);
         vm.expectRevert(abi.encodeWithSelector(PoolGovernance.SignerNotRegistered.selector, manager));
-        gov.proposeChange(ChangeKind.SetOffRamp, abi.encode(newOffRamp), approvals);
+        gov.proposeChange(ChangeKind.SetParams, payload, approvals);
     }
 
     function test_executeRecovery_newSignersCanApprove() public {
@@ -579,13 +580,13 @@ contract PoolGovernanceChangesTest is Fixture {
         vm.prank(operator);
         gov.executeRecovery();
 
-        bytes memory payload = abi.encode(newOffRamp);
-        bytes32 subject = _changeSubject(ChangeKind.SetOffRamp, payload);
+        bytes memory payload = abi.encode(defaultParams());
+        bytes32 subject = _changeSubject(ChangeKind.SetParams, payload);
         SignedApproval[] memory approvals = new SignedApproval[](2);
         approvals[0] = _sign(newManagerPk, Action.ProposeChange, subject);
         approvals[1] = _sign(newSupervisorPk, Action.ProposeChange, subject);
         vm.prank(operator);
-        gov.proposeChange(ChangeKind.SetOffRamp, payload, approvals);
+        gov.proposeChange(ChangeKind.SetParams, payload, approvals);
     }
 
     function test_executeRecovery_oldSignerMayHoldNewRole() public {
@@ -634,6 +635,85 @@ contract PoolGovernanceChangesTest is Fixture {
         gov.executeRecovery();
     }
 
+    // -- recovery cooldown -----------------------------------------------------
+
+    /// @dev Proposes `kind`/`payload` as the replacement signers (new manager and supervisor) after `_recover`.
+    function _proposeAsNewSigners(ChangeKind kind, bytes memory payload) internal returns (bytes32 id) {
+        (, uint256 newManagerPk) = makeAddrAndKey("newManager");
+        (, uint256 newSupervisorPk) = makeAddrAndKey("newSupervisor");
+        bytes32 subject = _changeSubject(kind, payload);
+        SignedApproval[] memory approvals = new SignedApproval[](2);
+        approvals[0] = _sign(newManagerPk, Action.ProposeChange, subject);
+        approvals[1] = _sign(newSupervisorPk, Action.ProposeChange, subject);
+        vm.prank(operator);
+        id = gov.proposeChange(kind, payload, approvals);
+    }
+
+    function test_recoveredAt_isZeroUntilARecoveryExecutes() public {
+        assertEq(gov.recoveredAt(), 0);
+        _recover();
+        assertEq(gov.recoveredAt(), vm.getBlockTimestamp());
+    }
+
+    function test_proposeChange_setOffRampRevertsDuringRecoveryCooldown() public {
+        _recover();
+        uint256 until = vm.getBlockTimestamp() + Limits.RECOVERY_COOLDOWN;
+        bytes memory payload = abi.encode(newOffRamp);
+        bytes32 subject = _changeSubject(ChangeKind.SetOffRamp, payload);
+        (, uint256 newManagerPk) = makeAddrAndKey("newManager");
+        (, uint256 newSupervisorPk) = makeAddrAndKey("newSupervisor");
+        SignedApproval[] memory approvals = new SignedApproval[](2);
+        approvals[0] = _sign(newManagerPk, Action.ProposeChange, subject);
+        approvals[1] = _sign(newSupervisorPk, Action.ProposeChange, subject);
+
+        vm.prank(operator);
+        vm.expectRevert(abi.encodeWithSelector(PoolGovernance.RecoveryCooldown.selector, until));
+        gov.proposeChange(ChangeKind.SetOffRamp, payload, approvals);
+
+        // one second before the cooldown ends still reverts, exactly at the end it works
+        vm.warp(until - 1);
+        vm.prank(operator);
+        vm.expectRevert(abi.encodeWithSelector(PoolGovernance.RecoveryCooldown.selector, until));
+        gov.proposeChange(ChangeKind.SetOffRamp, payload, approvals);
+
+        vm.warp(until);
+        bytes32 id = _proposeAsNewSigners(ChangeKind.SetOffRamp, payload);
+        vm.warp(vm.getBlockTimestamp() + Limits.CHANGE_DELAY);
+        _execute(id);
+        assertEq(gov.offRamp(), newOffRamp);
+    }
+
+    function test_proposeChange_setWithdrawalAccountRevertsDuringRecoveryCooldown() public {
+        _recover();
+        uint256 until = vm.getBlockTimestamp() + Limits.RECOVERY_COOLDOWN;
+        bytes memory payload = abi.encode(keccak256("other-account"));
+        bytes32 subject = _changeSubject(ChangeKind.SetWithdrawalAccount, payload);
+        (, uint256 newManagerPk) = makeAddrAndKey("newManager");
+        (, uint256 newSupervisorPk) = makeAddrAndKey("newSupervisor");
+        SignedApproval[] memory approvals = new SignedApproval[](2);
+        approvals[0] = _sign(newManagerPk, Action.ProposeChange, subject);
+        approvals[1] = _sign(newSupervisorPk, Action.ProposeChange, subject);
+
+        vm.prank(operator);
+        vm.expectRevert(abi.encodeWithSelector(PoolGovernance.RecoveryCooldown.selector, until));
+        gov.proposeChange(ChangeKind.SetWithdrawalAccount, payload, approvals);
+
+        vm.warp(until);
+        bytes32 id = _proposeAsNewSigners(ChangeKind.SetWithdrawalAccount, payload);
+        vm.warp(vm.getBlockTimestamp() + Limits.CHANGE_DELAY);
+        _execute(id);
+        assertEq(gov.withdrawalAccountRef(), keccak256("other-account"));
+    }
+
+    function test_proposeChange_otherKindsAreUnaffectedByRecoveryCooldown() public {
+        _recover();
+        PoolParams memory p = defaultParams();
+        p.serviceFeeBps = 100;
+        _proposeAsNewSigners(ChangeKind.SetParams, abi.encode(p));
+        _proposeAsNewSigners(ChangeKind.AddSigner, abi.encode(makeAddr("extraOfficer"), SignerRole.Officer));
+        _proposeAsNewSigners(ChangeKind.RemoveSigner, abi.encode(makeAddr("newOfficer")));
+    }
+
     function test_executeRecovery_voidsPendingChange() public {
         bytes32 changeId = _propose(ChangeKind.SetOffRamp, abi.encode(newOffRamp));
         _recover(); // also waits past the change's 72h
@@ -678,6 +758,7 @@ contract PoolGovernanceChangesTest is Fixture {
 
     function test_executeRecovery_changeProposedByNewSignersExecutes() public {
         _recover();
+        vm.warp(vm.getBlockTimestamp() + Limits.RECOVERY_COOLDOWN); // SetOffRamp is frozen until then
         (, uint256 newManagerPk) = makeAddrAndKey("newManager");
         (, uint256 newSupervisorPk) = makeAddrAndKey("newSupervisor");
         bytes memory payload = abi.encode(newOffRamp);
@@ -701,12 +782,12 @@ contract PoolGovernanceChangesTest is Fixture {
     }
 
     function test_executeRecovery_presignedOldApprovalsRejected() public {
-        bytes memory payload = abi.encode(newOffRamp);
-        SignedApproval[] memory approvals = _managerSupervisor(ChangeKind.SetOffRamp, payload); // unused
+        bytes memory payload = abi.encode(defaultParams());
+        SignedApproval[] memory approvals = _managerSupervisor(ChangeKind.SetParams, payload); // unused
         _recover();
         vm.prank(operator);
         vm.expectRevert(abi.encodeWithSelector(PoolGovernance.SignerNotRegistered.selector, manager));
-        gov.proposeChange(ChangeKind.SetOffRamp, payload, approvals);
+        gov.proposeChange(ChangeKind.SetParams, payload, approvals);
     }
 
     function test_removeSigner_middleOfThreeKeepsStateConsistentThroughRecovery() public {

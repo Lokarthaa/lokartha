@@ -251,6 +251,10 @@ contract PoolHandler is Fixture {
     bool public badOutflow;
     /// @dev A loan was disbursed after its approval expired or above the pool share of the disbursement time.
     bool public disbursedStale;
+    /// @dev A SetOffRamp or SetWithdrawalAccount change was proposed within the cooldown after a recovery.
+    bool public payoutProposedInCooldown;
+    /// @dev Time of the last executed recovery per pool, zero when none.
+    uint256[2] public lastRecoveryAt;
 
     mapping(uint8 category => uint256) public violations;
     string public lastViolation;
@@ -830,12 +834,18 @@ contract PoolHandler is Fixture {
             i, Action.ProposeChange, keccak256(abi.encode(kind, keccak256(payload))), bytes32(0), flaw > 11 ? 0 : flaw
         );
         address actor = _actorFor(modeSeed / 5);
+        bool cooling = _inCooldown(i, kind);
         bytes4[] memory al = actor != operatorAddr
             ? _a(PoolGovernance.NotOperator.selector)
-            : _a(PoolGovernance.ZeroAddress.selector, PoolGovernance.InvalidParams.selector, asel);
+            : _a(
+                PoolGovernance.ZeroAddress.selector,
+                PoolGovernance.InvalidParams.selector,
+                PoolGovernance.RecoveryCooldown.selector,
+                asel
+            );
         (bool ok, bytes4 sel) =
             _call(actor, address(govs[i]), abi.encodeCall(PoolGovernance.proposeChange, (kind, payload, aps)));
-        _settle("proposeChange", CAT_GOV, ok, sel, actor == operatorAddr && validPayload && asel == 0, al);
+        _settle("proposeChange", CAT_GOV, ok, sel, actor == operatorAddr && validPayload && asel == 0 && !cooling, al);
         _end(i, 0);
     }
 
@@ -869,6 +879,11 @@ contract PoolHandler is Fixture {
     ///      With `offRampOnly` it is a SetOffRamp to an off-ramp the pool does not use yet.
     function _prepareChange(uint256 i, uint256 seed, bool offRampOnly) internal returns (bytes32) {
         ChangeKind kind = offRampOnly ? ChangeKind.SetOffRamp : _changeKind(seed);
+        // The payout destination is frozen after a recovery, so a parameter change stands in.
+        if (_inCooldown(i, kind)) {
+            kind = ChangeKind.SetParams;
+            offRampOnly = false;
+        }
         (bytes memory payload,) = _payload(kind, seed >> 8, false);
         if (offRampOnly) payload = abi.encode(offRampCands[1 + (seed >> 8) % 2]);
         (SignedApproval[] memory aps,) =
@@ -878,6 +893,13 @@ contract PoolHandler is Fixture {
         _settle("proposeChange", CAT_GOV, ok, sel, true, _none());
         _collect();
         return _pickChange(i, seed, true);
+    }
+
+    /// @dev Whether `kind` moves the payout destination and a recovery of pool `i` executed less than 7 days ago.
+    function _inCooldown(uint256 i, ChangeKind kind) internal view returns (bool) {
+        if (kind != ChangeKind.SetOffRamp && kind != ChangeKind.SetWithdrawalAccount) return false;
+        uint256 recovered = lastRecoveryAt[i];
+        return recovered != 0 && vm.getBlockTimestamp() < recovered + Limits.RECOVERY_COOLDOWN;
     }
 
     function _runExecuteChange(uint256 i, bytes32 id, address actor) internal returns (bool ok) {
@@ -2108,6 +2130,7 @@ contract PoolHandler is Fixture {
         if (t0 == T_CHG_PROPOSED) {
             ChangeKind kind = ChangeKind(uint256(l.topics[2]));
             (bytes memory payload, uint256 executableAt) = abi.decode(l.data, (bytes, uint256));
+            if (_inCooldown(i, kind)) payoutProposedInCooldown = true;
             (address a, address b) = _signersFor(
                 address(govs[i]), keccak256(abi.encode(kind, keccak256(payload))), uint8(Action.ProposeChange)
             );
@@ -2175,6 +2198,7 @@ contract PoolHandler is Fixture {
             if (r.executed || r.cancelled) doubleExecution = true;
             r.executed = true;
             r.executedAt = block.timestamp;
+            lastRecoveryAt[i] = block.timestamp;
             ++epoch[i];
             activeSet[i] = r.targetSet;
         } else {

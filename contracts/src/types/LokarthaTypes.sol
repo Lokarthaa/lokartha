@@ -143,6 +143,8 @@ library Limits {
     /// @dev Delays and windows.
     uint256 internal constant CHANGE_DELAY = 72 hours;
     uint256 internal constant RECOVERY_DELAY = 7 days;
+    /// @dev After a signer recovery executes, the payout destination (off-ramp, withdrawal account) is frozen this long.
+    uint256 internal constant RECOVERY_COOLDOWN = 7 days;
     uint256 internal constant DEFAULT_AFTER_DAYS = 90;
     uint8 internal constant MAX_RESTRUCTURES = 2;
     uint256 internal constant ATTESTATION_TTL = 30 days;

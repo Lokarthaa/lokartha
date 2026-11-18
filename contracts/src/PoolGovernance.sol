@@ -53,6 +53,9 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
     uint256 private _signerEpoch;
     mapping(bytes32 changeId => PendingChange change) private _changes;
 
+    /// @dev Timestamp of the last executed recovery, zero when none ran.
+    uint256 private _recoveredAt;
+
     uint256 private _recoveryCount;
     bytes32 private _recoveryId;
     uint256 private _recoveryExecutableAt;
@@ -126,6 +129,9 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
     error StaleChange();
     /// @notice The change kind is not supported.
     error InvalidChangeKind();
+    /// @notice The payout destination cannot be changed until `until`, because signers were recovered recently.
+    /// @param until First timestamp a SetOffRamp or SetWithdrawalAccount change can be proposed.
+    error RecoveryCooldown(uint256 until);
     /// @notice The delay of the change or recovery has not elapsed.
     error TimelockNotElapsed();
     /// @notice A signer cannot be added with {SignerRole.None}.
@@ -264,6 +270,11 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
     }
 
     /// @inheritdoc IPoolGovernance
+    function recoveredAt() external view returns (uint256) {
+        return _recoveredAt;
+    }
+
+    /// @inheritdoc IPoolGovernance
     function pendingChange(bytes32 changeId) external view returns (ChangeKind, bytes memory, uint256) {
         PendingChange storage change = _changes[changeId];
         return (change.kind, change.payload, change.executableAt);
@@ -281,6 +292,7 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
         returns (bytes32 changeId)
     {
         _validatePayload(kind, payload);
+        _requireNoRecoveryCooldown(kind);
 
         SignerRole[] memory required = new SignerRole[](2);
         required[0] = SignerRole.Manager;
@@ -353,8 +365,10 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
         delete _recoveryExecutableAt;
         delete _recoverySigners;
 
-        // Everything the old signers queued dies with them.
+        // Everything the old signers queued dies with them, and the payout destination is frozen for a while so
+        // the new signers cannot redirect funds before anyone can react.
         ++_signerEpoch;
+        _recoveredAt = block.timestamp;
         _clearSigners();
         _registerAll(newSigners.officers, SignerRole.Officer);
         _registerAll(newSigners.managers, SignerRole.Manager);
@@ -374,6 +388,15 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
         // The only external call is the ERC-1271 staticcall, which cannot change state or re-enter.
         // forge-lint: disable-next-line(reentrancy-events)
         emit RecoveryCancelled(recoveryId, approval.signer);
+    }
+
+    /// @dev Reverts when `kind` moves the payout destination and a recovery executed less than
+    ///      {Limits.RECOVERY_COOLDOWN} ago. Other kinds are unaffected.
+    function _requireNoRecoveryCooldown(ChangeKind kind) private view {
+        if (kind != ChangeKind.SetOffRamp && kind != ChangeKind.SetWithdrawalAccount) return;
+        uint256 until = _recoveredAt + Limits.RECOVERY_COOLDOWN;
+        // forge-lint: disable-next-line(block-timestamp)
+        if (_recoveredAt != 0 && block.timestamp < until) revert RecoveryCooldown(until);
     }
 
     /// @dev Verifies `approvals` positionally against `required`, consuming each nonce.

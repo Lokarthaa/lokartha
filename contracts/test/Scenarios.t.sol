@@ -662,6 +662,61 @@ contract ScenariosTest is Fixture {
         assertEscrowInvariant();
     }
 
+    /// @dev Final-review drain path: a compromised ADMIN proposes a recovery to its own signers, nobody cancels it,
+    ///      a compromised OPERATOR executes it. The new signers still cannot move the payout destination for 7 days,
+    ///      which leaves time to pause, cancel and recover. Withdrawals keep paying the registered off-ramp.
+    function test_Scenario_RecoveryDoesNotYieldInstantPayoutControl() public {
+        deposit(POOL_FUNDS, keccak256("deposit-1"));
+        address attackerOffRamp = makeAddr("attacker-off-ramp");
+        (, uint256 attackerManagerPk) = makeAddrAndKey("new-manager");
+        (, uint256 attackerSupervisorPk) = makeAddrAndKey("new-supervisor");
+
+        vm.prank(adminAddr);
+        poolGovernance.proposeRecovery(_freshSigners());
+        vm.warp(vm.getBlockTimestamp() + Limits.RECOVERY_DELAY);
+        vm.prank(operatorAddr);
+        poolGovernance.executeRecovery();
+        uint256 until = vm.getBlockTimestamp() + Limits.RECOVERY_COOLDOWN;
+
+        // the attacker signers cannot even propose a new off-ramp or withdrawal account
+        bytes memory payload = abi.encode(attackerOffRamp);
+        bytes32 subject = keccak256(abi.encode(ChangeKind.SetOffRamp, keccak256(payload)));
+        SignedApproval[] memory approvals = new SignedApproval[](2);
+        approvals[0] = signPool(attackerManagerPk, Action.ProposeChange, subject, bytes32(0));
+        approvals[1] = signPool(attackerSupervisorPk, Action.ProposeChange, subject, bytes32(0));
+        vm.prank(operatorAddr);
+        vm.expectRevert(abi.encodeWithSelector(PoolGovernance.RecoveryCooldown.selector, until));
+        poolGovernance.proposeChange(ChangeKind.SetOffRamp, payload, approvals);
+
+        // still true on the last second of the cooldown
+        vm.warp(until - 1);
+        approvals[0] = signPool(attackerManagerPk, Action.ProposeChange, subject, bytes32(0));
+        approvals[1] = signPool(attackerSupervisorPk, Action.ProposeChange, subject, bytes32(0));
+        vm.prank(operatorAddr);
+        vm.expectRevert(abi.encodeWithSelector(PoolGovernance.RecoveryCooldown.selector, until));
+        poolGovernance.proposeChange(ChangeKind.SetOffRamp, payload, approvals);
+
+        // a withdrawal in the meantime can only reach the original off-ramp
+        bytes32 payoutRef = keccak256("payout-drain");
+        SignedApproval[] memory wApprovals = new SignedApproval[](2);
+        bytes32 paramsHash = keccak256(abi.encode(WITHDRAW_AMOUNT, poolGovernance.withdrawalAccountRef()));
+        wApprovals[0] = signPool(attackerManagerPk, Action.Withdraw, payoutRef, paramsHash);
+        wApprovals[1] = signPool(attackerSupervisorPk, Action.Withdraw, payoutRef, paramsHash);
+        vm.prank(operatorAddr);
+        koperasiPool.requestWithdrawal(WITHDRAW_AMOUNT, payoutRef, wApprovals);
+        assertEq(koperasiPool.withdrawalOffRamp(payoutRef), offRampAddr);
+        assertEq(token.balanceOf(attackerOffRamp), 0);
+
+        // only after the cooldown can the destination be proposed, and it still waits out the 72 hour delay
+        vm.warp(until);
+        approvals[0] = signPool(attackerManagerPk, Action.ProposeChange, subject, bytes32(0));
+        approvals[1] = signPool(attackerSupervisorPk, Action.ProposeChange, subject, bytes32(0));
+        vm.prank(operatorAddr);
+        bytes32 changeId = poolGovernance.proposeChange(ChangeKind.SetOffRamp, payload, approvals);
+        (,, uint256 executableAt) = poolGovernance.pendingChange(changeId);
+        assertEq(executableAt, until + Limits.CHANGE_DELAY);
+    }
+
     // -- helpers ---------------------------------------------------------------
 
     /// @dev Originates and disburses a Rp5 million, grade B, 8-week loan in the fixture pool.

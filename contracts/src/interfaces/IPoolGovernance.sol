@@ -72,6 +72,11 @@ interface IPoolGovernance {
     /// @return executableAt First timestamp the recovery can be executed.
     function pendingRecovery() external view returns (bytes32 recoveryId, uint256 executableAt);
 
+    /// @notice When the last signer recovery executed. For {Limits.RECOVERY_COOLDOWN} after it, SetOffRamp and
+    ///         SetWithdrawalAccount changes cannot be proposed.
+    /// @return Timestamp of the last executed recovery, zero when none ran.
+    function recoveredAt() external view returns (uint256);
+
     /// @notice Propose a signer, parameter, withdrawal-account or off-ramp change. OPERATOR only.
     /// @dev Needs one Manager and one Supervisor approval of `ProposeChange` over
     ///      `keccak256(abi.encode(kind, keccak256(payload)))`. Payload formats: AddSigner
