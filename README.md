@@ -30,18 +30,33 @@ Rahasia hanya disimpan di `.env`, yang tidak pernah di-commit. Isi `POSTGRES_PAS
 
 Semua dijalankan dari root repo dengan `bun run <skrip>`.
 
-| Skrip             | Fungsi                                                                              |
-| ----------------- | ----------------------------------------------------------------------------------- |
-| `typecheck`       | Menjalankan `tsc --noEmit` di root, lalu `typecheck` di setiap paket `@lokartha/*`. |
-| `test`            | Menjalankan semua test dengan `vitest run`.                                         |
-| `lint`            | Menjalankan `biome lint .`.                                                         |
-| `fmt`             | Memformat semua file dengan `biome format --write .`.                               |
-| `check:ts`        | Biome CI, typecheck, dan test.                                                      |
-| `check:contracts` | `forge fmt --check`, `forge build` (peringatan dianggap gagal), dan `forge test`.   |
-| `check`           | Verifikasi akhir sebelum push: `check:ts` lalu `check:contracts`.                   |
-| `hooks:install`   | Memasang git hook lefthook (pre-commit, commit-msg, pre-push).                      |
-| `db:up`           | Menjalankan Postgres lokal lewat Docker Compose dan menunggu sampai sehat.          |
-| `db:down`         | Menghentikan Postgres lokal.                                                        |
+| Skrip                    | Fungsi                                                                                                  |
+| ------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `typecheck`              | Menjalankan `tsc --noEmit` di root, lalu `typecheck` di setiap paket `@lokartha/*`.                     |
+| `test`                   | Menjalankan semua test dengan `vitest run`.                                                             |
+| `lint`                   | Menjalankan `biome lint .`.                                                                             |
+| `fmt`                    | Memformat semua file dengan `biome format --write .`.                                                   |
+| `check:ts`               | Biome CI, typecheck, dan test.                                                                          |
+| `check:contracts`        | `forge fmt --check`, `forge build` (peringatan dianggap gagal), dan `forge test`.                       |
+| `check`                  | Verifikasi akhir sebelum push: `check:ts` lalu `check:contracts`.                                       |
+| `contracts:deploy:local` | Men-deploy kontrak ke anvil lokal (`127.0.0.1:8545`) dan menulis `contracts/deployments/31337.json`.    |
+| `contracts:demo:local`   | Menjalankan demo di anvil: Koperasi Sejahtera, setoran Rp50 juta, satu pinjaman Rp5 juta sampai Active. |
+| `abi:export`             | Menghasilkan ABI kontrak ke `packages/shared/src/abi/index.ts` dari `contracts/out`.                    |
+| `hooks:install`          | Memasang git hook lefthook (pre-commit, commit-msg, pre-push).                                          |
+| `db:up`                  | Menjalankan Postgres lokal lewat Docker Compose dan menunggu sampai sehat.                              |
+| `db:down`                | Menghentikan Postgres lokal.                                                                            |
+
+## Jalankan lokal
+
+Jalankan anvil di terminal terpisah, lalu deploy dan demo dari root repo:
+
+```sh
+anvil
+bun run contracts:deploy:local
+bun run contracts:demo:local
+```
+
+Skrip ini memakai kunci pengembangan bawaan anvil yang bersifat publik. Kunci itu hanya untuk anvil lokal dan tidak boleh dipakai di jaringan mana pun yang nyata. Demo hanya berjalan di chain 31337 dan membuat koperasi bernama tetap, jadi jalankan ulang `anvil` sebelum mengulang demo. Untuk Base Sepolia, isi kelima kunci peran di `.env` (semuanya harus berbeda), lalu jalankan `forge script script/Deploy.s.sol --rpc-url $BASE_SEPOLIA_RPC_URL` dari `contracts/` (tambahkan `--broadcast` bila sudah yakin). Perintah `bun run abi:export` membutuhkan `forge build` lebih dulu.
 
 ## Aturan commit
 

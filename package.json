@@ -20,7 +20,9 @@
     "check": "bun run check:ts && bun run check:contracts",
     "hooks:install": "lefthook install",
     "db:up": "docker compose up -d --wait",
-    "db:down": "docker compose down"
+    "db:down": "docker compose down",
+    "contracts:deploy:local": "cd contracts && DEPLOYER_PRIVATE_KEY=$(cast wallet private-key --mnemonic \"test test test test test test test test test test test junk\" --mnemonic-index 0) RELAYER_PRIVATE_KEY=$(cast wallet private-key --mnemonic \"test test test test test test test test test test test junk\" --mnemonic-index 1) ATTESTOR_PRIVATE_KEY=$(cast wallet private-key --mnemonic \"test test test test test test test test test test test junk\" --mnemonic-index 2) SCORER_PRIVATE_KEY=$(cast wallet private-key --mnemonic \"test test test test test test test test test test test junk\" --mnemonic-index 3) BRIDGE_PRIVATE_KEY=$(cast wallet private-key --mnemonic \"test test test test test test test test test test test junk\" --mnemonic-index 4) forge script script/Deploy.s.sol --rpc-url http://127.0.0.1:8545 --broadcast",
+    "contracts:demo:local": "cd contracts && DEPLOYER_PRIVATE_KEY=$(cast wallet private-key --mnemonic \"test test test test test test test test test test test junk\" --mnemonic-index 0) RELAYER_PRIVATE_KEY=$(cast wallet private-key --mnemonic \"test test test test test test test test test test test junk\" --mnemonic-index 1) ATTESTOR_PRIVATE_KEY=$(cast wallet private-key --mnemonic \"test test test test test test test test test test test junk\" --mnemonic-index 2) SCORER_PRIVATE_KEY=$(cast wallet private-key --mnemonic \"test test test test test test test test test test test junk\" --mnemonic-index 3) BRIDGE_PRIVATE_KEY=$(cast wallet private-key --mnemonic \"test test test test test test test test test test test junk\" --mnemonic-index 4) forge script script/Demo.s.sol --rpc-url http://127.0.0.1:8545 --broadcast"
   },
   "devDependencies": {
     "@biomejs/biome": "~2.6.8",
