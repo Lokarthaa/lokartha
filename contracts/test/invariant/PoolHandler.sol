@@ -775,7 +775,7 @@ contract PoolHandler is Fixture {
         _settle("executeWithdrawal", paused ? CAT_PAUSE : CAT_WITHDRAW, ok, sel, legit, al);
     }
 
-    /// @notice Cancel a pending withdrawal with the approval of any signer. Must work while paused.
+    /// @notice Cancel a pending withdrawal with the approval of any signer, from any caller. Must work while paused.
     function cancelWithdrawal(uint256 poolSeed, uint256 reqSeed, uint256 signerSeed, uint256 modeSeed) external {
         uint256 i = poolSeed % 2;
         _begin();
@@ -803,10 +803,9 @@ contract PoolHandler is Fixture {
         address actor = _actorFor(modeSeed / 3);
         bool paused = pools[i].paused();
         (,,, uint8 st) = pools[i].getWithdrawal(id);
-        bool legit = actor == operatorAddr && st == uint8(WithdrawalState.Pending) && asel == 0;
-        bytes4[] memory al = actor != operatorAddr
-            ? _a(KoperasiPool.NotOperator.selector)
-            : _a(KoperasiPool.WithdrawalNotPending.selector, asel);
+        // Any caller may submit a signer's approval; the approval, not the caller, is the authorization.
+        bool legit = st == uint8(WithdrawalState.Pending) && asel == 0;
+        bytes4[] memory al = _a(KoperasiPool.WithdrawalNotPending.selector, asel);
         bytes4 sel;
         (ok, sel) = _call(actor, address(pools[i]), abi.encodeCall(KoperasiPool.cancelWithdrawal, (id, ap)));
         if (legit) {

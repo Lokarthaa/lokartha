@@ -564,7 +564,7 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     }
 
     /// @inheritdoc IKoperasiPool
-    function cancelWithdrawal(bytes32 requestId, SignedApproval calldata signer) external onlyOperator {
+    function cancelWithdrawal(bytes32 requestId, SignedApproval calldata signer) external {
         Withdrawal storage withdrawal = _withdrawals[requestId];
         _requirePending(withdrawal);
 

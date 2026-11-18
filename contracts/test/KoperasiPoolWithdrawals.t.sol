@@ -429,12 +429,55 @@ contract KoperasiPoolWithdrawalsTest is Fixture {
         koperasiPool.cancelWithdrawal(PAYOUT, a);
     }
 
-    function test_cancel_requiresOperator() public {
+    /// @dev A signer's approval is enough: if the relayer is down or hostile, anyone can submit the signed cancel.
+    function test_cancel_worksWithoutOperatorRole() public {
         requestPoolWithdrawal(AMOUNT, PAYOUT);
         SignedApproval memory a = signPool(officerPk, Action.CancelWithdrawal, PAYOUT, bytes32(0));
+
+        vm.expectEmit(true, false, false, true);
+        emit WithdrawalCancelled(PAYOUT, officer);
         vm.prank(stranger);
-        vm.expectRevert(KoperasiPool.NotOperator.selector);
         koperasiPool.cancelWithdrawal(PAYOUT, a);
+
+        assertEq(koperasiPool.pendingWithdrawals(), 0);
+        assertEq(koperasiPool.idleCash(), POOL_FUNDS);
+        (,,, uint8 state) = koperasiPool.getWithdrawal(PAYOUT);
+        assertEq(state, CANCELLED);
+        assertEscrowInvariant();
+    }
+
+    function test_cancel_byStrangerWhilePausedWorks() public {
+        requestPoolWithdrawal(AMOUNT, PAYOUT);
+        vm.prank(pauserAddr);
+        koperasiPool.pause();
+        SignedApproval memory a = signPool(supervisorPk, Action.CancelWithdrawal, PAYOUT, bytes32(0));
+        vm.prank(stranger);
+        koperasiPool.cancelWithdrawal(PAYOUT, a);
+        assertEq(koperasiPool.pendingWithdrawals(), 0);
+    }
+
+    function test_cancel_byStrangerWithInvalidApprovalReverts() public {
+        requestPoolWithdrawal(AMOUNT, PAYOUT);
+
+        // signed by a non-signer
+        SignedApproval memory a = signPool(strangerPk, Action.CancelWithdrawal, PAYOUT, bytes32(0));
+        vm.prank(stranger);
+        vm.expectRevert(abi.encodeWithSelector(PoolGovernance.SignerNotRegistered.selector, stranger));
+        koperasiPool.cancelWithdrawal(PAYOUT, a);
+
+        // signed by an officer, but for another action
+        a = signPool(officerPk, Action.Cancel, PAYOUT, bytes32(0));
+        vm.prank(stranger);
+        vm.expectRevert(abi.encodeWithSelector(PoolGovernance.InvalidSignature.selector, officer));
+        koperasiPool.cancelWithdrawal(PAYOUT, a);
+
+        // signed by an officer, for another request
+        a = signPool(officerPk, Action.CancelWithdrawal, keccak256("other-request"), bytes32(0));
+        vm.prank(stranger);
+        vm.expectRevert(abi.encodeWithSelector(PoolGovernance.InvalidSignature.selector, officer));
+        koperasiPool.cancelWithdrawal(PAYOUT, a);
+
+        assertEq(koperasiPool.pendingWithdrawals(), AMOUNT);
     }
 
     // -- interaction with lending ----------------------------------------------

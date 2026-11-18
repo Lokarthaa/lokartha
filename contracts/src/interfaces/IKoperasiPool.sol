@@ -186,7 +186,8 @@ interface IKoperasiPool {
     /// @param requestId Identifier of the request.
     function executeWithdrawal(bytes32 requestId) external;
 
-    /// @notice Cancels a pending withdrawal and releases its funds back to the idle cash. OPERATOR only.
+    /// @notice Cancels a pending withdrawal and releases its funds back to the idle cash. Anyone
+    ///         can submit it; the registered signer's approval is the authorization, so the relayer cannot stall it.
     /// @dev Works while paused and after the delay, until the request is executed.
     /// @param requestId Identifier of the request.
     /// @param signer `CancelWithdrawal` approval over `requestId` from any registered signer.
