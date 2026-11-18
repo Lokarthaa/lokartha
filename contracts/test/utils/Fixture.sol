@@ -52,7 +52,7 @@ abstract contract Fixture is Test {
         bytes32 paramsHash,
         uint256 nonce
     ) internal view returns (SignedApproval memory) {
-        uint256 deadline = block.timestamp + 1 days;
+        uint256 deadline = vm.getBlockTimestamp() + 1 days;
         bytes memory signature = _sign(pk, _approvalDigest(governance, pool, a, subject, paramsHash, nonce, deadline));
         return SignedApproval({signer: vm.addr(pk), nonce: nonce, deadline: deadline, signature: signature});
     }

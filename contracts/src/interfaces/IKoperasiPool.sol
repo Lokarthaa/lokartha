@@ -12,4 +12,8 @@ interface IKoperasiPool {
     /// @param ref Off-chain payment reference, unique across all mints and burns.
     /// @param loanId Loan the repayment belongs to, zero for deposits.
     function onMint(uint256 amount, MintKind kind, bytes32 ref, bytes32 loanId) external;
+
+    /// @notice Whether the pool is paused. Governance refuses to execute changes while it is.
+    /// @return True when the pool is paused.
+    function paused() external view returns (bool);
 }

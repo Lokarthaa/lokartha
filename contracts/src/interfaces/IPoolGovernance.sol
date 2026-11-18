@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.38;
 
-import {Action, PoolParams, SignedApproval, SignerRole} from "../types/LokarthaTypes.sol";
+import {Action, ChangeKind, PoolParams, SignedApproval, SignerRole, Signers} from "../types/LokarthaTypes.sol";
 
 /// @title IPoolGovernance
 /// @notice Signer registry, parameter store and EIP-712 approval verifier of one koperasi pool.
@@ -56,4 +56,53 @@ interface IPoolGovernance {
     /// @param nonce Nonce to check.
     /// @return True when the nonce is consumed.
     function nonceUsed(address signer, uint256 nonce) external view returns (bool);
+
+    /// @notice The pending change with this id; `executableAt` is zero when there is none.
+    /// @param changeId Change identifier.
+    /// @return kind Kind of change.
+    /// @return payload ABI-encoded payload.
+    /// @return executableAt First timestamp the change can be executed.
+    function pendingChange(bytes32 changeId)
+        external
+        view
+        returns (ChangeKind kind, bytes memory payload, uint256 executableAt);
+
+    /// @notice The pending recovery; both values are zero when there is none.
+    /// @return recoveryId Recovery identifier.
+    /// @return executableAt First timestamp the recovery can be executed.
+    function pendingRecovery() external view returns (bytes32 recoveryId, uint256 executableAt);
+
+    /// @notice Propose a signer, parameter, withdrawal-account or off-ramp change. OPERATOR only.
+    /// @dev Needs one Manager and one Supervisor approval of `ProposeChange` over
+    ///      `keccak256(abi.encode(kind, keccak256(payload)))`. Payload formats: AddSigner
+    ///      `(address, SignerRole)`, RemoveSigner `(address)`, SetParams `(PoolParams)`,
+    ///      SetWithdrawalAccount `(bytes32)`, SetOffRamp `(address)`.
+    /// @param kind Kind of change.
+    /// @param payload ABI-encoded change payload.
+    /// @param approvals Manager and Supervisor approvals, in that order.
+    /// @return changeId Identifier of the change.
+    function proposeChange(ChangeKind kind, bytes calldata payload, SignedApproval[] calldata approvals)
+        external
+        returns (bytes32 changeId);
+
+    /// @notice Apply a pending change once its 72 hour delay passed. OPERATOR only; reverts while paused.
+    /// @param changeId Identifier of the change.
+    function executeChange(bytes32 changeId) external;
+
+    /// @notice Cancel a pending change with the approval of any signer. Works while paused.
+    /// @param changeId Identifier of the change.
+    /// @param approval `CancelChange` approval over `changeId` from any registered signer.
+    function cancelChange(bytes32 changeId, SignedApproval calldata approval) external;
+
+    /// @notice Propose replacing all signers. ADMIN only; one recovery can be pending at a time.
+    /// @param newSigners The complete new signer set.
+    /// @return recoveryId Identifier of the recovery.
+    function proposeRecovery(Signers calldata newSigners) external returns (bytes32 recoveryId);
+
+    /// @notice Replace all signers once the 7 day delay passed. OPERATOR only; reverts while paused.
+    function executeRecovery() external;
+
+    /// @notice Cancel the pending recovery with the approval of any current (old) signer.
+    /// @param approval `CancelRecovery` approval over the recovery id.
+    function cancelRecovery(SignedApproval calldata approval) external;
 }

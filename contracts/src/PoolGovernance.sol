@@ -4,14 +4,27 @@ pragma solidity 0.8.38;
 import {Initializable} from "@openzeppelin/contracts/proxy/utils/Initializable.sol";
 import {EIP712} from "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
 import {SignatureChecker} from "@openzeppelin/contracts/utils/cryptography/SignatureChecker.sol";
+import {IKoperasiPool} from "./interfaces/IKoperasiPool.sol";
 import {IPoolGovernance} from "./interfaces/IPoolGovernance.sol";
 import {IRoleRegistry} from "./interfaces/IRoleRegistry.sol";
-import {Action, Limits, PoolParams, SignedApproval, SignerRole, Signers} from "./types/LokarthaTypes.sol";
+import {
+    Action,
+    ChangeKind,
+    Limits,
+    PoolParams,
+    Roles,
+    SignedApproval,
+    SignerRole,
+    Signers
+} from "./types/LokarthaTypes.sol";
 
 /// @title PoolGovernance
 /// @notice Per-pool signer registry, parameter store and EIP-712 approval verifier. The koperasi's
 ///         officers, managers and supervisors never send transactions: the pool hands their signed
 ///         approvals to this contract and acts on the result.
+///         Signer, parameter, withdrawal-account and off-ramp changes are proposed by an operator with
+///         manager and supervisor approval, wait {Limits.CHANGE_DELAY}, and can be cancelled by any signer.
+///         Lost signers are replaced through a {Limits.RECOVERY_DELAY} recovery that any old signer can cancel.
 /// @dev Deployed once as an implementation and cloned (EIP-1167) per pool. The EIP-712 domain uses
 ///      `address(this)`, so each clone has its own domain.
 contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
@@ -25,6 +38,21 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
     address private _offRamp;
     bytes32 private _withdrawalAccountRef;
     PoolParams private _params;
+
+    /// @dev A proposed change waiting out its delay. `executableAt == 0` means no such change.
+    struct PendingChange {
+        ChangeKind kind;
+        uint256 executableAt;
+        bytes payload;
+    }
+
+    uint256 private _proposalCount;
+    mapping(bytes32 changeId => PendingChange change) private _changes;
+
+    uint256 private _recoveryCount;
+    bytes32 private _recoveryId;
+    uint256 private _recoveryExecutableAt;
+    Signers private _recoverySigners;
 
     mapping(address account => SignerRole role) private _roles;
     mapping(SignerRole role => address[] accounts) private _signersByRole;
@@ -43,6 +71,34 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
     /// @notice The off-ramp address was set.
     /// @param offRamp The new off-ramp.
     event OffRampSet(address indexed offRamp);
+    /// @notice A signer was removed.
+    /// @param account The signer.
+    /// @param role The role it held.
+    event SignerRemoved(address indexed account, SignerRole indexed role);
+    /// @notice A change was proposed and starts its delay.
+    /// @param changeId Identifier of the change.
+    /// @param kind Kind of change.
+    /// @param payload ABI-encoded change payload.
+    /// @param executableAt First timestamp the change can be executed.
+    event ChangeProposed(bytes32 indexed changeId, ChangeKind indexed kind, bytes payload, uint256 executableAt);
+    /// @notice A pending change was executed.
+    /// @param changeId Identifier of the change.
+    event ChangeExecuted(bytes32 indexed changeId);
+    /// @notice A pending change was cancelled.
+    /// @param changeId Identifier of the change.
+    /// @param by The signer that cancelled it.
+    event ChangeCancelled(bytes32 indexed changeId, address indexed by);
+    /// @notice A signer recovery was proposed and starts its delay.
+    /// @param recoveryId Identifier of the recovery.
+    /// @param executableAt First timestamp the recovery can be executed.
+    event RecoveryProposed(bytes32 indexed recoveryId, uint256 executableAt);
+    /// @notice The pending recovery was executed and all signers were replaced.
+    /// @param recoveryId Identifier of the recovery.
+    event RecoveryExecuted(bytes32 indexed recoveryId);
+    /// @notice The pending recovery was cancelled.
+    /// @param recoveryId Identifier of the recovery.
+    /// @param by The old signer that cancelled it.
+    event RecoveryCancelled(bytes32 indexed recoveryId, address indexed by);
     /// @notice An approval was verified and its nonce consumed.
     /// @param signer The approving signer.
     /// @param action The approved action.
@@ -54,6 +110,22 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
     error ZeroAddress();
     /// @notice The caller is not the pool.
     error NotPool();
+    /// @notice The caller does not hold the OPERATOR role.
+    error NotOperator();
+    /// @notice The caller does not hold the ADMIN role.
+    error NotAdmin();
+    /// @notice The pool is paused; changes and recoveries cannot be executed.
+    error PoolPaused();
+    /// @notice No pending change has this id.
+    error ChangeNotPending();
+    /// @notice The delay of the change or recovery has not elapsed.
+    error TimelockNotElapsed();
+    /// @notice A signer cannot be added with {SignerRole.None}.
+    error InvalidSignerRole();
+    /// @notice A recovery is already pending.
+    error RecoveryAlreadyPending();
+    /// @notice No recovery is pending.
+    error NoPendingRecovery();
     /// @notice A role has no signers, or more than {Limits.MAX_SIGNERS_PER_ROLE}.
     error InvalidSignerCount();
     /// @notice An address was registered twice, within or across roles.
@@ -79,6 +151,16 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
 
     modifier onlyPool() {
         if (msg.sender != _pool) revert NotPool();
+        _;
+    }
+
+    modifier onlyOperator() {
+        if (!_factory.hasRole(Roles.OPERATOR, msg.sender)) revert NotOperator();
+        _;
+    }
+
+    modifier onlyAdmin() {
+        if (!_factory.hasRole(Roles.ADMIN, msg.sender)) revert NotAdmin();
         _;
     }
 
@@ -170,33 +252,154 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
         SignedApproval[] calldata approvals,
         SignerRole[] calldata required
     ) external onlyPool {
+        _verifyApprovals(action, subject, paramsHash, approvals, required);
+    }
+
+    /// @inheritdoc IPoolGovernance
+    function pendingChange(bytes32 changeId) external view returns (ChangeKind, bytes memory, uint256) {
+        PendingChange storage change = _changes[changeId];
+        return (change.kind, change.payload, change.executableAt);
+    }
+
+    /// @inheritdoc IPoolGovernance
+    function pendingRecovery() external view returns (bytes32, uint256) {
+        return (_recoveryId, _recoveryExecutableAt);
+    }
+
+    /// @inheritdoc IPoolGovernance
+    function proposeChange(ChangeKind kind, bytes calldata payload, SignedApproval[] calldata approvals)
+        external
+        onlyOperator
+        returns (bytes32 changeId)
+    {
+        _validatePayload(kind, payload);
+
+        SignerRole[] memory required = new SignerRole[](2);
+        required[0] = SignerRole.Manager;
+        required[1] = SignerRole.Supervisor;
+        bytes32 payloadHash = keccak256(payload);
+        _verifyApprovals(
+            Action.ProposeChange, keccak256(abi.encode(kind, payloadHash)), bytes32(0), approvals, required
+        );
+
+        changeId = keccak256(abi.encode(kind, payloadHash, _proposalCount++));
+        // forge-lint: disable-next-line(block-timestamp)
+        uint256 executableAt = block.timestamp + Limits.CHANGE_DELAY;
+        _changes[changeId] = PendingChange({kind: kind, executableAt: executableAt, payload: payload});
+        // The only external call is the ERC-1271 staticcall, which cannot change state or re-enter.
+        // forge-lint: disable-next-line(reentrancy-events)
+        emit ChangeProposed(changeId, kind, payload, executableAt);
+    }
+
+    /// @inheritdoc IPoolGovernance
+    function executeChange(bytes32 changeId) external onlyOperator {
+        PendingChange memory change = _changes[changeId];
+        if (change.executableAt == 0) revert ChangeNotPending();
+        // forge-lint: disable-next-line(block-timestamp)
+        if (block.timestamp < change.executableAt) revert TimelockNotElapsed();
+        if (IKoperasiPool(_pool).paused()) revert PoolPaused();
+
+        delete _changes[changeId];
+        _validatePayload(change.kind, change.payload);
+        _applyChange(change.kind, change.payload);
+        emit ChangeExecuted(changeId);
+    }
+
+    /// @inheritdoc IPoolGovernance
+    function cancelChange(bytes32 changeId, SignedApproval calldata approval) external {
+        if (_changes[changeId].executableAt == 0) revert ChangeNotPending();
+        _verifyApproval(Action.CancelChange, changeId, bytes32(0), approval, SignerRole.None, false);
+
+        delete _changes[changeId];
+        // The only external call is the ERC-1271 staticcall, which cannot change state or re-enter.
+        // forge-lint: disable-next-line(reentrancy-events)
+        emit ChangeCancelled(changeId, approval.signer);
+    }
+
+    /// @inheritdoc IPoolGovernance
+    function proposeRecovery(Signers calldata newSigners) external onlyAdmin returns (bytes32 recoveryId) {
+        if (_recoveryId != bytes32(0)) revert RecoveryAlreadyPending();
+        _validateSigners(newSigners);
+
+        recoveryId = keccak256(abi.encode(keccak256(abi.encode(newSigners)), _recoveryCount++));
+        // forge-lint: disable-next-line(block-timestamp)
+        uint256 executableAt = block.timestamp + Limits.RECOVERY_DELAY;
+        _recoveryId = recoveryId;
+        _recoveryExecutableAt = executableAt;
+        _recoverySigners = newSigners;
+        emit RecoveryProposed(recoveryId, executableAt);
+    }
+
+    /// @inheritdoc IPoolGovernance
+    function executeRecovery() external onlyOperator {
+        bytes32 recoveryId = _recoveryId;
+        if (recoveryId == bytes32(0)) revert NoPendingRecovery();
+        // forge-lint: disable-next-line(block-timestamp)
+        if (block.timestamp < _recoveryExecutableAt) revert TimelockNotElapsed();
+        if (IKoperasiPool(_pool).paused()) revert PoolPaused();
+
+        Signers memory newSigners = _recoverySigners;
+        delete _recoveryId;
+        delete _recoveryExecutableAt;
+        delete _recoverySigners;
+
+        _clearSigners();
+        _registerAll(newSigners.officers, SignerRole.Officer);
+        _registerAll(newSigners.managers, SignerRole.Manager);
+        _registerAll(newSigners.supervisors, SignerRole.Supervisor);
+        emit RecoveryExecuted(recoveryId);
+    }
+
+    /// @inheritdoc IPoolGovernance
+    function cancelRecovery(SignedApproval calldata approval) external {
+        bytes32 recoveryId = _recoveryId;
+        if (recoveryId == bytes32(0)) revert NoPendingRecovery();
+        _verifyApproval(Action.CancelRecovery, recoveryId, bytes32(0), approval, SignerRole.None, false);
+
+        delete _recoveryId;
+        delete _recoveryExecutableAt;
+        delete _recoverySigners;
+        // The only external call is the ERC-1271 staticcall, which cannot change state or re-enter.
+        // forge-lint: disable-next-line(reentrancy-events)
+        emit RecoveryCancelled(recoveryId, approval.signer);
+    }
+
+    /// @dev Verifies `approvals` positionally against `required`, consuming each nonce.
+    function _verifyApprovals(
+        Action action,
+        bytes32 subject,
+        bytes32 paramsHash,
+        SignedApproval[] calldata approvals,
+        SignerRole[] memory required
+    ) private {
         uint256 count = approvals.length;
         if (count == 0) revert NoApprovals();
         if (count != required.length) revert ApprovalCountMismatch();
 
         for (uint256 i; i < count; ++i) {
-            _verifyApproval(action, subject, paramsHash, approvals, i, required[i]);
+            bool duplicate = _signedEarlier(approvals, i, approvals[i].signer);
+            _verifyApproval(action, subject, paramsHash, approvals[i], required[i], duplicate);
         }
     }
 
-    /// @dev Checks and consumes `approvals[index]` against the role required at that position.
+    /// @dev Checks and consumes one approval against `requiredRole`. `duplicate` is true when the same
+    ///      signer already appears earlier in the list being verified.
     ///      Called in a loop over at most one approval per role, so the reverts here are bounded.
     // forge-lint: disable-next-item(require-revert-in-loop)
     function _verifyApproval(
         Action action,
         bytes32 subject,
         bytes32 paramsHash,
-        SignedApproval[] calldata approvals,
-        uint256 index,
-        SignerRole requiredRole
+        SignedApproval calldata approval,
+        SignerRole requiredRole,
+        bool duplicate
     ) private {
-        SignedApproval calldata approval = approvals[index];
         address signer = approval.signer;
 
         SignerRole role = _roles[signer];
         if (role == SignerRole.None) revert SignerNotRegistered(signer);
         if (requiredRole != SignerRole.None && requiredRole != role) revert WrongSignerRole(signer);
-        if (_signedEarlier(approvals, index, signer)) revert DuplicateSigner(signer);
+        if (duplicate) revert DuplicateSigner(signer);
 
         // forge-lint: disable-next-line(block-timestamp)
         if (approval.deadline < block.timestamp) revert DeadlineExpired();
@@ -252,12 +455,126 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
     function _registerSigner(address account, SignerRole role) private {
         if (account == address(0)) revert ZeroAddress();
         if (_roles[account] != SignerRole.None) revert SignerAlreadyRegistered(account);
+        address[] storage list = _signersByRole[role];
+        if (list.length >= Limits.MAX_SIGNERS_PER_ROLE) revert InvalidSignerCount();
 
         _roles[account] = role;
-        _signersByRole[role].push(account);
+        list.push(account);
         // No external call is made here; the lint mistakes the storage `push` for one (it still fires
         // when the push and emit are reordered).
         // forge-lint: disable-next-line(reentrancy-events)
         emit SignerRegistered(account, role);
+    }
+
+    /// @dev Registers every account of a role list (after a recovery cleared the old signers).
+    function _registerAll(address[] memory accounts, SignerRole role) private {
+        for (uint256 i; i < accounts.length; ++i) {
+            _registerSigner(accounts[i], role);
+        }
+    }
+
+    /// @dev Removes `account`; reverts when it is not a signer or is the last one of its role.
+    function _removeSigner(address account) private {
+        SignerRole role = _roles[account];
+        if (role == SignerRole.None) revert SignerNotRegistered(account);
+
+        address[] storage list = _signersByRole[role];
+        uint256 count = list.length;
+        if (count == 1) revert InvalidSignerCount();
+
+        for (uint256 i; i < count; ++i) {
+            if (list[i] == account) {
+                list[i] = list[count - 1];
+                break;
+            }
+        }
+        list.pop();
+        delete _roles[account];
+        emit SignerRemoved(account, role);
+    }
+
+    /// @dev Removes every signer of every role. Bounded by {Limits.MAX_SIGNERS_PER_ROLE} per role.
+    function _clearSigners() private {
+        for (uint8 r = uint8(SignerRole.Officer); r <= uint8(SignerRole.Supervisor); ++r) {
+            SignerRole role = SignerRole(r);
+            address[] storage list = _signersByRole[role];
+            for (uint256 i; i < list.length; ++i) {
+                delete _roles[list[i]];
+                emit SignerRemoved(list[i], role);
+            }
+            delete _signersByRole[role];
+        }
+    }
+
+    /// @dev Reverts unless `signers` has 1 to {Limits.MAX_SIGNERS_PER_ROLE} distinct, nonzero addresses
+    ///      per role and no address in two roles. A recovery that could not execute would block every
+    ///      later recovery, so this runs at proposal time.
+    function _validateSigners(Signers calldata signers) private pure {
+        address[] memory seen = new address[](3 * Limits.MAX_SIGNERS_PER_ROLE);
+        uint256 used = _collectSigners(signers.officers, seen, 0);
+        used = _collectSigners(signers.managers, seen, used);
+        _collectSigners(signers.supervisors, seen, used);
+    }
+
+    /// @dev Appends `accounts` to `seen` from `used`, rejecting a bad count, a zero or a repeated address.
+    ///      Bounded by {Limits.MAX_SIGNERS_PER_ROLE} per role, so the reverts in the loops are bounded.
+    // forge-lint: disable-next-item(require-revert-in-loop)
+    function _collectSigners(address[] calldata accounts, address[] memory seen, uint256 used)
+        private
+        pure
+        returns (uint256)
+    {
+        uint256 count = accounts.length;
+        if (count == 0 || count > Limits.MAX_SIGNERS_PER_ROLE) revert InvalidSignerCount();
+
+        for (uint256 i; i < count; ++i) {
+            address account = accounts[i];
+            if (account == address(0)) revert ZeroAddress();
+            for (uint256 j; j < used; ++j) {
+                if (seen[j] == account) revert SignerAlreadyRegistered(account);
+            }
+            seen[used++] = account;
+        }
+        return used;
+    }
+
+    /// @dev Reverts unless `payload` decodes for `kind` and its values are valid on their own.
+    ///      State-dependent checks (existing role, last signer of a role) run at execution.
+    function _validatePayload(ChangeKind kind, bytes memory payload) private pure {
+        if (kind == ChangeKind.AddSigner) {
+            (address account, SignerRole role) = abi.decode(payload, (address, SignerRole));
+            if (account == address(0)) revert ZeroAddress();
+            if (role == SignerRole.None) revert InvalidSignerRole();
+        } else if (kind == ChangeKind.RemoveSigner) {
+            abi.decode(payload, (address));
+        } else if (kind == ChangeKind.SetParams) {
+            _validateParams(abi.decode(payload, (PoolParams)));
+        } else if (kind == ChangeKind.SetWithdrawalAccount) {
+            abi.decode(payload, (bytes32));
+        } else if (abi.decode(payload, (address)) == address(0)) {
+            revert ZeroAddress();
+        }
+    }
+
+    /// @dev Applies a change whose payload passed {_validatePayload}.
+    function _applyChange(ChangeKind kind, bytes memory payload) private {
+        if (kind == ChangeKind.AddSigner) {
+            (address account, SignerRole role) = abi.decode(payload, (address, SignerRole));
+            _registerSigner(account, role);
+        } else if (kind == ChangeKind.RemoveSigner) {
+            _removeSigner(abi.decode(payload, (address)));
+        } else if (kind == ChangeKind.SetParams) {
+            PoolParams memory params = abi.decode(payload, (PoolParams));
+            _params = params;
+            emit ParamsSet(params);
+        } else if (kind == ChangeKind.SetWithdrawalAccount) {
+            bytes32 ref = abi.decode(payload, (bytes32));
+            _withdrawalAccountRef = ref;
+            emit WithdrawalAccountSet(ref);
+        } else {
+            address newOffRamp = abi.decode(payload, (address));
+            _offRamp = newOffRamp;
+            emit OffRampSet(newOffRamp);
+        }
     }
 }

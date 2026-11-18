@@ -15,6 +15,7 @@ contract RecordingPool is IKoperasiPool {
     MintKind public lastKind;
     bytes32 public lastRef;
     bytes32 public lastLoanId;
+    bool public paused;
 
     function onMint(uint256 amount, MintKind kind, bytes32 ref, bytes32 loanId) external {
         calls++;
