@@ -804,6 +804,13 @@ export const poolGovernanceAbi = [
   },
   {
     type: "function",
+    name: "recoveredAt",
+    inputs: [],
+    outputs: [{ name: "", type: "uint256", internalType: "uint256" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
     name: "roleOf",
     inputs: [{ name: "account", type: "address", internalType: "address" }],
     outputs: [{ name: "", type: "uint8", internalType: "enum SignerRole" }],
@@ -1073,6 +1080,7 @@ export const poolGovernanceAbi = [
     anonymous: false,
   },
   { type: "error", name: "ApprovalCountMismatch", inputs: [] },
+  { type: "error", name: "CannotCancelOwnRemoval", inputs: [] },
   { type: "error", name: "ChangeNotPending", inputs: [] },
   { type: "error", name: "DeadlineExpired", inputs: [] },
   {
@@ -1105,8 +1113,18 @@ export const poolGovernanceAbi = [
   { type: "error", name: "NotInitializing", inputs: [] },
   { type: "error", name: "NotOperator", inputs: [] },
   { type: "error", name: "NotPool", inputs: [] },
+  {
+    type: "error",
+    name: "PayoutDestinationIsPool",
+    inputs: [{ name: "destination", type: "address", internalType: "address" }],
+  },
   { type: "error", name: "PoolPaused", inputs: [] },
   { type: "error", name: "RecoveryAlreadyPending", inputs: [] },
+  {
+    type: "error",
+    name: "RecoveryCooldown",
+    inputs: [{ name: "until", type: "uint256", internalType: "uint256" }],
+  },
   {
     type: "error",
     name: "SignerAlreadyRegistered",
@@ -1352,6 +1370,7 @@ export const koperasiPoolAbi = [
             type: "uint256",
             internalType: "uint256",
           },
+          { name: "approvedAt", type: "uint256", internalType: "uint256" },
         ],
       },
     ],
@@ -2062,6 +2081,11 @@ export const koperasiPoolAbi = [
   },
   {
     type: "error",
+    name: "ApprovalExpired",
+    inputs: [{ name: "approvedAt", type: "uint256", internalType: "uint256" }],
+  },
+  {
+    type: "error",
     name: "AttestationInvalid",
     inputs: [{ name: "id", type: "bytes32", internalType: "bytes32" }],
   },
@@ -2088,6 +2112,7 @@ export const koperasiPoolAbi = [
   },
   { type: "error", name: "InvalidTerm", inputs: [] },
   { type: "error", name: "InvalidTermWeeks", inputs: [] },
+  { type: "error", name: "LoanExceedsPoolShare", inputs: [] },
   { type: "error", name: "NoAttestations", inputs: [] },
   { type: "error", name: "NotAdmin", inputs: [] },
   { type: "error", name: "NotInitializing", inputs: [] },
@@ -2155,7 +2180,18 @@ export const koperasiPoolFactoryAbi = [
   {
     type: "constructor",
     inputs: [
+      { name: "roleAdmin", type: "address", internalType: "address" },
       { name: "admin", type: "address", internalType: "address" },
+      {
+        name: "initialRoles",
+        type: "tuple",
+        internalType: "struct InitialRoles",
+        components: [
+          { name: "operator", type: "address", internalType: "address" },
+          { name: "bridge", type: "address", internalType: "address" },
+          { name: "pauser", type: "address", internalType: "address" },
+        ],
+      },
       { name: "poolImpl", type: "address", internalType: "address" },
       { name: "governanceImpl", type: "address", internalType: "address" },
       { name: "token_", type: "address", internalType: "contract MockIDRX" },
@@ -2668,6 +2704,12 @@ export const koperasiPoolFactoryAbi = [
     inputs: [{ name: "loanId", type: "bytes32", internalType: "bytes32" }],
   },
   { type: "error", name: "NotPool", inputs: [] },
+  {
+    type: "error",
+    name: "PayoutDestinationIsPool",
+    inputs: [{ name: "destination", type: "address", internalType: "address" }],
+  },
+  { type: "error", name: "RoleAdminIsAdmin", inputs: [] },
   {
     type: "error",
     name: "ScoreExpired",
