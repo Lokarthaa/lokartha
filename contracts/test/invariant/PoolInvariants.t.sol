@@ -20,7 +20,7 @@ contract PoolInvariantsTest is Test {
         token = h.tokenContract();
         targetContract(address(h));
 
-        bytes4[] memory selectors = new bytes4[](28);
+        bytes4[] memory selectors = new bytes4[](30);
         selectors[0] = h.deposit.selector;
         selectors[1] = h.repay.selector;
         selectors[2] = h.burnOffRamp.selector;
@@ -49,6 +49,9 @@ contract PoolInvariantsTest is Test {
         selectors[25] = h.warp.selector;
         selectors[26] = h.attackToken.selector;
         selectors[27] = h.attackFactory.selector;
+        // Listed twice: drawn twice as often, so fees are paid and a new off-ramp is executed and paid in more runs.
+        selectors[28] = h.executeChange.selector;
+        selectors[29] = h.repay.selector;
         targetSelector(FuzzSelector({addr: address(h), selectors: selectors}));
     }
 
@@ -299,6 +302,75 @@ contract PoolInvariantsTest is Test {
         console.log("repaysWhilePaused", h.repaysWhilePaused());
         console.log("cancelsWhilePaused", h.cancelsWhilePaused());
         console.log("timestamp", block.timestamp);
+    }
+
+    // -- coverage guard -----------------------------------------------------------------------
+
+    /// @dev The invariants are only worth something while the handler reaches the deep states. This drives a fresh
+    ///      handler through a fixed sequence and fails if any of them becomes unreachable.
+    function test_handlerReachesEveryDeepState() public {
+        PoolHandler d = new PoolHandler();
+        // Loan A (pool 1, fee 5 percent): partial repayment, then settled.
+        d.repay(1, 0, 5, 1);
+        d.repay(1, 0, 0, 2);
+        // Loan B: restructured, defaulted, written down.
+        d.restructure(1, 0, 4, 1);
+        d.markDefault(1, 0, 2);
+        d.writeDown(1, 0, 5, 1);
+        // Governance on pool 0: a new off-ramp, then a disbursement that must reach it.
+        d.executeChange(0, 260, 2);
+        // Withdrawal paid out, a signer recovery executed.
+        d.requestWithdrawal(0, 7, 2);
+        d.executeWithdrawal(0, 0, 2);
+        d.executeRecovery(0, 6);
+        // A pending withdrawal is cancelled while pool 0 is paused.
+        d.requestWithdrawal(0, 9, 2);
+        d.pause(0, 0);
+        d.cancelWithdrawal(0, 0, 0, 1);
+        // A live loan of pool 1 is repaid while pool 1 is paused.
+        d.disburse(1, 0, 2);
+        d.pause(1, 0);
+        d.repay(1, 0, 0, 1);
+
+        bool everActive;
+        for (uint256 k; k < d.loanCount(); ++k) {
+            everActive = everActive || d.loanGhostOf(d.loanIdAt(k)).everActive;
+        }
+        assertTrue(everActive, "no loan became Active");
+        assertTrue(d.seenTransition(6, 7), "no loan was restructured");
+        assertTrue(d.seenTransition(6, 8) || d.seenTransition(7, 8), "no loan was repaid");
+        assertTrue(d.seenTransition(6, 9) || d.seenTransition(7, 9), "no loan defaulted");
+        assertTrue(d.seenTransition(9, 10), "no loan was written off");
+        assertTrue(_anyWithdrawalExecuted(d), "no withdrawal executed");
+        assertTrue(_anyChangeExecuted(d), "no change executed");
+        assertTrue(_anyRecoveryExecuted(d), "no recovery executed");
+        assertGt(d.repaysWhilePaused(), 0, "no repayment while paused");
+        assertGt(d.cancelsWhilePaused(), 0, "no cancellation while paused");
+        assertGt(d.feeTotal(1), 0, "no service fee paid");
+        assertGt(d.outTo(0, d.offRampCandidate(1)), 0, "nothing reached the new off-ramp");
+        assertEq(d.unexpectedReverts(), 0, d.lastUnexpected());
+        assertEq(d.violations(d.CAT_AUTH()) + d.violations(d.CAT_STATE()) + d.violations(d.CAT_PAUSE()), 0);
+    }
+
+    function _anyWithdrawalExecuted(PoolHandler d) internal view returns (bool) {
+        for (uint256 k; k < d.withdrawalCount(); ++k) {
+            if (d.withdrawalAt(k).executed) return true;
+        }
+        return false;
+    }
+
+    function _anyChangeExecuted(PoolHandler d) internal view returns (bool) {
+        for (uint256 k; k < d.changeCount(); ++k) {
+            if (d.changeAt(k).executed) return true;
+        }
+        return false;
+    }
+
+    function _anyRecoveryExecuted(PoolHandler d) internal view returns (bool) {
+        for (uint256 k; k < d.recoveryCount(); ++k) {
+            if (d.recoveryAt(k).executed) return true;
+        }
+        return false;
     }
 
     // -- helpers ------------------------------------------------------------------------------

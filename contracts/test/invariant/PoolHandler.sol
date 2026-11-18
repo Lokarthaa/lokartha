@@ -274,7 +274,9 @@ contract PoolHandler is Fixture {
         deployAll();
         pools[0] = koperasiPool;
         govs[0] = poolGovernance;
-        (KoperasiPool pool1, PoolGovernance gov1) = createPool(keccak256("koperasi-2"), defaultParams());
+        PoolParams memory feeParams = defaultParams();
+        feeParams.serviceFeeBps = 500;
+        (KoperasiPool pool1, PoolGovernance gov1) = createPool(keccak256("koperasi-2"), feeParams);
         pools[1] = pool1;
         govs[1] = gov1;
 
@@ -321,7 +323,8 @@ contract PoolHandler is Fixture {
 
     /// @notice Bridge mint of a repayment, bounded to what the loan still owes. Must always succeed, paused or not.
     function repay(uint256 poolSeed, uint256 loanSeed, uint256 amountSeed, uint256 modeSeed) external {
-        uint256 i = poolSeed % 2;
+        // Three repayments in four go to pool 1, the pool that charges a service fee.
+        uint256 i = poolSeed % 4 == 0 ? 0 : 1;
         _begin();
         bytes32 id = _pickOrPrepare(i, loanSeed, MASK_LIVE | MASK_DEFAULTED | MASK_WRITTEN_OFF, 2, modeSeed);
         Loan memory loan = pools[i].getLoan(id);
@@ -707,11 +710,12 @@ contract PoolHandler is Fixture {
     function executeWithdrawal(uint256 poolSeed, uint256 reqSeed, uint256 modeSeed) external {
         uint256 i = poolSeed % 2;
         _begin();
-        bytes32 id = _pickWithdrawal(i, reqSeed, modeSeed % 5 != 0);
+        // One time in four any request, even a finished or outdated one; otherwise one that can be paid.
+        bytes32 id = modeSeed % 4 == 0 ? _pickWithdrawal(i, reqSeed, modeSeed % 5 != 0) : _pickFresh(i, reqSeed);
         int256 prepared;
         if (id == 0 && modeSeed % 4 != 0) {
             prepared = _prepareWithdrawal(i, reqSeed);
-            id = _pickWithdrawal(i, reqSeed, true);
+            id = _pickFresh(i, reqSeed);
         }
         if (id == 0) {
             _end(i, prepared);
@@ -831,24 +835,33 @@ contract PoolHandler is Fixture {
         uint256 i = poolSeed % 2;
         _begin();
         bytes32 id = _pickChange(i, chgSeed, modeSeed % 5 != 0);
-        if (id == 0 && modeSeed % 4 != 0) id = _prepareChange(i, chgSeed);
+        bool prepared;
+        if (id == 0 && modeSeed % 4 != 0) {
+            id = _prepareChange(i, chgSeed, chgSeed % 4 != 0);
+            prepared = id != 0;
+        }
         if (id == 0 || modeSeed % 13 == 0) id = keccak256(abi.encode("no-such-change", chgSeed));
         (,, uint256 executableAt) = govs[i].pendingChange(id);
         if (executableAt != 0) {
             if (modeSeed % 7 == 3 && executableAt - 1 > vm.getBlockTimestamp()) {
                 vm.warp(executableAt - 1);
-            } else if (modeSeed % 2 == 0) {
+            } else if (prepared || modeSeed % 2 == 0) {
                 _warpTo(executableAt + bound(chgSeed, 0, 1 days));
             }
         }
-        _runExecuteChange(i, id, _actorFor(modeSeed / 11));
+        uint256 idx = chIdx[_key(i, id)];
+        bool ok = _runExecuteChange(i, id, _actorFor(modeSeed / 11));
+        // A new off-ramp is followed by a disbursement, so money reaches it in many runs.
+        if (ok && idx != 0 && chs[idx - 1].kind == ChangeKind.SetOffRamp) _prepareLoan(i, chgSeed, 2);
         _end(i, 0);
     }
 
     /// @dev Proposes a valid change so there is one to act on. Returns the id of a pending change, zero if none.
-    function _prepareChange(uint256 i, uint256 seed) internal returns (bytes32) {
-        ChangeKind kind = _changeKind(seed);
+    ///      With `offRampOnly` it is a SetOffRamp to an off-ramp the pool does not use yet.
+    function _prepareChange(uint256 i, uint256 seed, bool offRampOnly) internal returns (bytes32) {
+        ChangeKind kind = offRampOnly ? ChangeKind.SetOffRamp : _changeKind(seed);
         (bytes memory payload,) = _payload(kind, seed >> 8, false);
+        if (offRampOnly) payload = abi.encode(offRampCands[1 + (seed >> 8) % 2]);
         (SignedApproval[] memory aps,) =
             _msApprovals(i, Action.ProposeChange, keccak256(abi.encode(kind, keccak256(payload))), bytes32(0), 0);
         (bool ok, bytes4 sel) =
@@ -858,7 +871,7 @@ contract PoolHandler is Fixture {
         return _pickChange(i, seed, true);
     }
 
-    function _runExecuteChange(uint256 i, bytes32 id, address actor) internal {
+    function _runExecuteChange(uint256 i, bytes32 id, address actor) internal returns (bool ok) {
         (,, uint256 executableAt) = govs[i].pendingChange(id);
         uint256 idx = chIdx[_key(i, id)];
         bool paused = pools[i].paused();
@@ -872,7 +885,8 @@ contract PoolHandler is Fixture {
                 PoolGovernance.TimelockNotElapsed.selector,
                 PoolGovernance.PoolPaused.selector
             );
-        (bool ok, bytes4 sel) = _call(actor, address(govs[i]), abi.encodeCall(PoolGovernance.executeChange, (id)));
+        bytes4 sel;
+        (ok, sel) = _call(actor, address(govs[i]), abi.encodeCall(PoolGovernance.executeChange, (id)));
         _settle("executeChange", paused ? CAT_PAUSE : CAT_GOV, ok, sel, legit, al);
     }
 
@@ -881,7 +895,7 @@ contract PoolHandler is Fixture {
         uint256 i = poolSeed % 2;
         _begin();
         bytes32 id = _pickChange(i, chgSeed, modeSeed % 5 != 0);
-        if (id == 0 && modeSeed % 4 != 0) id = _prepareChange(i, chgSeed);
+        if (id == 0 && modeSeed % 4 != 0) id = _prepareChange(i, chgSeed, false);
         if (id == 0 || modeSeed % 13 == 0) id = keccak256(abi.encode("no-such-change", chgSeed));
         (,, uint256 executableAt) = govs[i].pendingChange(id);
         uint256 flaw = (modeSeed / 13) % 12;
@@ -1571,9 +1585,9 @@ contract PoolHandler is Fixture {
     // =============================================================================================
 
     function _changeKind(uint256 seed) internal pure returns (ChangeKind) {
-        uint256 k = seed % 3;
-        if (k == 0) return ChangeKind.SetOffRamp;
-        if (k == 1) return ChangeKind.SetWithdrawalAccount;
+        uint256 k = seed % 4;
+        if (k <= 1) return ChangeKind.SetOffRamp;
+        if (k == 2) return ChangeKind.SetWithdrawalAccount;
         return ChangeKind.SetParams;
     }
 
@@ -1654,6 +1668,18 @@ contract PoolHandler is Fixture {
             WithdrawalGhost storage w = wds[(seed % n + k) % n];
             if (w.pool != i || (pendingOnly && (w.executed || w.cancelled))) continue;
             return w.id;
+        }
+        return bytes32(0);
+    }
+
+    /// @dev A pending withdrawal bound to the withdrawal account and off-ramp governance has today.
+    function _pickFresh(uint256 i, uint256 seed) internal view returns (bytes32) {
+        uint256 n = wds.length;
+        for (uint256 k; k < n; ++k) {
+            WithdrawalGhost storage w = wds[(seed % n + k) % n];
+            if (w.pool != i || w.executed || w.cancelled) continue;
+            (, bytes32 accountRef,,) = pools[i].getWithdrawal(w.id);
+            if (accountRef == govs[i].withdrawalAccountRef() && w.offRamp == govs[i].offRamp()) return w.id;
         }
         return bytes32(0);
     }
@@ -2194,6 +2220,10 @@ contract PoolHandler is Fixture {
 
     function outRecipientAt(uint256 i, uint256 k) external view returns (address) {
         return outRecipients[i][k];
+    }
+
+    function offRampCandidate(uint256 k) external view returns (address) {
+        return offRampCands[k];
     }
 
     function signerAddress(uint256 set, uint256 role) external view returns (address) {
