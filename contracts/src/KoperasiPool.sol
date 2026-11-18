@@ -200,6 +200,11 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     error ExceedsOverrideLimit();
     /// @notice The principal exceeds the share of the pool value one loan may take.
     error ExceedsPoolLimit();
+    /// @notice The approval is older than {Limits.APPROVAL_TTL}; the loan must be approved again.
+    /// @param approvedAt When the loan was approved.
+    error ApprovalExpired(uint256 approvedAt);
+    /// @notice The principal exceeds the share of the pool value one loan may take, at disbursement time.
+    error LoanExceedsPoolShare();
     /// @notice The borrower's terms were already confirmed.
     error TermsAlreadyConfirmed();
     /// @notice The borrower's terms are not confirmed yet.
@@ -353,6 +358,7 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
         loan.decisionCommitment = input.decisionCommitment;
         loan.recommendedLimit = score.recommendedLimit;
         loan.principal = input.principal;
+        loan.approvedAt = block.timestamp;
         // forge-lint: disable-next-line(reentrancy-events)
         emit LoanApproved(loanId, input.principal, input.termWeeks, aprBps, isOverride);
     }
@@ -406,13 +412,20 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     }
 
     /// @inheritdoc IKoperasiPool
-    /// @dev The installment follows the effective (annuity) schedule of {LoanMath}.
+    /// @dev The installment follows the effective (annuity) schedule of {LoanMath}. The approval must be at most
+    ///      {Limits.APPROVAL_TTL} old, and the principal must still fit the concentration limit against the pool
+    ///      value and parameters of now, because either may have changed since approval.
     function disburse(bytes32 loanId, bytes32 offRampRef) external nonReentrant onlyOperator whenNotPaused {
         Loan storage loan = _loans[loanId];
         _requireStatus(loan, LoanStatus.Approved);
+        uint256 approvedAt = loan.approvedAt;
+        // forge-lint: disable-next-line(block-timestamp)
+        if (block.timestamp > approvedAt + Limits.APPROVAL_TTL) revert ApprovalExpired(approvedAt);
         if (loan.termsCommitment == bytes32(0)) revert TermsNotConfirmed();
         uint256 principal = loan.principal;
         if (_idleCash < principal) revert InsufficientIdleCash();
+        // Both sides scaled by BPS so no division rounds in the borrower's favour.
+        if (principal * Limits.BPS > poolValue() * _governance.getParams().maxLoanBps) revert LoanExceedsPoolShare();
 
         uint8 termWeeks = loan.termWeeks;
         uint256 installment = LoanMath.weeklyInstallment(principal, loan.aprBps, termWeeks);

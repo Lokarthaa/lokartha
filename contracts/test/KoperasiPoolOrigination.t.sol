@@ -5,7 +5,16 @@ import {KoperasiPool} from "../src/KoperasiPool.sol";
 import {KoperasiPoolFactory} from "../src/KoperasiPoolFactory.sol";
 import {PoolGovernance} from "../src/PoolGovernance.sol";
 import {ApproveInput, Loan} from "../src/interfaces/IKoperasiPool.sol";
-import {Action, Grade, LoanStatus, MintKind, Score, SignedApproval, Signers} from "../src/types/LokarthaTypes.sol";
+import {
+    Action,
+    Grade,
+    Limits,
+    LoanStatus,
+    MintKind,
+    Score,
+    SignedApproval,
+    Signers
+} from "../src/types/LokarthaTypes.sol";
 import {Fixture} from "./utils/Fixture.sol";
 
 contract KoperasiPoolOriginationTest is Fixture {
@@ -506,6 +515,54 @@ contract KoperasiPoolOriginationTest is Fixture {
         vm.expectRevert(KoperasiPool.InsufficientIdleCash.selector);
         koperasiPool.disburse(ids[5], OFF_RAMP_REF);
         vm.stopPrank();
+    }
+
+    function test_disburse_atExactlyApprovalTtlSucceeds() public {
+        originate(LOAN, Grade.B, FIVE_MILLION, FIVE_MILLION, 8);
+        assertEq(koperasiPool.getLoan(LOAN).approvedAt, START_TIME);
+
+        vm.warp(START_TIME + Limits.APPROVAL_TTL);
+        vm.prank(operatorAddr);
+        koperasiPool.disburse(LOAN, OFF_RAMP_REF);
+        assertEq(uint8(koperasiPool.getLoan(LOAN).status), uint8(LoanStatus.Active));
+    }
+
+    function test_disburse_afterApprovalTtlReverts() public {
+        originate(LOAN, Grade.B, FIVE_MILLION, FIVE_MILLION, 8);
+
+        vm.warp(START_TIME + Limits.APPROVAL_TTL + 1);
+        vm.prank(operatorAddr);
+        vm.expectRevert(abi.encodeWithSelector(KoperasiPool.ApprovalExpired.selector, START_TIME));
+        koperasiPool.disburse(LOAN, OFF_RAMP_REF);
+        assertEq(uint8(koperasiPool.getLoan(LOAN).status), uint8(LoanStatus.Approved));
+    }
+
+    function test_disburse_revertsWhenPoolShrankBelowConcentrationLimit() public {
+        // Reviewer scenario: pool Rp100 million, Rp20 million approved (exactly the 20% cap), then the koperasi
+        // withdraws Rp70 million through the real withdrawal flow. The stale approval is now 66% of the pool.
+        deposit(POOL_FUNDS, keccak256("deposit-2"));
+        originate(LOAN, Grade.A, 2_000_000_000, 2_000_000_000, 8);
+
+        uint256 seventyMillion = 7_000_000_000;
+        bytes32 payout = keccak256("payout-drain");
+        bytes32 requestId = requestPoolWithdrawal(seventyMillion, payout);
+        vm.warp(vm.getBlockTimestamp() + Limits.DEFAULT_WITHDRAW_DELAY);
+        vm.prank(operatorAddr);
+        koperasiPool.executeWithdrawal(requestId);
+        assertEq(koperasiPool.poolValue(), 3_000_000_000);
+        assertEq(koperasiPool.idleCash(), 3_000_000_000);
+
+        vm.prank(operatorAddr);
+        vm.expectRevert(KoperasiPool.LoanExceedsPoolShare.selector);
+        koperasiPool.disburse(LOAN, OFF_RAMP_REF);
+    }
+
+    function test_disburse_atExactConcentrationLimitSucceeds() public {
+        // Rp10 million is exactly 20% of the Rp50 million pool.
+        originate(LOAN, Grade.A, 1_000_000_000, 1_000_000_000, 8);
+        vm.prank(operatorAddr);
+        koperasiPool.disburse(LOAN, OFF_RAMP_REF);
+        assertEq(uint8(koperasiPool.getLoan(LOAN).status), uint8(LoanStatus.Active));
     }
 
     // -- access and pause ------------------------------------------------------

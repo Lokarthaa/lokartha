@@ -249,6 +249,8 @@ contract PoolHandler is Fixture {
     bool public loanIdReuse;
     bool public nonMintInflow;
     bool public badOutflow;
+    /// @dev A loan was disbursed after its approval expired or above the pool share of the disbursement time.
+    bool public disbursedStale;
 
     mapping(uint8 category => uint256) public violations;
     string public lastViolation;
@@ -507,19 +509,26 @@ contract PoolHandler is Fixture {
     function _runDisburse(uint256 i, bytes32 id, address actor) internal returns (bool ok) {
         Loan memory loan = pools[i].getLoan(id);
         bool paused = pools[i].paused();
+        // An approval older than the TTL, or one that no longer fits the pool share of now, must not be disbursed.
+        bool fresh = vm.getBlockTimestamp() <= loan.approvedAt + Limits.APPROVAL_TTL;
+        uint256 value = pools[i].poolValue();
+        bool withinShare = loan.principal * Limits.BPS <= value * govs[i].getParams().maxLoanBps;
         bool legit = actor == operatorAddr && loan.status == LoanStatus.Approved && loan.termsCommitment != bytes32(0)
-            && !paused && pools[i].idleCash() >= loan.principal;
+            && !paused && fresh && pools[i].idleCash() >= loan.principal && withinShare;
         bytes4[] memory al = actor != operatorAddr
             ? _a(KoperasiPool.NotOperator.selector)
             : _a(
                 KoperasiPool.Paused.selector,
                 KoperasiPool.InvalidStatus.selector,
                 KoperasiPool.TermsNotConfirmed.selector,
-                KoperasiPool.InsufficientIdleCash.selector
+                KoperasiPool.InsufficientIdleCash.selector,
+                KoperasiPool.ApprovalExpired.selector,
+                KoperasiPool.LoanExceedsPoolShare.selector
             );
         bytes4 sel;
         (ok, sel) = _call(actor, address(pools[i]), abi.encodeCall(KoperasiPool.disburse, (id, _freshRef("payout"))));
         _settle("disburse", paused && actor == operatorAddr ? CAT_PAUSE : CAT_AUTH, ok, sel, legit, al);
+        if (ok && (!fresh || !withinShare)) disbursedStale = true;
         _obs(id);
     }
 
@@ -1820,6 +1829,16 @@ contract PoolHandler is Fixture {
         r[2] = z;
         r[3] = w;
         r[4] = v;
+    }
+
+    function _a(bytes4 x, bytes4 y, bytes4 z, bytes4 w, bytes4 v, bytes4 u) internal pure returns (bytes4[] memory r) {
+        r = new bytes4[](6);
+        r[0] = x;
+        r[1] = y;
+        r[2] = z;
+        r[3] = w;
+        r[4] = v;
+        r[5] = u;
     }
 
     function _contains(bytes4[] memory list, bytes4 sel) internal pure returns (bool) {

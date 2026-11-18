@@ -139,6 +139,8 @@ library Limits {
     uint8 internal constant MAX_RESTRUCTURES = 2;
     uint256 internal constant ATTESTATION_TTL = 30 days;
     uint256 internal constant MAX_PERIOD_AGE = 7 days;
+    /// @dev How long an approved loan can wait for disbursement before it must be approved again.
+    uint256 internal constant APPROVAL_TTL = 14 days;
 
     /// @dev Bound on signers per role, keeps signer loops finite.
     uint256 internal constant MAX_SIGNERS_PER_ROLE = 10;

@@ -15,6 +15,7 @@ struct ApproveInput {
 
 /// @notice On-chain record of a loan. Holds only commitments and amounts, never personal data.
 /// @dev Amounts are token units. `weeklyInstallment`, `totalDue` and `totalInterest` are set at disbursement.
+///      `approvedAt` is the approval timestamp; the loan must be disbursed within {Limits.APPROVAL_TTL} of it.
 struct Loan {
     LoanStatus status;
     Grade grade;
@@ -40,6 +41,7 @@ struct Loan {
     uint256 scheduleStart;
     uint256 scheduleDue;
     uint256 paidSinceSchedule;
+    uint256 approvedAt;
 }
 
 /// @title IKoperasiPool

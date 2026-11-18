@@ -123,7 +123,8 @@ contract PoolInvariantsTest is Test {
     // -- 5 ------------------------------------------------------------------------------------
 
     /// @dev No counter underflowed (no panic), idle cash is covered by the balance, and an approved principal never
-    ///      exceeded maxLoanBps of the pool value at approval time.
+    ///      exceeded maxLoanBps of the pool value at approval time, and no loan was disbursed after its approval
+    ///      expired or above that share of the pool value at disbursement time.
     function invariant_05_noUnderflowAndPrincipalWithinPoolShare() public view {
         assertEq(h.panicCount(), 0, "panic (underflow or overflow)");
         for (uint256 i; i < 2; ++i) {
@@ -134,6 +135,7 @@ contract PoolInvariantsTest is Test {
             if (!g.legitApproved) continue;
             assertLe(g.principal * Limits.BPS, uint256(g.maxLoanBps) * g.poolValueAtApprove, "principal above share");
         }
+        assertFalse(h.disbursedStale(), "disbursed after approval expiry or above the pool share of now");
     }
 
     // -- 6 ------------------------------------------------------------------------------------
