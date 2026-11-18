@@ -32,11 +32,13 @@ enum WithdrawalState {
     Cancelled
 }
 
-/// @dev A cash withdrawal request. `accountRef` is the withdrawal account registered at request time.
+/// @dev A cash withdrawal request. `accountRef` and `offRamp` are the withdrawal account and off-ramp registered
+///      at request time.
 struct Withdrawal {
     uint256 amount;
     bytes32 accountRef;
     uint256 executableAt;
+    address offRamp;
     WithdrawalState state;
 }
 
@@ -157,8 +159,8 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     event WithdrawalExecuted(bytes32 indexed requestId, uint256 amount, address offRamp);
     /// @notice A pending cash withdrawal was cancelled and its funds released.
     /// @param requestId Withdrawal identifier.
-    /// @param by The operator that submitted the cancellation.
-    event WithdrawalCancelled(bytes32 indexed requestId, address by);
+    /// @param signer The registered signer whose approval cancelled the request.
+    event WithdrawalCancelled(bytes32 indexed requestId, address signer);
 
     /// @notice An address argument is zero.
     error ZeroAddress();
@@ -236,6 +238,8 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     error WithdrawalNotReady(uint256 executableAt);
     /// @notice The withdrawal account changed since the request; cancel the request and ask again.
     error WithdrawalAccountChanged();
+    /// @notice The off-ramp changed since the request; cancel the request and ask again.
+    error WithdrawalOffRampChanged();
 
     modifier onlyOperator() {
         _requireOperator();
@@ -518,6 +522,7 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
         withdrawal.amount = amount;
         withdrawal.accountRef = accountRef;
         withdrawal.executableAt = executableAt;
+        withdrawal.offRamp = _governance.offRamp();
         withdrawal.state = WithdrawalState.Pending;
         _idleCash -= amount;
         _pendingWithdrawals += amount;
@@ -534,8 +539,10 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
         if (block.timestamp < withdrawal.executableAt) revert WithdrawalNotReady(withdrawal.executableAt);
         if (withdrawal.accountRef != _governance.withdrawalAccountRef()) revert WithdrawalAccountChanged();
 
+        address offRamp = withdrawal.offRamp;
+        if (offRamp != _governance.offRamp()) revert WithdrawalOffRampChanged();
+
         uint256 amount = withdrawal.amount;
-        address offRamp = _governance.offRamp();
         withdrawal.state = WithdrawalState.Executed;
         _pendingWithdrawals -= amount;
         emit WithdrawalExecuted(requestId, amount, offRamp);
@@ -559,7 +566,7 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
         _pendingWithdrawals -= amount;
         _idleCash += amount;
         // forge-lint: disable-next-line(reentrancy-events)
-        emit WithdrawalCancelled(requestId, msg.sender);
+        emit WithdrawalCancelled(requestId, signer.signer);
     }
 
     /// @inheritdoc IKoperasiPool
@@ -570,6 +577,11 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     {
         Withdrawal storage withdrawal = _withdrawals[requestId];
         return (withdrawal.amount, withdrawal.accountRef, withdrawal.executableAt, uint8(withdrawal.state));
+    }
+
+    /// @inheritdoc IKoperasiPool
+    function withdrawalOffRamp(bytes32 requestId) external view returns (address) {
+        return _withdrawals[requestId].offRamp;
     }
 
     /// @inheritdoc IKoperasiPool

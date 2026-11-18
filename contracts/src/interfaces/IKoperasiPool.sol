@@ -179,8 +179,8 @@ interface IKoperasiPool {
 
     /// @notice Pays a pending withdrawal to the pool's off-ramp once its delay passed. OPERATOR only;
     ///         reverts while paused.
-    /// @dev Reverts if the withdrawal account changed since the request; the funds then stay reserved
-    ///      until the request is cancelled.
+    /// @dev Reverts if the withdrawal account or the off-ramp changed since the request; the funds then
+    ///      stay reserved until the request is cancelled. Pays the off-ramp registered at request time.
     /// @param requestId Identifier of the request.
     function executeWithdrawal(bytes32 requestId) external;
 
@@ -200,6 +200,11 @@ interface IKoperasiPool {
         external
         view
         returns (uint256 amount, bytes32 accountRef, uint256 executableAt, uint8 state);
+
+    /// @notice Off-ramp a withdrawal request is bound to.
+    /// @param requestId Identifier of the request.
+    /// @return The off-ramp registered when the request was made; zero for an unknown request.
+    function withdrawalOffRamp(bytes32 requestId) external view returns (address);
 
     /// @notice Days the oldest unpaid installment is overdue.
     /// @param loanId Loan identifier.

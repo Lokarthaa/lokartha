@@ -29,7 +29,7 @@ contract KoperasiPoolWithdrawalsTest is Fixture {
 
     event WithdrawalRequested(bytes32 indexed requestId, uint256 amount, bytes32 accountRef, uint256 executableAt);
     event WithdrawalExecuted(bytes32 indexed requestId, uint256 amount, address offRamp);
-    event WithdrawalCancelled(bytes32 indexed requestId, address by);
+    event WithdrawalCancelled(bytes32 indexed requestId, address signer);
 
     function setUp() public {
         vm.warp(START_TIME);
@@ -269,6 +269,76 @@ contract KoperasiPoolWithdrawalsTest is Fixture {
         _assertEscrowInvariant();
     }
 
+    function test_request_storesOffRamp() public {
+        _request(AMOUNT, PAYOUT);
+        assertEq(koperasiPool.withdrawalOffRamp(PAYOUT), offRampAddr);
+    }
+
+    /// @dev The off-ramp is pinned at request time, like the withdrawal account.
+    function test_execute_revertsWhenOffRampChanged() public {
+        _request(AMOUNT, PAYOUT);
+        address newOffRamp = makeAddr("offRamp2");
+        _govern(ChangeKind.SetOffRamp, abi.encode(newOffRamp));
+        assertEq(poolGovernance.offRamp(), newOffRamp);
+        vm.warp(START_TIME + Limits.DEFAULT_WITHDRAW_DELAY);
+
+        vm.prank(operatorAddr);
+        vm.expectRevert(KoperasiPool.WithdrawalOffRampChanged.selector);
+        koperasiPool.executeWithdrawal(PAYOUT);
+
+        assertEq(koperasiPool.pendingWithdrawals(), AMOUNT);
+        assertEq(token.balanceOf(offRampAddr), 0);
+        assertEq(token.balanceOf(newOffRamp), 0);
+        _assertEscrowInvariant();
+
+        _cancel(PAYOUT, officerPk);
+        assertEq(koperasiPool.pendingWithdrawals(), 0);
+        assertEq(koperasiPool.idleCash(), POOL_FUNDS);
+        _assertEscrowInvariant();
+    }
+
+    /// @dev The delay is stored at request time; a later, shorter `withdrawDelay` does not shorten it.
+    function test_execute_storedDelayWinsOverLoweredParam() public {
+        // A 10 day delay is longer than the 72 hour change delay, so the lowering lands before it elapses.
+        PoolParams memory longDelay = defaultParams();
+        longDelay.withdrawDelay = 10 days;
+        _govern(ChangeKind.SetParams, abi.encode(longDelay));
+        _request(AMOUNT, PAYOUT);
+        (,, uint256 readyAt,) = koperasiPool.getWithdrawal(PAYOUT);
+        assertEq(readyAt, vm.getBlockTimestamp() + 10 days);
+
+        PoolParams memory shortDelay = defaultParams();
+        shortDelay.withdrawDelay = 5 minutes;
+        _govern(ChangeKind.SetParams, abi.encode(shortDelay));
+        assertEq(poolGovernance.getParams().withdrawDelay, 5 minutes);
+        assertLt(vm.getBlockTimestamp(), readyAt - 1);
+
+        vm.warp(readyAt - 1);
+        vm.prank(operatorAddr);
+        vm.expectRevert(abi.encodeWithSelector(KoperasiPool.WithdrawalNotReady.selector, readyAt));
+        koperasiPool.executeWithdrawal(PAYOUT);
+
+        vm.warp(readyAt);
+        vm.prank(operatorAddr);
+        koperasiPool.executeWithdrawal(PAYOUT);
+        assertEq(token.balanceOf(offRampAddr), AMOUNT);
+    }
+
+    /// @dev Approvals bind the withdrawal account: ones signed for the old account fail after a switch.
+    function test_request_approvalsForOldAccountRevertAfterSwitch() public {
+        bytes32 changeId = _propose(ChangeKind.SetWithdrawalAccount, abi.encode(keccak256("withdrawal-account-2")));
+        vm.warp(vm.getBlockTimestamp() + Limits.CHANGE_DELAY);
+        // Signed while the old account is still registered, so the approvals are still within their deadline.
+        SignedApproval[] memory approvals = _approvals(AMOUNT, PAYOUT);
+        vm.prank(operatorAddr);
+        poolGovernance.executeChange(changeId);
+
+        vm.prank(operatorAddr);
+        vm.expectRevert(abi.encodeWithSelector(PoolGovernance.InvalidSignature.selector, manager));
+        koperasiPool.requestWithdrawal(AMOUNT, PAYOUT, approvals);
+        _assertNoWithdrawal(PAYOUT);
+    }
+
     function test_execute_newRequestUsesNewAccount() public {
         bytes32 newRef = keccak256("withdrawal-account-2");
         _govern(ChangeKind.SetWithdrawalAccount, abi.encode(newRef));
@@ -289,7 +359,7 @@ contract KoperasiPoolWithdrawalsTest is Fixture {
 
         SignedApproval memory a = _sign(officerPk, Action.CancelWithdrawal, PAYOUT, bytes32(0));
         vm.expectEmit(true, false, false, true);
-        emit WithdrawalCancelled(PAYOUT, operatorAddr);
+        emit WithdrawalCancelled(PAYOUT, officer);
         vm.prank(operatorAddr);
         koperasiPool.cancelWithdrawal(PAYOUT, a);
 
@@ -438,13 +508,18 @@ contract KoperasiPoolWithdrawalsTest is Fixture {
     }
 
     /// @dev Proposes a governance change with Manager and Supervisor approvals, waits out the delay and executes it.
-    function _govern(ChangeKind kind, bytes memory payload) private {
+    function _propose(ChangeKind kind, bytes memory payload) private returns (bytes32 changeId) {
         bytes32 subject = keccak256(abi.encode(kind, keccak256(payload)));
         SignedApproval[] memory approvals = new SignedApproval[](2);
         approvals[0] = _sign(managerPk, Action.ProposeChange, subject, bytes32(0));
         approvals[1] = _sign(supervisorPk, Action.ProposeChange, subject, bytes32(0));
         vm.prank(operatorAddr);
-        bytes32 changeId = poolGovernance.proposeChange(kind, payload, approvals);
+        changeId = poolGovernance.proposeChange(kind, payload, approvals);
+    }
+
+    /// @dev Proposes a governance change with Manager and Supervisor approvals, waits out the delay and executes it.
+    function _govern(ChangeKind kind, bytes memory payload) private {
+        bytes32 changeId = _propose(kind, payload);
         vm.warp(vm.getBlockTimestamp() + Limits.CHANGE_DELAY);
         vm.prank(operatorAddr);
         poolGovernance.executeChange(changeId);
