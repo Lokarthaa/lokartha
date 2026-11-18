@@ -80,6 +80,9 @@ contract KoperasiPoolFactory is AccessControl, EIP712, IKoperasiPoolFactory {
 
     /// @notice An address argument is zero.
     error ZeroAddress();
+    /// @notice The off-ramp or fee recipient is a pool (registered, or the one being created) or its governance.
+    /// @param destination The offending address.
+    error PayoutDestinationIsPool(address destination);
     /// @notice The role admin and the operational admin must be different addresses.
     error RoleAdminIsAdmin();
     /// @notice The koperasi reference is zero.
@@ -148,6 +151,7 @@ contract KoperasiPoolFactory is AccessControl, EIP712, IKoperasiPoolFactory {
 
     /// @notice Create the pool and governance clones of a koperasi. ADMIN only.
     /// @dev Both clones are initialized in this transaction; a bare clone's `initialize` is open to anyone.
+    ///      The off-ramp and fee recipient cannot be a registered pool or the new pool or governance clone.
     /// @param koperasiRef Opaque reference of the koperasi, nonzero and unique.
     /// @param signers Initial cooperative signers.
     /// @param params Initial pool parameters.
@@ -167,9 +171,14 @@ contract KoperasiPoolFactory is AccessControl, EIP712, IKoperasiPoolFactory {
         if (koperasiRef == bytes32(0)) revert ZeroRef();
         if (offRamp == address(0) || feeRecipient == address(0)) revert ZeroAddress();
         if (poolOf[koperasiRef] != address(0)) revert KoperasiAlreadyExists(koperasiRef);
+        if (isPool[offRamp]) revert PayoutDestinationIsPool(offRamp);
+        if (isPool[feeRecipient]) revert PayoutDestinationIsPool(feeRecipient);
 
         pool = Clones.clone(POOL_IMPLEMENTATION);
         governance = Clones.clone(GOVERNANCE_IMPLEMENTATION);
+        // Payouts to a pool or governance clone would strand the funds, or let them re-enter as a deposit.
+        _requireNotClone(offRamp, pool, governance);
+        _requireNotClone(feeRecipient, pool, governance);
 
         poolOf[koperasiRef] = pool;
         governanceOf[pool] = governance;
@@ -182,6 +191,11 @@ contract KoperasiPoolFactory is AccessControl, EIP712, IKoperasiPoolFactory {
         PoolGovernance(governance).initialize(pool, this, signers, params, offRamp, withdrawalAccountRef);
         KoperasiPool(pool)
             .initialize(this, IPoolGovernance(governance), IERC20(address(_TOKEN)), koperasiRef, feeRecipient);
+    }
+
+    /// @dev Reverts when `destination` is the new pool or its governance.
+    function _requireNotClone(address destination, address pool, address governance) private pure {
+        if (destination == pool || destination == governance) revert PayoutDestinationIsPool(destination);
     }
 
     /// @notice Replace the scorer address. DEFAULT_ADMIN_ROLE only.

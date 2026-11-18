@@ -116,6 +116,42 @@ contract KoperasiPoolFactoryTest is Fixture {
         vm.stopPrank();
     }
 
+    function test_createPool_revertsWhenOffRampIsARegisteredPool() public {
+        Signers memory signers = defaultSigners();
+        PoolParams memory params = defaultParams();
+        address existing = address(koperasiPool);
+        vm.prank(adminAddr);
+        vm.expectRevert(abi.encodeWithSelector(KoperasiPoolFactory.PayoutDestinationIsPool.selector, existing));
+        factory.createPool(keccak256("k2"), signers, params, existing, feeRecipientAddr, WITHDRAWAL_ACCOUNT_REF);
+    }
+
+    function test_createPool_revertsWhenFeeRecipientIsARegisteredPool() public {
+        Signers memory signers = defaultSigners();
+        PoolParams memory params = defaultParams();
+        address existing = address(koperasiPool);
+        vm.prank(adminAddr);
+        vm.expectRevert(abi.encodeWithSelector(KoperasiPoolFactory.PayoutDestinationIsPool.selector, existing));
+        factory.createPool(keccak256("k2"), signers, params, offRampAddr, existing, WITHDRAWAL_ACCOUNT_REF);
+    }
+
+    function test_createPool_revertsWhenDestinationIsTheNewPoolOrGovernance() public {
+        Signers memory signers = defaultSigners();
+        PoolParams memory params = defaultParams();
+        // Clones are created with CREATE: the pool first, then its governance.
+        address newPool = vm.computeCreateAddress(address(factory), vm.getNonce(address(factory)));
+        address newGov = vm.computeCreateAddress(address(factory), vm.getNonce(address(factory)) + 1);
+        vm.startPrank(adminAddr);
+        vm.expectRevert(abi.encodeWithSelector(KoperasiPoolFactory.PayoutDestinationIsPool.selector, newPool));
+        factory.createPool(keccak256("k2"), signers, params, newPool, feeRecipientAddr, WITHDRAWAL_ACCOUNT_REF);
+        vm.expectRevert(abi.encodeWithSelector(KoperasiPoolFactory.PayoutDestinationIsPool.selector, newGov));
+        factory.createPool(keccak256("k2"), signers, params, newGov, feeRecipientAddr, WITHDRAWAL_ACCOUNT_REF);
+        vm.expectRevert(abi.encodeWithSelector(KoperasiPoolFactory.PayoutDestinationIsPool.selector, newPool));
+        factory.createPool(keccak256("k2"), signers, params, offRampAddr, newPool, WITHDRAWAL_ACCOUNT_REF);
+        vm.expectRevert(abi.encodeWithSelector(KoperasiPoolFactory.PayoutDestinationIsPool.selector, newGov));
+        factory.createPool(keccak256("k2"), signers, params, offRampAddr, newGov, WITHDRAWAL_ACCOUNT_REF);
+        vm.stopPrank();
+    }
+
     function test_constructor_separatesRoleAdminFromAdmin() public view {
         bytes32 defaultAdmin = factory.DEFAULT_ADMIN_ROLE();
         assertTrue(factory.hasRole(defaultAdmin, roleAdminAddr));

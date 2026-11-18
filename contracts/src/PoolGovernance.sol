@@ -6,6 +6,7 @@ import {EIP712} from "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
 import {SignatureChecker} from "@openzeppelin/contracts/utils/cryptography/SignatureChecker.sol";
 import {IKoperasiPool} from "./interfaces/IKoperasiPool.sol";
 import {IPoolGovernance} from "./interfaces/IPoolGovernance.sol";
+import {IPoolRegistry} from "./interfaces/IPoolRegistry.sol";
 import {IRoleRegistry} from "./interfaces/IRoleRegistry.sol";
 import {
     Action,
@@ -132,6 +133,9 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
     /// @notice The payout destination cannot be changed until `until`, because signers were recovered recently.
     /// @param until First timestamp a SetOffRamp or SetWithdrawalAccount change can be proposed.
     error RecoveryCooldown(uint256 until);
+    /// @notice The new off-ramp is a registered pool.
+    /// @param destination The offending address.
+    error PayoutDestinationIsPool(address destination);
     /// @notice A signer cannot cancel the change that removes itself.
     error CannotCancelOwnRemoval();
     /// @notice The delay of the change or recovery has not elapsed.
@@ -583,9 +587,10 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
         return used;
     }
 
-    /// @dev Reverts unless `payload` decodes for `kind` and its values are valid on their own.
+    /// @dev Reverts unless `payload` decodes for `kind` and its values are valid on their own. A new off-ramp must not
+    ///      be a registered pool (checked against the factory, at proposal and again at execution).
     ///      State-dependent checks (existing role, last signer of a role) run at execution.
-    function _validatePayload(ChangeKind kind, bytes memory payload) private pure {
+    function _validatePayload(ChangeKind kind, bytes memory payload) private view {
         if (kind == ChangeKind.AddSigner) {
             (address account, SignerRole role) = abi.decode(payload, (address, SignerRole));
             if (account == address(0)) revert ZeroAddress();
@@ -597,7 +602,9 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
         } else if (kind == ChangeKind.SetWithdrawalAccount) {
             abi.decode(payload, (bytes32));
         } else if (kind == ChangeKind.SetOffRamp) {
-            if (abi.decode(payload, (address)) == address(0)) revert ZeroAddress();
+            address newOffRamp = abi.decode(payload, (address));
+            if (newOffRamp == address(0)) revert ZeroAddress();
+            if (IPoolRegistry(address(_factory)).isPool(newOffRamp)) revert PayoutDestinationIsPool(newOffRamp);
         } else {
             revert InvalidChangeKind();
         }

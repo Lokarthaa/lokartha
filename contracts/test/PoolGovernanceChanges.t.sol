@@ -16,11 +16,11 @@ import {
 } from "../src/types/LokarthaTypes.sol";
 import {Fixture} from "./utils/Fixture.sol";
 import {MockKoperasiPool} from "./utils/MockKoperasiPool.sol";
-import {MockRoleRegistry} from "./utils/MockRoleRegistry.sol";
+import {MockPoolRegistry} from "./utils/MockPoolRegistry.sol";
 
 contract PoolGovernanceChangesTest is Fixture {
     PoolGovernance internal gov;
-    MockRoleRegistry internal registry;
+    MockPoolRegistry internal registry;
     MockKoperasiPool internal pool;
 
     address internal operator = makeAddr("operator");
@@ -34,7 +34,7 @@ contract PoolGovernanceChangesTest is Fixture {
 
     function setUp() public {
         vm.warp(1_800_000_000);
-        registry = new MockRoleRegistry();
+        registry = new MockPoolRegistry();
         registry.setRole(Roles.OPERATOR, operator, true);
         registry.setRole(Roles.ADMIN, admin, true);
         pool = new MockKoperasiPool();
@@ -231,6 +231,27 @@ contract PoolGovernanceChangesTest is Fixture {
         _expectProposeReverts(
             ChangeKind.SetOffRamp, abi.encode(address(0)), abi.encodePacked(PoolGovernance.ZeroAddress.selector)
         );
+    }
+
+    function test_proposeChange_setOffRampToARegisteredPoolReverts() public {
+        address otherPool = makeAddr("otherPool");
+        registry.setPool(otherPool, true);
+        bytes memory payload = abi.encode(otherPool);
+        SignedApproval[] memory approvals = _managerSupervisor(ChangeKind.SetOffRamp, payload);
+        vm.prank(operator);
+        vm.expectRevert(abi.encodeWithSelector(PoolGovernance.PayoutDestinationIsPool.selector, otherPool));
+        gov.proposeChange(ChangeKind.SetOffRamp, payload, approvals);
+    }
+
+    /// @dev A destination that became a registered pool between proposal and execution is refused at execution.
+    function test_executeChange_setOffRampRefusesAPoolRegisteredMeanwhile() public {
+        bytes32 id = _propose(ChangeKind.SetOffRamp, abi.encode(newOffRamp));
+        registry.setPool(newOffRamp, true);
+        vm.warp(vm.getBlockTimestamp() + Limits.CHANGE_DELAY);
+        vm.prank(operator);
+        vm.expectRevert(abi.encodeWithSelector(PoolGovernance.PayoutDestinationIsPool.selector, newOffRamp));
+        gov.executeChange(id);
+        assertEq(gov.offRamp(), offRamp);
     }
 
     function test_proposeChange_paramsOutOfBoundsRevert() public {

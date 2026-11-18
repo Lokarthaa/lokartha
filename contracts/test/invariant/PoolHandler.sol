@@ -827,6 +827,10 @@ contract PoolHandler is Fixture {
         uint256 i = poolSeed % 2;
         ChangeKind kind = _changeKind(kindSeed);
         (bytes memory payload, bool validPayload) = _payload(kind, valSeed, modeSeed % 9 == 0);
+        // Half of the invalid off-ramps are a registered pool instead of the zero address.
+        if (kind == ChangeKind.SetOffRamp && !validPayload && valSeed % 2 == 1) {
+            payload = abi.encode(address(pools[(valSeed / 2) % 2]));
+        }
         _begin();
         uint256 flaw = (modeSeed / 9) % 16;
         (SignedApproval[] memory aps, bytes4 asel) = _msApprovals(
@@ -840,6 +844,7 @@ contract PoolHandler is Fixture {
                 PoolGovernance.ZeroAddress.selector,
                 PoolGovernance.InvalidParams.selector,
                 PoolGovernance.RecoveryCooldown.selector,
+                PoolGovernance.PayoutDestinationIsPool.selector,
                 asel
             );
         (bool ok, bytes4 sel) =
