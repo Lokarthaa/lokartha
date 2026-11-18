@@ -24,6 +24,22 @@ import {
     SignerRole
 } from "./types/LokarthaTypes.sol";
 
+/// @dev Lifecycle of a cash withdrawal; `None` means the request id was never used.
+enum WithdrawalState {
+    None,
+    Pending,
+    Executed,
+    Cancelled
+}
+
+/// @dev A cash withdrawal request. `accountRef` is the withdrawal account registered at request time.
+struct Withdrawal {
+    uint256 amount;
+    bytes32 accountRef;
+    uint256 executableAt;
+    WithdrawalState state;
+}
+
 /// @title KoperasiPool
 /// @notice Lending pool of one koperasi. Deposits arrive only as bridge mints into this contract;
 ///         the pool tracks cash and loans with stored counters, never from the token balance.
@@ -44,6 +60,7 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     uint256 private _pendingWithdrawals;
 
     mapping(bytes32 loanId => Loan) private _loans;
+    mapping(bytes32 requestId => Withdrawal) private _withdrawals;
 
     /// @notice A deposit was credited to the pool.
     /// @param amount Amount credited, in token units.
@@ -127,6 +144,22 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     /// @param remainingPrincipal Principal still outstanding on the loan after the write-down.
     event LoanWrittenDown(bytes32 indexed loanId, uint256 amount, uint256 remainingPrincipal);
 
+    /// @notice A cash withdrawal was requested and its funds reserved.
+    /// @param requestId Withdrawal identifier (the payout reference).
+    /// @param amount Amount reserved, in token units.
+    /// @param accountRef Withdrawal account the funds are bound to.
+    /// @param executableAt First timestamp the withdrawal can be executed.
+    event WithdrawalRequested(bytes32 indexed requestId, uint256 amount, bytes32 accountRef, uint256 executableAt);
+    /// @notice A cash withdrawal was paid out to the off-ramp.
+    /// @param requestId Withdrawal identifier.
+    /// @param amount Amount sent, in token units.
+    /// @param offRamp Off-ramp that received the funds.
+    event WithdrawalExecuted(bytes32 indexed requestId, uint256 amount, address offRamp);
+    /// @notice A pending cash withdrawal was cancelled and its funds released.
+    /// @param requestId Withdrawal identifier.
+    /// @param by The operator that submitted the cancellation.
+    event WithdrawalCancelled(bytes32 indexed requestId, address by);
+
     /// @notice An address argument is zero.
     error ZeroAddress();
     /// @notice The caller is not the pool token.
@@ -191,6 +224,18 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     /// @param amount The amount to write down.
     /// @param remainingPrincipal Principal still outstanding on the loan.
     error WriteDownExceedsPrincipal(uint256 amount, uint256 remainingPrincipal);
+    /// @notice A payout reference must not be zero.
+    error ZeroPayoutRef();
+    /// @notice The payout reference was already used by a withdrawal request of this pool.
+    error PayoutRefAlreadyUsed();
+    /// @notice The withdrawal is not pending.
+    /// @param current Current state of the request: 0 none, 1 pending, 2 executed, 3 cancelled.
+    error WithdrawalNotPending(WithdrawalState current);
+    /// @notice The withdrawal delay has not elapsed.
+    /// @param executableAt First timestamp the withdrawal can be executed.
+    error WithdrawalNotReady(uint256 executableAt);
+    /// @notice The withdrawal account changed since the request; cancel the request and ask again.
+    error WithdrawalAccountChanged();
 
     modifier onlyOperator() {
         _requireOperator();
@@ -448,6 +493,86 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     }
 
     /// @inheritdoc IKoperasiPool
+    function requestWithdrawal(uint256 amount, bytes32 payoutRef, SignedApproval[] calldata approvals)
+        external
+        onlyOperator
+        whenNotPaused
+        returns (bytes32 requestId)
+    {
+        if (payoutRef == bytes32(0)) revert ZeroPayoutRef();
+        Withdrawal storage withdrawal = _withdrawals[payoutRef];
+        if (withdrawal.state != WithdrawalState.None) revert PayoutRefAlreadyUsed();
+        if (amount == 0) revert ZeroAmount();
+        if (amount > _idleCash) revert InsufficientIdleCash();
+
+        bytes32 accountRef = _governance.withdrawalAccountRef();
+        SignerRole[] memory required = new SignerRole[](2);
+        required[0] = SignerRole.Manager;
+        required[1] = SignerRole.Supervisor;
+        // Approvals are verified before any counter moves; governance is this pool's own trusted clone.
+        bytes32 paramsHash = keccak256(abi.encode(amount, accountRef));
+        // forge-lint: disable-next-line(reentrancy-no-eth)
+        _governance.verifyApprovals(Action.Withdraw, payoutRef, paramsHash, approvals, required);
+
+        uint256 executableAt = block.timestamp + _governance.getParams().withdrawDelay;
+        withdrawal.amount = amount;
+        withdrawal.accountRef = accountRef;
+        withdrawal.executableAt = executableAt;
+        withdrawal.state = WithdrawalState.Pending;
+        _idleCash -= amount;
+        _pendingWithdrawals += amount;
+        // forge-lint: disable-next-line(reentrancy-events)
+        emit WithdrawalRequested(payoutRef, amount, accountRef, executableAt);
+        return payoutRef;
+    }
+
+    /// @inheritdoc IKoperasiPool
+    function executeWithdrawal(bytes32 requestId) external nonReentrant onlyOperator whenNotPaused {
+        Withdrawal storage withdrawal = _withdrawals[requestId];
+        _requirePending(withdrawal);
+        // forge-lint: disable-next-line(block-timestamp)
+        if (block.timestamp < withdrawal.executableAt) revert WithdrawalNotReady(withdrawal.executableAt);
+        if (withdrawal.accountRef != _governance.withdrawalAccountRef()) revert WithdrawalAccountChanged();
+
+        uint256 amount = withdrawal.amount;
+        address offRamp = _governance.offRamp();
+        withdrawal.state = WithdrawalState.Executed;
+        _pendingWithdrawals -= amount;
+        emit WithdrawalExecuted(requestId, amount, offRamp);
+
+        _token.safeTransfer(offRamp, amount);
+    }
+
+    /// @inheritdoc IKoperasiPool
+    function cancelWithdrawal(bytes32 requestId, SignedApproval calldata signer) external onlyOperator {
+        Withdrawal storage withdrawal = _withdrawals[requestId];
+        _requirePending(withdrawal);
+
+        SignedApproval[] memory approvals = new SignedApproval[](1);
+        approvals[0] = signer;
+        SignerRole[] memory required = new SignerRole[](1);
+        required[0] = SignerRole.None;
+        _governance.verifyApprovals(Action.CancelWithdrawal, requestId, bytes32(0), approvals, required);
+
+        uint256 amount = withdrawal.amount;
+        withdrawal.state = WithdrawalState.Cancelled;
+        _pendingWithdrawals -= amount;
+        _idleCash += amount;
+        // forge-lint: disable-next-line(reentrancy-events)
+        emit WithdrawalCancelled(requestId, msg.sender);
+    }
+
+    /// @inheritdoc IKoperasiPool
+    function getWithdrawal(bytes32 requestId)
+        external
+        view
+        returns (uint256 amount, bytes32 accountRef, uint256 executableAt, uint8 state)
+    {
+        Withdrawal storage withdrawal = _withdrawals[requestId];
+        return (withdrawal.amount, withdrawal.accountRef, withdrawal.executableAt, uint8(withdrawal.state));
+    }
+
+    /// @inheritdoc IKoperasiPool
     function daysPastDue(bytes32 loanId) external view returns (uint256) {
         return _daysPastDue(_loans[loanId]);
     }
@@ -585,6 +710,11 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
         }
 
         if (fee != 0) _token.safeTransfer(_feeRecipient, fee);
+    }
+
+    function _requirePending(Withdrawal storage withdrawal) private view {
+        WithdrawalState current = withdrawal.state;
+        if (current != WithdrawalState.Pending) revert WithdrawalNotPending(current);
     }
 
     function _requireStatus(Loan storage loan, LoanStatus expected) private view {

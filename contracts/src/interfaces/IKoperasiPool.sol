@@ -164,6 +164,43 @@ interface IKoperasiPool {
     /// @param officer `WriteDown` approval from an Officer.
     function writeDown(bytes32 loanId, uint256 amount, SignedApproval calldata officer) external;
 
+    /// @notice Reserves idle cash for a withdrawal to the cooperative's withdrawal account. OPERATOR only;
+    ///         reverts while paused.
+    /// @dev Needs one Manager and one Supervisor approval of `Withdraw` over subject `payoutRef` and
+    ///      `keccak256(abi.encode(amount, withdrawalAccountRef))`. The request is bound to the withdrawal
+    ///      account registered now and becomes executable after the `withdrawDelay` parameter.
+    /// @param amount Amount to withdraw, in token units, nonzero and at most the idle cash.
+    /// @param payoutRef Off-chain payout reference, nonzero and never used before in this pool; it is the request id.
+    /// @param approvals Manager and Supervisor approvals, in that order.
+    /// @return requestId Identifier of the request, equal to `payoutRef`.
+    function requestWithdrawal(uint256 amount, bytes32 payoutRef, SignedApproval[] calldata approvals)
+        external
+        returns (bytes32 requestId);
+
+    /// @notice Pays a pending withdrawal to the pool's off-ramp once its delay passed. OPERATOR only;
+    ///         reverts while paused.
+    /// @dev Reverts if the withdrawal account changed since the request; the funds then stay reserved
+    ///      until the request is cancelled.
+    /// @param requestId Identifier of the request.
+    function executeWithdrawal(bytes32 requestId) external;
+
+    /// @notice Cancels a pending withdrawal and releases its funds back to the idle cash. OPERATOR only.
+    /// @dev Works while paused and after the delay, until the request is executed.
+    /// @param requestId Identifier of the request.
+    /// @param signer `CancelWithdrawal` approval over `requestId` from any registered signer.
+    function cancelWithdrawal(bytes32 requestId, SignedApproval calldata signer) external;
+
+    /// @notice A withdrawal request.
+    /// @param requestId Identifier of the request.
+    /// @return amount Amount reserved, in token units.
+    /// @return accountRef Withdrawal account the request is bound to.
+    /// @return executableAt First timestamp the request can be executed.
+    /// @return state 0 none, 1 pending, 2 executed, 3 cancelled.
+    function getWithdrawal(bytes32 requestId)
+        external
+        view
+        returns (uint256 amount, bytes32 accountRef, uint256 executableAt, uint8 state);
+
     /// @notice Days the oldest unpaid installment is overdue.
     /// @param loanId Loan identifier.
     /// @return Whole days past due; 0 unless the loan is {LoanStatus.Active} or {LoanStatus.Restructured}.
