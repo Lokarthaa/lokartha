@@ -60,6 +60,8 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
     error SignerAlreadyRegistered(address account);
     /// @notice A parameter is outside its {Limits} bound.
     error InvalidParams();
+    /// @notice No approvals were supplied; verifying nothing must never succeed.
+    error NoApprovals();
     /// @notice `approvals` and `required` differ in length.
     error ApprovalCountMismatch();
     /// @notice The approval signer is not registered.
@@ -169,6 +171,7 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
         SignerRole[] calldata required
     ) external onlyPool {
         uint256 count = approvals.length;
+        if (count == 0) revert NoApprovals();
         if (count != required.length) revert ApprovalCountMismatch();
 
         for (uint256 i; i < count; ++i) {
@@ -205,6 +208,7 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
             revert InvalidSignature(signer);
         }
 
+        // The only external call is the ERC-1271 staticcall, which cannot change state or re-enter.
         // forge-lint: disable-next-line(reentrancy-events)
         emit ApprovalUsed(signer, action, subject, approval.nonce);
     }
@@ -250,9 +254,10 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
         if (_roles[account] != SignerRole.None) revert SignerAlreadyRegistered(account);
 
         _roles[account] = role;
-        // No external call is made here; the lint mistakes the storage `push` of an earlier iteration for one.
+        _signersByRole[role].push(account);
+        // No external call is made here; the lint mistakes the storage `push` for one (it still fires
+        // when the push and emit are reordered).
         // forge-lint: disable-next-line(reentrancy-events)
         emit SignerRegistered(account, role);
-        _signersByRole[role].push(account);
     }
 }

@@ -7,6 +7,7 @@ import {PoolGovernance} from "../src/PoolGovernance.sol";
 import {IRoleRegistry} from "../src/interfaces/IRoleRegistry.sol";
 import {Action, Limits, PoolParams, SignedApproval, SignerRole, Signers} from "../src/types/LokarthaTypes.sol";
 import {Fixture} from "./utils/Fixture.sol";
+import {MockERC1271Wallet} from "./utils/MockERC1271Wallet.sol";
 import {MockRoleRegistry} from "./utils/MockRoleRegistry.sol";
 
 contract PoolGovernanceTest is Fixture {
@@ -440,5 +441,70 @@ contract PoolGovernanceTest is Fixture {
         vm.prank(pool);
         vm.expectRevert(abi.encodeWithSelector(PoolGovernance.InvalidSignature.selector, officer));
         other.verifyApprovals(Action.StartReview, SUBJECT, PARAMS_HASH, _one(a), _roles(SignerRole.Officer));
+    }
+
+    function test_verifyApprovals_emptyApprovalsRevert() public {
+        vm.expectRevert(PoolGovernance.NoApprovals.selector);
+        _verify(new SignedApproval[](0), new SignerRole[](0));
+    }
+
+    // -- ERC-1271 signers ----------------------------------------------------
+
+    /// @dev Governance clone whose only officer is the smart wallet.
+    function _walletGov(MockERC1271Wallet wallet) internal returns (PoolGovernance g) {
+        Signers memory s = _signers();
+        s.officers = new address[](1);
+        s.officers[0] = address(wallet);
+        g = _clone();
+        g.initialize(pool, IRoleRegistry(address(registry)), s, defaultParams(), offRamp, ACCOUNT_REF);
+    }
+
+    function _walletApproval(address wallet, uint256 nonce) internal view returns (SignedApproval[] memory) {
+        return
+            _one(
+                SignedApproval({signer: wallet, nonce: nonce, deadline: block.timestamp + 1 days, signature: hex"1234"})
+            );
+    }
+
+    function _verifyWallet(PoolGovernance g, SignedApproval[] memory approvals) internal {
+        vm.prank(pool);
+        g.verifyApprovals(Action.StartReview, SUBJECT, PARAMS_HASH, approvals, _roles(SignerRole.Officer));
+    }
+
+    function test_verifyApprovals_erc1271WalletMagicValueAccepted() public {
+        MockERC1271Wallet wallet = new MockERC1271Wallet();
+        PoolGovernance g = _walletGov(wallet);
+        _verifyWallet(g, _walletApproval(address(wallet), 1));
+        assertTrue(g.nonceUsed(address(wallet), 1));
+    }
+
+    function test_verifyApprovals_erc1271WalletWrongValueReverts() public {
+        MockERC1271Wallet wallet = new MockERC1271Wallet();
+        wallet.setMode(MockERC1271Wallet.Mode.WrongValue);
+        PoolGovernance g = _walletGov(wallet);
+        vm.expectRevert(abi.encodeWithSelector(PoolGovernance.InvalidSignature.selector, address(wallet)));
+        _verifyWallet(g, _walletApproval(address(wallet), 1));
+        assertFalse(g.nonceUsed(address(wallet), 1));
+    }
+
+    function test_verifyApprovals_erc1271WalletRevertingReverts() public {
+        MockERC1271Wallet wallet = new MockERC1271Wallet();
+        wallet.setMode(MockERC1271Wallet.Mode.Revert);
+        PoolGovernance g = _walletGov(wallet);
+        vm.expectRevert(abi.encodeWithSelector(PoolGovernance.InvalidSignature.selector, address(wallet)));
+        _verifyWallet(g, _walletApproval(address(wallet), 1));
+        assertFalse(g.nonceUsed(address(wallet), 1));
+    }
+
+    function test_verifyApprovals_erc1271ReentrantWalletCannotSucceed() public {
+        MockERC1271Wallet wallet = new MockERC1271Wallet();
+        wallet.setMode(MockERC1271Wallet.Mode.Reenter);
+        PoolGovernance g = _walletGov(wallet);
+        wallet.setTarget(address(g));
+        // The verifier uses STATICCALL, so the wallet's state write (and re-entry) reverts.
+        vm.expectRevert(abi.encodeWithSelector(PoolGovernance.InvalidSignature.selector, address(wallet)));
+        _verifyWallet(g, _walletApproval(address(wallet), 1));
+        assertFalse(g.nonceUsed(address(wallet), 1));
+        assertEq(wallet.reentries(), 0);
     }
 }
