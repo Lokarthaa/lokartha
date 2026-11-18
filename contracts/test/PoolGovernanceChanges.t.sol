@@ -626,14 +626,111 @@ contract PoolGovernanceChangesTest is Fixture {
         gov.executeRecovery();
     }
 
-    function test_executeRecovery_pendingChangeStaysPending() public {
-        bytes32 changeId = _propose(ChangeKind.SetOffRamp, abi.encode(newOffRamp));
-        _proposeRecovery(_newSigners());
+    function _recover() internal returns (Signers memory s) {
+        s = _newSigners();
+        _proposeRecovery(s);
         vm.warp(vm.getBlockTimestamp() + Limits.RECOVERY_DELAY);
         vm.prank(operator);
         gov.executeRecovery();
-        _execute(changeId);
+    }
+
+    function test_executeRecovery_voidsPendingChange() public {
+        bytes32 changeId = _propose(ChangeKind.SetOffRamp, abi.encode(newOffRamp));
+        _recover(); // also waits past the change's 72h
+        vm.prank(operator);
+        vm.expectRevert(PoolGovernance.StaleChange.selector);
+        gov.executeChange(changeId);
+        assertEq(gov.offRamp(), offRamp);
+    }
+
+    function test_executeRecovery_voidsPendingAddSigner() public {
+        address attacker = makeAddr("attacker");
+        bytes32 changeId = _propose(ChangeKind.AddSigner, abi.encode(attacker, SignerRole.Supervisor));
+        _recover();
+        vm.prank(operator);
+        vm.expectRevert(PoolGovernance.StaleChange.selector);
+        gov.executeChange(changeId);
+        assertEq(uint8(gov.roleOf(attacker)), uint8(SignerRole.None));
+    }
+
+    function test_executeRecovery_voidsPendingRemoveSigner() public {
+        Signers memory s = _newSigners();
+        s.officers[0] = officer2;
+        bytes32 changeId = _propose(ChangeKind.RemoveSigner, abi.encode(s.managers[0]));
+        _proposeRecovery(s);
+        vm.warp(vm.getBlockTimestamp() + Limits.RECOVERY_DELAY);
+        vm.prank(operator);
+        gov.executeRecovery();
+        vm.prank(operator);
+        vm.expectRevert(PoolGovernance.StaleChange.selector);
+        gov.executeChange(changeId);
+        assertEq(uint8(gov.roleOf(s.managers[0])), uint8(SignerRole.Manager));
+    }
+
+    function test_executeRecovery_staleChangeCanStillBeCancelledByNewSigner() public {
+        (, uint256 newOfficerPk) = makeAddrAndKey("newOfficer");
+        bytes32 changeId = _propose(ChangeKind.SetOffRamp, abi.encode(newOffRamp));
+        _recover();
+        gov.cancelChange(changeId, _sign(newOfficerPk, Action.CancelChange, changeId));
+        (,, uint256 when) = gov.pendingChange(changeId);
+        assertEq(when, 0);
+    }
+
+    function test_executeRecovery_changeProposedByNewSignersExecutes() public {
+        _recover();
+        (, uint256 newManagerPk) = makeAddrAndKey("newManager");
+        (, uint256 newSupervisorPk) = makeAddrAndKey("newSupervisor");
+        bytes memory payload = abi.encode(newOffRamp);
+        bytes32 subject = _changeSubject(ChangeKind.SetOffRamp, payload);
+        SignedApproval[] memory approvals = new SignedApproval[](2);
+        approvals[0] = _sign(newManagerPk, Action.ProposeChange, subject);
+        approvals[1] = _sign(newSupervisorPk, Action.ProposeChange, subject);
+        vm.prank(operator);
+        bytes32 id = gov.proposeChange(ChangeKind.SetOffRamp, payload, approvals);
+
+        vm.warp(vm.getBlockTimestamp() + Limits.CHANGE_DELAY);
+        _execute(id);
         assertEq(gov.offRamp(), newOffRamp);
+    }
+
+    function test_executeRecovery_cannotRunTwice() public {
+        _recover();
+        vm.prank(operator);
+        vm.expectRevert(PoolGovernance.NoPendingRecovery.selector);
+        gov.executeRecovery();
+    }
+
+    function test_executeRecovery_presignedOldApprovalsRejected() public {
+        bytes memory payload = abi.encode(newOffRamp);
+        SignedApproval[] memory approvals = _managerSupervisor(ChangeKind.SetOffRamp, payload); // unused
+        _recover();
+        vm.prank(operator);
+        vm.expectRevert(abi.encodeWithSelector(PoolGovernance.SignerNotRegistered.selector, manager));
+        gov.proposeChange(ChangeKind.SetOffRamp, payload, approvals);
+    }
+
+    function test_removeSigner_middleOfThreeKeepsStateConsistentThroughRecovery() public {
+        (address extra, uint256 extraPk) = makeAddrAndKey("extra");
+        _proposeAndExecute(ChangeKind.AddSigner, abi.encode(extra, SignerRole.Officer)); // [officer, officer2, extra]
+        _proposeAndExecute(ChangeKind.RemoveSigner, abi.encode(officer2)); // middle element
+
+        assertEq(uint8(gov.roleOf(officer2)), uint8(SignerRole.None));
+        assertEq(uint8(gov.roleOf(officer)), uint8(SignerRole.Officer));
+        assertEq(uint8(gov.roleOf(extra)), uint8(SignerRole.Officer));
+
+        // the moved element is still removable, proving the array and mapping agree
+        bytes32 id = _propose(ChangeKind.RemoveSigner, abi.encode(extra));
+        gov.cancelChange(id, _sign(extraPk, Action.CancelChange, id));
+        _proposeAndExecute(ChangeKind.RemoveSigner, abi.encode(extra));
+        assertEq(uint8(gov.roleOf(extra)), uint8(SignerRole.None));
+        _proposeAndExecute(ChangeKind.AddSigner, abi.encode(extra, SignerRole.Officer));
+
+        _recover();
+        assertEq(uint8(gov.roleOf(officer)), uint8(SignerRole.None));
+        assertEq(uint8(gov.roleOf(officer2)), uint8(SignerRole.None));
+        assertEq(uint8(gov.roleOf(extra)), uint8(SignerRole.None));
+        assertEq(uint8(gov.roleOf(manager)), uint8(SignerRole.None));
+        assertEq(uint8(gov.roleOf(supervisor)), uint8(SignerRole.None));
     }
 
     function test_cancelRecovery_oldSignerCancels() public {

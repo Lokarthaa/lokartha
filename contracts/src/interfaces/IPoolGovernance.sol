@@ -85,11 +85,13 @@ interface IPoolGovernance {
         external
         returns (bytes32 changeId);
 
-    /// @notice Apply a pending change once its 72 hour delay passed. OPERATOR only; reverts while paused.
+    /// @notice Apply a pending change once its 72 hour delay passed. OPERATOR only; reverts while paused
+    ///         and for a change proposed before the latest executed recovery (it is void).
     /// @param changeId Identifier of the change.
     function executeChange(bytes32 changeId) external;
 
-    /// @notice Cancel a pending change with the approval of any signer. Works while paused.
+    /// @notice Cancel a pending change with the approval of any current signer. Works while paused, and
+    ///         also clears a change a recovery has voided.
     /// @param changeId Identifier of the change.
     /// @param approval `CancelChange` approval over `changeId` from any registered signer.
     function cancelChange(bytes32 changeId, SignedApproval calldata approval) external;

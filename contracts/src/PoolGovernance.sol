@@ -40,13 +40,17 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
     PoolParams private _params;
 
     /// @dev A proposed change waiting out its delay. `executableAt == 0` means no such change.
+    ///      `epoch` is the signer epoch it was proposed under; a recovery voids it.
     struct PendingChange {
         ChangeKind kind;
+        uint256 epoch;
         uint256 executableAt;
         bytes payload;
     }
 
     uint256 private _proposalCount;
+    /// @dev Incremented by every executed recovery; changes proposed by an earlier signer set go stale.
+    uint256 private _signerEpoch;
     mapping(bytes32 changeId => PendingChange change) private _changes;
 
     uint256 private _recoveryCount;
@@ -118,6 +122,10 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
     error PoolPaused();
     /// @notice No pending change has this id.
     error ChangeNotPending();
+    /// @notice The change was proposed by a signer set that a recovery has since replaced.
+    error StaleChange();
+    /// @notice The change kind is not supported.
+    error InvalidChangeKind();
     /// @notice The delay of the change or recovery has not elapsed.
     error TimelockNotElapsed();
     /// @notice A signer cannot be added with {SignerRole.None}.
@@ -285,7 +293,8 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
         changeId = keccak256(abi.encode(kind, payloadHash, _proposalCount++));
         // forge-lint: disable-next-line(block-timestamp)
         uint256 executableAt = block.timestamp + Limits.CHANGE_DELAY;
-        _changes[changeId] = PendingChange({kind: kind, executableAt: executableAt, payload: payload});
+        _changes[changeId] =
+            PendingChange({kind: kind, epoch: _signerEpoch, executableAt: executableAt, payload: payload});
         // The only external call is the ERC-1271 staticcall, which cannot change state or re-enter.
         // forge-lint: disable-next-line(reentrancy-events)
         emit ChangeProposed(changeId, kind, payload, executableAt);
@@ -295,6 +304,7 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
     function executeChange(bytes32 changeId) external onlyOperator {
         PendingChange memory change = _changes[changeId];
         if (change.executableAt == 0) revert ChangeNotPending();
+        if (change.epoch != _signerEpoch) revert StaleChange();
         // forge-lint: disable-next-line(block-timestamp)
         if (block.timestamp < change.executableAt) revert TimelockNotElapsed();
         if (IKoperasiPool(_pool).paused()) revert PoolPaused();
@@ -343,6 +353,8 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
         delete _recoveryExecutableAt;
         delete _recoverySigners;
 
+        // Everything the old signers queued dies with them.
+        ++_signerEpoch;
         _clearSigners();
         _registerAll(newSigners.officers, SignerRole.Officer);
         _registerAll(newSigners.managers, SignerRole.Manager);
@@ -551,8 +563,10 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
             _validateParams(abi.decode(payload, (PoolParams)));
         } else if (kind == ChangeKind.SetWithdrawalAccount) {
             abi.decode(payload, (bytes32));
-        } else if (abi.decode(payload, (address)) == address(0)) {
-            revert ZeroAddress();
+        } else if (kind == ChangeKind.SetOffRamp) {
+            if (abi.decode(payload, (address)) == address(0)) revert ZeroAddress();
+        } else {
+            revert InvalidChangeKind();
         }
     }
 
@@ -572,6 +586,7 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
             _withdrawalAccountRef = ref;
             emit WithdrawalAccountSet(ref);
         } else {
+            // Only SetOffRamp is left: {_validatePayload} rejects any other kind.
             address newOffRamp = abi.decode(payload, (address));
             _offRamp = newOffRamp;
             emit OffRampSet(newOffRamp);
