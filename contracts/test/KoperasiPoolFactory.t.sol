@@ -173,9 +173,9 @@ contract KoperasiPoolFactoryTest is Fixture {
         token.mintToPool(address(koperasiPool), 1, MintKind.Deposit, REF_1, keccak256("loan"));
     }
 
-    function test_onMint_repaymentNotSupportedYet() public {
+    function test_onMint_revertsOnRepaymentOfUnknownLoan() public {
         vm.prank(bridgeAddr);
-        vm.expectRevert(KoperasiPool.RepaymentNotSupported.selector);
+        vm.expectRevert(KoperasiPool.UnknownLoan.selector);
         token.mintToPool(address(koperasiPool), 1, MintKind.Repayment, REF_1, keccak256("loan"));
     }
 

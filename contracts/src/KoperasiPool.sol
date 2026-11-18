@@ -9,6 +9,7 @@ import {IAttestationRegistry} from "./interfaces/IAttestationRegistry.sol";
 import {ApproveInput, IKoperasiPool, Loan} from "./interfaces/IKoperasiPool.sol";
 import {IKoperasiPoolFactory} from "./interfaces/IKoperasiPoolFactory.sol";
 import {IPoolGovernance} from "./interfaces/IPoolGovernance.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {LoanMath} from "./libraries/LoanMath.sol";
 import {
     Action,
@@ -91,6 +92,40 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     /// @param totalDue Principal plus interest over the schedule, in token units.
     /// @param offRampRef Off-chain payout reference.
     event LoanDisbursed(bytes32 indexed loanId, uint256 principal, uint256 totalDue, bytes32 offRampRef);
+    /// @notice A repayment was credited to a loan.
+    /// @dev For a defaulted or written-off loan `interestPart` is the surplus beyond the principal (a recovery).
+    /// @param loanId Loan identifier.
+    /// @param amount Amount repaid, in token units.
+    /// @param principalPart Part that reduced the outstanding principal.
+    /// @param interestPart Part that is interest, or recovery for a defaulted loan.
+    /// @param fee Service fee sent to the fee recipient, taken from the interest part.
+    /// @param paymentRef Single-use bridge reference of the payment.
+    event LoanRepaid(
+        bytes32 indexed loanId,
+        uint256 amount,
+        uint256 principalPart,
+        uint256 interestPart,
+        uint256 fee,
+        bytes32 paymentRef
+    );
+    /// @notice A loan was repaid in full.
+    /// @param loanId Loan identifier.
+    event LoanFullyRepaid(bytes32 indexed loanId);
+    /// @notice A late loan received a new schedule.
+    /// @param loanId Loan identifier.
+    /// @param newWeeks Number of weekly installments of the new schedule.
+    /// @param scheduleDue Amount due over the new schedule, in token units.
+    /// @param reasonCommitment Salted commitment over the reason.
+    event LoanRestructured(bytes32 indexed loanId, uint8 newWeeks, uint256 scheduleDue, bytes32 reasonCommitment);
+    /// @notice A loan was declared defaulted.
+    /// @param loanId Loan identifier.
+    /// @param daysPastDue Days past due at the time.
+    event LoanDefaulted(bytes32 indexed loanId, uint256 daysPastDue);
+    /// @notice Principal of a defaulted loan was written off.
+    /// @param loanId Loan identifier.
+    /// @param amount Principal written off, in token units.
+    /// @param remainingPrincipal Principal still outstanding on the loan after the write-down.
+    event LoanWrittenDown(bytes32 indexed loanId, uint256 amount, uint256 remainingPrincipal);
 
     /// @notice An address argument is zero.
     error ZeroAddress();
@@ -102,8 +137,6 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     error NotAdmin();
     /// @notice A deposit must not reference a loan.
     error DepositHasLoanId();
-    /// @notice Repayments are not handled yet.
-    error RepaymentNotSupported();
     /// @notice The caller does not hold the OPERATOR role.
     error NotOperator();
     /// @notice The pool or the whole system is paused.
@@ -138,6 +171,26 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     error TermsNotConfirmed();
     /// @notice The pool does not hold enough idle cash for the principal.
     error InsufficientIdleCash();
+    /// @notice The loan does not exist in this pool.
+    error UnknownLoan();
+    /// @notice An amount argument is zero.
+    error ZeroAmount();
+    /// @notice The repayment is larger than what is still owed.
+    /// @param amount The amount paid.
+    /// @param remainingDue What is still owed on the loan.
+    error RepaymentExceedsDue(uint256 amount, uint256 remainingDue);
+    /// @notice Restructuring needs the loan to be 1 to 90 days past due.
+    /// @param pastDueDays Days past due now.
+    error RestructureNotAllowed(uint256 pastDueDays);
+    /// @notice A loan can be restructured at most twice.
+    error RestructureLimitReached();
+    /// @notice A loan defaults only after more than 90 days past due.
+    /// @param pastDueDays Days past due now.
+    error DefaultNotReached(uint256 pastDueDays);
+    /// @notice The write-down is larger than the principal still outstanding on the loan.
+    /// @param amount The amount to write down.
+    /// @param remainingPrincipal Principal still outstanding on the loan.
+    error WriteDownExceedsPrincipal(uint256 amount, uint256 remainingPrincipal);
 
     modifier onlyOperator() {
         _requireOperator();
@@ -181,7 +234,10 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     /// @dev Token only. Works while paused: the money is already in escrow.
     function onMint(uint256 amount, MintKind kind, bytes32 ref, bytes32 loanId) external nonReentrant {
         if (msg.sender != address(_token)) revert NotToken();
-        if (kind == MintKind.Repayment) revert RepaymentNotSupported();
+        if (kind == MintKind.Repayment) {
+            _repay(loanId, amount, ref);
+            return;
+        }
         if (loanId != bytes32(0)) revert DepositHasLoanId();
 
         _idleCash += amount;
@@ -330,6 +386,73 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     }
 
     /// @inheritdoc IKoperasiPool
+    function restructure(bytes32 loanId, uint8 newWeeks, bytes32 reasonCommitment, SignedApproval calldata officer)
+        external
+        onlyOperator
+    {
+        Loan storage loan = _loans[loanId];
+        LoanStatus status = loan.status;
+        if (status != LoanStatus.Active && status != LoanStatus.Restructured) revert InvalidStatus(status);
+        if (newWeeks < Limits.MIN_WEEKS || newWeeks > Limits.MAX_WEEKS) revert InvalidTermWeeks();
+        if (reasonCommitment == bytes32(0)) revert ZeroCommitment();
+        if (loan.restructureCount >= Limits.MAX_RESTRUCTURES) revert RestructureLimitReached();
+        uint256 pastDue = _daysPastDue(loan);
+        // Day-scale window; validator timestamp drift is irrelevant.
+        // forge-lint: disable-next-line(block-timestamp)
+        if (pastDue == 0 || pastDue > Limits.DEFAULT_AFTER_DAYS) revert RestructureNotAllowed(pastDue);
+        _verifyOfficer(Action.Restructure, loanId, keccak256(abi.encode(newWeeks, reasonCommitment)), officer);
+
+        uint256 scheduleDue = loan.totalDue - loan.paid;
+        loan.status = LoanStatus.Restructured;
+        loan.restructureCount += 1;
+        loan.scheduleStart = block.timestamp;
+        loan.scheduleDue = scheduleDue;
+        loan.scheduleWeeks = newWeeks;
+        loan.paidSinceSchedule = 0;
+        loan.weeklyInstallment = Math.ceilDiv(Math.ceilDiv(scheduleDue, newWeeks), Limits.RUPIAH) * Limits.RUPIAH;
+        // forge-lint: disable-next-line(reentrancy-events)
+        emit LoanRestructured(loanId, newWeeks, scheduleDue, reasonCommitment);
+    }
+
+    /// @inheritdoc IKoperasiPool
+    function markDefault(bytes32 loanId, SignedApproval calldata officer) external onlyOperator {
+        Loan storage loan = _loans[loanId];
+        LoanStatus status = loan.status;
+        if (status != LoanStatus.Active && status != LoanStatus.Restructured) revert InvalidStatus(status);
+        uint256 pastDue = _daysPastDue(loan);
+        // Day-scale window; validator timestamp drift is irrelevant.
+        // forge-lint: disable-next-line(block-timestamp)
+        if (pastDue <= Limits.DEFAULT_AFTER_DAYS) revert DefaultNotReached(pastDue);
+        _verifyOfficer(Action.MarkDefault, loanId, bytes32(0), officer);
+
+        loan.status = LoanStatus.Defaulted;
+        // forge-lint: disable-next-line(reentrancy-events)
+        emit LoanDefaulted(loanId, pastDue);
+    }
+
+    /// @inheritdoc IKoperasiPool
+    function writeDown(bytes32 loanId, uint256 amount, SignedApproval calldata officer) external onlyOperator {
+        Loan storage loan = _loans[loanId];
+        LoanStatus status = loan.status;
+        if (status != LoanStatus.Defaulted && status != LoanStatus.WrittenOff) revert InvalidStatus(status);
+        if (amount == 0) revert ZeroAmount();
+        uint256 remaining = _remainingPrincipal(loan);
+        if (amount > remaining) revert WriteDownExceedsPrincipal(amount, remaining);
+        _verifyOfficer(Action.WriteDown, loanId, keccak256(abi.encode(amount)), officer);
+
+        loan.status = LoanStatus.WrittenOff;
+        loan.writtenDown += amount;
+        _outstandingPrincipal -= amount;
+        // forge-lint: disable-next-line(reentrancy-events)
+        emit LoanWrittenDown(loanId, amount, remaining - amount);
+    }
+
+    /// @inheritdoc IKoperasiPool
+    function daysPastDue(bytes32 loanId) external view returns (uint256) {
+        return _daysPastDue(_loans[loanId]);
+    }
+
+    /// @inheritdoc IKoperasiPool
     function getLoan(bytes32 loanId) external view returns (Loan memory) {
         return _loans[loanId];
     }
@@ -403,6 +526,65 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
 
     function _requireOperator() private view {
         if (!_factory.hasRole(Roles.OPERATOR, msg.sender)) revert NotOperator();
+    }
+
+    function _daysPastDue(Loan storage loan) private view returns (uint256) {
+        LoanStatus status = loan.status;
+        if (status != LoanStatus.Active && status != LoanStatus.Restructured) return 0;
+        return LoanMath.daysPastDue(
+            loan.scheduleStart, loan.scheduleDue, loan.scheduleWeeks, loan.paidSinceSchedule, block.timestamp
+        );
+    }
+
+    function _remainingPrincipal(Loan storage loan) private view returns (uint256) {
+        return loan.principal - loan.principalRepaid - loan.writtenDown;
+    }
+
+    /// @dev Credits a repayment already minted to the pool. Runs inside {onMint}, so it works while paused.
+    ///      On a live loan the interest share (pro rata, rounded down) carries the service fee. A defaulted
+    ///      or written-off loan applies money to the remaining principal first and takes no fee. The fee is
+    ///      sent last, after every counter is updated.
+    function _repay(bytes32 loanId, uint256 amount, bytes32 paymentRef) private {
+        Loan storage loan = _loans[loanId];
+        LoanStatus status = loan.status;
+        if (status == LoanStatus.None) revert UnknownLoan();
+        bool live = status == LoanStatus.Active || status == LoanStatus.Restructured;
+        if (!live && status != LoanStatus.Defaulted && status != LoanStatus.WrittenOff) revert InvalidStatus(status);
+        if (amount == 0) revert ZeroAmount();
+        uint256 remainingDue = loan.totalDue - loan.paid;
+        if (amount > remainingDue) revert RepaymentExceedsDue(amount, remainingDue);
+
+        uint256 remainingPrincipal = _remainingPrincipal(loan);
+        bool settles = live && amount == remainingDue;
+        uint256 principalPart;
+        uint256 interestPart;
+        if (!live) {
+            principalPart = Math.min(amount, remainingPrincipal);
+            interestPart = amount - principalPart;
+        } else if (settles) {
+            principalPart = remainingPrincipal;
+            interestPart = amount - principalPart;
+        } else {
+            interestPart = LoanMath.interestPart(amount, loan.totalInterest, loan.totalDue);
+            principalPart = Math.min(amount - interestPart, remainingPrincipal);
+            interestPart = amount - principalPart;
+        }
+        uint256 fee = live ? interestPart * _governance.getParams().serviceFeeBps / Limits.BPS : 0;
+
+        loan.paid += amount;
+        loan.paidSinceSchedule += amount;
+        loan.principalRepaid += principalPart;
+        _outstandingPrincipal -= principalPart;
+        _idleCash += amount - fee;
+        // forge-lint: disable-next-line(reentrancy-events)
+        emit LoanRepaid(loanId, amount, principalPart, interestPart, fee, paymentRef);
+        if (settles) {
+            loan.status = LoanStatus.Repaid;
+            // forge-lint: disable-next-line(reentrancy-events)
+            emit LoanFullyRepaid(loanId);
+        }
+
+        if (fee != 0) _token.safeTransfer(_feeRecipient, fee);
     }
 
     function _requireStatus(Loan storage loan, LoanStatus expected) private view {

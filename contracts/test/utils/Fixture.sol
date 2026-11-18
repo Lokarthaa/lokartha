@@ -115,6 +115,17 @@ abstract contract Fixture is Test {
         token.mintToPool(address(koperasiPool), amount, MintKind.Deposit, ref, 0);
     }
 
+    /// @dev Mints `amount` into the fixture pool as a repayment of `loanId` through the bridge.
+    function repay(bytes32 loanId, uint256 amount, bytes32 ref) internal {
+        repayTo(address(koperasiPool), loanId, amount, ref);
+    }
+
+    /// @dev Mints `amount` into `pool` as a repayment of `loanId` through the bridge.
+    function repayTo(address pool, bytes32 loanId, uint256 amount, bytes32 ref) internal {
+        vm.prank(bridgeAddr);
+        token.mintToPool(pool, amount, MintKind.Repayment, ref, loanId);
+    }
+
     /// @dev One officer, one manager and one supervisor.
     function defaultSigners() internal view returns (Signers memory s) {
         s.officers = new address[](1);

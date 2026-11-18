@@ -140,6 +140,35 @@ interface IKoperasiPool {
     /// @param offRampRef Off-chain payout reference, for reconciliation.
     function disburse(bytes32 loanId, bytes32 offRampRef) external;
 
+    /// @notice Gives a late loan a new schedule over `newWeeks` for what is still owed. OPERATOR only.
+    /// @dev Allowed while 1 to 90 days past due, at most twice per loan. `totalDue` does not change.
+    ///      Works while paused: it moves no funds.
+    /// @param loanId Loan identifier.
+    /// @param newWeeks Number of weekly installments of the new schedule, 2 to 12.
+    /// @param reasonCommitment Salted commitment over the reason, nonzero.
+    /// @param officer `Restructure` approval from an Officer.
+    function restructure(bytes32 loanId, uint8 newWeeks, bytes32 reasonCommitment, SignedApproval calldata officer)
+        external;
+
+    /// @notice Declares a loan more than 90 days past due as defaulted. OPERATOR only.
+    /// @dev Works while paused: it moves no funds.
+    /// @param loanId Loan identifier.
+    /// @param officer `MarkDefault` approval from an Officer.
+    function markDefault(bytes32 loanId, SignedApproval calldata officer) external;
+
+    /// @notice Writes off part of the principal of a defaulted loan. OPERATOR only.
+    /// @dev Lowers the outstanding principal, and therefore the pool value, without moving funds.
+    ///      Works while paused.
+    /// @param loanId Loan identifier.
+    /// @param amount Principal to write off, in token units, up to the remaining principal.
+    /// @param officer `WriteDown` approval from an Officer.
+    function writeDown(bytes32 loanId, uint256 amount, SignedApproval calldata officer) external;
+
+    /// @notice Days the oldest unpaid installment is overdue.
+    /// @param loanId Loan identifier.
+    /// @return Whole days past due; 0 unless the loan is {LoanStatus.Active} or {LoanStatus.Restructured}.
+    function daysPastDue(bytes32 loanId) external view returns (uint256);
+
     /// @notice The loan record.
     /// @param loanId Loan identifier.
     /// @return The loan; status {LoanStatus.None} when it does not exist.
