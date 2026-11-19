@@ -79,6 +79,8 @@ contract AttestationRegistry is IAttestationRegistry, AccessControl, EIP712 {
         id = a.nullifier;
         if (_attestations[id].recordedAt != 0) revert NullifierUsed();
 
+        // The error is checked below; the third return value (the error argument) is not needed.
+        // slither-disable-next-line unused-return
         (address signer, ECDSA.RecoverError err,) = ECDSA.tryRecover(_digest(a), signature);
         if (err != ECDSA.RecoverError.NoError || !hasRole(ATTESTOR_ROLE, signer)) revert InvalidSigner();
 

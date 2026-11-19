@@ -42,9 +42,10 @@ library LoanMath {
             }
             // installment = P * r * pow / (pow - 1); one mulDiv avoids an early truncation of P * r.
             // The weekly rate `r` is a deliberately truncated WAD fraction; the multiply below is intended.
-            // slither-disable-next-line divide-before-multiply
+            // slither-disable-start divide-before-multiply
             // forge-lint: disable-next-line(divide-before-multiply)
             raw = Math.mulDiv(principal, r * pow, (pow - WAD) * WAD, Math.Rounding.Ceil);
+            // slither-disable-end divide-before-multiply
         }
         return Math.ceilDiv(raw, Limits.RUPIAH) * Limits.RUPIAH;
     }

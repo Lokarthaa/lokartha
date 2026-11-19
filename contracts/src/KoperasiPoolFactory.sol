@@ -245,6 +245,8 @@ contract KoperasiPoolFactory is AccessControl, EIP712, IKoperasiPoolFactory {
         if (s.deadline < block.timestamp) revert ScoreExpired(s.deadline);
         if (scoreNonceUsed[s.nonce]) revert ScoreNonceUsed(s.nonce);
         digest = scoreDigest(s);
+        // The error is checked below; the third return value (the error argument) is not needed.
+        // slither-disable-next-line unused-return
         (address signer, ECDSA.RecoverError err,) = ECDSA.tryRecover(digest, sig);
         if (err != ECDSA.RecoverError.NoError || signer != scorer) revert InvalidScoreSignature();
 

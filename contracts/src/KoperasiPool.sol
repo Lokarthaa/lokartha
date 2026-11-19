@@ -306,6 +306,8 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
         whenNotPaused
     {
         if (applicationCommitment == bytes32(0) || consentCommitment == bytes32(0)) revert ZeroCommitment();
+        // The factory is this pool's own trusted deployer; submit is nonReentrant.
+        // slither-disable-next-line reentrancy-no-eth
         _factory.consumeLoanId(applicationRef);
 
         Loan storage loan = _loans[applicationRef];
@@ -347,6 +349,8 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
         _requireStatus(loan, LoanStatus.UnderReview);
         if (input.decisionCommitment == bytes32(0)) revert ZeroCommitment();
 
+        // The factory is this pool's own trusted deployer; approve is nonReentrant.
+        // slither-disable-next-line reentrancy-no-eth
         bytes32 scoreDigest = _factory.consumeScore(score, scoreSig);
         PoolParams memory params = _governance.getParams();
         _checkScore(loanId, score, attestationIds);
@@ -546,10 +550,12 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
         SignerRole[] memory required = new SignerRole[](2);
         required[0] = SignerRole.Manager;
         required[1] = SignerRole.Supervisor;
-        // Approvals are verified before any counter moves; governance is this pool's own trusted clone.
         bytes32 paramsHash = keccak256(abi.encode(amount, accountRef));
+        // Approvals are verified before any counter moves; governance is this pool's own trusted clone.
+        // slither-disable-start reentrancy-no-eth
         // forge-lint: disable-next-line(reentrancy-no-eth)
         _governance.verifyApprovals(Action.Withdraw, payoutRef, paramsHash, approvals, required);
+        // slither-disable-end reentrancy-no-eth
 
         uint256 executableAt = block.timestamp + _governance.getParams().withdrawDelay;
         withdrawal.amount = amount;
@@ -592,6 +598,8 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
         approvals[0] = signer;
         SignerRole[] memory required = new SignerRole[](1);
         required[0] = SignerRole.None;
+        // Governance is this pool's own trusted clone; cancelWithdrawal is nonReentrant.
+        // slither-disable-next-line reentrancy-no-eth
         _governance.verifyApprovals(Action.CancelWithdrawal, requestId, bytes32(0), approvals, required);
 
         uint256 amount = withdrawal.amount;
@@ -775,6 +783,8 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
         approvals[0] = officer;
         SignerRole[] memory required = new SignerRole[](1);
         required[0] = SignerRole.Officer;
+        // Governance is this pool's own trusted clone; every caller is also nonReentrant.
+        // slither-disable-next-line reentrancy-no-eth
         _governance.verifyApprovals(action, loanId, paramsHash, approvals, required);
     }
 
@@ -816,6 +826,8 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
         if (required.length == 2) required[1] = SignerRole.Manager;
         bytes32 paramsHash =
             keccak256(abi.encode(input.principal, input.termWeeks, input.decisionCommitment, scoreDigest));
+        // Governance is this pool's own trusted clone; every caller is also nonReentrant.
+        // slither-disable-next-line reentrancy-no-eth
         _governance.verifyApprovals(Action.Approve, loanId, paramsHash, approvals, required);
     }
 }
