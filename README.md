@@ -30,24 +30,60 @@ Secrets live only in `.env`. Set `POSTGRES_PASSWORD` before `bun run db:up`; the
 
 Run from the repository root with `bun run <script>`.
 
-| Script              | Description                                                                   |
-| ------------------- | ----------------------------------------------------------------------------- |
-| `check`             | Full verification: `check:ts` then `check:contracts`                          |
-| `check:ts`          | Biome, typecheck and unit tests                                               |
-| `check:contracts`   | `forge fmt --check`, `forge build` (warnings fail the build) and `forge test` |
-| `typecheck`         | `tsc --noEmit` for the root and every `@lokartha/*` package                   |
-| `test`              | Unit tests with Vitest                                                        |
-| `lint` / `fmt`      | Lint or format with Biome                                                     |
-| `hooks:install`     | Install the git hooks (lefthook)                                              |
-| `db:up` / `db:down` | Start or stop the local Postgres                                              |
+| Script                   | Description                                                                             |
+| ------------------------ | --------------------------------------------------------------------------------------- |
+| `check`                  | Full verification: `check:ts` then `check:contracts`                                    |
+| `check:ts`               | Biome, typecheck and unit tests                                                         |
+| `check:contracts`        | `forge fmt --check`, `forge build` (warnings fail the build) and `forge test`           |
+| `typecheck`              | `tsc --noEmit` for the root and every `@lokartha/*` package                             |
+| `test`                   | Unit tests with Vitest                                                                  |
+| `lint` / `fmt`           | Lint or format with Biome                                                               |
+| `contracts:deploy:local` | Deploy the contracts to a local anvil node and write `contracts/deployments/31337.json` |
+| `contracts:demo:local`   | Seed a demo koperasi with a Rp50,000,000 pool and run one Rp5,000,000 loan to Active    |
+| `abi:export`             | Export contract ABIs to `packages/shared/src/abi` (run `forge build` first)             |
+| `hooks:install`          | Install the git hooks (lefthook)                                                        |
+| `db:up` / `db:down`      | Start or stop the local Postgres                                                        |
+
+## Running the contracts locally
+
+Start anvil in a separate terminal, then deploy and run the demo:
+
+```sh
+anvil
+bun run contracts:deploy:local
+bun run contracts:demo:local
+```
+
+The local scripts use anvil's public development keys. Never use them on a real network. Restart anvil before running the demo again.
+
+To deploy to Base Sepolia, fill in the role keys and `ROLE_ADMIN_ADDRESS` in `.env` (all distinct), then from `contracts/`:
+
+```sh
+forge script script/Deploy.s.sol --rpc-url $BASE_SEPOLIA_RPC_URL            # dry run
+forge script script/Deploy.s.sol --rpc-url $BASE_SEPOLIA_RPC_URL --broadcast
+```
+
+A broadcast writes `contracts/deployments/<chainId>.json`.
+
+## Contracts
+
+| Contract              | Role                                                                                                    |
+| --------------------- | ------------------------------------------------------------------------------------------------------- |
+| `KoperasiPoolFactory` | Holds global roles and creates one pool and one governance contract per koperasi (EIP-1167 clones)      |
+| `KoperasiPool`        | Holds the koperasi's cash and records loans: origination, disbursement, repayment, default, withdrawals |
+| `PoolGovernance`      | Koperasi signers (officer, manager, supervisor), EIP-712 approvals, time-locked changes and recovery    |
+| `AttestationRegistry` | Records attestations of verified cash-flow evidence as salted commitments; no personal data on-chain    |
+| `MockIDRX`            | Test token mirroring the Rupiah escrow balance; only the bridge role can mint into a pool               |
+
+Tokens leave a pool only to the koperasi-approved off-ramp or to the fixed fee recipient. Interest is effective (annuity) with equal weekly installments.
 
 ## Project structure
 
 ```
-contracts/          Foundry project (OpenZeppelin Contracts, forge-std)
-packages/shared/    Shared TypeScript types and constants
+contracts/          Solidity contracts, tests and deploy scripts (Foundry)
+packages/shared/    Shared TypeScript types, constants and contract ABIs
 scripts/            Repository scripts
 .github/workflows/  CI: commit lint, TypeScript, contracts, Slither, secret scan, dependency audit
 ```
 
-Planned: core contracts in `contracts/src`, `apps/api` (Hono on Bun), `apps/web` (Next.js), `apps/indexer` (Envio) and `apps/demo-sources` (mock data sources for zkTLS).
+Planned: `apps/api` (Hono on Bun), `apps/web` (Next.js), `apps/indexer` (Envio) and `apps/demo-sources` (mock data sources for zkTLS).

@@ -13,8 +13,18 @@ evm_version = "osaka"
 optimizer = true
 # PRD 11: the build must be warning-free, so compiler warnings fail the build.
 deny = "warnings"
+# Third-party code under lib/ is not ours to fix: OpenZeppelin ECDSA 5.x names a local
+# `error`, which solc 0.8.38 warns about (6335). Warnings in src/ and test/ still fail the build.
+ignored_warnings_from = ["lib"]
+# Deploy and Demo scripts read and write the per-chain deployment files here.
+fs_permissions = [{ access = "read-write", path = "./deployments" }]
 
 [fuzz]
 runs = 256
 
 [fmt]
+
+[invariant]
+runs = 64
+depth = 64
+fail_on_revert = false
