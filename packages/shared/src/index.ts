@@ -37,4 +37,23 @@ export {
   QrisSettlement,
   QrisSettlements,
 } from "./evidence";
+export {
+  BELANJA_KEYWORDS,
+  type CategorizeContext,
+  type CategorizedTx,
+  type Category,
+  type CategoryResult,
+  categorize,
+  EWALLET_TOPUP_KEYWORDS,
+  GAJI_KEYWORDS,
+  MOCK_LENDERS,
+  MOCK_SUPPLIERS,
+  namesMatch,
+  normalizeName,
+  PINJAMAN_KEYWORDS,
+  QRIS_AGGREGATORS,
+  QRIS_KEYWORDS,
+  SETOR_TUNAI_KEYWORDS,
+  TARIK_TUNAI_KEYWORDS,
+} from "./features";
 export { fromUnits, isoDate, rupiah, toUnits, UNITS_PER_RUPIAH } from "./money";
