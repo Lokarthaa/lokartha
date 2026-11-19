@@ -22,7 +22,29 @@ describe("normalizeName", () => {
   });
 });
 
+describe("normalizeName diacritics and dot-less titles", () => {
+  it("strips diacritics before comparing", () => {
+    expect(normalizeName("José García")).toBe("JOSE GARCIA");
+  });
+
+  it("strips dot-less titles as whole tokens", () => {
+    expect(normalizeName("Hj Siti Aminah")).toBe("SITI AMINAH");
+    expect(normalizeName("Dr Ir Budi SE ST SKom SH MM")).toBe("BUDI");
+  });
+
+  it("keeps a lone H token unless written H.", () => {
+    expect(normalizeName("H Josjis")).toBe("H JOSJIS");
+    expect(normalizeName("H. Josjis")).toBe("JOSJIS");
+  });
+});
+
 describe("namesMatch", () => {
+  it("matches names with and without diacritics", () => {
+    expect(namesMatch("José García", "JOSE GARCIA")).toBe(true);
+    expect(namesMatch("José", "José")).toBe(true);
+    expect(namesMatch("Müller", "Mller")).toBe(false);
+  });
+
   it("matches after normalization", () => {
     expect(namesMatch("H. Josjis, S.E.", "JOSJIS")).toBe(true);
   });

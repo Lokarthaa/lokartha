@@ -1,10 +1,10 @@
 // Synthetic, clearly fictional names for the testnet MVP. No real brands.
 
 export const MOCK_LENDERS: readonly string[] = [
-  "DANA KILAT",
+  "PINJAM KILAT TIRUAN",
   "PINJAM CEPAT NUSANTARA",
   "KREDIT SIGAP TIRUAN",
-  "UANG CAIR MANDIRI",
+  "UANG CAIR TIRUAN",
   "TALANGAN INSTAN",
   "MODAL KILAT SEJAHTERA",
   "PAYLATER FIKTIF",
@@ -26,12 +26,19 @@ export const QRIS_AGGREGATORS: readonly string[] = [
   "PENYELESAIAN QR FIKTIF",
 ];
 
-export const PINJAMAN_KEYWORDS: readonly string[] = [
+// Debits: installment-style words are enough to mark a loan payment.
+export const PINJAMAN_DEBIT_KEYWORDS: readonly string[] = [
   "angsuran",
   "cicilan",
-  "pinjaman",
-  "pencairan",
   "kredit",
+  "pinjaman",
+  "paylater",
+];
+
+// Credits: plain "kredit", "cicilan" and "pencairan" are too ambiguous (customer payments).
+export const PINJAMAN_CREDIT_KEYWORDS: readonly string[] = [
+  "pencairan pinjaman",
+  "pinjaman",
   "paylater",
 ];
 

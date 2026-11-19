@@ -5,7 +5,8 @@ import {
   GAJI_KEYWORDS,
   MOCK_LENDERS,
   MOCK_SUPPLIERS,
-  PINJAMAN_KEYWORDS,
+  PINJAMAN_CREDIT_KEYWORDS,
+  PINJAMAN_DEBIT_KEYWORDS,
   QRIS_AGGREGATORS,
   QRIS_KEYWORDS,
   SETOR_TUNAI_KEYWORDS,
@@ -41,9 +42,10 @@ function hasKeyword(text: string, keywords: readonly string[]): boolean {
 function matchesList(name: string, list: readonly string[]): boolean {
   const n = normalizeName(name);
   if (n === "") return false;
+  const padded = ` ${n} `;
   return list.some((entry) => {
     const e = normalizeName(entry);
-    return e !== "" && n.includes(e);
+    return e !== "" && padded.includes(` ${e} `);
   });
 }
 
@@ -54,9 +56,13 @@ export function categorize(
   const text = `${tx.description} ${tx.counterpartyName}`;
   const isIn = tx.direction === "in";
 
+  const loanKeywords = isIn
+    ? PINJAMAN_CREDIT_KEYWORDS
+    : PINJAMAN_DEBIT_KEYWORDS;
   if (
-    hasKeyword(text, PINJAMAN_KEYWORDS) ||
-    matchesList(tx.counterpartyName, MOCK_LENDERS)
+    hasKeyword(text, loanKeywords) ||
+    matchesList(tx.counterpartyName, MOCK_LENDERS) ||
+    matchesList(tx.description, MOCK_LENDERS)
   ) {
     return {
       category: "pinjaman",

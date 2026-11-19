@@ -30,8 +30,8 @@ describe("categorize", () => {
     const r = categorize(
       tx({
         direction: "out",
-        description: "ANGSURAN DANA KILAT",
-        counterpartyName: "DANA KILAT",
+        description: "ANGSURAN PINJAM KILAT TIRUAN",
+        counterpartyName: "PINJAM KILAT TIRUAN",
       }),
       ctx,
     );
@@ -52,22 +52,83 @@ describe("categorize", () => {
     expect(r.confidence).toBe(0.95);
   });
 
-  it.each([
-    "angsuran",
-    "cicilan",
-    "pinjaman",
-    "pencairan",
-    "kredit",
-    "paylater",
-  ])("pinjaman: keyword %s", (kw) => {
+  it.each(["angsuran", "cicilan", "pinjaman", "kredit", "paylater"])(
+    "pinjaman: debit keyword %s",
+    (kw) => {
+      expect(
+        categorize(
+          tx({ direction: "out", description: `bayar ${kw} bulan ini` }),
+          ctx,
+        ).category,
+      ).toBe("pinjaman");
+    },
+  );
+
+  it.each(["pinjaman", "paylater", "pencairan pinjaman"])(
+    "pinjaman: credit keyword %s",
+    (kw) => {
+      expect(
+        categorize(tx({ description: `${kw} bulan ini` }), ctx).category,
+      ).toBe("pinjaman");
+    },
+  );
+
+  it("pinjaman: debit CICILAN MOTOR", () => {
     expect(
-      categorize(tx({ description: `bayar ${kw} bulan ini` }), ctx).category,
+      categorize(tx({ direction: "out", description: "CICILAN MOTOR" }), ctx)
+        .category,
     ).toBe("pinjaman");
+  });
+
+  it("pinjaman: credit PENCAIRAN PINJAMAN", () => {
+    expect(
+      categorize(tx({ description: "PENCAIRAN PINJAMAN" }), ctx).category,
+    ).toBe("pinjaman");
+  });
+
+  it.each([
+    "PEMBAYARAN KARTU KREDIT PELANGGAN",
+    "CICILAN BARANG DAGANGAN",
+    "PENCAIRAN SALDO PENJUALAN",
+  ])("credit %s is a sale, not a loan", (description) => {
+    const r = categorize(tx({ description }), ctx);
+    expect(r.category).toBe("penjualan");
+    expect(r.confidence).toBe(0.8);
+  });
+
+  it("lender in description with neutral counterparty is pinjaman", () => {
+    expect(
+      categorize(
+        tx({
+          description: "transfer dari UANG CAIR TIRUAN",
+          counterpartyName: "PT PERANTARA",
+        }),
+        ctx,
+      ).category,
+    ).toBe("pinjaman");
+  });
+
+  it("lender names match on whole words only", () => {
+    expect(
+      categorize(
+        tx({
+          counterpartyName: "XPINJAM KILAT TIRUANN",
+          description: "transfer",
+        }),
+        ctx,
+      ).category,
+    ).toBe("penjualan");
+    expect(
+      categorize(
+        tx({ counterpartyName: "UANG CAIR TIRUANKU", description: "transfer" }),
+        ctx,
+      ).category,
+    ).toBe("penjualan");
   });
 
   it("pinjaman: keyword in counterparty name, case-insensitive", () => {
     expect(
-      categorize(tx({ counterpartyName: "Paylater Pay" }), ctx).category,
+      categorize(tx({ counterpartyName: "Paylater Tiruan" }), ctx).category,
     ).toBe("pinjaman");
   });
 
@@ -99,13 +160,13 @@ describe("categorize", () => {
         tx({ direction: "out", description: "bayar gaji karyawan" }),
         ctx,
       ).category,
-    ).not.toBe("gaji");
+    ).toBe("lainnya");
   });
 
   it("tarik_tunai: debit with ATM keywords", () => {
     for (const description of [
       "TARIK TUNAI",
-      "ATM BERSAMA",
+      "ATM TIRUAN",
       "Cash Withdrawal",
     ]) {
       const r = categorize(tx({ direction: "out", description }), ctx);
@@ -115,9 +176,9 @@ describe("categorize", () => {
   });
 
   it("tarik_tunai only applies to debits", () => {
-    expect(
-      categorize(tx({ description: "ATM setoran" }), ctx).category,
-    ).not.toBe("tarik_tunai");
+    expect(categorize(tx({ description: "ATM setoran" }), ctx).category).toBe(
+      "penjualan",
+    );
   });
 
   it("atm keyword needs a word boundary", () => {
@@ -194,7 +255,7 @@ describe("categorize", () => {
     expect(
       categorize(tx({ direction: "out", description: "SETOR TUNAI" }), ctx)
         .category,
-    ).not.toBe("penjualan");
+    ).toBe("lainnya");
   });
 
   it("penjualan: small credit up to Rp2 juta, 0.8", () => {
