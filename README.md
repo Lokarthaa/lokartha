@@ -1,54 +1,52 @@
 # Lokartha
 
-Lokartha adalah platform pinjaman UMKM lewat koperasi. Penilaian kelayakan memakai bukti arus kas yang diverifikasi dengan zkTLS, dan pencatatan pinjaman dilakukan on-chain. MVP ini hanya berjalan di testnet Base Sepolia, dengan dana dan data sintetis.
+Lokartha is a lending platform for micro businesses that borrow through cooperatives (koperasi). Creditworthiness is assessed from cash-flow evidence verified with zkTLS, and every loan is recorded on-chain. Each koperasi lends from its own pool; Lokartha relays all transactions but cannot move pool funds without the koperasi's signed approval.
 
-## Dokumen
+This repository is an MVP that runs on the Base Sepolia testnet with synthetic money and data only.
 
-PRD (MVP Mikro sebagai acuan utama, MVP untuk segmen Kecil dan Menengah), spec, dan rencana implementasi per milestone disimpan lokal di `docs/` dan tidak di-commit.
+## Prerequisites
 
-## Prasyarat
+- [Bun](https://bun.sh) 1.4.4 (pinned through `packageManager` in `package.json`)
+- Node.js 22.15 or newer
+- [Foundry](https://book.getfoundry.sh) (`forge`, `anvil`, `cast`)
+- [gitleaks](https://github.com/gitleaks/gitleaks), used by the pre-commit hook
+- Docker with Compose, for the local database
+- [Slither](https://github.com/crytic/slither) (optional; it also runs in CI)
 
-- [Bun](https://bun.sh) 1.4.4 (dipin lewat `packageManager` di `package.json`).
-- Node.js ≥ 22.15.
-- `gitleaks` sebagai biner sistem. Hook pre-commit menjalankannya pada setiap commit, jadi tanpa `gitleaks` semua commit gagal.
-- [Foundry](https://book.getfoundry.sh) (`forge`). Wajib untuk commit yang menyertakan file `contracts/**/*.sol`, karena hook menjalankan `forge fmt --check`.
-- Docker dengan Compose, untuk `bun run db:up`. Pengguna harus bisa mengakses Docker daemon.
-- Slither (opsional, untuk analisis statis kontrak di lokal).
-
-## Setup pertama
+## Getting started
 
 ```sh
+git clone --recurse-submodules https://github.com/Lokarthaa/lokartha.git
+cd lokartha
 bun install
 bun run hooks:install
-cp .env.example .env   # lalu isi nilainya
+cp .env.example .env   # then fill in the values
 bun run db:up
 ```
 
-Rahasia hanya disimpan di `.env`, yang tidak pernah di-commit. Isi `POSTGRES_PASSWORD` di `.env` sebelum `bun run db:up`; tanpa itu Compose menolak berjalan. Database Postgres hanya mendengarkan di `127.0.0.1:54320`.
+Secrets live only in `.env`. Set `POSTGRES_PASSWORD` before `bun run db:up`; the database listens on `127.0.0.1:54320` only.
 
-## Skrip
+## Scripts
 
-Semua dijalankan dari root repo dengan `bun run <skrip>`.
+Run from the repository root with `bun run <script>`.
 
-| Skrip                    | Fungsi                                                                                                  |
-| ------------------------ | ------------------------------------------------------------------------------------------------------- |
-| `typecheck`              | Menjalankan `tsc --noEmit` di root, lalu `typecheck` di setiap paket `@lokartha/*`.                     |
-| `test`                   | Menjalankan semua test dengan `vitest run`.                                                             |
-| `lint`                   | Menjalankan `biome lint .`.                                                                             |
-| `fmt`                    | Memformat semua file dengan `biome format --write .`.                                                   |
-| `check:ts`               | Biome CI, typecheck, dan test.                                                                          |
-| `check:contracts`        | `forge fmt --check`, `forge build` (peringatan dianggap gagal), dan `forge test`.                       |
-| `check`                  | Verifikasi akhir sebelum push: `check:ts` lalu `check:contracts`.                                       |
-| `contracts:deploy:local` | Men-deploy kontrak ke anvil lokal (`127.0.0.1:8545`) dan menulis `contracts/deployments/31337.json`.    |
-| `contracts:demo:local`   | Menjalankan demo di anvil: Koperasi Sejahtera, setoran Rp50 juta, satu pinjaman Rp5 juta sampai Active. |
-| `abi:export`             | Menghasilkan ABI kontrak ke `packages/shared/src/abi/index.ts` dari `contracts/out`.                    |
-| `hooks:install`          | Memasang git hook lefthook (pre-commit, commit-msg, pre-push).                                          |
-| `db:up`                  | Menjalankan Postgres lokal lewat Docker Compose dan menunggu sampai sehat.                              |
-| `db:down`                | Menghentikan Postgres lokal.                                                                            |
+| Script                   | Description                                                                             |
+| ------------------------ | --------------------------------------------------------------------------------------- |
+| `check`                  | Full verification: `check:ts` then `check:contracts`                                    |
+| `check:ts`               | Biome, typecheck and unit tests                                                         |
+| `check:contracts`        | `forge fmt --check`, `forge build` (warnings fail the build) and `forge test`           |
+| `typecheck`              | `tsc --noEmit` for the root and every `@lokartha/*` package                             |
+| `test`                   | Unit tests with Vitest                                                                  |
+| `lint` / `fmt`           | Lint or format with Biome                                                               |
+| `contracts:deploy:local` | Deploy the contracts to a local anvil node and write `contracts/deployments/31337.json` |
+| `contracts:demo:local`   | Seed a demo koperasi with a Rp50,000,000 pool and run one Rp5,000,000 loan to Active    |
+| `abi:export`             | Export contract ABIs to `packages/shared/src/abi` (run `forge build` first)             |
+| `hooks:install`          | Install the git hooks (lefthook)                                                        |
+| `db:up` / `db:down`      | Start or stop the local Postgres                                                        |
 
-## Jalankan lokal
+## Running the contracts locally
 
-Jalankan anvil di terminal terpisah, lalu deploy dan demo dari root repo:
+Start anvil in a separate terminal, then deploy and run the demo:
 
 ```sh
 anvil
@@ -56,38 +54,36 @@ bun run contracts:deploy:local
 bun run contracts:demo:local
 ```
 
-Skrip ini memakai kunci pengembangan bawaan anvil yang bersifat publik. Kunci itu hanya untuk anvil lokal dan tidak boleh dipakai di jaringan mana pun yang nyata. Demo hanya berjalan di chain 31337 dan membuat koperasi bernama tetap, jadi jalankan ulang `anvil` sebelum mengulang demo. Untuk Base Sepolia, isi kelima kunci peran di `.env` (semuanya harus berbeda), lalu jalankan `forge script script/Deploy.s.sol --rpc-url $BASE_SEPOLIA_RPC_URL` dari `contracts/` (tambahkan `--broadcast` bila sudah yakin; tanpa `--broadcast` tidak ada file deployment yang ditulis). Hasil broadcast non-lokal di `contracts/broadcast/` dan `contracts/deployments/<chainId>.json` sengaja tidak di-ignore, supaya catatan deployment Base Sepolia yang nyata bisa di-commit. Perintah `bun run abi:export` membutuhkan `forge build` lebih dulu.
+The local scripts use anvil's public development keys. Never use them on a real network. Restart anvil before running the demo again.
 
-## Aturan commit
+To deploy to Base Sepolia, fill in the role keys and `ROLE_ADMIN_ADDRESS` in `.env` (all distinct), then from `contracts/`:
 
-Ringkasan dari PRD MVP Mikro bagian 11.1. commitlint dan hook menegakkan formatnya.
-
-- Format [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/): `<type>(<scope>): <deskripsi>`.
-- `type`: `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`, `ci`, `chore`, `style`, `revert`.
-- `scope` (wajib): `contracts`, `web`, `api`, `indexer`, `demo-sources`, `shared`, `docs`, `repo`.
-- Deskripsi dalam bahasa Inggris, kalimat perintah, huruf kecil di awal, tanpa titik di akhir. Baris pertama ≤ 72 karakter.
-- Tanpa trailer `Co-Authored-By` dan tanpa atribusi AI apa pun, di commit maupun deskripsi PR. Aturan ini dijaga penulis commit; commitlint tidak memeriksanya.
-- Satu commit untuk satu fitur atau perubahan logis yang selesai. Test, lint, dan typecheck harus lolos sebelum commit.
-- Dilarang `--no-verify` dan force push ke `main`.
-- File instruksi agent (`CLAUDE.md`, `AGENTS.md`, dan sejenisnya), `docs/`, dan `tooling/` sengaja masuk `.gitignore` dan tidak pernah di-commit.
-
-## Struktur folder
-
-Sudah ada:
-
-```
-contracts/          Foundry: OpenZeppelin v5.6.1 dan forge-std (submodule di lib/)
-packages/shared/    tipe dan konstanta bersama (@lokartha/shared)
-scripts/            skrip pemeriksaan kontrak
-.github/            workflow CI
+```sh
+forge script script/Deploy.s.sol --rpc-url $BASE_SEPOLIA_RPC_URL            # dry run
+forge script script/Deploy.s.sol --rpc-url $BASE_SEPOLIA_RPC_URL --broadcast
 ```
 
-Direncanakan pada milestone berikutnya (lihat bagian 6 PRD MVP Mikro):
+A broadcast writes `contracts/deployments/<chainId>.json`.
+
+## Contracts
+
+| Contract              | Role                                                                                                    |
+| --------------------- | ------------------------------------------------------------------------------------------------------- |
+| `KoperasiPoolFactory` | Holds global roles and creates one pool and one governance contract per koperasi (EIP-1167 clones)      |
+| `KoperasiPool`        | Holds the koperasi's cash and records loans: origination, disbursement, repayment, default, withdrawals |
+| `PoolGovernance`      | Koperasi signers (officer, manager, supervisor), EIP-712 approvals, time-locked changes and recovery    |
+| `AttestationRegistry` | Records attestations of verified cash-flow evidence as salted commitments; no personal data on-chain    |
+| `MockIDRX`            | Test token mirroring the Rupiah escrow balance; only the bridge role can mint into a pool               |
+
+Tokens leave a pool only to the koperasi-approved off-ramp or to the fixed fee recipient. Interest is effective (annuity) with equal weekly installments.
+
+## Project structure
 
 ```
-contracts/src/      (direncanakan) kontrak M1
-apps/web/           (direncanakan) Next.js
-apps/api/           (direncanakan) Hono di Bun
-apps/indexer/       (direncanakan) Envio HyperIndex
-apps/demo-sources/  (direncanakan) sumber data tiruan untuk zkTLS
+contracts/          Solidity contracts, tests and deploy scripts (Foundry)
+packages/shared/    Shared TypeScript types, constants and contract ABIs
+scripts/            Repository scripts
+.github/workflows/  CI: commit lint, TypeScript, contracts, Slither, secret scan, dependency audit
 ```
+
+Planned: `apps/api` (Hono on Bun), `apps/web` (Next.js), `apps/indexer` (Envio) and `apps/demo-sources` (mock data sources for zkTLS).
