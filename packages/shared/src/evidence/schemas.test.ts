@@ -73,9 +73,15 @@ describe("BankStatement", () => {
     ).toBe(true);
   });
 
-  it("rejects a negative opening balance", () => {
+  it("accepts a negative opening balance (overdraft)", () => {
     expect(
       BankStatement.safeParse({ ...statement, openingBalance: -1 }).success,
+    ).toBe(true);
+  });
+
+  it("rejects a fractional opening balance", () => {
+    expect(
+      BankStatement.safeParse({ ...statement, openingBalance: 1.5 }).success,
     ).toBe(false);
   });
 });

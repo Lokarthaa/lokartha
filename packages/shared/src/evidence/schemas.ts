@@ -7,7 +7,7 @@ export const BankTransaction = z.object({
   direction: z.enum(["in", "out"]),
   counterpartyName: z.string(),
   description: z.string(),
-  balanceAfter: z.number().int(),
+  balanceAfter: z.number().int().safe(),
 });
 export type BankTransaction = z.infer<typeof BankTransaction>;
 
@@ -17,7 +17,7 @@ export const BankStatement = z.object({
   accountOpenedAt: isoDate.optional(),
   periodStart: isoDate,
   periodEnd: isoDate,
-  openingBalance: rupiah,
+  openingBalance: z.number().int().safe(),
   transactions: z.array(BankTransaction),
 });
 export type BankStatement = z.infer<typeof BankStatement>;
