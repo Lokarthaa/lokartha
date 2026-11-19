@@ -301,6 +301,7 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     /// @inheritdoc IKoperasiPool
     function submit(bytes32 applicationRef, bytes32 applicationCommitment, bytes32 consentCommitment)
         external
+        nonReentrant
         onlyOperator
         whenNotPaused
     {
@@ -316,7 +317,12 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     }
 
     /// @inheritdoc IKoperasiPool
-    function startReview(bytes32 loanId, SignedApproval calldata officer) external onlyOperator whenNotPaused {
+    function startReview(bytes32 loanId, SignedApproval calldata officer)
+        external
+        nonReentrant
+        onlyOperator
+        whenNotPaused
+    {
         Loan storage loan = _loans[loanId];
         _requireStatus(loan, LoanStatus.Submitted);
         _verifyOfficer(Action.StartReview, loanId, bytes32(0), officer);
@@ -336,7 +342,7 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
         bytes calldata scoreSig,
         bytes32[] calldata attestationIds,
         SignedApproval[] calldata approvals
-    ) external onlyOperator whenNotPaused {
+    ) external nonReentrant onlyOperator whenNotPaused {
         Loan storage loan = _loans[loanId];
         _requireStatus(loan, LoanStatus.UnderReview);
         if (input.decisionCommitment == bytes32(0)) revert ZeroCommitment();
@@ -364,7 +370,11 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     }
 
     /// @inheritdoc IKoperasiPool
-    function reject(bytes32 loanId, bytes32 decisionCommitment, SignedApproval calldata officer) external onlyOperator {
+    function reject(bytes32 loanId, bytes32 decisionCommitment, SignedApproval calldata officer)
+        external
+        nonReentrant
+        onlyOperator
+    {
         Loan storage loan = _loans[loanId];
         LoanStatus status = loan.status;
         if (status != LoanStatus.Submitted && status != LoanStatus.UnderReview) revert InvalidStatus(status);
@@ -379,6 +389,7 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     /// @inheritdoc IKoperasiPool
     function requestReverification(bytes32 loanId, bytes32 reasonCommitment, SignedApproval calldata officer)
         external
+        nonReentrant
         onlyOperator
     {
         _requireStatus(_loans[loanId], LoanStatus.UnderReview);
@@ -401,7 +412,7 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     }
 
     /// @inheritdoc IKoperasiPool
-    function cancel(bytes32 loanId, SignedApproval calldata officer) external onlyOperator {
+    function cancel(bytes32 loanId, SignedApproval calldata officer) external nonReentrant onlyOperator {
         Loan storage loan = _loans[loanId];
         _requireStatus(loan, LoanStatus.Approved);
         _verifyOfficer(Action.Cancel, loanId, bytes32(0), officer);
@@ -450,6 +461,7 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     /// @inheritdoc IKoperasiPool
     function restructure(bytes32 loanId, uint8 newWeeks, bytes32 reasonCommitment, SignedApproval calldata officer)
         external
+        nonReentrant
         onlyOperator
     {
         Loan storage loan = _loans[loanId];
@@ -459,7 +471,8 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
         if (reasonCommitment == bytes32(0)) revert ZeroCommitment();
         if (loan.restructureCount >= Limits.MAX_RESTRUCTURES) revert RestructureLimitReached();
         uint256 pastDue = _daysPastDue(loan);
-        // Day-scale window; validator timestamp drift is irrelevant.
+        // Day-scale window; validator timestamp drift is irrelevant. Restructuring needs at least one day past due,
+        // so the exact zero check is the rule rather than a precision hazard.
         // forge-lint: disable-next-line(block-timestamp)
         if (pastDue == 0 || pastDue > Limits.DEFAULT_AFTER_DAYS) revert RestructureNotAllowed(pastDue);
         _verifyOfficer(Action.Restructure, loanId, keccak256(abi.encode(newWeeks, reasonCommitment)), officer);
@@ -477,7 +490,7 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     }
 
     /// @inheritdoc IKoperasiPool
-    function markDefault(bytes32 loanId, SignedApproval calldata officer) external onlyOperator {
+    function markDefault(bytes32 loanId, SignedApproval calldata officer) external nonReentrant onlyOperator {
         Loan storage loan = _loans[loanId];
         LoanStatus status = loan.status;
         if (status != LoanStatus.Active && status != LoanStatus.Restructured) revert InvalidStatus(status);
@@ -493,7 +506,11 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     }
 
     /// @inheritdoc IKoperasiPool
-    function writeDown(bytes32 loanId, uint256 amount, SignedApproval calldata officer) external onlyOperator {
+    function writeDown(bytes32 loanId, uint256 amount, SignedApproval calldata officer)
+        external
+        nonReentrant
+        onlyOperator
+    {
         Loan storage loan = _loans[loanId];
         LoanStatus status = loan.status;
         if (status != LoanStatus.Defaulted && status != LoanStatus.WrittenOff) revert InvalidStatus(status);
@@ -512,6 +529,7 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     /// @inheritdoc IKoperasiPool
     function requestWithdrawal(uint256 amount, bytes32 payoutRef, SignedApproval[] calldata approvals)
         external
+        nonReentrant
         onlyOperator
         whenNotPaused
         returns (bytes32 requestId)
@@ -564,7 +582,7 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     }
 
     /// @inheritdoc IKoperasiPool
-    function cancelWithdrawal(bytes32 requestId, SignedApproval calldata signer) external {
+    function cancelWithdrawal(bytes32 requestId, SignedApproval calldata signer) external nonReentrant {
         Withdrawal storage withdrawal = _withdrawals[requestId];
         _requirePending(withdrawal);
 
