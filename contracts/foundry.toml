@@ -1,0 +1,20 @@
+# solc_version: 0.8.38 is the latest stable 0.8.x release on binaries.soliditylang.org
+# (checked 2026-11-18) and satisfies every pragma in OpenZeppelin v5.6.1 (max ^0.8.27).
+# evm_version: osaka. Base docs (docs.base.org/upgrades/azul/overview, "Sepolia: Live
+# April 20, 2026") list the Osaka execution EIPs (7823, 7825, 7883, 7939 CLZ, 7951) as
+# live on Base Sepolia, so bytecode targeting osaka runs there.
+[profile.default]
+src = "src"
+test = "test"
+script = "script"
+libs = ["lib"]
+solc_version = "0.8.38"
+evm_version = "osaka"
+optimizer = true
+# PRD 11: the build must be warning-free, so compiler warnings fail the build.
+deny = "warnings"
+
+[fuzz]
+runs = 256
+
+[fmt]

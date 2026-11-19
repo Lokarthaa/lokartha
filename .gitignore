@@ -13,9 +13,11 @@ contracts/broadcast/*/31337/
 .env.*
 !.env.example
 
-# Local research notes (kept on the owner's machine only)
+# Local-only material (kept on the owner's machine only)
 research_notes/
 reports/
+/docs/
+/tooling/
 
 # Agent instruction files: never committed
 CLAUDE.md
@@ -26,6 +28,7 @@ GEMINI.md
 .cursor/
 .codex/
 .windsurf/
+.superpowers/
 
 # OS and editor
 .DS_Store
