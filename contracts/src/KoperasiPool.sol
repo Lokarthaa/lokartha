@@ -473,8 +473,10 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
         uint256 pastDue = _daysPastDue(loan);
         // Day-scale window; validator timestamp drift is irrelevant. Restructuring needs at least one day past due,
         // so the exact zero check is the rule rather than a precision hazard.
+        // slither-disable-start incorrect-equality
         // forge-lint: disable-next-line(block-timestamp)
         if (pastDue == 0 || pastDue > Limits.DEFAULT_AFTER_DAYS) revert RestructureNotAllowed(pastDue);
+        // slither-disable-end incorrect-equality
         _verifyOfficer(Action.Restructure, loanId, keccak256(abi.encode(newWeeks, reasonCommitment)), officer);
 
         uint256 scheduleDue = loan.totalDue - loan.paid;
