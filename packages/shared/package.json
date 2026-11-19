@@ -7,5 +7,9 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "viem": "~2.57",
+    "zod": "~4.6"
   }
 }
