@@ -8,6 +8,11 @@ export {
 export { canonicalJson, hashCanonical } from "./canonical";
 export { BASE_SEPOLIA_CHAIN_ID } from "./chain";
 export {
+  Collectibility,
+  IdebFacility,
+  IdebReport,
+} from "./credit/ideb";
+export {
   type Cashflow,
   daysPastDue,
   effectiveAnnualRate,
@@ -90,3 +95,11 @@ export {
   toIcsInput,
 } from "./ics";
 export { fromUnits, isoDate, rupiah, toUnits, UNITS_PER_RUPIAH } from "./money";
+export {
+  generatePersona,
+  mulberry32,
+  PERSONA_APPLICATION_DATE,
+  PERSONA_IDS,
+  type PersonaData,
+  type PersonaId,
+} from "./personas";
