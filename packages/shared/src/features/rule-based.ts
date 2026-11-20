@@ -35,6 +35,10 @@ export interface ExtractedFeatures {
     transactions: CategorizedTx[];
     weeklyIncome: number[];
     monthlyIncome: number[];
+    /** The gaji part of `weeklyIncome`. */
+    weeklySalaryIncome: number[];
+    /** Amount of each individual gaji credit in the window. */
+    salaryPayments: number[];
     salaryShare: number;
     incomeConfident: number;
     incomeAll: number;
@@ -129,6 +133,8 @@ export class RuleBasedExtractor implements FeatureExtractor {
     const weeklyOut = zeros(WINDOW_WEEKS);
     const weeklyIncome = zeros(WINDOW_WEEKS);
     const monthlyIncome = zeros(MONTHS);
+    const weeklySalaryIncome = zeros(WINDOW_WEEKS);
+    const salaryPayments: number[] = [];
     const monthlyExpense = zeros(MONTHS);
     const activeDays: Set<number>[] = Array.from(
       { length: WINDOW_WEEKS },
@@ -160,8 +166,12 @@ export class RuleBasedExtractor implements FeatureExtractor {
           weeklyIncome[week] = (weeklyIncome[week] ?? 0) + tx.amount;
           monthlyIncome[month] = (monthlyIncome[month] ?? 0) + tx.amount;
           if (tx.confidence >= CONFIDENT_MIN) incomeConfident += tx.amount;
-          if (tx.category === "gaji") gaji += tx.amount;
-          else salePayers.add(partyKey(tx.counterpartyName));
+          if (tx.category === "gaji") {
+            gaji += tx.amount;
+            weeklySalaryIncome[week] =
+              (weeklySalaryIncome[week] ?? 0) + tx.amount;
+            salaryPayments.push(tx.amount);
+          } else salePayers.add(partyKey(tx.counterpartyName));
         } else if (tx.category === "lainnya") {
           lainnyaIn += tx.amount;
         }
@@ -232,6 +242,8 @@ export class RuleBasedExtractor implements FeatureExtractor {
         transactions: view,
         weeklyIncome,
         monthlyIncome,
+        weeklySalaryIncome,
+        salaryPayments,
         salaryShare: income === 0 ? 0 : gaji / income,
         incomeConfident,
         incomeAll: income + lainnyaIn,

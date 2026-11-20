@@ -306,4 +306,81 @@ describe("RuleBasedExtractor", () => {
     ).toBe(1);
     expect(count(healthyQris().settlements)).toBe(2);
   });
+
+  it("puts income on the right side of the 30-day month and 7-day week edges", () => {
+    const sale = (offset: number, amount: number, party: string): TxSpec => ({
+      offset,
+      direction: "in",
+      amount,
+      party,
+    });
+    const out = extract(
+      buildStatement([
+        sale(29, 100_000, "A"),
+        sale(30, 200_000, "B"),
+        sale(59, 300_000, "C"),
+        sale(60, 400_000, "D"),
+        sale(90, 500_000, "E"),
+      ]),
+    );
+    expect(out.inferred.monthlyIncome).toEqual([100_000, 500_000, 900_000]);
+    const weeks = new Array<number>(13).fill(0);
+    weeks[4] = 300_000;
+    weeks[8] = 700_000;
+    weeks[12] = 500_000;
+    expect(out.inferred.weeklyIncome).toEqual(weeks);
+  });
+
+  it("puts income on the right side of the week edges at the ends", () => {
+    const sale = (offset: number, amount: number, party: string): TxSpec => ({
+      offset,
+      direction: "in",
+      amount,
+      party,
+    });
+    const out = extract(
+      buildStatement([
+        sale(0, 100_000, "A"),
+        sale(6, 200_000, "B"),
+        sale(7, 300_000, "C"),
+        sale(83, 400_000, "D"),
+        sale(84, 500_000, "E"),
+        sale(90, 600_000, "F"),
+      ]),
+    );
+    const weeks = new Array<number>(13).fill(0);
+    weeks[0] = 300_000;
+    weeks[1] = 300_000;
+    weeks[11] = 400_000;
+    weeks[12] = 1_100_000;
+    expect(out.inferred.weeklyIncome).toEqual(weeks);
+  });
+
+  it("separates salary from sales for the stability blend", () => {
+    const out = extract(
+      buildStatement([
+        { offset: 3, direction: "in", amount: 150_000, party: "PEMBELI" },
+        {
+          offset: 10,
+          direction: "in",
+          amount: 5_000_000,
+          party: "PT MAJU",
+          desc: "gaji bulan lalu",
+        },
+        {
+          offset: 40,
+          direction: "in",
+          amount: 5_500_000,
+          party: "PT MAJU",
+          desc: "gaji",
+        },
+      ]),
+    );
+    expect(out.inferred.salaryPayments).toEqual([5_000_000, 5_500_000]);
+    const salaryWeeks = new Array<number>(13).fill(0);
+    salaryWeeks[1] = 5_000_000;
+    salaryWeeks[5] = 5_500_000;
+    expect(out.inferred.weeklySalaryIncome).toEqual(salaryWeeks);
+    expect(out.inferred.weeklyIncome[0]).toBe(150_000);
+  });
 });

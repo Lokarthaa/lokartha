@@ -42,6 +42,8 @@ export function toIcsInput(f: ExtractedFeatures): IcsInput {
   return {
     weeklyIncome: [...inferred.weeklyIncome],
     monthlyIncome: [...inferred.monthlyIncome],
+    weeklySalaryIncome: [...inferred.weeklySalaryIncome],
+    salaryPayments: [...inferred.salaryPayments],
     salaryShare: inferred.salaryShare,
     incomeConfident: inferred.incomeConfident,
     incomeAll: inferred.incomeAll,

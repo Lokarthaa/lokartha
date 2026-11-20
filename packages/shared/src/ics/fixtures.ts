@@ -5,6 +5,8 @@ export function strongInput(overrides: Partial<IcsInput> = {}): IcsInput {
   return {
     weeklyIncome: new Array<number>(13).fill(7_000_000),
     monthlyIncome: [30_000_000, 30_000_000, 30_000_000],
+    weeklySalaryIncome: new Array<number>(13).fill(0),
+    salaryPayments: [],
     salaryShare: 0,
     incomeConfident: 91_000_000,
     incomeAll: 91_000_000,

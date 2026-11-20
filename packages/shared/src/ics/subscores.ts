@@ -36,15 +36,34 @@ export function trendPercentPerWeek(values: readonly number[]): number {
   return (num / den / m) * 100;
 }
 
-/** Stability: weekly CV, or monthly CV for salary-heavy income. No income scores 0. */
-export function stabilityScore(input: IcsInput): number {
-  const series =
-    input.salaryShare >= R.salaryShareMonthlyCv
-      ? input.monthlyIncome
-      : input.weeklyIncome;
-  const cv = coefficientOfVariation(series);
+/** Pay stability: CV of the individual salary credits. No pay scores 0, a single pay scores 100. */
+export function payStabilityScore(payments: readonly number[]): number {
+  if (payments.length === 0) return 0;
+  if (payments.length === 1) return (payments[0] ?? 0) > 0 ? 100 : 0;
+  const cv = coefficientOfVariation(payments);
   if (cv === null) return 0;
   return lin(cv, R.stability.cvFor0, 0, R.stability.cvFor100, 100);
+}
+
+/** Sales stability: weekly CV of the non-salary income. No sales scores 0. */
+export function salesStabilityScore(input: IcsInput): number {
+  const sales = input.weeklyIncome.map((v, i) =>
+    Math.max(0, v - (input.weeklySalaryIncome[i] ?? 0)),
+  );
+  const cv = coefficientOfVariation(sales);
+  if (cv === null) return 0;
+  return lin(cv, R.stability.cvFor0, 0, R.stability.cvFor100, 100);
+}
+
+/**
+ * Stability blends the two sources by salary share, so there is no cliff where income switches
+ * from sales to salary: share * pay stability + (1 - share) * sales stability.
+ */
+export function stabilityScore(input: IcsInput): number {
+  const share = input.salaryShare;
+  const pay = share > 0 ? payStabilityScore(input.salaryPayments) : 0;
+  const sales = share < 1 ? salesStabilityScore(input) : 0;
+  return share * pay + (1 - share) * sales;
 }
 
 /** Pattern and trend: 0.4 trend, 0.4 active days, 0.2 payer diversity. */

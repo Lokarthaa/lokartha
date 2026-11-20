@@ -271,10 +271,12 @@ describe("toIcsInput", () => {
         "monthlyIncome",
         "negativeMonths",
         "otherDebits",
+        "salaryPayments",
         "salaryShare",
         "sourceCount",
         "uniquePayersPerMonth",
         "weeklyIncome",
+        "weeklySalaryIncome",
       ].sort(),
     );
     for (const a of input.anomalies) {
@@ -291,6 +293,6 @@ describe("toIcsInput", () => {
   it("scores a healthy extractor output", () => {
     const r = scoreIcs(toIcsInput(features));
     expect(Number.isNaN(r.score)).toBe(false);
-    expect(r.rulesVersion).toBe("ics-1.0.0");
+    expect(r.rulesVersion).toBe("ics-1.1.0");
   });
 });

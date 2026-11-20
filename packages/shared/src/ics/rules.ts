@@ -6,8 +6,6 @@
 export const ICS_RULES_V1 = {
   weights: { stability: 35, trend: 15, cashflow: 25, evidence: 25 },
   stability: { cvFor0: 0.8, cvFor100: 0.2 },
-  /** Salary share at or above this switches CV to monthly income. */
-  salaryShareMonthlyCv: 0.5,
   pattern: {
     weights: { trend: 40, activeDays: 40, diversity: 20 },
     trendPercentFor0: -3,
@@ -47,7 +45,7 @@ export const ICS_RULES_V1 = {
   weakSubscoreBelow: 50,
 } as const;
 
-export const ICS_RULES_VERSION = "ics-1.0.0";
+export const ICS_RULES_VERSION = "ics-1.1.0";
 
 export const ICS_RULES_HASH: `0x${string}` =
-  "0x0b77c3ed4d8f91fc9b07b1e1df67fc24138cb05e302c494ea6545f2102a683f2";
+  "0x25442258d1f9772a60a262f68711a549b13336b2b1e37a41696464cf2ea72d8d";

@@ -41,16 +41,69 @@ describe("stabilityScore", () => {
     expect(s).toBe(0);
   });
 
-  it("uses monthly CV when the salary share is at least 0.5", () => {
-    const spiky = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 30_000_000];
-    const base = {
-      weeklyIncome: spiky,
-      monthlyIncome: [10_000_000, 10_000_000, 10_000_000],
-    };
-    expect(stabilityScore(strongInput({ ...base, salaryShare: 0.49 }))).toBe(0);
-    expect(stabilityScore(strongInput({ ...base, salaryShare: 0.5 }))).toBe(
-      100,
+  it("scores salary on the CV of individual pay amounts", () => {
+    const pay = (payments: number[]) =>
+      stabilityScore(strongInput({ salaryShare: 1, salaryPayments: payments }));
+    expect(pay([6_000_000, 6_000_000, 6_000_000])).toBe(100);
+    // Population CV of [3, 6, 9] is sqrt(6) / 6 = 0.408248...
+    const cv = Math.sqrt(6) / 6;
+    expect(pay([3_000_000, 6_000_000, 9_000_000])).toBeCloseTo(
+      ((0.8 - cv) / 0.6) * 100,
+      8,
     );
+    expect(pay([])).toBe(0);
+    expect(pay([4_000_000])).toBe(100);
+  });
+
+  it("blends pay and sales stability by salary share", () => {
+    const spiky = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 30_000_000];
+    const input = (share: number) =>
+      strongInput({
+        weeklyIncome: spiky,
+        weeklySalaryIncome: new Array<number>(13).fill(0),
+        salaryShare: share,
+        salaryPayments: [5_000_000, 5_000_000, 5_000_000],
+      });
+    // Sales are spiky (0) and pay is steady (100).
+    expect(stabilityScore(input(0))).toBe(0);
+    expect(stabilityScore(input(0.25))).toBeCloseTo(25, 8);
+    expect(stabilityScore(input(0.5))).toBeCloseTo(50, 8);
+    expect(stabilityScore(input(1))).toBe(100);
+  });
+
+  it("measures sales stability on non-salary income only", () => {
+    const salary = [
+      10_000_000, 0, 0, 0, 10_000_000, 0, 0, 0, 10_000_000, 0, 0, 0, 0,
+    ];
+    const sales = new Array<number>(13).fill(500_000);
+    const weeklyIncome = salary.map((v, i) => v + (sales[i] ?? 0));
+    const s = stabilityScore(
+      strongInput({
+        weeklyIncome,
+        weeklySalaryIncome: salary,
+        salaryShare: 0,
+        salaryPayments: [10_000_000, 10_000_000, 10_000_000],
+      }),
+    );
+    expect(s).toBe(100);
+  });
+
+  it("has no jump at the old 0.5 salary-share switch", () => {
+    const sales = [
+      900_000, 100_000, 700_000, 300_000, 800_000, 200_000, 600_000, 400_000,
+      900_000, 100_000, 700_000, 300_000, 500_000,
+    ];
+    const salary = [0, 0, 0, 0, 5_000_000, 0, 0, 0, 0, 5_000_000, 0, 0, 0];
+    const at = (share: number) =>
+      stabilityScore(
+        strongInput({
+          weeklyIncome: salary.map((v, i) => v + (sales[i] ?? 0)),
+          weeklySalaryIncome: salary,
+          salaryShare: share,
+          salaryPayments: [5_000_000, 5_000_000],
+        }),
+      );
+    expect(Math.abs(at(0.509) - at(0.498))).toBeLessThan(3);
   });
 });
 

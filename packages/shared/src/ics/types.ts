@@ -21,6 +21,10 @@ export interface IcsAnomaly {
 export interface IcsInput {
   weeklyIncome: number[];
   monthlyIncome: number[];
+  /** The salary (gaji) part of `weeklyIncome`; the rest is sales. */
+  weeklySalaryIncome: number[];
+  /** Amount of each individual salary credit in the window. */
+  salaryPayments: number[];
   salaryShare: number;
   incomeConfident: number;
   incomeAll: number;

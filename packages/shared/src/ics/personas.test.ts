@@ -57,7 +57,7 @@ const TABLE: readonly Expected[] = [
   {
     id: "pekerja_informal_bergaji",
     grade: "B",
-    score: 73,
+    score: 70,
     limit: 3_400_000,
     termWeeks: 5,
   },
@@ -103,7 +103,7 @@ describe("persona test table (F-09)", () => {
     },
   );
 
-  it("pekerja_informal_bergaji is salary-dominated so stability uses monthly CV", () => {
+  it("pekerja_informal_bergaji is salary-dominated, so stability follows pay amounts", () => {
     expect(
       toIcsInput(extract("pekerja_informal_bergaji")).salaryShare,
     ).toBeGreaterThanOrEqual(0.5);
@@ -198,5 +198,87 @@ describe("empty evidence sources do not count", () => {
     const emptyQris = run({ merchantName: "Warung Kosong", settlements: [] });
     expect(emptyQris.reasons.map((r) => r.code)).toContain("SINGLE_SOURCE");
     expect(emptyQris.subscores.evidence).toBe(without.subscores.evidence);
+  });
+});
+
+describe("salary-dominant applicant is not penalised for the application day", () => {
+  /** Pay on the 25th of every month, small daily sales, supplier buys, QRIS-free. */
+  function applicantOn(applicationDate: string): ReturnType<typeof scoreIcs> {
+    const end = new Date(`${applicationDate}T00:00:00Z`);
+    end.setUTCDate(end.getUTCDate() - 1);
+    const dayStr = (d: Date): string => d.toISOString().slice(0, 10);
+    const start = new Date(end);
+    start.setUTCDate(start.getUTCDate() - 90);
+    const rows: Omit<BankTransaction, "balanceAfter">[] = [];
+    for (
+      const d = new Date(start);
+      d <= end;
+      d.setUTCDate(d.getUTCDate() + 1)
+    ) {
+      const date = dayStr(d);
+      rows.push({
+        date,
+        amount: 50_000,
+        direction: "in",
+        counterpartyName: `PEMBELI ${d.getUTCDate() % 6}`,
+        description: "transfer masuk",
+      });
+      if (d.getUTCDate() === 25) {
+        rows.push({
+          date,
+          amount: 6_000_000,
+          direction: "in",
+          counterpartyName: "PT MAJU BERSAMA",
+          description: "gaji",
+        });
+      }
+      if (d.getUTCDay() === 1) {
+        rows.push({
+          date,
+          amount: 100_000,
+          direction: "out",
+          counterpartyName: "TOKO GROSIR MAKMUR",
+          description: "belanja",
+        });
+      }
+    }
+    let balance = 5_000_000;
+    const transactions = rows.map((r) => {
+      balance += r.direction === "in" ? r.amount : -r.amount;
+      return { ...r, balanceAfter: balance };
+    });
+    const features = new RuleBasedExtractor().extract({
+      statement: {
+        accountHolderName: "Budi Santoso",
+        accountFingerprint: "fp-payday",
+        accountOpenedAt: "2024-01-01",
+        periodStart: dayStr(start),
+        periodEnd: dayStr(end),
+        openingBalance: 5_000_000,
+        transactions,
+      },
+      payroll: {
+        employerName: "PT Maju Bersama",
+        slips: [{ month: dayStr(end).slice(0, 7), netSalary: 6_000_000 }],
+      },
+      applicant: {
+        ekycName: "Budi Santoso",
+        applicationDate,
+        accountReusedByOtherApplicant: false,
+      },
+    });
+    expect(features.inferred.salaryShare).toBeGreaterThan(0.5);
+    return scoreIcs(toIcsInput(features));
+  }
+
+  it("scores the same grade applying on payday as in mid-month", () => {
+    const onPayday = applicantOn("2026-11-25");
+    const midMonth = applicantOn("2026-11-10");
+    expect(onPayday.grade).toBe(midMonth.grade);
+    expect(Math.abs(onPayday.score - midMonth.score)).toBeLessThanOrEqual(5);
+    expect(onPayday.subscores.stability).toBeCloseTo(
+      midMonth.subscores.stability,
+      0,
+    );
   });
 });
