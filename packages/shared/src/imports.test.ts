@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +15,58 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
+/** Every module specifier in a source text: from, side-effect import, import(), require(), export ... from. */
+const SPECIFIER =
+  /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["']([^"'\n]+)["']/g;
+/** A path segment that is exactly `credit`, so `../credit-score` is fine. */
+const CREDIT_SEGMENT = /(?:^|\/)credit(?:\/|$)/;
+/** Barrels that re-export credit/ (or the whole package) and so would hide the import. */
+const BARRELS: ReadonlySet<string> = new Set([
+  "..",
+  "../index",
+  "./index",
+  "@lokartha/shared",
+]);
+
+function forbiddenSpecifiers(text: string): string[] {
+  return [...text.matchAll(SPECIFIER)]
+    .map((m) => m[1] ?? "")
+    .filter((spec) => CREDIT_SEGMENT.test(spec) || BARRELS.has(spec));
+}
+
+describe("forbiddenSpecifiers", () => {
+  it.each([
+    'import { a } from "../credit/ideb";',
+    "import type { A } from '../../credit/ideb';",
+    'import { a } from "../credit";',
+    'import "../credit/ideb";',
+    'const m = await import("../credit/ideb");',
+    'const m = require("../credit");',
+    'export { a } from "../credit/ideb";',
+    'export * from "../credit";',
+    'import {\n  a,\n  b,\n} from\n  "../credit/ideb";',
+    'import { a } from "..";',
+    'import { a } from "../index";',
+    'import { a } from "./index";',
+    'import { a } from "@lokartha/shared";',
+  ])("flags %j", (text) => {
+    expect(forbiddenSpecifiers(text)).not.toHaveLength(0);
+  });
+
+  it.each([
+    'import { a } from "../credit-score";',
+    'import { a } from "../creditor/x";',
+    'import { a } from "../money";',
+    'import { a } from "../features";',
+    'import { a } from "./score";',
+    'import { a } from "zod";',
+    'const credit = "../credit";',
+    "// the credit/ folder is off limits",
+  ])("ignores %j", (text) => {
+    expect(forbiddenSpecifiers(text)).toHaveLength(0);
+  });
+});
+
 describe("credit-data separation (POJK 29/2024)", () => {
   const files = ["features", "ics"].flatMap((d) => sourceFiles(join(SRC, d)));
 
@@ -25,10 +76,7 @@ describe("credit-data separation (POJK 29/2024)", () => {
     expect(files.some((f) => f.endsWith("features/rule-based.ts"))).toBe(true);
   });
 
-  it.each(files)("%s does not import credit/", (file) => {
-    const text = readFileSync(file, "utf8");
-    expect(text).not.toMatch(/from\s+["'][^"']*\/credit(\/|["'])/);
-    expect(text).not.toMatch(/from\s+["']\.\.\/credit/);
-    expect(text).not.toContain("/credit/");
+  it.each(files)("%s imports neither credit/ nor a barrel", (file) => {
+    expect(forbiddenSpecifiers(readFileSync(file, "utf8"))).toStrictEqual([]);
   });
 });

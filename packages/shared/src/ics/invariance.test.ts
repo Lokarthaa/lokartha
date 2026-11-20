@@ -103,6 +103,11 @@ describe.each([...PERSONA_IDS])(
       const base = features(p, p.statement);
       const baseline = scoreIcs(toIcsInput(base));
       const loans = loanIndices(p.labels);
+      if (id === "warung_pinjol_tersembunyi") {
+        expect(loans.length).toBeGreaterThan(0);
+      } else {
+        expect(loans).toHaveLength(0);
+      }
       expectExtractorSeesLoans(p);
 
       // The unmodified statement already chains, so recomputing balances is a no-op.
@@ -111,31 +116,35 @@ describe.each([...PERSONA_IDS])(
       );
 
       // Change the value of every loan row.
-      const changed = features(
-        p,
-        rechained(
-          p.statement,
-          p.statement.transactions.map((tx, i) =>
-            loans.includes(i) ? { ...tx, amount: tx.amount * 3 + 12_345 } : tx,
-          ),
+      const changedStatement = rechained(
+        p.statement,
+        p.statement.transactions.map((tx, i) =>
+          loans.includes(i) ? { ...tx, amount: tx.amount * 3 + 12_345 } : tx,
         ),
       );
-      if (base.creditObservations.length > 0) {
+      const changed = features(p, changedStatement);
+
+      // Remove every loan row.
+      const removedStatement = rechained(
+        p.statement,
+        p.statement.transactions.filter((_, i) => !loans.includes(i)),
+      );
+      const removed = features(p, removedStatement);
+
+      if (loans.length > 0) {
+        // The mutations must really change the statement and the credit observations.
+        expect(changedStatement).not.toStrictEqual(p.statement);
+        expect(removedStatement).not.toStrictEqual(p.statement);
+        expect(base.creditObservations.length).toBeGreaterThan(0);
         expect(changed.creditObservations).not.toStrictEqual(
           base.creditObservations,
         );
+        expect(removed.creditObservations).not.toStrictEqual(
+          base.creditObservations,
+        );
       }
-      expect(scoreIcs(toIcsInput(changed))).toStrictEqual(baseline);
-
-      // Remove every loan row.
-      const removed = features(
-        p,
-        rechained(
-          p.statement,
-          p.statement.transactions.filter((_, i) => !loans.includes(i)),
-        ),
-      );
       expect(removed.creditObservations).toHaveLength(0);
+      expect(scoreIcs(toIcsInput(changed))).toStrictEqual(baseline);
       expect(scoreIcs(toIcsInput(removed))).toStrictEqual(baseline);
 
       // Add new loan rows from a mock lender; the extractor must file them as credit data.
