@@ -226,7 +226,10 @@ describe("RuleBasedExtractor", () => {
       { offset: 41, direction: "out", amount: 50_000, party: "ENTAH" },
     ];
     const out = extract(buildStatement(specs), {
-      payroll: { employerName: "PT Maju Bersama", slips: [] },
+      payroll: {
+        employerName: "PT Maju Bersama",
+        slips: [{ month: "2026-03", netSalary: 6_000_000 }],
+      },
     });
     const i = out.inferred;
     expect(i.monthlyIncome).toEqual([4_000_000, 3_000_000, 900_000]);
@@ -270,11 +273,37 @@ describe("RuleBasedExtractor", () => {
     ).toBeNull();
   });
 
-  it("sourceCount counts payroll", () => {
-    const out = extract(buildStatement(healthySpecs()), {
-      qris: healthyQris(),
-      payroll: { employerName: "PT X", slips: [] },
-    });
-    expect(out.observed.sourceCount).toBe(3);
+  it("sourceCount counts payroll only with a slip inside the window", () => {
+    const st = buildStatement(healthySpecs());
+    const slip = (month: string) => ({ month, netSalary: 3_000_000 });
+    const withSlips = (slips: { month: string; netSalary: number }[]) =>
+      extract(st, {
+        qris: healthyQris(),
+        payroll: { employerName: "PT X", slips },
+      }).observed.sourceCount;
+    expect(withSlips([slip("2026-03")])).toBe(3);
+    expect(withSlips([])).toBe(2);
+    expect(withSlips([slip("2025-06")])).toBe(2);
+  });
+
+  it("sourceCount ignores QRIS settlements that are empty or outside the window", () => {
+    const st = buildStatement(healthySpecs());
+    const count = (
+      settlements: ReturnType<typeof healthyQris>["settlements"],
+    ) =>
+      extract(st, { qris: { merchantName: "Warung", settlements } }).observed
+        .sourceCount;
+    expect(count([])).toBe(1);
+    expect(
+      count([
+        {
+          date: "2025-01-01",
+          grossAmount: 1,
+          netAmount: 1,
+          transactionCount: 1,
+        },
+      ]),
+    ).toBe(1);
+    expect(count(healthyQris().settlements)).toBe(2);
   });
 });

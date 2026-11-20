@@ -88,6 +88,18 @@ function coverageOf(
   return Math.max(0, Math.min(WINDOW_DAYS, to - from + 1));
 }
 
+/** True when at least one payslip month overlaps the window. */
+function payrollInWindow(
+  payroll: PayrollSlips | undefined,
+  window: { start: string; end: string },
+): boolean {
+  const first = window.start.slice(0, 7);
+  const last = window.end.slice(0, 7);
+  return (payroll?.slips ?? []).some(
+    (s) => s.month >= first && s.month <= last,
+  );
+}
+
 export class RuleBasedExtractor implements FeatureExtractor {
   readonly modelVersion = "rules-1.0.0";
 
@@ -207,7 +219,10 @@ export class RuleBasedExtractor implements FeatureExtractor {
         balanceContinuous: !anomalies.some(
           (a) => a.code === "BALANCE_DISCONTINUITY",
         ),
-        sourceCount: 1 + (qris ? 1 : 0) + (payroll ? 1 : 0),
+        sourceCount:
+          1 +
+          (qrisInWindow.length > 0 ? 1 : 0) +
+          (payrollInWindow(payroll, window) ? 1 : 0),
         accountAgeMonths:
           statement.accountOpenedAt === undefined
             ? null

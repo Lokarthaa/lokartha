@@ -180,3 +180,23 @@ describe("cash deposits and withdrawals are not circular transfers", () => {
     expect(scoreIcs(toIcsInput(out)).grade).toBe("A");
   });
 });
+
+describe("empty evidence sources do not count", () => {
+  it("empty QRIS settlements still earn the SINGLE_SOURCE penalty", () => {
+    const p = generatePersona("warung_tanpa_qris", 1);
+    const run = (qris?: { merchantName: string; settlements: never[] }) =>
+      scoreIcs(
+        toIcsInput(
+          new RuleBasedExtractor().extract({
+            statement: p.statement,
+            ...(qris ? { qris } : {}),
+            applicant: p.applicant,
+          }),
+        ),
+      );
+    const without = run();
+    const emptyQris = run({ merchantName: "Warung Kosong", settlements: [] });
+    expect(emptyQris.reasons.map((r) => r.code)).toContain("SINGLE_SOURCE");
+    expect(emptyQris.subscores.evidence).toBe(without.subscores.evidence);
+  });
+});
