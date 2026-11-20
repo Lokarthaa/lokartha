@@ -4,6 +4,7 @@ import { roundConfidence } from "../features";
 import { toUnits } from "../money";
 import { makeReason } from "./reasons";
 import { ICS_RULES_HASH, ICS_RULES_VERSION, ICS_RULES_V1 as R } from "./rules";
+import { IcsInputSchema } from "./schemas";
 import {
   cashflowScore,
   evidenceScore,
@@ -194,8 +195,12 @@ function round1(n: number): number {
   return Math.round(n * 10) / 10;
 }
 
-/** Alternative ICS: a pure function of cash-flow aggregates. It never sees credit data. */
-export function scoreIcs(input: IcsInput, opts: IcsOptions = {}): IcsResult {
+/**
+ * Alternative ICS: a pure function of cash-flow aggregates. It never sees credit data.
+ * Throws a ZodError when the input is not a valid set of aggregates.
+ */
+export function scoreIcs(raw: IcsInput, opts: IcsOptions = {}): IcsResult {
+  const input = IcsInputSchema.parse(raw);
   const apr = opts.aprBpsByGrade ?? DEFAULT_APR_BPS;
   const subscores = {
     stability: stabilityScore(input),

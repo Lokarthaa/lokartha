@@ -38,6 +38,13 @@ export {
   EXTRACTOR_RULES_V1,
   EXTRACTOR_RULES_VERSION,
 } from "./rules";
+export {
+  ANOMALY_CODES,
+  AnomalyCodeSchema,
+  AnomalySchema,
+  CategorizedTxSchema,
+  ExtractedFeaturesSchema,
+} from "./schemas";
 export type { CategorizedTx, Category } from "./types";
 export {
   addDays,
