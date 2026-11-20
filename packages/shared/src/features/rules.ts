@@ -49,6 +49,10 @@ export const EXTRACTOR_RULES_V1 = {
     qrisMaxDiff: 0.1,
     lowConfidenceBelow: 0.8,
   },
+  uniquePayers: {
+    /** Unique QRIS payers per month is estimated as the median settlement day times this. */
+    dailyMedianToMonthly: 4,
+  },
   lists: {
     belanjaKeywords: BELANJA_KEYWORDS,
     ewalletTopupKeywords: EWALLET_TOPUP_KEYWORDS,
@@ -67,4 +71,4 @@ export const EXTRACTOR_RULES_V1 = {
 export const EXTRACTOR_RULES_VERSION = "rules-1.1.0";
 
 export const EXTRACTOR_RULES_HASH: `0x${string}` =
-  "0xdbe78e8ff0f41b590dc1610051a837f24ad9904cbbd16b2892f2e72eb742579c";
+  "0x2197810749f73313ecd860e774b0b3db4a9e311a63345c7f81ccb6972754766f";

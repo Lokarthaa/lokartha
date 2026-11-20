@@ -7,6 +7,7 @@ import { isCashDeposit, isQrisCredit } from "./categorize";
 import { roundConfidence } from "./confidence";
 import { namesMatch, normalizeName } from "./normalize";
 import { EXTRACTOR_RULES_V1 as X } from "./rules";
+import { median } from "./stats";
 import type { CategorizedTx } from "./types";
 import { dayNumber, WINDOW_DAYS } from "./window";
 
@@ -48,15 +49,6 @@ export function partyKey(name: string): string {
 
 function sum(values: readonly number[]): number {
   return values.reduce((a, b) => a + b, 0);
-}
-
-function median(values: readonly number[]): number {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  const hi = sorted[mid] ?? 0;
-  if (sorted.length % 2 === 1) return hi;
-  return ((sorted[mid - 1] ?? 0) + hi) / 2;
 }
 
 function round4(n: number): number {

@@ -277,9 +277,10 @@ export function scoreIcs(raw: IcsInput, opts: IcsOptions = {}): IcsResult {
       );
     }
   }
-  if (input.anomalies.some((a) => a.severity === R.blockingSeverity)) {
-    grade = "D";
-  }
+  const blocking = input.anomalies.filter(
+    (a) => a.severity === R.blockingSeverity,
+  );
+  if (blocking.length > 0) grade = "D";
 
   const band = confidenceBand(input);
   const base = {
@@ -298,7 +299,13 @@ export function scoreIcs(raw: IcsInput, opts: IcsOptions = {}): IcsResult {
   };
 
   if (grade === "D") {
-    reasons.push(makeReason("GRADE_D", { score }));
+    reasons.push(
+      blocking.length > 0
+        ? makeReason("GRADE_D_BLOCKED", {
+            anomalies: blocking.map((a) => a.code).join(","),
+          })
+        : makeReason("GRADE_D_LOW_SCORE", { score, minScore: R.grades.C }),
+    );
     return {
       ...base,
       grade,

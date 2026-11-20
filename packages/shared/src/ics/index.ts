@@ -11,5 +11,7 @@ export type {
   IcsResult,
   IcsSubscores,
   Reason,
+  ReasonCode,
   Recommendation,
 } from "./types";
+export { REASON_CODES } from "./types";

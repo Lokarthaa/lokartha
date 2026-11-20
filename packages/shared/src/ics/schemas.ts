@@ -7,6 +7,7 @@ import {
 } from "../features/schemas";
 import { WINDOW_WEEKS } from "../features/window";
 import { rupiah } from "../money";
+import { REASON_CODES } from "./types";
 
 const unit = z.number().min(0).max(1);
 const weekly = z.array(rupiah).length(WINDOW_WEEKS);
@@ -75,7 +76,7 @@ export const IcsResultSchema = z.object({
   needsManualReview: z.boolean(),
   reasons: z.array(
     z.object({
-      code: z.string().min(1),
+      code: z.enum(REASON_CODES),
       params: z.record(z.string(), z.union([z.string(), z.number()])),
       message: z.string().min(1),
     }),

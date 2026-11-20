@@ -52,6 +52,80 @@ describe("BankTransaction", () => {
   });
 });
 
+describe("BankTransaction amount ceiling", () => {
+  it("accepts exactly 1e12 and rejects more", () => {
+    expect(
+      BankTransaction.safeParse({ ...validTx, amount: 1e12 }).success,
+    ).toBe(true);
+    expect(
+      BankTransaction.safeParse({ ...validTx, amount: 1e12 + 1 }).success,
+    ).toBe(false);
+  });
+});
+
+describe("BankStatement period and ordering", () => {
+  const base = {
+    accountHolderName: "Siti Aminah",
+    accountFingerprint: "fp-123",
+    periodStart: "2026-01-01",
+    periodEnd: "2026-03-31",
+    openingBalance: 1_000_000,
+    transactions: [validTx],
+  };
+  const tx = (date: string) => ({ ...validTx, date });
+
+  it("accepts a one-day period and an empty statement", () => {
+    expect(
+      BankStatement.safeParse({
+        ...base,
+        periodStart: "2026-01-05",
+        periodEnd: "2026-01-05",
+        transactions: [tx("2026-01-05")],
+      }).success,
+    ).toBe(true);
+    expect(BankStatement.safeParse({ ...base, transactions: [] }).success).toBe(
+      true,
+    );
+  });
+
+  it("rejects periodStart after periodEnd", () => {
+    expect(
+      BankStatement.safeParse({
+        ...base,
+        periodStart: "2026-04-01",
+        periodEnd: "2026-03-31",
+        transactions: [],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("rejects transactions before the start or after the end of the period", () => {
+    expect(
+      BankStatement.safeParse({ ...base, transactions: [tx("2025-12-31")] })
+        .success,
+    ).toBe(false);
+    expect(
+      BankStatement.safeParse({ ...base, transactions: [tx("2026-04-01")] })
+        .success,
+    ).toBe(false);
+  });
+
+  it("accepts same-day rows but rejects decreasing dates", () => {
+    expect(
+      BankStatement.safeParse({
+        ...base,
+        transactions: [tx("2026-01-05"), tx("2026-01-05"), tx("2026-01-06")],
+      }).success,
+    ).toBe(true);
+    expect(
+      BankStatement.safeParse({
+        ...base,
+        transactions: [tx("2026-01-06"), tx("2026-01-05")],
+      }).success,
+    ).toBe(false);
+  });
+});
+
 describe("BankStatement", () => {
   const statement = {
     accountHolderName: "Siti Aminah",

@@ -13,6 +13,7 @@ import {
   EXTRACTOR_RULES_VERSION,
   EXTRACTOR_RULES_V1 as X,
 } from "./rules";
+import { median } from "./stats";
 import type { CategorizedTx } from "./types";
 import { dayNumber, WINDOW_DAYS, WINDOW_WEEKS, windowOf } from "./window";
 
@@ -163,7 +164,12 @@ export class RuleBasedExtractor implements FeatureExtractor {
       const offset = dayNumber(tx.date) - startDay;
       const week = Math.floor(offset / 7);
       const month = monthBucket(offset);
-      activeDays[week]?.add(offset);
+      if (
+        tx.direction === "in" &&
+        (tx.category === "penjualan" || tx.category === "gaji")
+      ) {
+        activeDays[week]?.add(offset);
+      }
       if (tx.direction === "in") {
         weeklyIn[week] = (weeklyIn[week] ?? 0) + tx.amount;
         incomingParties.add(partyKey(tx.counterpartyName));
@@ -215,8 +221,7 @@ export class RuleBasedExtractor implements FeatureExtractor {
     );
     const uniquePayersPerMonth =
       payerCounts.length > 0
-        ? (payerCounts.reduce((a, b) => a + b, 0) * X.window.monthDays) /
-          WINDOW_DAYS
+        ? median(payerCounts) * X.uniquePayers.dailyMedianToMonthly
         : salePayers.size / MONTHS;
 
     const anomalies = detectAnomalies({

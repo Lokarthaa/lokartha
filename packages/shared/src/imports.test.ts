@@ -28,10 +28,18 @@ const BARRELS: ReadonlySet<string> = new Set([
   "@lokartha/shared",
 ]);
 
+/** Test data and evaluation code: scoring and extraction must never depend on them. */
+const FIXTURE_SEGMENT = /(?:^|\/)(?:personas|eval)(?:\/|$)/;
+
 function forbiddenSpecifiers(text: string): string[] {
   return [...text.matchAll(SPECIFIER)]
     .map((m) => m[1] ?? "")
-    .filter((spec) => CREDIT_SEGMENT.test(spec) || BARRELS.has(spec));
+    .filter(
+      (spec) =>
+        CREDIT_SEGMENT.test(spec) ||
+        FIXTURE_SEGMENT.test(spec) ||
+        BARRELS.has(spec),
+    );
 }
 
 describe("forbiddenSpecifiers", () => {
@@ -49,6 +57,11 @@ describe("forbiddenSpecifiers", () => {
     'import { a } from "../index";',
     'import { a } from "./index";',
     'import { a } from "@lokartha/shared";',
+    'import { a } from "../personas";',
+    'import { a } from "../personas/generate";',
+    'import { a } from "../eval";',
+    'import { a } from "../eval/evaluate";',
+    'export * from "../personas";',
   ])("flags %j", (text) => {
     expect(forbiddenSpecifiers(text)).not.toHaveLength(0);
   });
@@ -59,6 +72,8 @@ describe("forbiddenSpecifiers", () => {
     'import { a } from "../money";',
     'import { a } from "../features";',
     'import { a } from "./score";',
+    'import { a } from "../personas-list";',
+    'import { a } from "../evaluate";',
     'import { a } from "zod";',
     'const credit = "../credit";',
     "// the credit/ folder is off limits",

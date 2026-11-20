@@ -43,8 +43,33 @@ export interface IcsInput {
   extractorHash: `0x${string}`;
 }
 
+export const REASON_CODES = [
+  "ACCOUNT_NAME_MISMATCH",
+  "ACCOUNT_REUSED",
+  "CIRCULAR_TRANSFER",
+  "PRE_APPLICATION_SPIKE",
+  "PERIOD_GAP",
+  "BALANCE_DISCONTINUITY",
+  "QRIS_MISMATCH",
+  "LOW_CONFIDENCE",
+  "SINGLE_SOURCE",
+  "ACCOUNT_AGE_SHORT",
+  "NO_INCOME",
+  "STABILITY_WEAK",
+  "CASHFLOW_WEAK",
+  "NEGATIVE_CASHFLOW_MONTHS",
+  "GRADE_CAPPED_BY_ANOMALY",
+  "GRADE_D_BLOCKED",
+  "GRADE_D_LOW_SCORE",
+  "LIMIT_REDUCED_BY_CASHFLOW",
+  "LIMIT_CAPPED_AT_MAXIMUM",
+  "LIMIT_BELOW_MINIMUM",
+] as const;
+
+export type ReasonCode = (typeof REASON_CODES)[number];
+
 export interface Reason {
-  code: string;
+  code: ReasonCode;
   params: Record<string, string | number>;
   message: string;
 }

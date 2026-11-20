@@ -133,7 +133,7 @@ describe("scoreIcs", () => {
     expect(r.needsManualReview).toBe(true);
     const codes = r.reasons.map((x) => x.code);
     expect(codes).toContain("ACCOUNT_NAME_MISMATCH");
-    expect(codes).toContain("GRADE_D");
+    expect(codes).toContain("GRADE_D_BLOCKED");
   });
 
   it("caps CIRCULAR_TRANSFER at grade C even with a high score", () => {

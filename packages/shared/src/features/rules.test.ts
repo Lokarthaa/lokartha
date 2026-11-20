@@ -15,7 +15,7 @@ import { WINDOW_DAYS, WINDOW_WEEKS } from "./window";
  */
 const REGISTRY: Readonly<Record<string, string>> = {
   "rules-1.1.0":
-    "0xdbe78e8ff0f41b590dc1610051a837f24ad9904cbbd16b2892f2e72eb742579c",
+    "0x2197810749f73313ecd860e774b0b3db4a9e311a63345c7f81ccb6972754766f",
 };
 
 describe("extractor rules", () => {

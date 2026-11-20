@@ -1,9 +1,12 @@
 import { z } from "zod";
 import { isoDate, rupiah } from "../money";
 
+/** No single transaction is above Rp1 triliun; larger values are data errors. */
+export const MAX_TRANSACTION_AMOUNT = 1e12;
+
 export const BankTransaction = z.object({
   date: isoDate,
-  amount: rupiah.positive(),
+  amount: rupiah.positive().max(MAX_TRANSACTION_AMOUNT),
   direction: z.enum(["in", "out"]),
   counterpartyName: z.string(),
   description: z.string(),
@@ -11,15 +14,44 @@ export const BankTransaction = z.object({
 });
 export type BankTransaction = z.infer<typeof BankTransaction>;
 
-export const BankStatement = z.object({
-  accountHolderName: z.string(),
-  accountFingerprint: z.string(),
-  accountOpenedAt: isoDate.optional(),
-  periodStart: isoDate,
-  periodEnd: isoDate,
-  openingBalance: z.number().int().safe(),
-  transactions: z.array(BankTransaction),
-});
+export const BankStatement = z
+  .object({
+    accountHolderName: z.string(),
+    accountFingerprint: z.string(),
+    accountOpenedAt: isoDate.optional(),
+    periodStart: isoDate,
+    periodEnd: isoDate,
+    openingBalance: z.number().int().safe(),
+    transactions: z.array(BankTransaction),
+  })
+  .superRefine((st, ctx) => {
+    // ISO dates compare correctly as plain strings.
+    if (st.periodStart > st.periodEnd) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["periodStart"],
+        message: "periodStart is after periodEnd",
+      });
+    }
+    let previous = "";
+    st.transactions.forEach((tx, i) => {
+      if (tx.date < st.periodStart || tx.date > st.periodEnd) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["transactions", i, "date"],
+          message: "transaction date is outside the statement period",
+        });
+      }
+      if (tx.date < previous) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["transactions", i, "date"],
+          message: "transactions are not in date order",
+        });
+      }
+      previous = tx.date;
+    });
+  });
 export type BankStatement = z.infer<typeof BankStatement>;
 
 export const QrisSettlement = z.object({

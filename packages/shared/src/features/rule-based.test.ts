@@ -5,6 +5,7 @@ import {
   APPLICANT,
   APPLICATION_DATE,
   buildStatement,
+  HOLDER,
   healthyQris,
   healthySpecs,
   type TxSpec,
@@ -14,7 +15,7 @@ import {
   CASH_DEPOSIT_CONFIDENT_FACTOR,
   RuleBasedExtractor,
 } from "./rule-based";
-import { EXTRACTOR_RULES_HASH } from "./rules";
+import { EXTRACTOR_RULES_HASH, EXTRACTOR_RULES_V1 } from "./rules";
 import { addDays } from "./window";
 
 const extractor = new RuleBasedExtractor();
@@ -261,10 +262,59 @@ describe("RuleBasedExtractor", () => {
     };
     const out = extract(st, { qris: withPayers });
     expect(out.observed.sourceCount).toBe(2);
-    expect(out.inferred.uniquePayersPerMonth).toBeCloseTo(
-      (31 * 3 * 30) / 91,
-      10,
+    // Median daily unique payers (3) times the rules multiplier (4).
+    expect(out.inferred.uniquePayersPerMonth).toBe(12);
+  });
+
+  it("uses the median of daily QRIS unique payers, so one busy day does not inflate it", () => {
+    const q = healthyQris();
+    const counts = q.settlements.map((_, i) => (i === 5 ? 500 : 5));
+    const out = extract(buildStatement(healthySpecs()), {
+      qris: {
+        ...q,
+        settlements: q.settlements.map((s, i) => ({
+          ...s,
+          uniquePayers: counts[i] ?? 0,
+        })),
+      },
+    });
+    expect(out.inferred.uniquePayersPerMonth).toBe(
+      5 * EXTRACTOR_RULES_V1.uniquePayers.dailyMedianToMonthly,
     );
+    expect(EXTRACTOR_RULES_V1.uniquePayers.dailyMedianToMonthly).toBe(4);
+  });
+
+  it("counts a day as active only when it has sales or salary income", () => {
+    const out = extract(
+      buildStatement([
+        { offset: 0, direction: "in", amount: 100_000, party: "PEMBELI" },
+        {
+          offset: 1,
+          direction: "out",
+          amount: 50_000,
+          party: "TOKO GROSIR MAKMUR",
+        },
+        {
+          offset: 2,
+          direction: "out",
+          amount: 50_000,
+          desc: "tarik tunai atm",
+          party: "ATM",
+        },
+        { offset: 3, direction: "in", amount: 90_000, party: HOLDER },
+        {
+          offset: 4,
+          direction: "in",
+          amount: 70_000,
+          party: "PT X",
+          desc: "gaji",
+        },
+        { offset: 5, direction: "in", amount: 9_000_000, party: "ENTAH SIAPA" },
+        { offset: 6, direction: "out", amount: 10_000, party: "ENTAH" },
+      ]),
+    );
+    // Sales on day 0 and salary on day 4 count; the rest are not income days.
+    expect(out.observed.activeDaysPerWeek[0]).toBe(2);
   });
 
   it("accountAgeMonths is whole months to the window end", () => {

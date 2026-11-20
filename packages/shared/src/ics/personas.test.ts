@@ -57,7 +57,7 @@ const TABLE: readonly Expected[] = [
   {
     id: "pekerja_informal_bergaji",
     grade: "B",
-    score: 70,
+    score: 68,
     limit: 3_400_000,
     termWeeks: 5,
   },
