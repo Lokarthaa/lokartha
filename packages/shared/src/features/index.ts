@@ -1,7 +1,14 @@
 export {
+  type Anomaly,
+  type AnomalyCode,
+  type AnomalyInput,
+  detectAnomalies,
+} from "./anomalies";
+export {
   type CategorizeContext,
   type CategoryResult,
   categorize,
+  isQrisCredit,
 } from "./categorize";
 export {
   BELANJA_KEYWORDS,
@@ -17,4 +24,18 @@ export {
   TARIK_TUNAI_KEYWORDS,
 } from "./lists";
 export { namesMatch, normalizeName } from "./normalize";
+export {
+  type ExtractedFeatures,
+  type ExtractorInput,
+  type FeatureExtractor,
+  RuleBasedExtractor,
+} from "./rule-based";
 export type { CategorizedTx, Category } from "./types";
+export {
+  addDays,
+  dayNumber,
+  daysBetween,
+  WINDOW_DAYS,
+  WINDOW_WEEKS,
+  windowOf,
+} from "./window";

@@ -49,6 +49,15 @@ function matchesList(name: string, list: readonly string[]): boolean {
   });
 }
 
+/** True for an incoming QRIS settlement credit (keyword or aggregator counterparty). */
+export function isQrisCredit(tx: BankTransaction): boolean {
+  return (
+    tx.direction === "in" &&
+    (hasKeyword(`${tx.description} ${tx.counterpartyName}`, QRIS_KEYWORDS) ||
+      matchesList(tx.counterpartyName, QRIS_AGGREGATORS))
+  );
+}
+
 export function categorize(
   tx: BankTransaction,
   ctx: CategorizeContext,
@@ -99,11 +108,7 @@ export function categorize(
       reason: "Pihak lawan sama dengan pemilik rekening atau top-up e-wallet",
     };
   }
-  if (
-    isIn &&
-    (hasKeyword(text, QRIS_KEYWORDS) ||
-      matchesList(tx.counterpartyName, QRIS_AGGREGATORS))
-  ) {
+  if (isQrisCredit(tx)) {
     return {
       category: "penjualan",
       confidence: 0.95,
