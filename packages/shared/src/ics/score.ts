@@ -1,0 +1,334 @@
+import { weeklyInstallmentUnits } from "../economics";
+import type { ExtractedFeatures } from "../features";
+import { toUnits } from "../money";
+import { makeReason } from "./reasons";
+import { ICS_RULES_VERSION, ICS_RULES_V1 as R } from "./rules";
+import {
+  cashflowScore,
+  evidenceScore,
+  isYoungAccount,
+  patternScore,
+  stabilityScore,
+} from "./subscores";
+import type {
+  ConfidenceBand,
+  Grade,
+  IcsInput,
+  IcsOptions,
+  IcsResult,
+  Reason,
+  Recommendation,
+} from "./types";
+
+type PricedGrade = "A" | "B" | "C";
+
+const DEFAULT_APR_BPS: Record<PricedGrade, number> = {
+  A: 1800,
+  B: 2100,
+  C: 2400,
+};
+const GRADE_RANK: Record<Grade, number> = { A: 0, B: 1, C: 2, D: 3 };
+const RECOMMENDATION: Record<Grade, Recommendation> = {
+  A: "approve",
+  B: "approve_with_second_source",
+  C: "joint_liability_or_resurvey",
+  D: "reject",
+};
+
+/** Projects extractor output onto the cash-flow aggregates ICS may read. Arrays are copied. */
+export function toIcsInput(f: ExtractedFeatures): IcsInput {
+  const { inferred, observed } = f;
+  return {
+    weeklyIncome: [...inferred.weeklyIncome],
+    monthlyIncome: [...inferred.monthlyIncome],
+    salaryShare: inferred.salaryShare,
+    incomeConfident: inferred.incomeConfident,
+    incomeAll: inferred.incomeAll,
+    businessExpense: inferred.businessExpense,
+    otherDebits: inferred.otherDebits,
+    negativeMonths: inferred.negativeMonths,
+    avgIncomingConfidence: inferred.avgIncomingConfidence,
+    uniquePayersPerMonth: inferred.uniquePayersPerMonth,
+    activeDaysPerWeek: [...observed.activeDaysPerWeek],
+    sourceCount: observed.sourceCount,
+    accountAgeMonths: observed.accountAgeMonths,
+    anomalies: f.anomalies.map((a) => ({ code: a.code, severity: a.severity })),
+  };
+}
+
+export function gradeForScore(score: number): Grade {
+  if (score >= R.grades.A) return "A";
+  if (score >= R.grades.B) return "B";
+  if (score >= R.grades.C) return "C";
+  return "D";
+}
+
+function monthlyFromWindow(rupiah: number): number {
+  return Math.floor((rupiah * R.window.monthDays) / R.window.days);
+}
+
+function confidenceBand(input: IcsInput): ConfidenceBand {
+  const lower = monthlyFromWindow(input.incomeConfident);
+  const upper = Math.max(lower, monthlyFromWindow(input.incomeAll));
+  const ratio = upper === 0 ? 0 : lower / upper;
+  const label =
+    ratio >= R.confidenceLabels.tinggi
+      ? "tinggi"
+      : ratio >= R.confidenceLabels.sedang
+        ? "sedang"
+        : "rendah";
+  return { lower, upper, label };
+}
+
+function floorToStep(rupiah: number): number {
+  return Math.floor(rupiah / R.limit.step) * R.limit.step;
+}
+
+/** Largest Rp100.000 step in 0..maxSteps whose 12-week installment fits the cap. */
+function largestStepFitting12Weeks(
+  maxSteps: number,
+  aprBps: number,
+  capUnits: bigint,
+): number {
+  let lo = 0;
+  let hi = maxSteps;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    const installment = weeklyInstallmentUnits(
+      toUnits(mid * R.limit.step),
+      aprBps,
+      R.term.maxWeeks,
+    );
+    if (installment <= capUnits) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
+function smallestFittingTerm(
+  limit: number,
+  aprBps: number,
+  capUnits: bigint,
+): number | null {
+  const principal = toUnits(limit);
+  for (let t = R.term.minWeeks; t <= R.term.maxWeeks; t++) {
+    if (weeklyInstallmentUnits(principal, aprBps, t) <= capUnits) return t;
+  }
+  return null;
+}
+
+interface Sizing {
+  limit: number;
+  termWeeks: number;
+  desired: number;
+  reduced: boolean;
+  capped: boolean;
+}
+
+/** Limit and term for a priced grade. The limit may come back below the minimum. */
+function sizeLoan(
+  input: IcsInput,
+  grade: PricedGrade,
+  lowerMonthly: number,
+  aprBps: number,
+): Sizing {
+  const share = R.limit.percentOfMonthlyLowerByGrade[grade];
+  const uncapped = Math.floor((lowerMonthly * share) / 100);
+  const capped = uncapped > R.limit.max;
+  const desired = floorToStep(Math.min(uncapped, R.limit.max));
+
+  const netWeekly = Math.max(
+    0,
+    Math.floor(
+      (input.incomeConfident - input.businessExpense - input.otherDebits) /
+        R.window.weeks,
+    ),
+  );
+  const capPercent = Math.round(R.cashflowCapShare * 100);
+  const capUnits = (toUnits(netWeekly) * BigInt(capPercent)) / 100n;
+
+  const fitting = smallestFittingTerm(desired, aprBps, capUnits);
+  if (fitting !== null || desired === 0) {
+    return {
+      limit: desired,
+      termWeeks: fitting ?? 0,
+      desired,
+      reduced: false,
+      capped,
+    };
+  }
+
+  const steps = largestStepFitting12Weeks(
+    desired / R.limit.step,
+    aprBps,
+    capUnits,
+  );
+  const limit = steps * R.limit.step;
+  return {
+    limit,
+    termWeeks:
+      limit === 0
+        ? 0
+        : (smallestFittingTerm(limit, aprBps, capUnits) ?? R.term.maxWeeks),
+    desired,
+    reduced: true,
+    capped,
+  };
+}
+
+function needsManualReview(input: IcsInput): boolean {
+  return input.anomalies.some(
+    (a) =>
+      a.severity === "blocking" ||
+      a.severity === "high" ||
+      a.code === "LOW_CONFIDENCE",
+  );
+}
+
+function round1(n: number): number {
+  return Math.round(n * 10) / 10;
+}
+
+/** Alternative ICS: a pure function of cash-flow aggregates. It never sees credit data. */
+export function scoreIcs(input: IcsInput, opts: IcsOptions = {}): IcsResult {
+  const apr = opts.aprBpsByGrade ?? DEFAULT_APR_BPS;
+  const subscores = {
+    stability: stabilityScore(input),
+    trend: patternScore(input),
+    cashflow: cashflowScore(input),
+    evidence: evidenceScore(input),
+  };
+  const w = R.weights;
+  const score = Math.round(
+    (w.stability * subscores.stability +
+      w.trend * subscores.trend +
+      w.cashflow * subscores.cashflow +
+      w.evidence * subscores.evidence) /
+      100,
+  );
+
+  const reasons: Reason[] = [];
+  const hasIncome = input.weeklyIncome.some((v) => v > 0);
+  if (!hasIncome) reasons.push(makeReason("NO_INCOME"));
+
+  for (const a of input.anomalies) {
+    reasons.push(
+      a.code === "LOW_CONFIDENCE"
+        ? makeReason(a.code, {
+            severity: a.severity,
+            avgConfidence: Math.round(input.avgIncomingConfidence * 100) / 100,
+          })
+        : makeReason(a.code, { severity: a.severity }),
+    );
+  }
+  if (input.sourceCount <= 1) {
+    reasons.push(
+      makeReason("SINGLE_SOURCE", { sourceCount: input.sourceCount }),
+    );
+  }
+  if (isYoungAccount(input.accountAgeMonths)) {
+    reasons.push(
+      makeReason(
+        "ACCOUNT_AGE_SHORT",
+        input.accountAgeMonths === null
+          ? {}
+          : { months: input.accountAgeMonths },
+      ),
+    );
+  }
+  if (hasIncome && subscores.stability < R.weakSubscoreBelow) {
+    reasons.push(
+      makeReason("STABILITY_WEAK", { score: round1(subscores.stability) }),
+    );
+  }
+  if (hasIncome && subscores.cashflow < R.weakSubscoreBelow) {
+    reasons.push(
+      makeReason("CASHFLOW_WEAK", { score: round1(subscores.cashflow) }),
+    );
+  }
+  if (input.negativeMonths > 0) {
+    reasons.push(
+      makeReason("NEGATIVE_CASHFLOW_MONTHS", { months: input.negativeMonths }),
+    );
+  }
+
+  let grade = gradeForScore(score);
+  for (const a of input.anomalies) {
+    const cap = (R.maxGradeByAnomaly as Record<string, Grade | undefined>)[
+      a.code
+    ];
+    if (cap !== undefined && GRADE_RANK[cap] > GRADE_RANK[grade]) {
+      grade = cap;
+      reasons.push(
+        makeReason("GRADE_CAPPED_BY_ANOMALY", {
+          maxGrade: cap,
+          anomaly: a.code,
+        }),
+      );
+    }
+  }
+  if (input.anomalies.some((a) => a.severity === R.blockingSeverity)) {
+    grade = "D";
+  }
+
+  const band = confidenceBand(input);
+  const base = {
+    score,
+    subscores,
+    confidenceBand: band,
+    needsManualReview: needsManualReview(input),
+    rulesVersion: ICS_RULES_VERSION,
+  };
+
+  if (grade === "D") {
+    reasons.push(makeReason("GRADE_D", { score }));
+    return {
+      ...base,
+      grade,
+      recommendation: "reject",
+      limit: 0,
+      termWeeks: 0,
+      reasons,
+    };
+  }
+
+  const sizing = sizeLoan(input, grade, band.lower, apr[grade]);
+  if (sizing.capped) {
+    reasons.push(
+      makeReason("LIMIT_CAPPED_AT_MAXIMUM", { maxLimit: R.limit.max }),
+    );
+  }
+  if (sizing.reduced) {
+    reasons.push(
+      makeReason("LIMIT_REDUCED_BY_CASHFLOW", {
+        fromLimit: sizing.desired,
+        toLimit: sizing.limit,
+        capPercent: Math.round(R.cashflowCapShare * 100),
+      }),
+    );
+  }
+  if (sizing.limit < R.limit.min) {
+    reasons.push(
+      makeReason("LIMIT_BELOW_MINIMUM", {
+        limit: sizing.limit,
+        minimum: R.limit.min,
+      }),
+    );
+    return {
+      ...base,
+      grade,
+      recommendation: "reject",
+      limit: 0,
+      termWeeks: 0,
+      reasons,
+    };
+  }
+  return {
+    ...base,
+    grade,
+    recommendation: RECOMMENDATION[grade],
+    limit: sizing.limit,
+    termWeeks: sizing.termWeeks,
+    reasons,
+  };
+}

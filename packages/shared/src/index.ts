@@ -71,4 +71,22 @@ export {
   WINDOW_WEEKS,
   windowOf,
 } from "./features";
+export {
+  type ConfidenceBand,
+  type Grade,
+  gradeForScore,
+  ICS_RULES_HASH,
+  ICS_RULES_V1,
+  ICS_RULES_VERSION,
+  type IcsAnomaly,
+  type IcsInput,
+  type IcsOptions,
+  type IcsResult,
+  type IcsSubscores,
+  lin,
+  type Reason,
+  type Recommendation,
+  scoreIcs,
+  toIcsInput,
+} from "./ics";
 export { fromUnits, isoDate, rupiah, toUnits, UNITS_PER_RUPIAH } from "./money";
