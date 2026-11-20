@@ -190,3 +190,44 @@ describe("anomalies", () => {
     }
   });
 });
+
+describe("LOW_CONFIDENCE threshold", () => {
+  const smallCredits = (n: number): TxSpec[] =>
+    Array.from({ length: n }, (_, i) => ({
+      offset: i * 5,
+      direction: "in" as const,
+      amount: 150_000,
+      party: `PEMBELI ${i}`,
+    }));
+
+  it.each([6, 7, 8, 9, 10, 11, 12])(
+    "%i credits at exactly 0.80 do not fire despite float drift",
+    (n) => {
+      const out = run(smallCredits(n));
+      expect(out.inferred.avgIncomingConfidence).toBe(0.8);
+      expect(codes(out.anomalies)).not.toContain("LOW_CONFIDENCE");
+    },
+  );
+
+  it("fires when the average is 0.799", () => {
+    const specs: TxSpec[] = [
+      ...Array.from({ length: 99 }, (_, i) => ({
+        offset: i % 91,
+        direction: "in" as const,
+        amount: 150_000,
+        party: `PEMBELI ${i}`,
+      })),
+      {
+        offset: 10,
+        direction: "in",
+        amount: 150_000,
+        party: "PEMBELI X",
+        desc: "setor tunai",
+      },
+    ];
+    const out = run(specs);
+    expect(out.inferred.avgIncomingConfidence).toBe(0.799);
+    const low = out.anomalies.find((a) => a.code === "LOW_CONFIDENCE");
+    expect(low?.evidence.avgIncomingConfidence).toBe(0.799);
+  });
+});

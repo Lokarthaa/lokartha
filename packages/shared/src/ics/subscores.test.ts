@@ -175,3 +175,16 @@ describe("evidenceScore", () => {
     expect(evidenceScore(input)).toBe(0);
   });
 });
+
+describe("LOW_CONFIDENCE penalty uses the rounded average", () => {
+  it("float drift just under 0.8 costs nothing", () => {
+    const base = evidenceScore(strongInput());
+    const drifted = evidenceScore(
+      strongInput({
+        avgIncomingConfidence: 0.7999999999999999,
+        anomalies: [{ code: "LOW_CONFIDENCE", severity: "medium" }],
+      }),
+    );
+    expect(drifted).toBe(base);
+  });
+});

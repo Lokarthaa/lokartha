@@ -7,6 +7,7 @@ import type {
 } from "../evidence";
 import { type Anomaly, detectAnomalies, partyKey } from "./anomalies";
 import { categorize } from "./categorize";
+import { roundConfidence } from "./confidence";
 import type { CategorizedTx } from "./types";
 import { dayNumber, WINDOW_DAYS, WINDOW_WEEKS, windowOf } from "./window";
 
@@ -167,7 +168,7 @@ export class RuleBasedExtractor implements FeatureExtractor {
       (m, i) => m - (monthlyExpense[i] ?? 0) < 0,
     ).length;
     const avgIncomingConfidence =
-      incomingCount === 0 ? 0 : confidenceSum / incomingCount;
+      incomingCount === 0 ? 0 : roundConfidence(confidenceSum / incomingCount);
     const activeDaysPerWeek = activeDays.map((s) => s.size);
     const coverageDays = coverageOf(statement, window);
 

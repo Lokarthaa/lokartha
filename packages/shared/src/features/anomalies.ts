@@ -4,6 +4,7 @@ import type {
   QrisSettlements,
 } from "../evidence";
 import { isQrisCredit } from "./categorize";
+import { roundConfidence } from "./confidence";
 import { namesMatch, normalizeName } from "./normalize";
 import type { CategorizedTx } from "./types";
 import { dayNumber, WINDOW_DAYS } from "./window";
@@ -266,13 +267,13 @@ export function detectAnomalies(input: AnomalyInput): Anomaly[] {
   const incoming = input.creditFree.filter((tx) => tx.direction === "in");
   if (
     incoming.length > 0 &&
-    input.avgIncomingConfidence < LOW_CONFIDENCE_BELOW
+    roundConfidence(input.avgIncomingConfidence) < LOW_CONFIDENCE_BELOW
   ) {
     out.push({
       code: "LOW_CONFIDENCE",
       severity: "medium",
       evidence: {
-        avgIncomingConfidence: round4(input.avgIncomingConfidence),
+        avgIncomingConfidence: roundConfidence(input.avgIncomingConfidence),
         incomingCount: incoming.length,
       },
     });

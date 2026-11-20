@@ -10,6 +10,7 @@ export {
   categorize,
   isQrisCredit,
 } from "./categorize";
+export { CONFIDENCE_SCALE, roundConfidence } from "./confidence";
 export {
   BELANJA_KEYWORDS,
   EWALLET_TOPUP_KEYWORDS,

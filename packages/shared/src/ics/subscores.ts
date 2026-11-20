@@ -1,3 +1,4 @@
+import { roundConfidence } from "../features";
 import { lin } from "./linear";
 import { ICS_RULES_V1 as R } from "./rules";
 import type { IcsInput } from "./types";
@@ -119,7 +120,8 @@ export function evidenceScore(input: IcsInput): number {
     } else if (a.code === "LOW_CONFIDENCE") {
       score -= Math.max(
         0,
-        (e.lowConfidenceBaseline - input.avgIncomingConfidence) *
+        (e.lowConfidenceBaseline -
+          roundConfidence(input.avgIncomingConfidence)) *
           e.lowConfidencePerPoint,
       );
     }

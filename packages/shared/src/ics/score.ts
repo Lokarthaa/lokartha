@@ -1,5 +1,6 @@
 import { weeklyInstallmentUnits } from "../economics";
 import type { ExtractedFeatures } from "../features";
+import { roundConfidence } from "../features";
 import { toUnits } from "../money";
 import { makeReason } from "./reasons";
 import { ICS_RULES_VERSION, ICS_RULES_V1 as R } from "./rules";
@@ -216,7 +217,7 @@ export function scoreIcs(input: IcsInput, opts: IcsOptions = {}): IcsResult {
       a.code === "LOW_CONFIDENCE"
         ? makeReason(a.code, {
             severity: a.severity,
-            avgConfidence: Math.round(input.avgIncomingConfidence * 100) / 100,
+            avgConfidence: roundConfidence(input.avgIncomingConfidence),
           })
         : makeReason(a.code, { severity: a.severity }),
     );
