@@ -346,7 +346,8 @@ function buildDrafts(spec: PersonaSpec, rng: Rng, periodStart: string): Built {
     }
     if (
       living.ownerTopupEveryDays > 0 &&
-      day % living.ownerTopupEveryDays === 9
+      day % living.ownerTopupEveryDays ===
+        Math.min(9, living.ownerTopupEveryDays - 1)
     ) {
       drafts.push({
         day,

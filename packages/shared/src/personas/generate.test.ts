@@ -12,6 +12,7 @@ import {
   dayNumber,
   MOCK_LENDERS,
   namesMatch,
+  RuleBasedExtractor,
   windowOf,
 } from "../features";
 import { generatePersona, PERSONA_IDS } from "./index";
@@ -198,5 +199,37 @@ describe("persona traits", () => {
     const outs = big.filter((tx) => tx.direction === "out");
     expect(ins.length).toBeGreaterThanOrEqual(2);
     expect(outs).toHaveLength(ins.length);
+  });
+});
+
+describe("persona anomalies seen by the extractor", () => {
+  const expected: Record<string, string[]> = {
+    warung_celah_10_hari: ["PERIOD_GAP"],
+    warung_transfer_berputar: ["CIRCULAR_TRANSFER", "PRE_APPLICATION_SPIKE"],
+    rekening_dipakai_dua_pemohon: ["ACCOUNT_REUSED"],
+  };
+
+  it.each([...PERSONA_IDS])("%s raises only its designed anomalies", (id) => {
+    for (const seed of [1, 2, 3]) {
+      const p = generatePersona(id, seed);
+      const out = new RuleBasedExtractor().extract({
+        statement: p.statement,
+        ...(p.qris ? { qris: p.qris } : {}),
+        ...(p.payroll ? { payroll: p.payroll } : {}),
+        applicant: p.applicant,
+      });
+      expect(out.anomalies.map((a) => a.code).sort()).toEqual(
+        expected[id] ?? [],
+      );
+    }
+  });
+
+  it("warung_tanpa_qris keeps incoming confidence above the low-confidence line", () => {
+    const p = generatePersona("warung_tanpa_qris");
+    const out = new RuleBasedExtractor().extract({
+      statement: p.statement,
+      applicant: p.applicant,
+    });
+    expect(out.inferred.avgIncomingConfidence).toBeGreaterThan(0.8);
   });
 });
