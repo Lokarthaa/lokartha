@@ -1,0 +1,118 @@
+import { describe, expect, it } from "vitest";
+import { RuleBasedExtractor } from "../features";
+import { generatePersona, type PersonaId } from "../personas";
+import { scoreIcs, toIcsInput } from "./index";
+import type { Grade } from "./types";
+
+function extract(id: PersonaId) {
+  const p = generatePersona(id, 1);
+  return new RuleBasedExtractor().extract({
+    statement: p.statement,
+    ...(p.qris ? { qris: p.qris } : {}),
+    ...(p.payroll ? { payroll: p.payroll } : {}),
+    applicant: p.applicant,
+  });
+}
+
+interface Expected {
+  id: PersonaId;
+  grade: Grade;
+  score: number;
+  limit: number;
+  termWeeks: number;
+}
+
+// Seed 1. Score, limit and term were re-derived by hand from the extracted aggregates.
+// warung_transfer_berputar scores 90 (grade A) before the CIRCULAR_TRANSFER cap lowers it to C.
+const TABLE: readonly Expected[] = [
+  {
+    id: "warung_qris_lancar",
+    grade: "A",
+    score: 98,
+    limit: 15_300_000,
+    termWeeks: 12,
+  },
+  {
+    id: "warung_kol3_arus_kas_bagus",
+    grade: "A",
+    score: 98,
+    limit: 14_700_000,
+    termWeeks: 12,
+  },
+  {
+    id: "warung_tanpa_qris",
+    grade: "B",
+    score: 71,
+    limit: 6_000_000,
+    termWeeks: 12,
+  },
+  {
+    id: "warung_pinjol_tersembunyi",
+    grade: "B",
+    score: 75,
+    limit: 6_200_000,
+    termWeeks: 12,
+  },
+  {
+    id: "pekerja_informal_bergaji",
+    grade: "B",
+    score: 73,
+    limit: 3_400_000,
+    termWeeks: 5,
+  },
+  {
+    id: "warung_celah_10_hari",
+    grade: "C",
+    score: 59,
+    limit: 6_100_000,
+    termWeeks: 12,
+  },
+  {
+    id: "warung_transfer_berputar",
+    grade: "C",
+    score: 90,
+    limit: 6_500_000,
+    termWeeks: 9,
+  },
+  {
+    id: "rekening_dipakai_dua_pemohon",
+    grade: "D",
+    score: 98,
+    limit: 0,
+    termWeeks: 0,
+  },
+];
+
+describe("persona test table (F-09)", () => {
+  it("covers every persona exactly once", () => {
+    expect(new Set(TABLE.map((e) => e.id)).size).toBe(TABLE.length);
+    expect(TABLE).toHaveLength(8);
+  });
+
+  it.each(TABLE)(
+    "$id scores $score, grade $grade, limit $limit, term $termWeeks",
+    ({ id, grade, score, limit, termWeeks }) => {
+      const result = scoreIcs(toIcsInput(extract(id)));
+      expect({
+        grade: result.grade,
+        score: result.score,
+        limit: result.limit,
+        termWeeks: result.termWeeks,
+      }).toStrictEqual({ grade, score, limit, termWeeks });
+    },
+  );
+
+  it("pekerja_informal_bergaji is salary-dominated so stability uses monthly CV", () => {
+    expect(
+      toIcsInput(extract("pekerja_informal_bergaji")).salaryShare,
+    ).toBeGreaterThanOrEqual(0.5);
+  });
+
+  it("warung_pinjol_tersembunyi keeps its hidden loans as credit observations only", () => {
+    const features = extract("warung_pinjol_tersembunyi");
+    expect(features.creditObservations.length).toBeGreaterThan(0);
+    expect(
+      features.inferred.transactions.some((t) => t.category === "pinjaman"),
+    ).toBe(false);
+  });
+});
