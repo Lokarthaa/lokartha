@@ -8,6 +8,7 @@ export {
   type CategorizeContext,
   type CategoryResult,
   categorize,
+  isCashDeposit,
   isQrisCredit,
 } from "./categorize";
 export { CONFIDENCE_SCALE, roundConfidence } from "./confidence";

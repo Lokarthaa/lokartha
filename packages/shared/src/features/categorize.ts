@@ -58,6 +58,14 @@ export function isQrisCredit(tx: BankTransaction): boolean {
   );
 }
 
+/** True for an incoming cash deposit (setor tunai). */
+export function isCashDeposit(tx: BankTransaction): boolean {
+  return (
+    tx.direction === "in" &&
+    hasKeyword(`${tx.description} ${tx.counterpartyName}`, SETOR_TUNAI_KEYWORDS)
+  );
+}
+
 export function categorize(
   tx: BankTransaction,
   ctx: CategorizeContext,
@@ -115,7 +123,7 @@ export function categorize(
       reason: "Kredit settlement QRIS",
     };
   }
-  if (isIn && hasKeyword(text, SETOR_TUNAI_KEYWORDS)) {
+  if (isCashDeposit(tx)) {
     return {
       category: "penjualan",
       confidence: 0.7,

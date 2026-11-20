@@ -3,7 +3,7 @@ import type {
   BankStatement,
   QrisSettlements,
 } from "../evidence";
-import { isQrisCredit } from "./categorize";
+import { isCashDeposit, isQrisCredit } from "./categorize";
 import { roundConfidence } from "./confidence";
 import { namesMatch, normalizeName } from "./normalize";
 import type { CategorizedTx } from "./types";
@@ -114,8 +114,11 @@ function circularTransfer(input: AnomalyInput): Anomaly | null {
   for (const tx of input.creditFree) {
     // Own-account moves are not a loop with a third party.
     if (tx.category === "transfer_pribadi") continue;
+    // Cash moves and nameless rows have no real counterparty to loop with.
+    if (tx.category === "tarik_tunai" || isCashDeposit(tx)) continue;
     if (tx.amount < CIRCULAR_MIN_AMOUNT) continue;
     const key = partyKey(tx.counterpartyName);
+    if (key === "") continue;
     const entry = byParty.get(key) ?? { ins: [], outs: [] };
     (tx.direction === "in" ? entry.ins : entry.outs).push(tx);
     byParty.set(key, entry);

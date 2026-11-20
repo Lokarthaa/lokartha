@@ -231,3 +231,41 @@ describe("LOW_CONFIDENCE threshold", () => {
     expect(low?.evidence.avgIncomingConfidence).toBe(0.799);
   });
 });
+
+describe("CIRCULAR_TRANSFER ignores rows without a real counterparty", () => {
+  const pairs = (party: string, inDesc?: string, outDesc?: string): TxSpec[] =>
+    [20, 50].flatMap((o) => [
+      {
+        offset: o,
+        direction: "in" as const,
+        amount: 2_000_000,
+        party,
+        ...(inDesc ? { desc: inDesc } : {}),
+      },
+      {
+        offset: o + 3,
+        direction: "out" as const,
+        amount: 1_950_000,
+        party,
+        ...(outDesc ? { desc: outDesc } : {}),
+      },
+    ]);
+
+  it("skips nameless transfers", () => {
+    const out = run([...healthySpecs(), ...pairs("")]);
+    expect(codes(out.anomalies)).not.toContain("CIRCULAR_TRANSFER");
+  });
+
+  it("skips named cash deposits against cash withdrawals", () => {
+    const out = run([
+      ...healthySpecs(),
+      ...pairs("AGEN BUDI", "setor tunai", "tarik tunai atm"),
+    ]);
+    expect(codes(out.anomalies)).not.toContain("CIRCULAR_TRANSFER");
+  });
+
+  it("still flags a named loop", () => {
+    const out = run([...healthySpecs(), ...pairs("CV PUTAR")]);
+    expect(codes(out.anomalies)).toContain("CIRCULAR_TRANSFER");
+  });
+});
