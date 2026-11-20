@@ -6,7 +6,7 @@ import type {
   QrisSettlements,
 } from "../evidence";
 import { type Anomaly, detectAnomalies, partyKey } from "./anomalies";
-import { categorize } from "./categorize";
+import { categorize, isCashDeposit } from "./categorize";
 import { roundConfidence } from "./confidence";
 import type { CategorizedTx } from "./types";
 import { dayNumber, WINDOW_DAYS, WINDOW_WEEKS, windowOf } from "./window";
@@ -61,6 +61,8 @@ export interface FeatureExtractor {
 
 const MONTHS = 3;
 const CONFIDENT_MIN = 0.8;
+/** Share of a cash deposit (setor tunai) that counts toward the confident income base. */
+export const CASH_DEPOSIT_CONFIDENT_FACTOR = 0.5;
 const BLOCKING_SEVERITIES: ReadonlySet<string> = new Set(["blocking", "high"]);
 
 function zeros(n: number): number[] {
@@ -166,6 +168,11 @@ export class RuleBasedExtractor implements FeatureExtractor {
           weeklyIncome[week] = (weeklyIncome[week] ?? 0) + tx.amount;
           monthlyIncome[month] = (monthlyIncome[month] ?? 0) + tx.amount;
           if (tx.confidence >= CONFIDENT_MIN) incomeConfident += tx.amount;
+          else if (isCashDeposit(tx)) {
+            incomeConfident += Math.floor(
+              tx.amount * CASH_DEPOSIT_CONFIDENT_FACTOR,
+            );
+          }
           if (tx.category === "gaji") {
             gaji += tx.amount;
             weeklySalaryIncome[week] =

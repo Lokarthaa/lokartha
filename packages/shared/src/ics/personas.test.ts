@@ -282,3 +282,73 @@ describe("salary-dominant applicant is not penalised for the application day", (
     );
   });
 });
+
+describe("cash-heavy warung", () => {
+  const specs = Array.from({ length: 91 }, (_, d) => [
+    {
+      date: "",
+      offset: d,
+      amount: 420_000,
+      desc: "SETOR TUNAI",
+      party: "",
+    },
+    {
+      date: "",
+      offset: d,
+      amount: 180_000,
+      desc: "transfer masuk",
+      party: `PEMBELI ${d % 7}`,
+    },
+  ]).flat();
+
+  function run() {
+    const p = generatePersona("warung_tanpa_qris", 1);
+    const first = new RuleBasedExtractor().extract({
+      statement: p.statement,
+      applicant: p.applicant,
+    }).window.start;
+    const day = (offset: number): string => {
+      const d = new Date(`${first}T00:00:00Z`);
+      d.setUTCDate(d.getUTCDate() + offset);
+      return d.toISOString().slice(0, 10);
+    };
+    let balance = 5_000_000;
+    const transactions = specs.map((s) => {
+      balance += s.amount;
+      return {
+        date: day(s.offset),
+        amount: s.amount,
+        direction: "in" as const,
+        counterpartyName: s.party,
+        description: s.desc,
+        balanceAfter: balance,
+      };
+    });
+    const features = new RuleBasedExtractor().extract({
+      statement: {
+        ...p.statement,
+        periodStart: first,
+        openingBalance: 5_000_000,
+        transactions,
+      },
+      applicant: p.applicant,
+    });
+    return { features, result: scoreIcs(toIcsInput(features)) };
+  }
+
+  it("gets a limit because deposits count at half in the base", () => {
+    const { features, result } = run();
+    // 70% of every day is cash: 38_220_000 deposits and 16_380_000 other credits.
+    expect(features.inferred.incomeAll).toBe(54_600_000);
+    expect(features.inferred.incomeConfident).toBe(16_380_000 + 19_110_000);
+    // Band lower bound = (confident * 30 / 91) floored; without the 50% it would be 5_400_000.
+    expect(result.confidenceBand.lower).toBe(
+      Math.floor(((16_380_000 + 19_110_000) * 30) / 91),
+    );
+    expect(result.confidenceBand.upper).toBe(
+      Math.floor((54_600_000 * 30) / 91),
+    );
+    expect(result.limit).toBeGreaterThanOrEqual(2_000_000);
+    expect(result.recommendation).not.toBe("reject");
+  });
+});

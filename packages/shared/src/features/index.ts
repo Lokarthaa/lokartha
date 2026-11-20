@@ -27,6 +27,7 @@ export {
 } from "./lists";
 export { namesMatch, normalizeName } from "./normalize";
 export {
+  CASH_DEPOSIT_CONFIDENT_FACTOR,
   type ExtractedFeatures,
   type ExtractorInput,
   type FeatureExtractor,

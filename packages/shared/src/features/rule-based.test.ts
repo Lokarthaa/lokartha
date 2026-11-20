@@ -10,7 +10,10 @@ import {
   type TxSpec,
   WINDOW_START,
 } from "./extractor-fixtures";
-import { RuleBasedExtractor } from "./rule-based";
+import {
+  CASH_DEPOSIT_CONFIDENT_FACTOR,
+  RuleBasedExtractor,
+} from "./rule-based";
 import { addDays } from "./window";
 
 const extractor = new RuleBasedExtractor();
@@ -235,8 +238,8 @@ describe("RuleBasedExtractor", () => {
     expect(i.monthlyIncome).toEqual([4_000_000, 3_000_000, 900_000]);
     expect(i.weeklyIncome).toHaveLength(13);
     expect(i.weeklyIncome[0]).toBe(3_000_000);
-    // gaji 6M + QRIS 0.4M + small credit 1M (0.8); setor tunai (0.7) stays upper-bound only.
-    expect(i.incomeConfident).toBe(7_400_000);
+    // gaji 6M + QRIS 0.4M + small credit 1M (0.8) + half of the 0.5M setor tunai (0.7).
+    expect(i.incomeConfident).toBe(7_650_000);
     expect(i.incomeAll).toBe(7_900_000);
     expect(i.salaryShare).toBeCloseTo(6_000_000 / 7_900_000, 10);
     expect(i.businessExpense).toBe(9_200_000);
@@ -382,5 +385,28 @@ describe("RuleBasedExtractor", () => {
     salaryWeeks[5] = 5_500_000;
     expect(out.inferred.weeklySalaryIncome).toEqual(salaryWeeks);
     expect(out.inferred.weeklyIncome[0]).toBe(150_000);
+  });
+
+  it("counts cash deposits at half in the confident income base only", () => {
+    const out = extract(
+      buildStatement([
+        { offset: 1, direction: "in", amount: 1_000_001, party: "A" },
+        {
+          offset: 2,
+          direction: "in",
+          amount: 1_000_001,
+          party: "B",
+          desc: "setor tunai",
+        },
+        { offset: 3, direction: "in", amount: 100_000, party: "C" },
+      ]),
+    );
+    expect(CASH_DEPOSIT_CONFIDENT_FACTOR).toBe(0.5);
+    expect(out.inferred.incomeAll).toBe(2_100_002);
+    // 1_000_001 + 100_000 confident, plus floor(0.5 * 1_000_001) from the deposit.
+    expect(out.inferred.incomeConfident).toBe(1_100_001 + 500_000);
+    expect(out.inferred.weeklyIncome.reduce((a, b) => a + b, 0)).toBe(
+      2_100_002,
+    );
   });
 });
