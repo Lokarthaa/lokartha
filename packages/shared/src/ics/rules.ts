@@ -1,3 +1,5 @@
+import { WINDOW_DAYS, WINDOW_WEEKS } from "../features/window";
+
 /**
  * Alternative ICS rules, version 1. Every threshold, weight, penalty and limit lives here so the
  * hash below covers them. Change anything: bump `ICS_RULES_VERSION` and refresh `ICS_RULES_HASH`.
@@ -32,7 +34,7 @@ export const ICS_RULES_V1 = {
   blockingSeverity: "blocking",
   maxGradeByAnomaly: { CIRCULAR_TRANSFER: "C" },
   confidenceLabels: { tinggi: 0.9, sedang: 0.75 },
-  window: { days: 91, weeks: 13, monthDays: 30 },
+  window: { days: WINDOW_DAYS, weeks: WINDOW_WEEKS, monthDays: 30 },
   limit: {
     percentOfMonthlyLowerByGrade: { A: 35, B: 25, C: 15 },
     min: 2_000_000,

@@ -8,6 +8,11 @@ import type {
 import { type Anomaly, detectAnomalies, partyKey } from "./anomalies";
 import { categorize, isCashDeposit } from "./categorize";
 import { roundConfidence } from "./confidence";
+import {
+  EXTRACTOR_RULES_HASH,
+  EXTRACTOR_RULES_VERSION,
+  EXTRACTOR_RULES_V1 as X,
+} from "./rules";
 import type { CategorizedTx } from "./types";
 import { dayNumber, WINDOW_DAYS, WINDOW_WEEKS, windowOf } from "./window";
 
@@ -20,6 +25,7 @@ export interface ExtractorInput {
 
 export interface ExtractedFeatures {
   modelVersion: string;
+  modelHash: `0x${string}`;
   window: { start: string; end: string };
   observed: {
     weeklyIn: number[];
@@ -59,10 +65,10 @@ export interface FeatureExtractor {
   extract(input: ExtractorInput): ExtractedFeatures;
 }
 
-const MONTHS = 3;
-const CONFIDENT_MIN = 0.8;
+const MONTHS = X.window.months;
+const CONFIDENT_MIN = X.confidentMin;
 /** Share of a cash deposit (setor tunai) that counts toward the confident income base. */
-export const CASH_DEPOSIT_CONFIDENT_FACTOR = 0.5;
+export const CASH_DEPOSIT_CONFIDENT_FACTOR = X.cashDepositConfidentFactor;
 const BLOCKING_SEVERITIES: ReadonlySet<string> = new Set(["blocking", "high"]);
 
 function zeros(n: number): number[] {
@@ -70,7 +76,7 @@ function zeros(n: number): number[] {
 }
 
 function monthBucket(offset: number): number {
-  return Math.min(Math.floor(offset / 30), MONTHS - 1);
+  return Math.min(Math.floor(offset / X.window.monthDays), MONTHS - 1);
 }
 
 function wholeMonthsBetween(from: string, to: string): number {
@@ -107,7 +113,7 @@ function payrollInWindow(
 }
 
 export class RuleBasedExtractor implements FeatureExtractor {
-  readonly modelVersion = "rules-1.0.0";
+  readonly modelVersion = EXTRACTOR_RULES_VERSION;
 
   extract(input: ExtractorInput): ExtractedFeatures {
     const { statement, qris, payroll, applicant } = input;
@@ -209,7 +215,8 @@ export class RuleBasedExtractor implements FeatureExtractor {
     );
     const uniquePayersPerMonth =
       payerCounts.length > 0
-        ? (payerCounts.reduce((a, b) => a + b, 0) * 30) / WINDOW_DAYS
+        ? (payerCounts.reduce((a, b) => a + b, 0) * X.window.monthDays) /
+          WINDOW_DAYS
         : salePayers.size / MONTHS;
 
     const anomalies = detectAnomalies({
@@ -225,6 +232,7 @@ export class RuleBasedExtractor implements FeatureExtractor {
 
     const body = {
       modelVersion: this.modelVersion,
+      modelHash: EXTRACTOR_RULES_HASH,
       window,
       observed: {
         weeklyIn,

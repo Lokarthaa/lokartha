@@ -14,6 +14,7 @@ import {
   CASH_DEPOSIT_CONFIDENT_FACTOR,
   RuleBasedExtractor,
 } from "./rule-based";
+import { EXTRACTOR_RULES_HASH } from "./rules";
 import { addDays } from "./window";
 
 const extractor = new RuleBasedExtractor();
@@ -24,10 +25,10 @@ function extract(statement: BankStatement, extra = {}) {
 
 describe("RuleBasedExtractor", () => {
   it("has a model version", () => {
-    expect(extractor.modelVersion).toBe("rules-1.0.0");
-    expect(extract(buildStatement(healthySpecs())).modelVersion).toBe(
-      "rules-1.0.0",
-    );
+    expect(extractor.modelVersion).toBe("rules-1.1.0");
+    const out = extract(buildStatement(healthySpecs()));
+    expect(out.modelVersion).toBe("rules-1.1.0");
+    expect(out.modelHash).toBe(EXTRACTOR_RULES_HASH);
   });
 
   it("uses only the last 91 days of a 180 day statement", () => {

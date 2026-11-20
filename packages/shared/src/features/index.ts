@@ -33,6 +33,11 @@ export {
   type FeatureExtractor,
   RuleBasedExtractor,
 } from "./rule-based";
+export {
+  EXTRACTOR_RULES_HASH,
+  EXTRACTOR_RULES_V1,
+  EXTRACTOR_RULES_VERSION,
+} from "./rules";
 export type { CategorizedTx, Category } from "./types";
 export {
   addDays,

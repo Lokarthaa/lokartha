@@ -13,6 +13,7 @@ import {
   TARIK_TUNAI_KEYWORDS,
 } from "./lists";
 import { namesMatch, normalizeName } from "./normalize";
+import { EXTRACTOR_RULES_V1 as X } from "./rules";
 import type { Category } from "./types";
 
 export interface CategorizeContext {
@@ -26,7 +27,8 @@ export interface CategoryResult {
   reason: string;
 }
 
-export const SMALL_CREDIT_MAX = 2_000_000;
+export const SMALL_CREDIT_MAX = X.smallCreditMax;
+const CONF = X.categoryConfidence;
 
 function hasKeyword(text: string, keywords: readonly string[]): boolean {
   const lower = text.toLowerCase();
@@ -83,7 +85,7 @@ export function categorize(
   ) {
     return {
       category: "pinjaman",
-      confidence: 0.95,
+      confidence: CONF.pinjaman,
       reason: "Kata kunci atau pihak pemberi pinjaman",
     };
   }
@@ -95,14 +97,14 @@ export function categorize(
   ) {
     return {
       category: "gaji",
-      confidence: 0.95,
+      confidence: CONF.gaji,
       reason: "Kredit dari pemberi kerja atau kata kunci gaji",
     };
   }
   if (!isIn && hasKeyword(text, TARIK_TUNAI_KEYWORDS)) {
     return {
       category: "tarik_tunai",
-      confidence: 0.95,
+      confidence: CONF.tarikTunai,
       reason: "Debit dengan kata kunci tarik tunai atau ATM",
     };
   }
@@ -112,28 +114,28 @@ export function categorize(
   ) {
     return {
       category: "transfer_pribadi",
-      confidence: 0.9,
+      confidence: CONF.transferPribadi,
       reason: "Pihak lawan sama dengan pemilik rekening atau top-up e-wallet",
     };
   }
   if (isQrisCredit(tx)) {
     return {
       category: "penjualan",
-      confidence: 0.95,
+      confidence: CONF.qris,
       reason: "Kredit settlement QRIS",
     };
   }
   if (isCashDeposit(tx)) {
     return {
       category: "penjualan",
-      confidence: 0.7,
+      confidence: CONF.setorTunai,
       reason: "Setoran tunai (kredit)",
     };
   }
   if (isIn && tx.amount <= SMALL_CREDIT_MAX) {
     return {
       category: "penjualan",
-      confidence: 0.8,
+      confidence: CONF.kreditKecil,
       reason: "Kredit kecil sampai sedang (maks Rp2 juta)",
     };
   }
@@ -144,13 +146,13 @@ export function categorize(
   ) {
     return {
       category: "belanja_usaha",
-      confidence: 0.85,
+      confidence: CONF.belanjaUsaha,
       reason: "Debit ke pemasok atau kata kunci belanja usaha",
     };
   }
   return {
     category: "lainnya",
-    confidence: 0.5,
+    confidence: CONF.lainnya,
     reason: "Tidak cocok dengan aturan mana pun",
   };
 }

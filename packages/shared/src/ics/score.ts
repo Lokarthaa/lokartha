@@ -3,7 +3,7 @@ import type { ExtractedFeatures } from "../features";
 import { roundConfidence } from "../features";
 import { toUnits } from "../money";
 import { makeReason } from "./reasons";
-import { ICS_RULES_VERSION, ICS_RULES_V1 as R } from "./rules";
+import { ICS_RULES_HASH, ICS_RULES_VERSION, ICS_RULES_V1 as R } from "./rules";
 import {
   cashflowScore,
   evidenceScore,
@@ -56,6 +56,8 @@ export function toIcsInput(f: ExtractedFeatures): IcsInput {
     sourceCount: observed.sourceCount,
     accountAgeMonths: observed.accountAgeMonths,
     anomalies: f.anomalies.map((a) => ({ code: a.code, severity: a.severity })),
+    extractorVersion: f.modelVersion,
+    extractorHash: f.modelHash,
   };
 }
 
@@ -281,6 +283,13 @@ export function scoreIcs(input: IcsInput, opts: IcsOptions = {}): IcsResult {
     confidenceBand: band,
     needsManualReview: needsManualReview(input),
     rulesVersion: ICS_RULES_VERSION,
+    versions: {
+      rules: ICS_RULES_VERSION,
+      rulesHash: ICS_RULES_HASH,
+      extractor: input.extractorVersion,
+      extractorHash: input.extractorHash,
+    },
+    aprBpsByGrade: { A: apr.A, B: apr.B, C: apr.C },
   };
 
   if (grade === "D") {

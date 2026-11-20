@@ -7,9 +7,13 @@ import {
   healthySpecs,
 } from "../features/extractor-fixtures";
 import { RuleBasedExtractor } from "../features/rule-based";
+import {
+  EXTRACTOR_RULES_HASH,
+  EXTRACTOR_RULES_VERSION,
+} from "../features/rules";
 import { toUnits } from "../money";
 import { strongInput } from "./fixtures";
-import { ICS_RULES_VERSION } from "./rules";
+import { ICS_RULES_HASH, ICS_RULES_VERSION } from "./rules";
 import { gradeForScore, scoreIcs, toIcsInput } from "./score";
 import type { IcsInput } from "./types";
 
@@ -266,6 +270,8 @@ describe("toIcsInput", () => {
         "anomalies",
         "avgIncomingConfidence",
         "businessExpense",
+        "extractorHash",
+        "extractorVersion",
         "incomeAll",
         "incomeConfident",
         "monthlyIncome",
@@ -288,6 +294,29 @@ describe("toIcsInput", () => {
     const input = toIcsInput(features);
     expect(input.weeklyIncome).toEqual(features.inferred.weeklyIncome);
     expect(input.weeklyIncome).not.toBe(features.inferred.weeklyIncome);
+  });
+
+  it("echoes the rule versions and hashes that produced the result", () => {
+    const r = scoreIcs(toIcsInput(features));
+    expect(r.versions).toStrictEqual({
+      rules: ICS_RULES_VERSION,
+      rulesHash: ICS_RULES_HASH,
+      extractor: EXTRACTOR_RULES_VERSION,
+      extractorHash: EXTRACTOR_RULES_HASH,
+    });
+  });
+
+  it("echoes the APR table it used, default or supplied", () => {
+    const input = toIcsInput(features);
+    expect(scoreIcs(input).aprBpsByGrade).toStrictEqual({
+      A: 1800,
+      B: 2100,
+      C: 2400,
+    });
+    const custom = { A: 1000, B: 1100, C: 1200 };
+    const r = scoreIcs(input, { aprBpsByGrade: custom });
+    expect(r.aprBpsByGrade).toStrictEqual(custom);
+    expect(r.aprBpsByGrade).not.toBe(custom);
   });
 
   it("scores a healthy extractor output", () => {

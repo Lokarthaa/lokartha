@@ -6,6 +6,7 @@ import type {
 import { isCashDeposit, isQrisCredit } from "./categorize";
 import { roundConfidence } from "./confidence";
 import { namesMatch, normalizeName } from "./normalize";
+import { EXTRACTOR_RULES_V1 as X } from "./rules";
 import type { CategorizedTx } from "./types";
 import { dayNumber, WINDOW_DAYS } from "./window";
 
@@ -37,15 +38,7 @@ export interface AnomalyInput {
   avgIncomingConfidence: number;
 }
 
-const CIRCULAR_MIN_AMOUNT = 1_000_000;
-const CIRCULAR_MAX_DAYS = 7;
-const CIRCULAR_MAX_DIFF = 0.05;
-const CIRCULAR_MIN_PAIRS = 2;
-const SPIKE_FACTOR = 1.5;
-const GAP_MIN_DAYS = 7;
-const GAP_MIN_MEDIAN_ACTIVE_DAYS = 4;
-const QRIS_MAX_DIFF = 0.1;
-const LOW_CONFIDENCE_BELOW = 0.8;
+const A = X.anomalies;
 
 /** Stable key for a counterparty: normalized name, else trimmed lowercase text. */
 export function partyKey(name: string): string {
@@ -90,8 +83,8 @@ function countCircularPairs(
       if (used.has(i)) return;
       const days = Math.abs(dayNumber(debit.date) - dayNumber(credit.date));
       if (
-        days <= CIRCULAR_MAX_DAYS &&
-        relativeDiff(credit.amount, debit.amount) <= CIRCULAR_MAX_DIFF &&
+        days <= A.circular.maxDays &&
+        relativeDiff(credit.amount, debit.amount) <= A.circular.maxDiff &&
         days < bestDays
       ) {
         best = i;
@@ -116,7 +109,7 @@ function circularTransfer(input: AnomalyInput): Anomaly | null {
     if (tx.category === "transfer_pribadi") continue;
     // Cash moves and nameless rows have no real counterparty to loop with.
     if (tx.category === "tarik_tunai" || isCashDeposit(tx)) continue;
-    if (tx.amount < CIRCULAR_MIN_AMOUNT) continue;
+    if (tx.amount < A.circular.minAmount) continue;
     const key = partyKey(tx.counterpartyName);
     if (key === "") continue;
     const entry = byParty.get(key) ?? { ins: [], outs: [] };
@@ -126,7 +119,7 @@ function circularTransfer(input: AnomalyInput): Anomaly | null {
   const flagged: number[] = [];
   for (const { ins, outs } of byParty.values()) {
     const pairs = countCircularPairs(ins, outs);
-    if (pairs >= CIRCULAR_MIN_PAIRS) flagged.push(pairs);
+    if (pairs >= A.circular.minPairs) flagged.push(pairs);
   }
   if (flagged.length === 0) return null;
   return {
@@ -143,11 +136,11 @@ function preApplicationSpike(input: AnomalyInput): Anomaly | null {
   for (const tx of input.creditFree) {
     if (tx.direction !== "in") continue;
     const offset = dayNumber(tx.date) - startDay;
-    if (offset >= WINDOW_DAYS - 30) last30 += tx.amount;
+    if (offset >= WINDOW_DAYS - A.spike.recentDays) last30 += tx.amount;
     else if (offset >= 1) prior60 += tx.amount;
   }
-  const priorAvg30 = prior60 / 2;
-  if (last30 > SPIKE_FACTOR * priorAvg30 && last30 > 0) {
+  const priorAvg30 = prior60 / A.spike.priorPeriods;
+  if (last30 > A.spike.factor * priorAvg30 && last30 > 0) {
     return {
       code: "PRE_APPLICATION_SPIKE",
       severity: "medium",
@@ -178,7 +171,8 @@ function periodGap(input: AnomalyInput): Anomaly | null {
   const silence = longestSilence(input.creditFree, input.window.start);
   const incomplete = input.coverageDays < WINDOW_DAYS;
   const silent =
-    medianActive >= GAP_MIN_MEDIAN_ACTIVE_DAYS && silence >= GAP_MIN_DAYS;
+    medianActive >= A.gap.minMedianActiveDays &&
+    silence >= A.gap.minSilenceDays;
   if (!incomplete && !silent) return null;
   return {
     code: "PERIOD_GAP",
@@ -227,7 +221,7 @@ function qrisMismatch(input: AnomalyInput): Anomaly | null {
       .map((tx) => tx.amount),
   );
   const diff = relativeDiff(settled, credited);
-  if (diff <= QRIS_MAX_DIFF) return null;
+  if (diff <= A.qrisMaxDiff) return null;
   return {
     code: "QRIS_MISMATCH",
     severity: "medium",
@@ -270,7 +264,7 @@ export function detectAnomalies(input: AnomalyInput): Anomaly[] {
   const incoming = input.creditFree.filter((tx) => tx.direction === "in");
   if (
     incoming.length > 0 &&
-    roundConfidence(input.avgIncomingConfidence) < LOW_CONFIDENCE_BELOW
+    roundConfidence(input.avgIncomingConfidence) < A.lowConfidenceBelow
   ) {
     out.push({
       code: "LOW_CONFIDENCE",

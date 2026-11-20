@@ -1,3 +1,4 @@
+import { EXTRACTOR_RULES_HASH, EXTRACTOR_RULES_VERSION } from "../features";
 import type { IcsInput } from "./types";
 
 /** A strong, steady stall: Rp7 juta every week, healthy margin, clean evidence. */
@@ -19,6 +20,8 @@ export function strongInput(overrides: Partial<IcsInput> = {}): IcsInput {
     sourceCount: 2,
     accountAgeMonths: 24,
     anomalies: [],
+    extractorVersion: EXTRACTOR_RULES_VERSION,
+    extractorHash: EXTRACTOR_RULES_HASH,
     ...overrides,
   };
 }
