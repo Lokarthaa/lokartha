@@ -111,6 +111,8 @@ function circularTransfer(input: AnomalyInput): Anomaly | null {
     { ins: CategorizedTx[]; outs: CategorizedTx[] }
   >();
   for (const tx of input.creditFree) {
+    // Own-account moves are not a loop with a third party.
+    if (tx.category === "transfer_pribadi") continue;
     if (tx.amount < CIRCULAR_MIN_AMOUNT) continue;
     const key = partyKey(tx.counterpartyName);
     const entry = byParty.get(key) ?? { ins: [], outs: [] };

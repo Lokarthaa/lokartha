@@ -232,7 +232,8 @@ describe("RuleBasedExtractor", () => {
     expect(i.monthlyIncome).toEqual([4_000_000, 3_000_000, 900_000]);
     expect(i.weeklyIncome).toHaveLength(13);
     expect(i.weeklyIncome[0]).toBe(3_000_000);
-    expect(i.incomeConfident).toBe(6_400_000);
+    // gaji 6M + QRIS 0.4M + small credit 1M (0.8); setor tunai (0.7) stays upper-bound only.
+    expect(i.incomeConfident).toBe(7_400_000);
     expect(i.incomeAll).toBe(7_900_000);
     expect(i.salaryShare).toBeCloseTo(6_000_000 / 7_900_000, 10);
     expect(i.businessExpense).toBe(9_200_000);

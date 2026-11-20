@@ -3,6 +3,7 @@ import type { Anomaly, AnomalyCode } from "./anomalies";
 import {
   APPLICANT,
   buildStatement,
+  HOLDER,
   healthyQris,
   healthySpecs,
   type TxSpec,
@@ -79,6 +80,15 @@ describe("anomalies", () => {
     const c = twice.anomalies.find((a) => a.code === "CIRCULAR_TRANSFER");
     expect(c?.severity).toBe("high");
     expect(c?.evidence.pairs).toBe(2);
+  });
+
+  it("no CIRCULAR_TRANSFER for own-account moves between holder accounts", () => {
+    const pair = (o: number): TxSpec[] => [
+      { offset: o, direction: "in", amount: 2_000_000, party: HOLDER },
+      { offset: o + 3, direction: "out", amount: 1_950_000, party: HOLDER },
+    ];
+    const out = run([...healthySpecs(), ...pair(20), ...pair(50)]);
+    expect(codes(out.anomalies)).not.toContain("CIRCULAR_TRANSFER");
   });
 
   it("no CIRCULAR_TRANSFER when amounts differ by more than 5%", () => {

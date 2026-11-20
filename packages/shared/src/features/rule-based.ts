@@ -55,7 +55,7 @@ export interface FeatureExtractor {
 }
 
 const MONTHS = 3;
-const CONFIDENT_MIN = 0.9;
+const CONFIDENT_MIN = 0.8;
 const BLOCKING_SEVERITIES: ReadonlySet<string> = new Set(["blocking", "high"]);
 
 function zeros(n: number): number[] {
