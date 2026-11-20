@@ -33,8 +33,6 @@ export const ICS_RULES_V1 = {
   grades: { A: 80, B: 65, C: 50 },
   blockingSeverity: "blocking",
   maxGradeByAnomaly: { CIRCULAR_TRANSFER: "C" },
-  /** Only categories at or above this confidence count toward the lower bound. */
-  confidentMinConfidence: 0.9,
   confidenceLabels: { tinggi: 0.9, sedang: 0.75 },
   window: { days: 91, weeks: 13, monthDays: 30 },
   limit: {
@@ -52,4 +50,4 @@ export const ICS_RULES_V1 = {
 export const ICS_RULES_VERSION = "ics-1.0.0";
 
 export const ICS_RULES_HASH: `0x${string}` =
-  "0x488c7a08f524471f05ef59af5b499790b6e40866c41351e43c4f54e65f0b0872";
+  "0x0b77c3ed4d8f91fc9b07b1e1df67fc24138cb05e302c494ea6545f2102a683f2";

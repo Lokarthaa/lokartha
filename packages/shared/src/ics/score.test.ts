@@ -65,7 +65,7 @@ describe("scoreIcs", () => {
     const dear = scoreIcs(strongInput({ businessExpense: 80_000_000 }), {
       aprBpsByGrade: { A: 3600, B: 3600, C: 3600 },
     });
-    expect(loose.limit).toBeGreaterThanOrEqual(dear.limit);
+    expect(loose.limit).toBeGreaterThan(dear.limit);
   });
 
   it("lowers the limit when even 12 weeks do not fit", () => {
@@ -148,19 +148,22 @@ describe("scoreIcs", () => {
   });
 
   it("maps grade B to approve_with_second_source", () => {
-    // 100*.35 + 100*.15 + 100*.25 + 75*.25 = 93.75 is A; lower the pattern and cashflow.
     const r = scoreIcs(
       strongInput({
-        businessExpense: 84_000_000,
-        activeDaysPerWeek: new Array<number>(13).fill(2),
-        uniquePayersPerMonth: 5,
+        weeklyIncome: [5, 6, 7, 8, 9, 4, 5, 6, 7, 8, 9, 10, 6].map(
+          (m) => m * 1_000_000,
+        ),
+        incomeConfident: 70_000_000,
+        businessExpense: 60_000_000,
         sourceCount: 1,
-        accountAgeMonths: 2,
+        accountAgeMonths: 3,
+        negativeMonths: 1,
+        anomalies: [{ code: "PERIOD_GAP", severity: "high" }],
       }),
     );
-    expect(["B", "C"]).toContain(r.grade);
-    if (r.grade === "B")
-      expect(r.recommendation).toBe("approve_with_second_source");
+    expect(r.score).toBe(76);
+    expect(r.grade).toBe("B");
+    expect(r.recommendation).toBe("approve_with_second_source");
   });
 
   it("returns D without NaN for zero income", () => {
