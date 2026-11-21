@@ -1,5 +1,4 @@
 import { Hono } from "hono";
-import { bodyLimit } from "hono/body-limit";
 import type { AppEnv } from "./auth/context";
 import { requireAuth } from "./auth/middleware";
 import type { AuthVerifier } from "./auth/verifier";
@@ -18,9 +17,6 @@ export interface AppDeps {
   auth: AuthVerifier;
 }
 
-/** Default request body limit; routes that take uploads or proofs raise it. */
-export const DEFAULT_BODY_LIMIT_BYTES = 64 * 1024;
-
 export function createApp(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>({ strict: false });
 
@@ -37,12 +33,6 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.get("/health", (c) => c.json({ ok: true }));
 
   // Everything registered below needs a verified user.
-  app.use(
-    bodyLimit({
-      maxSize: DEFAULT_BODY_LIMIT_BYTES,
-      onError: (c) => c.json({ error: "PAYLOAD_TOO_LARGE" }, 413),
-    }),
-  );
   app.use(async (c, next) => {
     c.set("db", deps.db);
     await next();

@@ -6,7 +6,7 @@ import { requireKoperasiRole } from "../auth/guards";
 import { isUniqueViolation } from "../db/errors";
 import { borrowers, koperasi, koperasiMembers } from "../db/schema";
 import { ApiError, NotFound } from "../errors";
-import { parseBody } from "../http";
+import { limitBody, parseBody } from "../http";
 import { newRef } from "../refs";
 import { audit } from "../services/audit";
 
@@ -20,7 +20,7 @@ const RequestMembership = z.object({
 });
 
 export const membershipRoutes = new Hono<AppEnv>()
-  .post("/memberships", async (c) => {
+  .post("/memberships", limitBody(), async (c) => {
     const { user, db } = c.var;
     const { koperasiId, businessProfile } = await parseBody(
       c,
@@ -73,7 +73,7 @@ export const membershipRoutes = new Hono<AppEnv>()
       throw error;
     }
   })
-  .post("/memberships/:id/approve", async (c) => {
+  .post("/memberships/:id/approve", limitBody(), async (c) => {
     const { user, db } = c.var;
     const id = z.uuid().safeParse(c.req.param("id"));
     if (!id.success) throw new NotFound();
@@ -81,7 +81,8 @@ export const membershipRoutes = new Hono<AppEnv>()
       .select()
       .from(koperasiMembers)
       .where(eq(koperasiMembers.id, id.data));
-    if (!target) throw new NotFound();
+    // Nobody approves their own membership; to the caller it does not exist.
+    if (!target || target.userId === user.id) throw new NotFound();
     await requireKoperasiRole(c, target.koperasiId, ["koperasi_manager"]);
 
     const status = await db.transaction(async (tx) => {

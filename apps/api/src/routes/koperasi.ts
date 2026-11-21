@@ -5,7 +5,7 @@ import type { AppEnv } from "../auth/context";
 import { isUniqueViolation } from "../db/errors";
 import { koperasi, koperasiMembers, users } from "../db/schema";
 import { ApiError, InvalidRequest, NotFound } from "../errors";
-import { parseBody } from "../http";
+import { limitBody, parseBody } from "../http";
 import { audit } from "../services/audit";
 
 const SignerIds = z.array(z.uuid()).min(1).max(20);
@@ -24,14 +24,14 @@ const CreateKoperasi = z.object({
 });
 
 export const koperasiRoutes = new Hono<AppEnv>()
-  .get("/koperasi", async (c) => {
+  .get("/koperasi", limitBody(), async (c) => {
     const rows = await c.var.db
       .select({ id: koperasi.id, name: koperasi.name, slug: koperasi.slug })
       .from(koperasi)
       .orderBy(koperasi.name);
     return c.json({ koperasi: rows });
   })
-  .post("/koperasi", async (c) => {
+  .post("/koperasi", limitBody(), async (c) => {
     const { user, db } = c.var;
     if (!user.isAdmin) throw new NotFound();
     const body = await parseBody(c, CreateKoperasi);

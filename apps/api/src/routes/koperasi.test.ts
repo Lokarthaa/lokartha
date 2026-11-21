@@ -126,9 +126,20 @@ describe("POST /koperasi", () => {
     const huge = await t.app.request("/koperasi", {
       method: "POST",
       headers,
-      body: JSON.stringify({ name: "x".repeat(70 * 1024) }),
+      body: JSON.stringify({ name: "x".repeat(100 * 1024) }),
     });
     expect(huge.status).toBe(413);
+    expect(await body(huge)).toEqual({ error: "PAYLOAD_TOO_LARGE" });
+  });
+
+  it("answers 401, not 413, to an unauthenticated oversize request", async () => {
+    const response = await t.app.request("/koperasi", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "x".repeat(100 * 1024) }),
+    });
+    expect(response.status).toBe(401);
+    expect(await body(response)).toEqual({ error: "UNAUTHENTICATED" });
   });
 
   it("accepts a user who holds several roles once per role", async () => {

@@ -202,6 +202,27 @@ describe("POST /memberships/:id/approve", () => {
     ).toHaveLength(0);
   });
 
+  it("answers 404 when a manager approves their own membership", async () => {
+    const alpha = await seedKoperasi(t, "alpha");
+    const own = await json(await join(alpha.managerDid, alpha.koperasiId));
+    const id = own.id as string;
+
+    const response = await t.call(
+      alpha.managerDid,
+      "POST",
+      `/memberships/${id}/approve`,
+    );
+    expect(response.status).toBe(404);
+    expect(await json(response)).toEqual({ error: "NOT_FOUND" });
+    expect(await statusOf(id)).toBe("pending");
+    expect(
+      await t.db
+        .select()
+        .from(auditLog)
+        .where(eq(auditLog.action, "membership.approved")),
+    ).toHaveLength(0);
+  });
+
   it("answers 404 for an unknown or malformed id", async () => {
     const alpha = await seedKoperasi(t, "alpha");
     for (const id of ["11111111-1111-4111-8111-111111111111", "not-a-uuid"]) {

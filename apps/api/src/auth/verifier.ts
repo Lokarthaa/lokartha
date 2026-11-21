@@ -1,4 +1,5 @@
-import { importSPKI, jwtVerify } from "jose";
+import { errors, importSPKI, jwtVerify } from "jose";
+import type { Clock } from "../clock";
 import { logger } from "../logger";
 
 export interface AuthVerifier {
@@ -24,6 +25,7 @@ export class PrivyAuthVerifier implements AuthVerifier {
   constructor(
     private readonly appId: string,
     pemKey: string,
+    private readonly clock: Clock,
   ) {
     this.key = importSPKI(pemKey, ALGORITHM);
     // verify() and ready() observe the rejection; this only avoids an
@@ -42,15 +44,23 @@ export class PrivyAuthVerifier implements AuthVerifier {
         issuer: ISSUER,
         audience: this.appId,
         algorithms: [ALGORITHM],
+        currentDate: new Date(this.clock.nowMs()),
         // A token that never expires, or names nobody, is not a login.
         requiredClaims: ["exp", "sub"],
       });
       const { sub } = payload;
-      if (typeof sub !== "string" || !sub.startsWith(DID_PREFIX)) return null;
+      if (
+        typeof sub !== "string" ||
+        !sub.startsWith(DID_PREFIX) ||
+        sub.length === DID_PREFIX.length
+      ) {
+        return null;
+      }
       return { privyDid: sub };
     } catch (error) {
-      // Name only: it separates a bad key from a bad token in the logs.
-      if (!(error instanceof Error && error.name.startsWith("JW"))) {
+      // A bad token is routine and stays silent; anything else (an unusable
+      // key, say) is logged by name only.
+      if (!(error instanceof errors.JOSEError)) {
         logger.info("auth_verify_error", {
           name: error instanceof Error ? error.name : "unknown",
         });

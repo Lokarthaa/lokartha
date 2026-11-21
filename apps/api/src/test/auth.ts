@@ -6,6 +6,10 @@ export const TEST_APP_ID = "test-app-id";
 const ALGORITHM = "ES256";
 const ONE_HOUR_SECONDS = 3600;
 
+/** 2026-11-21T00:00:00Z: the instant the test app's clock is frozen at. */
+export const TEST_NOW_MS = Date.UTC(2026, 10, 21);
+export const TEST_NOW_S = TEST_NOW_MS / 1000;
+
 // One keypair per test file: vitest loads this module once per file.
 const keys = await generateKeyPair(ALGORITHM);
 
@@ -20,7 +24,7 @@ export async function generateOtherKey(): Promise<CryptoKey> {
 export interface TestTokenOptions {
   /** Audience; defaults to `TEST_APP_ID`. */
   aud?: string;
-  /** Expiry in epoch seconds; defaults to one hour from now. */
+  /** Expiry in epoch seconds; defaults to one hour after `TEST_NOW_S`. */
   exp?: number;
   /** Signing key; defaults to the key `testVerificationKeyPem` verifies. */
   key?: CryptoKey;
@@ -31,7 +35,7 @@ export function signTestToken(
   did: string,
   options: TestTokenOptions = {},
 ): Promise<string> {
-  const now = Math.floor(Date.now() / 1000);
+  const now = TEST_NOW_S;
   return new SignJWT({})
     .setProtectedHeader({ alg: ALGORITHM, typ: "JWT" })
     .setIssuer("privy.io")

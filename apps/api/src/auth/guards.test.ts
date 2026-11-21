@@ -1,5 +1,7 @@
+import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { fixedClock } from "../clock";
 import { applications, borrowers, koperasiMembers } from "../db/schema";
 import { handleError } from "../http";
 import { newRef } from "../refs";
@@ -7,6 +9,7 @@ import { seedKoperasi, type TestApp, testApp, testConfig } from "../test/app";
 import {
   signTestToken,
   TEST_APP_ID,
+  TEST_NOW_MS,
   testVerificationKeyPem,
 } from "../test/auth";
 import type { AppEnv } from "./context";
@@ -30,7 +33,11 @@ beforeAll(async () => {
   probe.use(
     requireAuth({
       config: testConfig,
-      auth: new PrivyAuthVerifier(TEST_APP_ID, testVerificationKeyPem),
+      auth: new PrivyAuthVerifier(
+        TEST_APP_ID,
+        testVerificationKeyPem,
+        fixedClock(TEST_NOW_MS),
+      ),
     }),
   );
   probe.get("/role/:koperasiId", async (c) => {
@@ -170,6 +177,16 @@ describe("requireOfficerOf", () => {
       expect(response.status).toBe(404);
       expect(await response.json()).toEqual({ error: "NOT_FOUND" });
     }
+  });
+
+  it("ignores an officer whose membership is still pending", async () => {
+    const alpha = await seedKoperasi(t, "alpha");
+    const id = await seedApplication(alpha.koperasiId, "did:privy:owner");
+    await t.db
+      .update(koperasiMembers)
+      .set({ status: "pending" })
+      .where(eq(koperasiMembers.role, "koperasi_officer"));
+    expect((await get(alpha.officerDid, `/officer/${id}`)).status).toBe(404);
   });
 
   it("is 404 for an unknown or malformed id", async () => {

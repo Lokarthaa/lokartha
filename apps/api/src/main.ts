@@ -16,6 +16,7 @@ async function start(): Promise<void> {
   const auth = new PrivyAuthVerifier(
     config.privyAppId,
     config.privyVerificationKey,
+    systemClock,
   );
   try {
     await auth.ready();

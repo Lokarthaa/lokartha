@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { users } from "../db/schema";
 import { ADMIN_DID, type TestApp, testApp } from "../test/app";
-import { generateOtherKey, signTestToken } from "../test/auth";
+import { generateOtherKey, signTestToken, TEST_NOW_S } from "../test/auth";
 
 let t: TestApp;
 beforeAll(async () => {
@@ -30,7 +30,7 @@ describe("authentication", () => {
   it("answers 401 for a wrong audience, an expired token or another key", async () => {
     const bad = [
       await signTestToken(DID, { aud: "someone-else" }),
-      await signTestToken(DID, { exp: Math.floor(Date.now() / 1000) - 5 }),
+      await signTestToken(DID, { exp: TEST_NOW_S - 5 }),
       await signTestToken(DID, { key: await generateOtherKey() }),
     ];
     for (const token of bad) {
@@ -69,6 +69,18 @@ describe("GET /me", () => {
     const rows = await t.db.select().from(users);
     expect(rows).toHaveLength(1);
     expect(rows[0]?.privyDid).toBe(DID);
+  });
+
+  it("creates one user when the first requests arrive together", async () => {
+    const responses = await Promise.all(
+      Array.from({ length: 8 }, () => t.call(DID, "GET", "/me")),
+    );
+    expect(responses.map((r) => r.status)).toEqual(Array(8).fill(200));
+    const ids = await Promise.all(
+      responses.map(async (r) => ((await r.json()) as { id: string }).id),
+    );
+    expect(new Set(ids).size).toBe(1);
+    expect(await t.db.select().from(users)).toHaveLength(1);
   });
 
   it("creates distinct users for distinct DIDs", async () => {

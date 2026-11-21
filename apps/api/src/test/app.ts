@@ -7,15 +7,18 @@ import { fixedClock } from "../clock";
 import type { ApiConfig } from "../config";
 import type { Db } from "../db/client";
 import { users } from "../db/schema";
-import { signTestToken, TEST_APP_ID, testVerificationKeyPem } from "./auth";
+import {
+  signTestToken,
+  TEST_APP_ID,
+  TEST_NOW_MS,
+  testVerificationKeyPem,
+} from "./auth";
 import { type TestDb, testDb } from "./db";
 
 const key = (byte: number): Uint8Array => new Uint8Array(32).fill(byte);
 const address = "0x1111111111111111111111111111111111111111";
 
 export const ADMIN_DID = "did:privy:test-admin";
-/** 2026-11-21T00:00:00Z */
-export const TEST_NOW_MS = Date.UTC(2026, 10, 21);
 
 export const testConfig: ApiConfig = {
   port: 4000,
@@ -56,11 +59,12 @@ export interface TestApp {
 /** The app wired to a fresh test database and a test-key Privy verifier. */
 export async function testApp(): Promise<TestApp> {
   const t: TestDb = await testDb();
+  const clock = fixedClock(TEST_NOW_MS);
   const app = createApp({
     config: testConfig,
-    clock: fixedClock(TEST_NOW_MS),
+    clock,
     db: t.db,
-    auth: new PrivyAuthVerifier(TEST_APP_ID, testVerificationKeyPem),
+    auth: new PrivyAuthVerifier(TEST_APP_ID, testVerificationKeyPem, clock),
   });
 
   async function call(
