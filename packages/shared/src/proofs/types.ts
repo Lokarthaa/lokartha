@@ -31,19 +31,21 @@ const Signature = z.custom<Hex>(
 );
 
 /** Reclaim-shaped proof signed by a dev witness key (EIP-191 personal_sign). */
-export const DevProofSchema = z.object({
+export const DevProofSchema = z.strictObject({
   identifier: Identifier,
-  claimData: z.object({
+  claimData: z.strictObject({
     provider: z.string(),
     parameters: z.string(),
     owner: WitnessAddress,
     timestampS: z.number().int().nonnegative(),
     context: z.string(),
     identifier: Identifier,
-    epoch: z.number().int().nonnegative(),
+    epoch: z.literal(1),
   }),
-  signatures: z.array(Signature).min(1),
-  witnesses: z.array(z.object({ id: WitnessAddress, url: z.string() })).min(1),
-  extractedParameterValues: z.object({ data: z.string() }),
+  signatures: z.array(Signature).length(1),
+  witnesses: z
+    .array(z.strictObject({ id: WitnessAddress, url: z.string() }))
+    .length(1),
+  extractedParameterValues: z.strictObject({ data: z.string() }),
 });
 export type DevProof = z.infer<typeof DevProofSchema>;

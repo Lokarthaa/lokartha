@@ -7,7 +7,13 @@ const ZERO_ADDRESS: Address = "0x0000000000000000000000000000000000000000";
 const DEV_EPOCH = 1;
 const DEV_WITNESS_URL = "dev";
 
-/** keccak256 over `provider \n parameters \n context`, as Reclaim derives claim ids. */
+/**
+ * keccak256 over `provider \n parameters \n context`, as Reclaim derives claim ids.
+ *
+ * The newline join is unambiguous only because every field is newline-free:
+ * the provider is a fixed name, and parameters and context are canonicalJson
+ * output, whose JSON string escaping turns any newline in a value into `\n`.
+ */
 export function claimIdentifier(
   provider: string,
   parameters: string,

@@ -160,4 +160,81 @@ describe("DevProofSchema", () => {
       DevProofSchema.safeParse({ ...proof, identifier: "0x1234" }).success,
     ).toBe(false);
   });
+
+  it("rejects a non-hex signature", async () => {
+    const proof = await sign();
+    expect(
+      DevProofSchema.safeParse({
+        ...proof,
+        signatures: [`0x${"zz".repeat(65)}`],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("rejects a fractional timestamp", async () => {
+    const proof = await sign();
+    expect(
+      DevProofSchema.safeParse({
+        ...proof,
+        claimData: { ...proof.claimData, timestampS: 1_800_000_000.5 },
+      }).success,
+    ).toBe(false);
+  });
+
+  it("rejects a claimData with a missing field", async () => {
+    const proof = await sign();
+    const { context: _omit, ...claimData } = proof.claimData;
+    expect(DevProofSchema.safeParse({ ...proof, claimData }).success).toBe(
+      false,
+    );
+  });
+
+  it("rejects extra keys at every level", async () => {
+    const proof = await sign();
+    const [witness] = proof.witnesses;
+    expect(DevProofSchema.safeParse({ ...proof, extra: 1 }).success).toBe(
+      false,
+    );
+    expect(
+      DevProofSchema.safeParse({
+        ...proof,
+        claimData: { ...proof.claimData, extra: 1 },
+      }).success,
+    ).toBe(false);
+    expect(
+      DevProofSchema.safeParse({
+        ...proof,
+        witnesses: [{ ...witness, extra: 1 }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("requires exactly one signature and one witness", async () => {
+    const proof = await sign();
+    expect(
+      DevProofSchema.safeParse({
+        ...proof,
+        signatures: [...proof.signatures, ...proof.signatures],
+      }).success,
+    ).toBe(false);
+    expect(
+      DevProofSchema.safeParse({
+        ...proof,
+        witnesses: [...proof.witnesses, ...proof.witnesses],
+      }).success,
+    ).toBe(false);
+    expect(DevProofSchema.safeParse({ ...proof, witnesses: [] }).success).toBe(
+      false,
+    );
+  });
+
+  it("only accepts epoch 1", async () => {
+    const proof = await sign();
+    expect(
+      DevProofSchema.safeParse({
+        ...proof,
+        claimData: { ...proof.claimData, epoch: 2 },
+      }).success,
+    ).toBe(false);
+  });
 });
