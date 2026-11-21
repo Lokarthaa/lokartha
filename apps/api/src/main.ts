@@ -1,11 +1,14 @@
 import { FixtureEkyc } from "./adapters/ekyc";
 import { createApp } from "./app";
 import { PrivyAuthVerifier } from "./auth/verifier";
+import { chainClients } from "./chain/clients";
 import { systemClock } from "./clock";
 import { type ApiConfig, loadConfig } from "./config";
 import { createDb, type Db } from "./db/client";
 import { checkDbLogin } from "./db/login-check";
 import { logger } from "./logger";
+import { createHandlerRegistry } from "./relayer/handlers";
+import { startRelayerWorker } from "./relayer/worker";
 
 async function start(): Promise<void> {
   let config: ApiConfig;
@@ -56,6 +59,16 @@ async function start(): Promise<void> {
     fetch: app.fetch,
   });
   logger.info("api_listening", { url: server.url.toString() });
+  // Handlers for each job kind are registered on this registry as they are added.
+  startRelayerWorker(
+    {
+      db,
+      clients: chainClients(config.chain),
+      clock: systemClock,
+      handlers: createHandlerRegistry(),
+    },
+    config.relayerPollMs,
+  );
 }
 
 await start();

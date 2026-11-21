@@ -33,6 +33,19 @@ export const CONSENT_KINDS = [
 export const APPLICATION_STATUSES = ["draft", "submitted"] as const;
 export const PROOF_KINDS = ["bank", "qris", "payroll", "ideb"] as const;
 export const KYC_STATUSES = ["pending", "verified", "failed"] as const;
+export const RELAYER_SENDERS = [
+  "relayer",
+  "attestor",
+  "scorer",
+  "bridge",
+] as const;
+export const RELAYER_JOB_STATUSES = [
+  "queued",
+  "sent",
+  "confirmed",
+  "reverted",
+  "failed",
+] as const;
 
 const inList = (column: string, values: readonly string[]) =>
   sql.raw(`"${column}" in (${values.map((v) => `'${v}'`).join(", ")})`);
@@ -311,4 +324,43 @@ export const auditLog = pgTable(
     meta: jsonb("meta"),
   },
   (t) => [index("audit_log_action_object_idx").on(t.action, t.objectId)],
+);
+
+/**
+ * The relayer's queue of contract transactions. `args` holds bigints as
+ * decimal strings (restored with the ABI) and `receipt` a compact summary of
+ * the confirmed transaction. Neither is ever shown to a client.
+ */
+export const relayerJobs = pgTable(
+  "relayer_jobs",
+  {
+    id: id(),
+    kind: text("kind").notNull(),
+    idempotencyKey: text("idempotency_key").notNull().unique(),
+    sender: text("sender").notNull(),
+    toAddress: text("to_address").notNull(),
+    functionName: text("function_name").notNull(),
+    // A symbolic name resolved to an ABI in code, never a raw ABI.
+    abiRef: text("abi_ref").notNull(),
+    args: jsonb("args").notNull(),
+    applicationId: uuid("application_id").references(() => applications.id),
+    koperasiId: uuid("koperasi_id").references(() => koperasi.id),
+    status: text("status").notNull().default("queued"),
+    txHash: text("tx_hash"),
+    nonce: integer("nonce"),
+    attempts: integer("attempts").notNull().default(0),
+    // Null means due now.
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }),
+    lastError: text("last_error"),
+    receipt: jsonb("receipt"),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    check("relayer_jobs_sender_check", inList("sender", RELAYER_SENDERS)),
+    check("relayer_jobs_status_check", inList("status", RELAYER_JOB_STATUSES)),
+    index("relayer_jobs_status_idx").on(t.status, t.createdAt),
+  ],
 );

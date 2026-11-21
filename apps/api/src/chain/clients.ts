@@ -9,6 +9,7 @@ import {
   type WalletClient,
 } from "viem";
 import { type PrivateKeyAccount, privateKeyToAccount } from "viem/accounts";
+import { createNonceManager, jsonRpc } from "viem/nonce";
 import type { ChainConfig, Sender } from "./config";
 
 /** A wallet bound to one sender account, so `sendTransaction` and `writeContract` need no `account`. */
@@ -33,9 +34,12 @@ export function chainClients(config: ChainConfig): ChainClients {
     rpcUrls: { default: { http: [config.rpcUrl] } },
   });
   const transport = http(config.rpcUrl);
+  // One manager per client set, not viem's shared one: its nonces are keyed by
+  // address and chain id, so two chains with the same id would share state.
+  const nonceManager = createNonceManager({ source: jsonRpc() });
   const walletFor = (sender: Sender): SenderWallet =>
     createWalletClient({
-      account: privateKeyToAccount(config.keys[sender]),
+      account: privateKeyToAccount(config.keys[sender], { nonceManager }),
       chain,
       transport,
     });

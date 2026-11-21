@@ -17,6 +17,7 @@ import { kycRoutes } from "./routes/kyc";
 import { meRoutes } from "./routes/me";
 import { membershipRoutes } from "./routes/memberships";
 import { proofRoutes } from "./routes/proofs";
+import { relayerJobRoutes } from "./routes/relayer-jobs";
 
 export interface AppDeps {
   config: ApiConfig;
@@ -72,6 +73,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", proofRoutes(deps));
   app.route("/", assessmentRoutes(deps));
   app.route("/", creditReviewRoutes(deps));
+  app.route("/", relayerJobRoutes);
 
   app.notFound((c) => c.json({ error: "NOT_FOUND" }, 404));
   app.onError(handleError);
