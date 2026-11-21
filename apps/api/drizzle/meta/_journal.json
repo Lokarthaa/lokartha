@@ -15,6 +15,13 @@
       "when": 1795237042257,
       "tag": "0001_roles_grants_audit",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795237820341,
+      "tag": "0002_business_address",
+      "breakpoints": true
     }
   ]
 }

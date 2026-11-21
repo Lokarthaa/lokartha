@@ -94,6 +94,7 @@ export const borrowers = pgTable(
     applicantRef: text("applicant_ref").notNull().unique(),
     businessName: text("business_name"),
     businessType: text("business_type"),
+    address: text("address"),
     createdAt: createdAt(),
   },
   (t) => [
