@@ -22,6 +22,8 @@ export interface ApiConfig {
   /** Witness addresses whose dev proofs are accepted, per source. */
   devWitnesses: Record<WitnessKind, Address>;
   corsOrigins: string[];
+  /** Local development only: start even when the database login is a superuser or can edit `audit_log`. */
+  allowUnsafeDbLogin: boolean;
 }
 
 export const DEFAULT_PORT = 4000;
@@ -105,6 +107,7 @@ const EnvSchema = z.object({
   DEV_WITNESS_HR_ADDRESS: WitnessAddress,
   DEV_WITNESS_IDEB_ADDRESS: WitnessAddress,
   API_CORS_ORIGINS: List,
+  ALLOW_UNSAFE_DB_LOGIN: z.string().optional(),
 });
 
 function present(value: string | undefined): string | undefined {
@@ -146,6 +149,7 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
     DEV_WITNESS_HR_ADDRESS: present(env.DEV_WITNESS_HR_ADDRESS),
     DEV_WITNESS_IDEB_ADDRESS: present(env.DEV_WITNESS_IDEB_ADDRESS),
     API_CORS_ORIGINS: env.API_CORS_ORIGINS,
+    ALLOW_UNSAFE_DB_LOGIN: present(env.ALLOW_UNSAFE_DB_LOGIN),
   });
   const invalid = parsed.success
     ? []
@@ -197,5 +201,6 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
       ideb: values.DEV_WITNESS_IDEB_ADDRESS,
     },
     corsOrigins: values.API_CORS_ORIGINS,
+    allowUnsafeDbLogin: values.ALLOW_UNSAFE_DB_LOGIN === "true",
   };
 }

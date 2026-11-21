@@ -43,6 +43,7 @@ describe("loadConfig", () => {
     expect(config.databaseUrlIcs).toBeUndefined();
     expect(config.adminPrivyDids).toEqual([]);
     expect(config.corsOrigins).toEqual([]);
+    expect(config.allowUnsafeDbLogin).toBe(false);
     expect(config.nullifierKey).toBeInstanceOf(Uint8Array);
     expect(config.nullifierKey).toHaveLength(32);
     expect(config.devWitnesses.payroll).toBe(
@@ -67,6 +68,18 @@ describe("loadConfig", () => {
       "http://localhost:3000",
       "https://app.example.test",
     ]);
+  });
+
+  it.each([
+    ["true", true],
+    ["false", false],
+    ["1", false],
+    ["TRUE", false],
+  ])("reads ALLOW_UNSAFE_DB_LOGIN=%s as %s", (value, expected) => {
+    expect(
+      loadConfig({ ...VALID_ENV, ALLOW_UNSAFE_DB_LOGIN: value })
+        .allowUnsafeDbLogin,
+    ).toBe(expected);
   });
 
   it("decodes 32-byte keys from base64 as well as hex", () => {

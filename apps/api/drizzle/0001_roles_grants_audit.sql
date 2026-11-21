@@ -11,8 +11,11 @@
 --
 -- Production logins: the application login must be a non-owner, non-superuser
 -- member of lokartha_app (so the grants below and the audit_log guard apply to
--- it). The ICS login (DATABASE_URL_ICS) must be a member of lokartha_ics only.
--- Never connect the API as the table owner or a superuser.
+-- it), and also a member of lokartha_ics when DATABASE_URL_ICS is empty,
+-- because the scorer then runs on the same connection. The ICS login
+-- (DATABASE_URL_ICS), when there is one, must be a member of lokartha_ics only.
+-- Never connect the API as the table owner or a superuser; run migrations
+-- with the owner login (DATABASE_URL_MIGRATE).
 --
 -- Any table added by a later migration has no grants for either role until
 -- that migration grants them explicitly. lokartha_ics must never be granted

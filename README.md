@@ -22,9 +22,24 @@ bun install
 bun run hooks:install
 cp .env.example .env   # then fill in the values
 bun run db:up
+bun run db:migrate
 ```
 
-Secrets live only in `.env`. Set `POSTGRES_PASSWORD` before `bun run db:up`; the database listens on `127.0.0.1:54320` only.
+Secrets live only in `.env`. Set `POSTGRES_PASSWORD` before `bun run db:up`; the database listens on `127.0.0.1:54320` only. `db:migrate` uses `DATABASE_URL_MIGRATE`, or `DATABASE_URL` with a warning when it is empty. The API refuses to start with a superuser database login; for local development only, set `ALLOW_UNSAFE_DB_LOGIN=true` to override that.
+
+## Database roles
+
+The migrations create two roles without a login: `lokartha_app` (the API's grants; it cannot update or delete `audit_log`) and `lokartha_ics` (read-only access to the scoring inputs and read/insert on scores). PostgreSQL 16 or newer is required.
+
+1. Run `bun run db:migrate` as the owner of the database objects, with that login in `DATABASE_URL_MIGRATE`.
+2. Create a login for the API that is a member of `lokartha_app`, and also of `lokartha_ics` when `DATABASE_URL_ICS` is empty. Put it in `DATABASE_URL`.
+3. Optionally create a scorer login that is a member of `lokartha_ics` only, and put it in `DATABASE_URL_ICS`.
+4. Never run the API as the owner or as a superuser. At startup the API checks its login and exits when the login is a superuser or holds `UPDATE` on `audit_log`.
+
+```sql
+CREATE ROLE lokartha_api LOGIN PASSWORD '...' IN ROLE lokartha_app, lokartha_ics;
+CREATE ROLE lokartha_scorer LOGIN PASSWORD '...' IN ROLE lokartha_ics;
+```
 
 ## Scripts
 
@@ -43,6 +58,8 @@ Run from the repository root with `bun run <script>`.
 | `abi:export`             | Export contract ABIs to `packages/shared/src/abi` (run `forge build` first)                                                                             |
 | `hooks:install`          | Install the git hooks (lefthook)                                                                                                                        |
 | `db:up` / `db:down`      | Start or stop the local Postgres                                                                                                                        |
+| `db:migrate`             | Apply the API database migrations (`DATABASE_URL_MIGRATE`, falling back to `DATABASE_URL`)                                                              |
+| `db:generate`            | Generate a Drizzle migration after a schema change in `apps/api/src/db/schema.ts`                                                                       |
 | `demo-sources:dev`       | Serve the mock data sources (bank, QRIS merchant, HR portal, credit bureau) with synthetic data; fill in the `DEMO_SOURCES_*` variables in `.env` first |
 | `api:dev`                | Serve the API (Hono on Bun); fill in the API variables in `.env` first                                                                                  |
 

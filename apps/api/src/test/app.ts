@@ -38,6 +38,7 @@ export const testConfig: ApiConfig = {
     ideb: address,
   },
   corsOrigins: [],
+  allowUnsafeDbLogin: false,
 };
 
 export interface TestApp {

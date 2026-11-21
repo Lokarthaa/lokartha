@@ -25,3 +25,16 @@ describe("logger.info", () => {
     expect(line.level).toBe("info");
   });
 });
+
+describe("logger.error", () => {
+  it("writes one JSON line to stderr", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    logger.error("thing_broke", { reason: "x" });
+    const line = JSON.parse(String(log.mock.calls[0]?.[0]));
+    expect(line).toMatchObject({
+      level: "error",
+      event: "thing_broke",
+      reason: "x",
+    });
+  });
+});
