@@ -226,8 +226,10 @@ export const accountFingerprints = pgTable(
 
 export const extractedFeatures = pgTable("extracted_features", {
   id: id(),
+  // One row per application: re-extraction replaces it.
   applicationId: uuid("application_id")
     .notNull()
+    .unique()
     .references(() => applications.id),
   modelVersion: text("model_version").notNull(),
   outputHash: text("output_hash").notNull(),
@@ -239,6 +241,7 @@ export const icsInputs = pgTable("ics_inputs", {
   id: id(),
   applicationId: uuid("application_id")
     .notNull()
+    .unique()
     .references(() => applications.id),
   input: jsonb("input").notNull(),
   createdAt: createdAt(),
@@ -252,6 +255,8 @@ export const creditScores = pgTable("credit_scores", {
     .unique()
     .references(() => applications.id),
   result: jsonb("result").notNull(),
+  // Canonical hash of the ics_inputs row the result was scored from.
+  inputHash: text("input_hash").notNull(),
   rulesVersion: text("rules_version").notNull(),
   rulesHash: text("rules_hash").notNull(),
   createdAt: createdAt(),
@@ -261,6 +266,7 @@ export const creditObservations = pgTable("credit_observations", {
   id: id(),
   applicationId: uuid("application_id")
     .notNull()
+    .unique()
     .references(() => applications.id),
   observationsEnc: text("observations_enc").notNull(),
   createdAt: createdAt(),

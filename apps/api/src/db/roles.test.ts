@@ -60,6 +60,7 @@ describe("lokartha_ics role", () => {
       result: {},
       rulesVersion: "v1",
       rulesHash: "abc",
+      inputHash: "0xabc",
     });
     for (const statement of [
       "update credit_scores set rules_version = 'v2'",
@@ -94,6 +95,7 @@ describe("lokartha_ics role", () => {
         result: { grade: "B" },
         rulesVersion: "v1",
         rulesHash: "abc",
+        inputHash: "0xabc",
       });
       const scores = await tx.select().from(creditScores);
       return { inputs, scores };
