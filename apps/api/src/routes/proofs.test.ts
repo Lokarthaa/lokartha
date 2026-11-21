@@ -8,7 +8,7 @@ import {
   signDevProof,
 } from "@lokartha/shared";
 import { and, eq } from "drizzle-orm";
-import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { generatePrivateKey } from "viem/accounts";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { fixedClock } from "../clock";
 import { decryptJson, hmacHex } from "../crypto";
@@ -33,24 +33,19 @@ import {
   testConfig,
 } from "../test/app";
 import { TEST_NOW_MS, TEST_NOW_S } from "../test/auth";
+import {
+  DEV_KEYS,
+  DEV_WITNESSES,
+  PROOF_URLS,
+  type ProofBinding,
+  type ProofOptions,
+  signProof,
+} from "../test/proofs";
 import { seedProof } from "../test/seed";
-
-const KEYS: Record<SourceKind, `0x${string}`> = {
-  bank: generatePrivateKey(),
-  qris: generatePrivateKey(),
-  payroll: generatePrivateKey(),
-  ideb: generatePrivateKey(),
-};
-const WITNESSES = {
-  bank: privateKeyToAccount(KEYS.bank).address,
-  qris: privateKeyToAccount(KEYS.qris).address,
-  payroll: privateKeyToAccount(KEYS.payroll).address,
-  ideb: privateKeyToAccount(KEYS.ideb).address,
-};
 
 let t: TestApp;
 beforeAll(async () => {
-  t = await testApp({ devWitnesses: WITNESSES });
+  t = await testApp({ devWitnesses: DEV_WITNESSES });
 });
 afterAll(async () => {
   await t.close();
@@ -61,12 +56,6 @@ beforeEach(async () => {
 
 const WARUNG = "did:privy:warung";
 const OTHER = "did:privy:other";
-const URLS: Record<SourceKind, string> = {
-  bank: "http://localhost:3100/bank/api/statement",
-  qris: "http://localhost:3100/qris/api/settlements",
-  payroll: "http://localhost:3100/hr/api/slips",
-  ideb: "http://localhost:3100/ideb/api/report",
-};
 const HEX_64 = /^[0-9a-f]{64}$/;
 const FIVE_MB = 5 * 1024 * 1024;
 
@@ -146,45 +135,22 @@ async function warung(applicationDate?: string): Promise<Enrolled> {
   return enroll(await seedKoperasi(t, "alpha"), WARUNG, applicationDate);
 }
 
-interface ProofOptions {
-  month?: string;
-  payload?: unknown;
-  timestampS?: number;
-  key?: `0x${string}`;
-  binding?: { applicationRef: string; applicantRef: string };
-}
-
-function payloadOf(persona: PersonaData, kind: SourceKind): unknown {
-  switch (kind) {
-    case "bank":
-      return persona.statement;
-    case "qris":
-      return persona.qris;
-    case "payroll":
-      return persona.payroll;
-    case "ideb":
-      return persona.ideb;
-  }
-}
-
 /** A dev proof of `persona`'s `kind` data, bound to `enrolled` unless told otherwise. */
 function makeProof(
   persona: PersonaData,
   kind: SourceKind,
   enrolled: Enrolled,
-  opts: ProofOptions = {},
+  opts: ProofOptions & { binding?: ProofBinding } = {},
 ): Promise<DevProof> {
-  return signDevProof({
+  return signProof(
+    persona,
     kind,
-    url: opts.month ? `${URLS[kind]}?month=${opts.month}` : URLS[kind],
-    payload: opts.payload ?? payloadOf(persona, kind),
-    binding: opts.binding ?? {
+    opts.binding ?? {
       applicationRef: enrolled.application.applicationRef,
       applicantRef: enrolled.borrower.applicantRef,
     },
-    timestampS: opts.timestampS ?? TEST_NOW_S - 60,
-    privateKey: opts.key ?? KEYS[kind],
-  });
+    opts,
+  );
 }
 
 function submit(
@@ -259,7 +225,7 @@ describe("POST /applications/:id/proofs, accepted proofs", () => {
       kind: "bank",
       month: null,
       claimIdentifier: proof.identifier,
-      witness: WITNESSES.bank,
+      witness: DEV_WITNESSES.bank,
     });
     expect(proofRow?.proofTimestamp.getTime()).toBe((TEST_NOW_S - 60) * 1000);
 
@@ -451,7 +417,7 @@ describe("POST /applications/:id/proofs, rejected proofs", () => {
   it("does not accept one source's proof from another source's witness", async () => {
     const enrolled = await warung();
     const proof = await makeProof(lancar, "bank", enrolled, {
-      key: KEYS.qris,
+      key: DEV_KEYS.qris,
     });
     const response = await submit(enrolled, proof);
     expect(await errorOf(response)).toBe("UNTRUSTED_WITNESS");
@@ -681,7 +647,7 @@ describe("POST /applications/:id/proofs, freshness", () => {
     // The verifier's own age limit is one day; widen it to reach the 30 day rule.
     const input = {
       db: t.db,
-      config: { ...testConfig, devWitnesses: WITNESSES },
+      config: { ...testConfig, devWitnesses: DEV_WITNESSES },
       clock: fixedClock(TEST_NOW_MS),
       verifier: new DevProofVerifier(),
       maxAgeS: 90 * 86_400,
@@ -929,7 +895,7 @@ describe("proof intake after creating the application over HTTP", () => {
   PNG.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
   it("accepts a bank proof for an application dated on the clock day", async () => {
-    const e = await testApp({ devWitnesses: WITNESSES }, NOW_MS);
+    const e = await testApp({ devWitnesses: DEV_WITNESSES }, NOW_MS);
     try {
       const koperasi = await seedKoperasi(e, "alpha");
       await seedBorrowerMember(
@@ -970,14 +936,14 @@ describe("proof intake after creating the application over HTTP", () => {
       if (!borrower) throw new Error("no borrower");
       const proof = await signDevProof({
         kind: "bank",
-        url: URLS.bank,
+        url: PROOF_URLS.bank,
         payload: lancar.statement,
         binding: {
           applicationRef: application.applicationRef,
           applicantRef: borrower.applicantRef,
         },
         timestampS: NOW_MS / 1000 - 60,
-        privateKey: KEYS.bank,
+        privateKey: DEV_KEYS.bank,
       });
       const response = await e.call(
         WARUNG,
