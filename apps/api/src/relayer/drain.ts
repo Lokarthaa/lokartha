@@ -2,6 +2,7 @@ import {
   and,
   asc,
   eq,
+  exists,
   inArray,
   isNull,
   lte,
@@ -20,10 +21,11 @@ import {
   encodeFunctionData,
   type Hex,
   keccak256,
+  parseTransaction,
   type TransactionReceipt,
   TransactionReceiptNotFoundError,
 } from "viem";
-import type { ChainClients } from "../chain/clients";
+import type { ChainClients, SenderWallet } from "../chain/clients";
 import { SENDERS, type Sender } from "../chain/config";
 import type { Clock } from "../clock";
 import type { Db } from "../db/client";
@@ -37,6 +39,7 @@ import {
   decodeArgs,
   type JobKind,
   type JobRow,
+  NONCE_CONSUMED,
 } from "./jobs";
 
 /** Attempts after which a job is marked `failed`. It is retried only by `requeueJob`. */
@@ -53,6 +56,8 @@ export interface RelayerDeps {
   /** The source of "now" for retry backoff. */
   clock: Clock;
   handlers: HandlerRegistry;
+  /** Aborted when the process is shutting down: the drain stops between jobs. */
+  signal?: AbortSignal;
   /** How long to wait for a receipt before the attempt counts as failed. */
   receiptTimeoutMs?: number;
   receiptPollMs?: number;
@@ -102,9 +107,25 @@ function revertName(error: unknown): string | undefined {
   return undefined;
 }
 
-/** A node's answer to a transaction it already has, or already mined. */
-const ALREADY_KNOWN =
-  /already known|already imported|known transaction|nonce too low/i;
+/** The node already has this very transaction. */
+const ALREADY_KNOWN = /already known|already imported|known transaction/i;
+/** The sender's nonce was used already, by this transaction or by another. */
+const NONCE_TOO_LOW = /nonce too low/i;
+/** The fees no longer pay for inclusion, or do not outbid the pending transaction. */
+const FEE_TOO_LOW =
+  /underpriced|max fee per gas less than block base fee|fee cap|gas price too low/i;
+
+type BroadcastAnswer = "known" | "nonce-too-low" | "fees-too-low" | "other";
+
+function classifyBroadcastError(error: unknown): BroadcastAnswer {
+  const matches = (pattern: RegExp): boolean =>
+    error instanceof BaseError &&
+    !!error.walk((e) => e instanceof Error && pattern.test(e.message));
+  if (matches(NONCE_TOO_LOW)) return "nonce-too-low";
+  if (matches(ALREADY_KNOWN)) return "known";
+  if (matches(FEE_TOO_LOW)) return "fees-too-low";
+  return "other";
+}
 
 /**
  * What goes in `last_error`, which a client can read: the short message of a
@@ -121,11 +142,14 @@ function describeError(error: unknown): string {
 }
 
 const ACTIVE = ["queued", "sending", "sent"] as const;
+/** Only these free a sender: any other state may still hold a nonce. */
+const FINAL = ["confirmed", "reverted"] as const;
 
 /**
- * The next job to work on: due, active, and the oldest active job of its
- * sender. A sender's later jobs wait for the earlier one to reach a final
- * state, backing off included, so its transactions go out in order.
+ * The next job to work on: due, active, and with no earlier job of its sender
+ * that is not `confirmed` or `reverted`. A sender's later jobs wait for the
+ * earlier one, backing off, `failed` and `needs_reconcile` included: such a
+ * job may hold a nonce, and a later transaction would sit behind it forever.
  */
 async function nextDueJob(
   deps: RelayerDeps,
@@ -151,7 +175,7 @@ async function nextDueJob(
             .where(
               and(
                 eq(earlier.sender, relayerJobs.sender),
-                inArray(earlier.status, ACTIVE),
+                notInArray(earlier.status, [...FINAL]),
                 sql`(${earlier.createdAt}, ${earlier.id}) < (${relayerJobs.createdAt}, ${relayerJobs.id})`,
               ),
             ),
@@ -198,8 +222,7 @@ type Signing =
  * transaction (status `sending`, hash, nonce) before anything is broadcast.
  */
 async function sign(deps: RelayerDeps, job: JobRow): Promise<Signing> {
-  if (!isSender(job.sender)) throw new Error(`unknown sender ${job.sender}`);
-  const wallet = deps.clients.wallets[job.sender];
+  const wallet = walletOf(deps, job);
   const abi = abiOf(job.abiRef);
   const to = job.toAddress as Address;
   const args = decodeArgs(abi, job.functionName, job.args);
@@ -243,34 +266,156 @@ async function sign(deps: RelayerDeps, job: JobRow): Promise<Signing> {
   }
 }
 
-/** Sends the stored signed transaction. A node that already has it is fine. */
-async function broadcast(deps: RelayerDeps, raw: Hex): Promise<void> {
-  try {
-    await deps.clients.public.sendRawTransaction({
-      serializedTransaction: raw,
-    });
-  } catch (error) {
-    const known =
-      error instanceof BaseError &&
-      error.walk((e) => e instanceof Error && ALREADY_KNOWN.test(e.message));
-    if (!known) throw error;
+function walletOf(deps: RelayerDeps, job: JobRow): SenderWallet {
+  if (!isSender(job.sender)) throw new Error(`unknown sender ${job.sender}`);
+  return deps.clients.wallets[job.sender];
+}
+
+/** The chain has used this job's nonce, and none of the job's own transactions is mined. */
+class NonceConsumed extends Error {
+  constructor() {
+    super("nonce used by another transaction");
+    this.name = "NonceConsumed";
   }
 }
 
 /**
- * The receipt of `hash`, or undefined when it is not mined. A transport error
- * surfaces at once, where waiting would swallow it until the timeout.
+ * The receipt of the job's transaction or of an earlier signed version of it,
+ * or undefined when none is mined. A transport error surfaces at once, where
+ * waiting would swallow it until the timeout.
  */
 async function findReceipt(
   deps: RelayerDeps,
-  hash: Hex,
+  job: JobRow,
 ): Promise<TransactionReceipt | undefined> {
-  try {
-    return await deps.clients.public.getTransactionReceipt({ hash });
-  } catch (error) {
-    if (error instanceof TransactionReceiptNotFoundError) return undefined;
-    throw error;
+  for (const hash of [job.txHash, ...job.supersededTxHashes]) {
+    if (hash === null) continue;
+    try {
+      return await deps.clients.public.getTransactionReceipt({
+        hash: hash as Hex,
+      });
+    } catch (error) {
+      if (!(error instanceof TransactionReceiptNotFoundError)) throw error;
+    }
   }
+  return undefined;
+}
+
+const ownsReceipt = (job: JobRow, receipt: TransactionReceipt): boolean =>
+  receipt.transactionHash === job.txHash ||
+  job.supersededTxHashes.includes(receipt.transactionHash);
+
+/** Sends raw bytes. A node that already has them is fine. */
+async function sendRaw(deps: RelayerDeps, raw: Hex): Promise<BroadcastAnswer> {
+  try {
+    await deps.clients.public.sendRawTransaction({
+      serializedTransaction: raw,
+    });
+    return "known";
+  } catch (error) {
+    const answer = classifyBroadcastError(error);
+    if (answer === "other") throw error;
+    return answer;
+  }
+}
+
+const bumped = (fee: bigint | undefined): bigint =>
+  ((fee ?? 0n) * 125n) / 100n + 1n;
+const larger = (a: bigint, b: bigint): bigint => (a > b ? a : b);
+
+/**
+ * Signs the same call again at the same nonce with higher fees, and stores
+ * it (keeping the old hash) before it is broadcast. Used when the node will
+ * not take the stored transaction for being underpriced.
+ */
+async function resign(deps: RelayerDeps, job: JobRow): Promise<JobRow> {
+  const wallet = walletOf(deps, job);
+  const old = parseTransaction(job.rawTx as Hex);
+  if (job.nonce === null || !old.to || !old.data || !("maxFeePerGas" in old)) {
+    throw new Error("stored transaction cannot be signed again");
+  }
+  const estimate = await deps.clients.public.estimateFeesPerGas();
+  const maxPriorityFeePerGas = larger(
+    estimate.maxPriorityFeePerGas ?? 0n,
+    bumped(old.maxPriorityFeePerGas),
+  );
+  const maxFeePerGas = larger(
+    larger(estimate.maxFeePerGas ?? 0n, bumped(old.maxFeePerGas)),
+    maxPriorityFeePerGas,
+  );
+  const prepared = await wallet.prepareTransactionRequest({
+    to: old.to,
+    data: old.data,
+    // An explicit nonce: the nonce manager hands out nothing here.
+    nonce: job.nonce,
+    maxFeePerGas,
+    maxPriorityFeePerGas,
+  });
+  const raw = await wallet.signTransaction(prepared);
+  return transition(deps.db, job, {
+    status: "sending",
+    rawTx: raw,
+    txHash: keccak256(raw),
+    supersededTxHashes: [...job.supersededTxHashes, job.txHash as string],
+  });
+}
+
+/**
+ * Broadcasts the job's stored transaction (the same bytes as before, or a
+ * re-signed one when the fees no longer pay). Throws `NonceConsumed` when the
+ * node says the nonce is used.
+ */
+async function rebroadcast(deps: RelayerDeps, job: JobRow): Promise<JobRow> {
+  const answer = await sendRaw(deps, job.rawTx as Hex);
+  if (answer === "nonce-too-low") throw new NonceConsumed();
+  if (answer !== "fees-too-low") return job;
+  const replacement = await resign(deps, job);
+  if ((await sendRaw(deps, replacement.rawTx as Hex)) === "nonce-too-low") {
+    throw new NonceConsumed();
+  }
+  return replacement;
+}
+
+type Pending =
+  | { kind: "mined"; receipt: TransactionReceipt }
+  | { kind: "waiting"; job: JobRow }
+  /** The nonce is gone and no transaction of the job is mined: a person decides. */
+  | { kind: "stuck" };
+
+/** Settles a nonce the chain has used: either our transaction was mined, or it never will be. */
+async function settle(deps: RelayerDeps, job: JobRow): Promise<Pending> {
+  const receipt = await findReceipt(deps, job);
+  return receipt ? { kind: "mined", receipt } : { kind: "stuck" };
+}
+
+/**
+ * Makes sure the job's signed transaction is on its way. While the account's
+ * confirmed nonce has not passed the job's, the transaction can still be
+ * mined, so it is broadcast again (harmless when the node has it). Once it has
+ * passed, either a receipt exists or the nonce went to something else.
+ */
+async function ensureBroadcast(
+  deps: RelayerDeps,
+  job: JobRow,
+): Promise<Pending> {
+  let current = job;
+  if (current.rawTx !== null && current.nonce !== null) {
+    const latest = await deps.clients.public.getTransactionCount({
+      address: walletOf(deps, current).account.address,
+      blockTag: "latest",
+    });
+    if (latest > current.nonce) return settle(deps, current);
+    try {
+      current = await rebroadcast(deps, current);
+    } catch (error) {
+      if (error instanceof NonceConsumed) return settle(deps, current);
+      throw error;
+    }
+  }
+  if (current.status !== "sent") {
+    current = await transition(deps.db, current, { status: "sent" });
+  }
+  return { kind: "waiting", job: current };
 }
 
 /** Runs the kind's handler and marks the job confirmed, in one DB transaction. */
@@ -286,6 +431,7 @@ async function confirm(
     // Throws `LostJob` when the row moved on, which undoes the handler too.
     await transition(tx, job, {
       status: "confirmed",
+      txHash: receipt.transactionHash,
       receipt: compact,
       lastError: null,
       nextAttemptAt: null,
@@ -340,23 +486,35 @@ async function attempt(deps: RelayerDeps, job: JobRow): Promise<Outcome> {
       }
       current = signing.job;
     }
-    const hash = current.txHash as Hex;
-    let receipt = await findReceipt(deps, hash);
+    let receipt = await findReceipt(deps, current);
     if (!receipt) {
-      // The same signed bytes every time: harmless if the node has them.
-      if (current.rawTx) await broadcast(deps, current.rawTx as Hex);
-      if (current.status !== "sent") {
-        current = await transition(deps.db, current, { status: "sent" });
+      const pending = await ensureBroadcast(deps, current);
+      if (pending.kind === "waiting") {
+        current = pending.job;
+        receipt = await deps.clients.public.waitForTransactionReceipt({
+          hash: current.txHash as Hex,
+          timeout: deps.receiptTimeoutMs ?? DEFAULT_RECEIPT_TIMEOUT_MS,
+          pollingInterval: deps.receiptPollMs ?? DEFAULT_RECEIPT_POLL_MS,
+        });
+      } else if (pending.kind === "mined") {
+        receipt = pending.receipt;
       }
-      receipt = await deps.clients.public.waitForTransactionReceipt({
-        hash,
-        timeout: deps.receiptTimeoutMs ?? DEFAULT_RECEIPT_TIMEOUT_MS,
-        pollingInterval: deps.receiptPollMs ?? DEFAULT_RECEIPT_POLL_MS,
+    }
+    // A receipt that is none of this job's transactions (the nonce was taken
+    // by another one) must never run this job's handler.
+    if (!receipt || !ownsReceipt(current, receipt)) {
+      await transition(deps.db, current, {
+        status: "needs_reconcile",
+        lastError: NONCE_CONSUMED,
+        attempts: current.attempts + 1,
+        nextAttemptAt: null,
       });
+      return "needsReconcile";
     }
     if (receipt.status === "reverted") {
       await transition(deps.db, current, {
         status: "reverted",
+        txHash: receipt.transactionHash,
         lastError: "TransactionReverted",
         attempts: current.attempts + 1,
         nextAttemptAt: null,
@@ -397,17 +555,32 @@ async function withDrainLock<T>(
   const client = "$client" in db ? db.$client : undefined;
   if (typeof client === "function") {
     const reserved = await (client as Sql).reserve();
+    // True while this session may still hold the lock (also if asking failed).
+    let mayHoldLock = true;
     try {
       const [row] = await reserved<
         { locked: boolean }[]
       >`select pg_try_advisory_lock(${DRAIN_LOCK_KEY}) as locked`;
-      if (!row?.locked) return undefined;
+      if (!row?.locked) {
+        mayHoldLock = false;
+        return undefined;
+      }
       try {
         return await run();
       } finally {
-        await reserved`select pg_advisory_unlock(${DRAIN_LOCK_KEY})`;
+        mayHoldLock =
+          !(await reserved`select pg_advisory_unlock(${DRAIN_LOCK_KEY})`
+            .then(() => true)
+            .catch(() => false));
       }
     } finally {
+      if (mayHoldLock) {
+        // Unlocking failed: end the session, so the pool never hands this
+        // connection, and the lock with it, to anyone else.
+        await reserved`select pg_terminate_backend(pg_backend_pid())`.catch(
+          () => {},
+        );
+      }
       reserved.release();
     }
   }
@@ -421,6 +594,40 @@ async function withDrainLock<T>(
     return await run();
   } finally {
     await db.execute(sql`select pg_advisory_unlock(${DRAIN_LOCK_KEY})`);
+  }
+}
+
+/**
+ * Logs each sender that is held up by a `failed` or `needs_reconcile` job,
+ * with the job that needs a person. Once per drain.
+ */
+async function logBlockedSenders(deps: RelayerDeps): Promise<void> {
+  const later = alias(relayerJobs, "later");
+  const blockers = await deps.db
+    .select({ id: relayerJobs.id, sender: relayerJobs.sender })
+    .from(relayerJobs)
+    .where(
+      and(
+        inArray(relayerJobs.status, ["failed", "needs_reconcile"]),
+        exists(
+          deps.db
+            .select({ one: sql`1` })
+            .from(later)
+            .where(
+              and(
+                eq(later.sender, relayerJobs.sender),
+                inArray(later.status, ACTIVE),
+                sql`(${relayerJobs.createdAt}, ${relayerJobs.id}) < (${later.createdAt}, ${later.id})`,
+              ),
+            ),
+        ),
+      ),
+    );
+  for (const blocker of blockers) {
+    logger.error("relayer_sender_blocked", {
+      sender: blocker.sender,
+      jobId: blocker.id,
+    });
   }
 }
 
@@ -444,18 +651,20 @@ const emptyResult = (): DrainResult => ({
  */
 export async function drain(deps: RelayerDeps): Promise<DrainResult> {
   const result = emptyResult();
-  if (draining.has(deps.db)) return result;
+  if (draining.has(deps.db) || deps.signal?.aborted) return result;
   draining.add(deps.db);
   try {
     await withDrainLock(deps.db, async () => {
       const lost: string[] = [];
       for (;;) {
+        if (deps.signal?.aborted) return;
         const job = await nextDueJob(deps, lost);
-        if (!job) return;
+        if (!job) break;
         const outcome = await processJob(deps, job);
         if (outcome === "lost") lost.push(job.id);
         else result[outcome] += 1;
       }
+      await logBlockedSenders(deps);
     });
     return result;
   } finally {

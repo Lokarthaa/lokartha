@@ -151,7 +151,7 @@ const ALL_EVENTS: Abi = (() => {
 export function compactReceipt(receipt: TransactionReceipt): JobReceipt {
   const logs = parseEventLogs({ abi: ALL_EVENTS, logs: receipt.logs }).map(
     (log) => ({
-      address: log.address,
+      address: getAddress(log.address),
       eventName: log.eventName,
       args: toJson("args" in log ? log.args : {}),
     }),
@@ -215,31 +215,67 @@ export async function enqueue(tx: Db, job: NewJob): Promise<JobRow> {
 }
 
 /**
+ * `last_error` of a job whose stored transaction can never be mined: its
+ * nonce was used by a transaction that is not one of its own. The drain
+ * records it only after the chain showed that, which is what lets
+ * `requeueJob` sign the call again.
+ */
+export const NONCE_CONSUMED = "NonceConsumed";
+
+/**
  * Puts a `failed` or `needs_reconcile` job back in the queue with its attempts
  * reset: the only way out of those states, for an admin who has looked at it.
  * A job that already holds a signed transaction keeps it, so the retry
- * broadcasts the same bytes. Returns the job, or undefined when it is in no
- * state that can be requeued.
+ * broadcasts the same bytes.
+ *
+ * With `resign`, the job is requeued as a new call: its signed transaction,
+ * hash and nonce are dropped, so it is signed again with a fresh nonce. That
+ * is only allowed for a `needs_reconcile` job the drain has marked
+ * `NONCE_CONSUMED` (the chain showed its nonce taken by another transaction
+ * and no receipt for any of its hashes), because signing again anything that
+ * might still be mined would send it twice.
+ *
+ * Returns the job, or undefined when it is in no state that can be requeued.
  */
 export async function requeueJob(
   db: Db,
   id: string,
+  options: { resign?: boolean } = {},
 ): Promise<JobRow | undefined> {
-  const [row] = await db
-    .update(relayerJobs)
-    .set({
-      status: "queued",
-      attempts: 0,
-      nextAttemptAt: null,
-      lastError: null,
-      updatedAt: sql`now()`,
-    })
-    .where(
-      and(
-        eq(relayerJobs.id, id),
-        inArray(relayerJobs.status, ["failed", "needs_reconcile"]),
-      ),
-    )
-    .returning();
+  const requeue = {
+    status: "queued",
+    attempts: 0,
+    nextAttemptAt: null,
+    lastError: null,
+    updatedAt: sql`now()`,
+  } as const;
+  const [row] = options.resign
+    ? await db
+        .update(relayerJobs)
+        .set({
+          ...requeue,
+          rawTx: null,
+          txHash: null,
+          nonce: null,
+          supersededTxHashes: [],
+        })
+        .where(
+          and(
+            eq(relayerJobs.id, id),
+            eq(relayerJobs.status, "needs_reconcile"),
+            eq(relayerJobs.lastError, NONCE_CONSUMED),
+          ),
+        )
+        .returning()
+    : await db
+        .update(relayerJobs)
+        .set(requeue)
+        .where(
+          and(
+            eq(relayerJobs.id, id),
+            inArray(relayerJobs.status, ["failed", "needs_reconcile"]),
+          ),
+        )
+        .returning();
   return row;
 }

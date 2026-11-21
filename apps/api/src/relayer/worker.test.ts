@@ -73,12 +73,16 @@ describe("startRelayerWorker", () => {
     );
     const worker = startRelayerWorker(deps, 1000);
     await vi.advanceTimersByTimeAsync(1000);
+    expect(vi.mocked(drain).mock.calls[0]?.[0].signal?.aborted).toBe(false);
     let stopped = false;
     const stopping = worker.stop().then(() => {
       stopped = true;
     });
     await vi.advanceTimersByTimeAsync(5000);
     expect(stopped).toBe(false);
+    // The drain in progress is told to stop after its current job.
+    const signal = vi.mocked(drain).mock.calls[0]?.[0].signal;
+    expect(signal?.aborted).toBe(true);
     release();
     await stopping;
     expect(stopped).toBe(true);

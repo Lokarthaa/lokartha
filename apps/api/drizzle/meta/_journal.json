@@ -71,6 +71,13 @@
       "when": 1795272583909,
       "tag": "0009_relayer_signed_tx",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795273513111,
+      "tag": "0010_relayer_superseded_hashes",
+      "breakpoints": true
     }
   ]
 }

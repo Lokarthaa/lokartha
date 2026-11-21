@@ -7,6 +7,7 @@ import {
   type Hex,
   http,
   keccak256,
+  numberToHex,
   parseGwei,
   toHex,
 } from "viem";
@@ -180,6 +181,8 @@ describe.skipIf(skip)("relayer", () => {
       expect(receipt.logs.map((log) => log.eventName)).toEqual([
         "AttestationRecorded",
       ]);
+      // Checksummed (EIP-55), the same form as the deployments file.
+      expect(receipt.logs[0]?.address).toBe(registryAddress);
       expect(handler).toHaveBeenCalledTimes(1);
       expect(handler).toHaveBeenCalledWith(
         expect.anything(),
@@ -658,6 +661,8 @@ describe.skipIf(skip)("relayer", () => {
       expect(await drain(depsWith())).toMatchObject({ reverted: 0 });
       expect((await jobRow(job.id)).status).toBe("needs_reconcile");
 
+      // Signing again is for a nonce the chain proved taken, not for this.
+      expect(await requeueJob(t.db, job.id, { resign: true })).toBeUndefined();
       expect(await requeueJob(t.db, job.id)).toMatchObject({
         status: "queued",
         attempts: 0,
@@ -764,6 +769,180 @@ describe.skipIf(skip)("relayer", () => {
       const [rowA, rowB] = await Promise.all([jobRow(a.id), jobRow(b.id)]);
       expect(rowA.nonce).toBeTypeOf("number");
       expect(rowB.nonce).toBe((rowA.nonce ?? -2) + 1);
+    });
+  });
+
+  describe("a stuck nonce", () => {
+    it("blocks the sender's later jobs while a failed job holds it, until it is requeued", async () => {
+      const before = await sentByRelayer();
+      const a = await enqueue(t.db, await validJob("blocker"));
+      for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+        nowMs += HOUR_MS;
+        await drain(depsWith({ clients: broadcastLost() }));
+      }
+      const failed = await jobRow(a.id);
+      expect(failed.status).toBe("failed");
+      expect(failed.rawTx).toMatch(/^0x/);
+      const b = await enqueue(t.db, await validJob("blocked"));
+
+      nowMs += HOUR_MS;
+      expect(await drain(depsWith())).toMatchObject({ confirmed: 0 });
+      const waiting = await jobRow(b.id);
+      expect([waiting.status, waiting.attempts]).toEqual(["queued", 0]);
+      expect(await sentByRelayer()).toBe(before);
+      // The operator is told which job holds the sender.
+      const logged = errorLog.mock.calls.map((call) => String(call[0]));
+      expect(
+        logged.some(
+          (line) =>
+            line.includes("relayer_sender_blocked") && line.includes(a.id),
+        ),
+      ).toBe(true);
+
+      expect(await requeueJob(t.db, a.id)).toMatchObject({ status: "queued" });
+      expect(await drain(depsWith())).toMatchObject({ confirmed: 2 });
+      const [rowA, rowB] = await Promise.all([jobRow(a.id), jobRow(b.id)]);
+      expect(rowA.nonce).toBe(failed.nonce);
+      expect(rowB.nonce).toBe((rowA.nonce ?? -2) + 1);
+      expect(await sentByRelayer()).toBe(before + 2);
+    });
+
+    /** A job with a stored transaction, whose nonce another transaction then takes. */
+    async function jobWithTakenNonce(key: string): Promise<JobRow> {
+      const job = await enqueue(t.db, await validJob(key));
+      await drain(depsWith({ clients: broadcastLost() }));
+      const stored = await jobRow(job.id);
+      expect(stored.status).toBe("sending");
+      await clients.wallets.relayer.sendTransaction({
+        to: chain.deployments.roles.bridge,
+        value: 1n,
+        nonce: stored.nonce as number,
+      });
+      return stored;
+    }
+
+    it("is not mistaken for success when it was taken by another transaction, and can be signed again", async () => {
+      const before = await sentByRelayer();
+      const { handlers, handler } = countingHandlers();
+      const stored = await jobWithTakenNonce("taken-nonce");
+      const next = await enqueue(t.db, await validJob("behind-taken-nonce"));
+
+      nowMs += HOUR_MS;
+      expect(await drain(depsWith({ handlers }))).toMatchObject({
+        needsReconcile: 1,
+        confirmed: 0,
+      });
+      let row = await jobRow(stored.id);
+      expect(row.status).toBe("needs_reconcile");
+      expect(row.lastError).toBe("NonceConsumed");
+      expect(row.txHash).toBe(stored.txHash);
+      expect(handler).not.toHaveBeenCalled();
+      expect((await jobRow(next.id)).status).toBe("queued");
+      // Only the other transaction reached the chain.
+      expect(await sentByRelayer()).toBe(before + 1);
+
+      expect(await requeueJob(t.db, stored.id, { resign: true })).toMatchObject(
+        {
+          status: "queued",
+          rawTx: null,
+          txHash: null,
+          nonce: null,
+          attempts: 0,
+        },
+      );
+      expect(await drain(depsWith({ handlers }))).toMatchObject({
+        confirmed: 2,
+      });
+      row = await jobRow(stored.id);
+      expect(row.status).toBe("confirmed");
+      expect(row.nonce).toBeGreaterThan(stored.nonce as number);
+      expect(row.txHash).not.toBe(stored.txHash);
+      expect(handler).toHaveBeenCalledTimes(2);
+      expect(await sentByRelayer()).toBe(before + 3);
+    });
+
+    it("is not mistaken for success when the node answers nonce too low", async () => {
+      const { handlers, handler } = countingHandlers();
+      const stored = await jobWithTakenNonce("nonce-too-low");
+      // A node that has not caught up: it still reports the old nonce.
+      const behind = proxied({
+        getTransactionCount: async () => stored.nonce,
+      });
+
+      nowMs += HOUR_MS;
+      expect(
+        await drain(depsWith({ clients: behind, handlers })),
+      ).toMatchObject({ needsReconcile: 1, confirmed: 0 });
+      const row = await jobRow(stored.id);
+      expect(row.status).toBe("needs_reconcile");
+      expect(row.lastError).toBe("NonceConsumed");
+      expect(handler).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("fees that no longer pay", () => {
+    it("signs the same call again at the same nonce with higher fees and keeps the old hash", async () => {
+      const before = await sentByRelayer();
+      const { handlers, handler } = countingHandlers();
+      const job = await enqueue(t.db, await validJob("underpriced"));
+      await drain(depsWith({ clients: broadcastLost() }));
+      const old = await jobRow(job.id);
+      expect(old.status).toBe("sending");
+
+      try {
+        // The base fee jumps far above the stored transaction's max fee.
+        await rpc("anvil_setNextBlockBaseFeePerGas", [
+          numberToHex(parseGwei("500")),
+        ]);
+        await rpc("evm_mine");
+        nowMs += HOUR_MS;
+        expect(await drain(depsWith({ handlers }))).toMatchObject({
+          confirmed: 1,
+        });
+      } finally {
+        await rpc("anvil_setNextBlockBaseFeePerGas", [
+          numberToHex(parseGwei("1")),
+        ]);
+        await rpc("evm_mine");
+      }
+
+      const row = await jobRow(job.id);
+      expect(row.status).toBe("confirmed");
+      expect(row.nonce).toBe(old.nonce);
+      expect(row.txHash).not.toBe(old.txHash);
+      expect(row.supersededTxHashes).toEqual([old.txHash]);
+      expect(keccak256(row.rawTx as Hex)).toBe(row.txHash);
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(await sentByRelayer()).toBe(before + 1);
+    });
+  });
+
+  describe("shutdown", () => {
+    it("stops between jobs when told to", async () => {
+      const stop = new AbortController();
+      const handlers = createHandlerRegistry();
+      registerHandler(handlers, "record", async () => {
+        stop.abort();
+      });
+      const jobs: JobRow[] = [];
+      for (const key of ["s1", "s2", "s3"]) {
+        jobs.push(await enqueue(t.db, await validJob(`stop-${key}`)));
+      }
+
+      const first = await drain(depsWith({ handlers, signal: stop.signal }));
+
+      expect(first.confirmed).toBe(1);
+      const statuses = await Promise.all(jobs.map((j) => jobRow(j.id)));
+      expect(statuses.map((r) => r.status)).toEqual([
+        "confirmed",
+        "queued",
+        "queued",
+      ]);
+      // Already told to stop: nothing starts.
+      expect(await drain(depsWith({ signal: stop.signal }))).toMatchObject({
+        confirmed: 0,
+      });
+      expect(await drain(depsWith())).toMatchObject({ confirmed: 2 });
     });
   });
 });

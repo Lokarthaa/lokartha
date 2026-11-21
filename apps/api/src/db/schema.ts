@@ -355,6 +355,12 @@ export const relayerJobs = pgTable(
     // the very same bytes (and hash) instead of a second transaction.
     rawTx: text("raw_tx"),
     txHash: text("tx_hash"),
+    // Hashes of earlier signed versions of the same call (replaced with
+    // bumped fees), kept so a receipt for any of them is still found.
+    supersededTxHashes: jsonb("superseded_tx_hashes")
+      .$type<string[]>()
+      .notNull()
+      .default([]),
     nonce: integer("nonce"),
     attempts: integer("attempts").notNull().default(0),
     // Null means due now.

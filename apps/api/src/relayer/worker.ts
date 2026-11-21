@@ -2,7 +2,7 @@ import { logger } from "../logger";
 import { drain, type RelayerDeps } from "./drain";
 
 export interface RelayerWorker {
-  /** Stops the schedule and waits for a drain in progress. */
+  /** Stops the schedule, tells a drain in progress to finish its current job and stop, and waits for it. */
   stop(): Promise<void>;
 }
 
@@ -15,9 +15,12 @@ export function startRelayerWorker(
   pollMs: number,
 ): RelayerWorker {
   let running: Promise<void> | undefined;
+  // Tells a drain in progress to stop after the job it is on.
+  const stopping = new AbortController();
+  const live: RelayerDeps = { ...deps, signal: stopping.signal };
   const tick = (): void => {
-    if (running) return;
-    running = drain(deps)
+    if (running || stopping.signal.aborted) return;
+    running = drain(live)
       .then((result) => {
         const total = Object.values(result).reduce((a, b) => a + b, 0);
         if (total > 0) logger.info("relayer_drained", { ...result });
@@ -35,6 +38,7 @@ export function startRelayerWorker(
   return {
     async stop() {
       clearInterval(timer);
+      stopping.abort();
       await running;
     },
   };
