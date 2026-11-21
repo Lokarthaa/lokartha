@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { decryptJson, encryptJson, hmacHex } from "./crypto";
+import { decryptJson, encryptJson, hmacHex, sha256Hex } from "./crypto";
 
 const key = randomBytes(32);
 
@@ -95,6 +95,14 @@ describe("hmacHex", () => {
   it("depends on the key", () => {
     expect(hmacHex(randomBytes(32), "x")).not.toBe(
       hmacHex(randomBytes(32), "x"),
+    );
+  });
+});
+
+describe("sha256Hex", () => {
+  it("hashes the UTF-8 bytes to 64 lowercase hex characters", () => {
+    expect(sha256Hex("abc")).toBe(
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
     );
   });
 });

@@ -1,6 +1,7 @@
 import {
   createCipheriv,
   createDecipheriv,
+  createHash,
   createHmac,
   randomBytes,
 } from "node:crypto";
@@ -61,4 +62,9 @@ export function decryptJson<T>(key: Uint8Array, blob: string): T {
 /** HMAC-SHA256 of `value`, as lowercase hex. */
 export function hmacHex(key: Uint8Array, value: string): string {
   return createHmac("sha256", key).update(value).digest("hex");
+}
+
+/** SHA-256 of the UTF-8 bytes of `value`, as lowercase hex. */
+export function sha256Hex(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
 }

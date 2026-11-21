@@ -10,6 +10,7 @@ import { handleError } from "./http";
 import { applicationRoutes } from "./routes/applications";
 import { assessmentRoutes } from "./routes/assessment";
 import { consentRoutes } from "./routes/consents";
+import { creditReviewRoutes } from "./routes/credit-review";
 import { koperasiRoutes } from "./routes/koperasi";
 import { kycRoutes } from "./routes/kyc";
 import { meRoutes } from "./routes/me";
@@ -56,6 +57,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", applicationRoutes(deps));
   app.route("/", proofRoutes(deps));
   app.route("/", assessmentRoutes(deps));
+  app.route("/", creditReviewRoutes(deps));
 
   app.notFound((c) => c.json({ error: "NOT_FOUND" }, 404));
   app.onError(handleError);
