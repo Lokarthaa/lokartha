@@ -1,6 +1,19 @@
-import { Hono } from "hono";
+import { createApp } from "./app";
+import { loadConfig } from "./config";
 
-const app = new Hono().get("/", (c) => c.text("TIRUAN — data sintetis"));
+function start(): void {
+  let config: ReturnType<typeof loadConfig>;
+  try {
+    config = loadConfig(process.env);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
+    process.exit(1);
+  }
+  const server = Bun.serve({
+    port: config.port,
+    fetch: createApp(config).fetch,
+  });
+  console.log(`demo-sources listening on ${server.url}`);
+}
 
-const server = Bun.serve({ port: 4100, fetch: app.fetch });
-console.log(`demo-sources listening on ${server.url}`);
+start();
