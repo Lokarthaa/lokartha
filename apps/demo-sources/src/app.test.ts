@@ -494,6 +494,7 @@ describe("loadConfig", () => {
       expect(message).toContain(name);
     }
     expect(message).not.toContain("DEMO_SOURCES_PORT");
+    expect(message).not.toContain("DEMO_SOURCES_HOST");
     expect(message).not.toContain("DEMO_SOURCES_PERSONA_SEED");
   });
 
@@ -520,6 +521,16 @@ describe("loadConfig", () => {
       ideb: SIGNERS.DEMO_SOURCES_IDEB_SIGNER_KEY,
     };
     expect(config.signerKeys).toEqual(expected);
+  });
+
+  it("binds to localhost unless a host is configured", () => {
+    expect(loadConfig(VALID).host).toBe("127.0.0.1");
+    expect(loadConfig({ ...VALID, DEMO_SOURCES_HOST: "" }).host).toBe(
+      "127.0.0.1",
+    );
+    expect(loadConfig({ ...VALID, DEMO_SOURCES_HOST: "0.0.0.0" }).host).toBe(
+      "0.0.0.0",
+    );
   });
 
   it("reads explicit port, seed and production mode", () => {

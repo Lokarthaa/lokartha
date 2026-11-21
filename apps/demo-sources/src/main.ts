@@ -10,6 +10,7 @@ function start(): void {
     process.exit(1);
   }
   const server = Bun.serve({
+    hostname: config.host,
     port: config.port,
     fetch: createApp(config).fetch,
   });

@@ -30,20 +30,20 @@ Secrets live only in `.env`. Set `POSTGRES_PASSWORD` before `bun run db:up`; the
 
 Run from the repository root with `bun run <script>`.
 
-| Script                                        | Description                                                                                                                                             |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `check`                                       | Full verification: `check:ts` then `check:contracts`                                                                                                    |
-| `check:ts`                                    | Biome, typecheck and unit tests                                                                                                                         |
-| `check:contracts`                             | `forge fmt --check`, `forge build` (warnings fail the build) and `forge test`                                                                           |
-| `typecheck`                                   | `tsc --noEmit` for the root and every `@lokartha/*` package                                                                                             |
-| `test`                                        | Unit tests with Vitest                                                                                                                                  |
-| `lint` / `fmt`                                | Lint or format with Biome                                                                                                                               |
-| `contracts:deploy:local`                      | Deploy the contracts to a local anvil node and write `contracts/deployments/31337.json`                                                                 |
-| `contracts:demo:local`                        | Seed a demo koperasi with a Rp50,000,000 pool and run one Rp5,000,000 loan to Active                                                                    |
-| `abi:export`                                  | Export contract ABIs to `packages/shared/src/abi` (run `forge build` first)                                                                             |
-| `hooks:install`                               | Install the git hooks (lefthook)                                                                                                                        |
-| `db:up` / `db:down`                           | Start or stop the local Postgres                                                                                                                        |
-| `bun run --filter @lokartha/demo-sources dev` | Serve the mock data sources (bank, QRIS merchant, HR portal, credit bureau) with synthetic data; fill in the `DEMO_SOURCES_*` variables in `.env` first |
+| Script                   | Description                                                                                                                                             |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `check`                  | Full verification: `check:ts` then `check:contracts`                                                                                                    |
+| `check:ts`               | Biome, typecheck and unit tests                                                                                                                         |
+| `check:contracts`        | `forge fmt --check`, `forge build` (warnings fail the build) and `forge test`                                                                           |
+| `typecheck`              | `tsc --noEmit` for the root and every `@lokartha/*` package                                                                                             |
+| `test`                   | Unit tests with Vitest                                                                                                                                  |
+| `lint` / `fmt`           | Lint or format with Biome                                                                                                                               |
+| `contracts:deploy:local` | Deploy the contracts to a local anvil node and write `contracts/deployments/31337.json`                                                                 |
+| `contracts:demo:local`   | Seed a demo koperasi with a Rp50,000,000 pool and run one Rp5,000,000 loan to Active                                                                    |
+| `abi:export`             | Export contract ABIs to `packages/shared/src/abi` (run `forge build` first)                                                                             |
+| `hooks:install`          | Install the git hooks (lefthook)                                                                                                                        |
+| `db:up` / `db:down`      | Start or stop the local Postgres                                                                                                                        |
+| `demo-sources:dev`       | Serve the mock data sources (bank, QRIS merchant, HR portal, credit bureau) with synthetic data; fill in the `DEMO_SOURCES_*` variables in `.env` first |
 
 ## Running the contracts locally
 

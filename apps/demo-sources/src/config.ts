@@ -21,6 +21,8 @@ export interface DemoSourcesConfig {
 }
 
 export const DEFAULT_PORT = 4100;
+/** Loopback only: the mock sources are not meant to be reachable from the network. */
+export const DEFAULT_HOST = "127.0.0.1";
 export const DEFAULT_PERSONA_SEED = 1;
 const MIN_SESSION_SECRET_LENGTH = 32;
 
@@ -104,6 +106,7 @@ const EnvSchema = z.object({
     .int({ message: "must be a non-negative integer" })
     .nonnegative({ message: "must be a non-negative integer" })
     .max(Number.MAX_SAFE_INTEGER),
+  DEMO_SOURCES_HOST: z.string().min(1),
   DEMO_SOURCES_PORT: z.coerce
     .number({ message: "must be an integer between 1 and 65535" })
     .int({ message: "must be an integer between 1 and 65535" })
@@ -122,7 +125,7 @@ function present(value: string | undefined): string | undefined {
  */
 export function loadConfig(
   env: Record<string, string | undefined>,
-): DemoSourcesConfig & { port: number } {
+): DemoSourcesConfig & { host: string; port: number } {
   const missing = REQUIRED_VARIABLES.filter((name) => !present(env[name]));
   if (missing.length > 0) {
     throw new Error(
@@ -140,6 +143,7 @@ export function loadConfig(
     DEMO_SOURCES_PUBLIC_URL: present(env.DEMO_SOURCES_PUBLIC_URL),
     DEMO_SOURCES_PERSONA_SEED:
       present(env.DEMO_SOURCES_PERSONA_SEED) ?? DEFAULT_PERSONA_SEED,
+    DEMO_SOURCES_HOST: present(env.DEMO_SOURCES_HOST) ?? DEFAULT_HOST,
     DEMO_SOURCES_PORT: present(env.DEMO_SOURCES_PORT) ?? DEFAULT_PORT,
   });
   if (!parsed.success) {
@@ -175,6 +179,7 @@ export function loadConfig(
       values.DEMO_SOURCES_PUBLIC_URL,
       values.DEMO_SOURCES_PORT,
     ),
+    host: values.DEMO_SOURCES_HOST,
     port: values.DEMO_SOURCES_PORT,
   };
 }
