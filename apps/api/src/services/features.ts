@@ -1,5 +1,6 @@
 import {
   type AnomalyCode,
+  addDays,
   BankStatement,
   PayrollSlips,
   QrisSettlements,
@@ -41,6 +42,17 @@ export interface FeaturesResult {
   outputHash: string;
   /** Codes only; the details stay with the encrypted features. */
   anomalies: AnomalyCode[];
+}
+
+/**
+ * The date the extractor's window is anchored to: the day after the evidence
+ * ends, so a statement that stops before the application date is judged over
+ * its own last 91 days instead of a window that reaches past its end. Never
+ * later than the real application date.
+ */
+function extractionDate(periodEnd: string, applicationDate: string): string {
+  const afterEvidence = addDays(periodEnd, 1);
+  return afterEvidence < applicationDate ? afterEvidence : applicationDate;
 }
 
 type EvidenceKind = "bank" | "qris" | "payroll";
@@ -159,7 +171,7 @@ export async function extractFeatures(
       ...(payroll ? { payroll } : {}),
       applicant: {
         ekycName: decryptJson<string>(config.columnKey, kyc.ekycNameEnc),
-        applicationDate,
+        applicationDate: extractionDate(statement.periodEnd, applicationDate),
         accountReusedByOtherApplicant: elsewhere !== undefined,
       },
     });

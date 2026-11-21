@@ -1,5 +1,8 @@
 import {
   type AnomalyCode,
+  addDays,
+  type BankStatement,
+  dayNumber,
   generatePersona,
   hashCanonical,
   type IcsResult,
@@ -243,6 +246,40 @@ async function scored(
 
 const lancar = generatePersona("warung_qris_lancar");
 
+/** Move the application of `enrolled` to `date`, before any proof is sent. */
+async function dateApplication(
+  enrolled: Enrolled,
+  date: string,
+): Promise<void> {
+  await t.db
+    .update(applications)
+    .set({ applicationDate: date })
+    .where(eq(applications.id, enrolled.application.id));
+}
+
+/** The statement's `days` days from `from`, moved to start on `to`. */
+function shiftedStatement(
+  statement: BankStatement,
+  from: string,
+  to: string,
+  days: number,
+): BankStatement {
+  const move = (date: string): string =>
+    addDays(to, dayNumber(date) - dayNumber(from));
+  const inside = statement.transactions.filter(
+    (tx) => tx.date >= from && tx.date < addDays(from, days),
+  );
+  return {
+    ...statement,
+    periodStart: to,
+    periodEnd: addDays(to, days - 1),
+    openingBalance:
+      statement.transactions.filter((tx) => tx.date < from).at(-1)
+        ?.balanceAfter ?? statement.openingBalance,
+    transactions: inside.map((tx) => ({ ...tx, date: move(tx.date) })),
+  };
+}
+
 describe("POST /applications/:id/features", () => {
   it("extracts, stores three rows and answers codes only", async () => {
     const enrolled = await enroll(await koperasi(), WARUNG);
@@ -386,6 +423,50 @@ describe("POST /applications/:id/features", () => {
         }),
       ),
     );
+  });
+
+  it("scores the same for an application dated well after the evidence ends", async () => {
+    // The statement ends 2026-10-31; the window follows the evidence, not the date.
+    const grades: [string, number][] = [];
+    for (const date of ["2026-11-01", "2026-11-20"]) {
+      await t.reset();
+      const enrolled = await enroll(await koperasi(), WARUNG);
+      await dateApplication(enrolled, date);
+      const result = await scored(enrolled, lancar);
+      grades.push([result.grade, result.score]);
+      const [stored] = await t.db
+        .select()
+        .from(applications)
+        .where(eq(applications.id, enrolled.application.id));
+      expect(stored?.applicationDate).toBe(date);
+    }
+    expect(grades).toEqual([
+      ["A", 98],
+      ["A", 98],
+    ]);
+  });
+
+  it("raises no PERIOD_GAP for a merged Dec-Feb set and a March application", async () => {
+    // Dec-Feb is 91 days only in a leap year; in other years the merged set is
+    // 90 days, one short of the extractor's 91-day window.
+    const enrolled = await enroll(await koperasi(), WARUNG);
+    await dateApplication(enrolled, "2028-03-10");
+    const winter = shiftedStatement(
+      lancar.statement,
+      "2026-08-01",
+      "2027-12-01",
+      91,
+    );
+    for (const month of ["2027-12", "2028-01", "2028-02"]) {
+      await prove(enrolled, lancar, "bank", {
+        month,
+        payload: statementOfMonth(winter, month),
+      });
+    }
+    const response = await features(enrolled);
+    expect(response.status).toBe(201);
+    const body = (await response.json()) as { anomalies: AnomalyCode[] };
+    expect(body.anomalies).not.toContain("PERIOD_GAP");
   });
 
   it("answers 422 INCOMPLETE_BANK_EVIDENCE for two monthly proofs", async () => {
