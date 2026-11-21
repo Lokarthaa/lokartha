@@ -513,6 +513,37 @@ describe("POST /applications/:id/credit-review", () => {
     expect(await t.db.select().from(creditReviews)).toHaveLength(0);
   });
 
+  it.each([
+    ["no iDeb at all", false],
+    ["only an unverified upload", true],
+  ])(
+    "needs an override reason with %s, even for a clean applicant",
+    async (_name, upload) => {
+      const enrolled = await enroll(
+        await seedKoperasi(t, "alpha"),
+        WARUNG,
+        "warung_kol3_arus_kas_bagus",
+      );
+      await scored(enrolled, false);
+      if (upload) await uploadIdeb(enrolled, { facilities: [] });
+      const review = await reviewOf(enrolled);
+      expect(review.flags).toEqual([upload ? "UNVERIFIED_IDEB" : "NO_IDEB"]);
+
+      const bare = await sign(enrolled, enrolled.koperasi.officerDid, {
+        note: "Tanpa laporan iDeb terverifikasi.",
+      });
+      expect(bare.status).toBe(422);
+      expect(await errorOf(bare)).toBe("OVERRIDE_REASON_REQUIRED");
+      expect(await t.db.select().from(creditReviews)).toHaveLength(0);
+
+      const signed = await sign(enrolled, enrolled.koperasi.officerDid, {
+        note: "Tanpa laporan iDeb terverifikasi.",
+        overrideReason: REASON,
+      });
+      expect(signed.status).toBe(201);
+    },
+  );
+
   it("stores the signed note and answers 201 with a 64-hex signature hash", async () => {
     const enrolled = await flagged();
     const response = await sign(enrolled, enrolled.koperasi.officerDid, {

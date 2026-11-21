@@ -29,13 +29,11 @@ import { requireActiveConsent } from "./consents";
 const OVERRIDE_FLAGS = [
   "COLLECTIBILITY_3_PLUS_ACTIVE",
   "DSR_ABOVE_LIMIT",
+  "NO_IDEB",
+  "UNVERIFIED_IDEB",
 ] as const;
 
-export type CreditFlag =
-  | (typeof OVERRIDE_FLAGS)[number]
-  | "UNVERIFIED_IDEB"
-  | "NO_IDEB"
-  | "GRADE_D";
+export type CreditFlag = (typeof OVERRIDE_FLAGS)[number] | "GRADE_D";
 
 const COLLECTIBILITY_WATCH = 3;
 const MAX_BPS = 10_000;
