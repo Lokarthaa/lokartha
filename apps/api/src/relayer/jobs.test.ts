@@ -1,5 +1,15 @@
+import {
+  type Abi,
+  type Address,
+  encodeAbiParameters,
+  encodeEventTopics,
+  getAddress,
+  type Hex,
+  type Log,
+  type TransactionReceipt,
+} from "viem";
 import { describe, expect, it } from "vitest";
-import { ABI_REFS, abiOf, decodeArgs, toJson } from "./jobs";
+import { ABI_REFS, abiOf, compactReceipt, decodeArgs, toJson } from "./jobs";
 
 describe("abiOf", () => {
   it("maps every symbolic name to an ABI", () => {
@@ -61,5 +71,85 @@ describe("args codec", () => {
   it("rejects a function or arity the ABI does not have", () => {
     expect(() => decodeArgs(abi, "nope", [])).toThrow("not in the ABI");
     expect(() => decodeArgs(abi, "record", [])).toThrow("not in the ABI");
+  });
+});
+
+describe("compactReceipt", () => {
+  const TOKEN: Address = getAddress(
+    "0x00000000000000000000000000000000000000a1",
+  );
+  const POOL: Address = getAddress(
+    "0x00000000000000000000000000000000000000b2",
+  );
+  const ALICE: Address = getAddress(
+    "0x00000000000000000000000000000000000000c3",
+  );
+  const REF = `0x${"44".repeat(32)}` as Hex;
+
+  /** A log of `eventName` from `address`, encoded like a node would. */
+  function logOf(
+    abi: Abi,
+    address: Address,
+    eventName: string,
+    args: Record<string, unknown>,
+  ): Log {
+    const event = abi.find(
+      (item) => item.type === "event" && item.name === eventName,
+    );
+    if (event?.type !== "event") throw new Error("no such event");
+    const unindexed = event.inputs.filter((input) => !input.indexed);
+    return {
+      address,
+      topics: encodeEventTopics({ abi, eventName, args } as never),
+      data: encodeAbiParameters(
+        unindexed,
+        unindexed.map((input) => args[input.name ?? ""]),
+      ),
+    } as Log;
+  }
+
+  it("decodes the events of every ABI, each with its emitter's address", () => {
+    // What a mint to a pool leaves behind: the token's Transfer, then the pool's Funded.
+    const receipt = {
+      blockNumber: 12n,
+      status: "success",
+      logs: [
+        logOf(ABI_REFS.mockIdrx, TOKEN, "Transfer", {
+          from: TOKEN,
+          to: POOL,
+          value: 500n,
+        }),
+        logOf(ABI_REFS.koperasiPool, POOL, "Funded", {
+          amount: 500n,
+          ref: REF,
+        }),
+      ],
+    } as unknown as TransactionReceipt;
+
+    expect(compactReceipt(receipt)).toEqual({
+      blockNumber: 12,
+      status: "success",
+      logs: [
+        {
+          address: TOKEN,
+          eventName: "Transfer",
+          args: { from: TOKEN, to: POOL, value: "500" },
+        },
+        {
+          address: POOL,
+          eventName: "Funded",
+          args: { amount: "500", ref: REF },
+        },
+      ],
+    });
+  });
+
+  it("drops logs that match no known event", () => {
+    const receipt = {
+      blockNumber: 1n,
+      status: "success",
+      logs: [{ address: ALICE, topics: [`0x${"99".repeat(32)}`], data: "0x" }],
+    } as unknown as TransactionReceipt;
+    expect(compactReceipt(receipt).logs).toEqual([]);
   });
 });

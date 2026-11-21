@@ -5,13 +5,15 @@ import {
   mockIdrxAbi,
   poolGovernanceAbi,
 } from "@lokartha/shared";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import {
   type Abi,
   type AbiParameter,
   type Address,
   encodeFunctionData,
   getAddress,
+  parseEventLogs,
+  type TransactionReceipt,
 } from "viem";
 import type { Sender } from "../chain/config";
 import type { Db } from "../db/client";
@@ -124,8 +126,41 @@ export function decodeArgs(
 export interface JobReceipt {
   blockNumber: number;
   status: "success" | "reverted";
-  /** Events of the job's ABI found in the receipt, decoded. */
+  /**
+   * Every log that matches an event of any ABI in `ABI_REFS`, decoded. A
+   * transaction can emit events of several contracts (a token transfer and a
+   * pool event, say), and a matching event name proves nothing about who
+   * emitted it: a handler must check `address` before it trusts a log.
+   */
   logs: { address: Address; eventName: string; args: Json }[];
+}
+
+/** The events of all `ABI_REFS`, once per signature. */
+const ALL_EVENTS: Abi = (() => {
+  const bySignature = new Map<string, Abi[number]>();
+  for (const abi of Object.values(ABI_REFS) as Abi[]) {
+    for (const item of abi) {
+      if (item.type !== "event") continue;
+      const types = item.inputs.map((input) => input.type).join(",");
+      bySignature.set(`${item.name}(${types})`, item);
+    }
+  }
+  return [...bySignature.values()];
+})();
+
+export function compactReceipt(receipt: TransactionReceipt): JobReceipt {
+  const logs = parseEventLogs({ abi: ALL_EVENTS, logs: receipt.logs }).map(
+    (log) => ({
+      address: log.address,
+      eventName: log.eventName,
+      args: toJson("args" in log ? log.args : {}),
+    }),
+  );
+  return {
+    blockNumber: Number(receipt.blockNumber),
+    status: receipt.status,
+    logs,
+  };
 }
 
 export interface NewJob {
@@ -177,4 +212,34 @@ export async function enqueue(tx: Db, job: NewJob): Promise<JobRow> {
     .where(eq(relayerJobs.idempotencyKey, job.idempotencyKey));
   if (!existing) throw new Error("relayer job vanished after a key conflict");
   return existing;
+}
+
+/**
+ * Puts a `failed` or `needs_reconcile` job back in the queue with its attempts
+ * reset: the only way out of those states, for an admin who has looked at it.
+ * A job that already holds a signed transaction keeps it, so the retry
+ * broadcasts the same bytes. Returns the job, or undefined when it is in no
+ * state that can be requeued.
+ */
+export async function requeueJob(
+  db: Db,
+  id: string,
+): Promise<JobRow | undefined> {
+  const [row] = await db
+    .update(relayerJobs)
+    .set({
+      status: "queued",
+      attempts: 0,
+      nextAttemptAt: null,
+      lastError: null,
+      updatedAt: sql`now()`,
+    })
+    .where(
+      and(
+        eq(relayerJobs.id, id),
+        inArray(relayerJobs.status, ["failed", "needs_reconcile"]),
+      ),
+    )
+    .returning();
+  return row;
 }

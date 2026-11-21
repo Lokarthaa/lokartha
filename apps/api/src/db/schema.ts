@@ -41,10 +41,15 @@ export const RELAYER_SENDERS = [
 ] as const;
 export const RELAYER_JOB_STATUSES = [
   "queued",
+  // Signed and stored, not yet known to be broadcast.
+  "sending",
   "sent",
   "confirmed",
   "reverted",
   "failed",
+  // A call that reverted after an earlier attempt failed to reach the node;
+  // a person must check it before it is requeued.
+  "needs_reconcile",
 ] as const;
 
 const inList = (column: string, values: readonly string[]) =>
@@ -346,6 +351,9 @@ export const relayerJobs = pgTable(
     applicationId: uuid("application_id").references(() => applications.id),
     koperasiId: uuid("koperasi_id").references(() => koperasi.id),
     status: text("status").notNull().default("queued"),
+    // The signed transaction, stored before it is broadcast, so a retry sends
+    // the very same bytes (and hash) instead of a second transaction.
+    rawTx: text("raw_tx"),
     txHash: text("tx_hash"),
     nonce: integer("nonce"),
     attempts: integer("attempts").notNull().default(0),

@@ -60,7 +60,7 @@ async function start(): Promise<void> {
   });
   logger.info("api_listening", { url: server.url.toString() });
   // Handlers for each job kind are registered on this registry as they are added.
-  startRelayerWorker(
+  const worker = startRelayerWorker(
     {
       db,
       clients: chainClients(config.chain),
@@ -69,6 +69,15 @@ async function start(): Promise<void> {
     },
     config.relayerPollMs,
   );
+  // Let a drain in progress finish before the process goes away.
+  const shutdown = (): void => {
+    void worker.stop().finally(() => {
+      server.stop();
+      process.exit(0);
+    });
+  };
+  process.once("SIGTERM", shutdown);
+  process.once("SIGINT", shutdown);
 }
 
 await start();

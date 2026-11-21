@@ -1,11 +1,25 @@
-import { and, asc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  inArray,
+  isNull,
+  lte,
+  notExists,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import type { Sql } from "postgres";
 import {
   type Address,
   BaseError,
   ContractFunctionRevertedError,
   ContractFunctionZeroDataError,
+  encodeFunctionData,
   type Hex,
-  parseEventLogs,
+  keccak256,
   type TransactionReceipt,
   TransactionReceiptNotFoundError,
 } from "viem";
@@ -13,25 +27,25 @@ import type { ChainClients } from "../chain/clients";
 import { SENDERS, type Sender } from "../chain/config";
 import type { Clock } from "../clock";
 import type { Db } from "../db/client";
+import { rowsOf } from "../db/rows";
 import { relayerJobs } from "../db/schema";
 import { logger } from "../logger";
 import type { HandlerRegistry } from "./handlers";
 import {
   abiOf,
+  compactReceipt,
   decodeArgs,
   type JobKind,
-  type JobReceipt,
   type JobRow,
-  toJson,
 } from "./jobs";
 
-/** Attempts after which a job is marked `failed` (it is still retried, more slowly). */
+/** Attempts after which a job is marked `failed`. It is retried only by `requeueJob`. */
 export const MAX_ATTEMPTS = 5;
-/** The backoff doubles per attempt: 2^attempts seconds, up to this cap. */
-const MAX_BACKOFF_SECONDS = 3600;
 const DEFAULT_RECEIPT_TIMEOUT_MS = 30_000;
 const DEFAULT_RECEIPT_POLL_MS = 500;
 const MAX_ERROR_LENGTH = 200;
+/** One global key: at most one drain runs across all API processes. */
+const DRAIN_LOCK_KEY = 727_002;
 
 export interface RelayerDeps {
   db: Db;
@@ -53,9 +67,19 @@ export interface DrainResult {
   retried: number;
   /** Attempts that left the job `failed` after `MAX_ATTEMPTS`. */
   failed: number;
+  /** Calls that reverted after an earlier attempt did not reach the node. */
+  needsReconcile: number;
 }
 
 type Outcome = keyof DrainResult;
+
+/** The row changed under this drain: another process (or a requeue) owns it now. */
+class LostJob extends Error {
+  constructor() {
+    super("relayer job changed concurrently");
+    this.name = "LostJob";
+  }
+}
 
 const isSender = (value: string): value is Sender =>
   (SENDERS as readonly string[]).includes(value);
@@ -78,6 +102,10 @@ function revertName(error: unknown): string | undefined {
   return undefined;
 }
 
+/** A node's answer to a transaction it already has, or already mined. */
+const ALREADY_KNOWN =
+  /already known|already imported|known transaction|nonce too low/i;
+
 /**
  * What goes in `last_error`, which a client can read: the short message of a
  * viem error (it holds no URL or arguments) or the error's name. Never the
@@ -92,34 +120,41 @@ function describeError(error: unknown): string {
     : "UNKNOWN_ERROR";
 }
 
-function compactReceipt(job: JobRow, receipt: TransactionReceipt): JobReceipt {
-  const logs = parseEventLogs({
-    abi: abiOf(job.abiRef),
-    logs: receipt.logs,
-  }).map((log) => ({
-    address: log.address,
-    eventName: log.eventName,
-    args: toJson("args" in log ? log.args : {}),
-  }));
-  return {
-    blockNumber: Number(receipt.blockNumber),
-    status: receipt.status,
-    logs,
-  };
-}
+const ACTIVE = ["queued", "sending", "sent"] as const;
 
-async function nextDueJob(deps: RelayerDeps): Promise<JobRow | undefined> {
+/**
+ * The next job to work on: due, active, and the oldest active job of its
+ * sender. A sender's later jobs wait for the earlier one to reach a final
+ * state, backing off included, so its transactions go out in order.
+ */
+async function nextDueJob(
+  deps: RelayerDeps,
+  skip: readonly string[],
+): Promise<JobRow | undefined> {
   const now = new Date(deps.clock.nowMs());
+  const earlier = alias(relayerJobs, "earlier");
   const [job] = await deps.db
     .select()
     .from(relayerJobs)
     .where(
       and(
-        // `failed` jobs are retried too, once their (long) backoff has passed.
-        inArray(relayerJobs.status, ["queued", "sent", "failed"]),
+        inArray(relayerJobs.status, ACTIVE),
         or(
           isNull(relayerJobs.nextAttemptAt),
           lte(relayerJobs.nextAttemptAt, now),
+        ),
+        skip.length > 0 ? notInArray(relayerJobs.id, [...skip]) : undefined,
+        notExists(
+          deps.db
+            .select({ one: sql`1` })
+            .from(earlier)
+            .where(
+              and(
+                eq(earlier.sender, relayerJobs.sender),
+                inArray(earlier.status, ACTIVE),
+                sql`(${earlier.createdAt}, ${earlier.id}) < (${relayerJobs.createdAt}, ${relayerJobs.id})`,
+              ),
+            ),
         ),
       ),
     )
@@ -128,24 +163,52 @@ async function nextDueJob(deps: RelayerDeps): Promise<JobRow | undefined> {
   return job;
 }
 
-type Submission =
-  | { kind: "sent"; job: JobRow }
+/**
+ * Compare-and-set: changes the row only if it still has the status (and
+ * hash) `job` was read with, and throws `LostJob` if it does not.
+ */
+async function transition(
+  db: Db,
+  job: JobRow,
+  changes: Partial<typeof relayerJobs.$inferInsert>,
+): Promise<JobRow> {
+  const [row] = await db
+    .update(relayerJobs)
+    .set({ ...changes, updatedAt: sql`now()` })
+    .where(
+      and(
+        eq(relayerJobs.id, job.id),
+        eq(relayerJobs.status, job.status),
+        job.txHash === null
+          ? isNull(relayerJobs.txHash)
+          : eq(relayerJobs.txHash, job.txHash),
+      ),
+    )
+    .returning();
+  if (!row) throw new LostJob();
+  return row;
+}
+
+type Signing =
+  | { kind: "signed"; job: JobRow }
   | { kind: "reverted"; errorName: string };
 
-/** Simulates the call, and sends it only if it would succeed. */
-async function submit(deps: RelayerDeps, job: JobRow): Promise<Submission> {
+/**
+ * Simulates the call; if it would succeed, signs it and stores the signed
+ * transaction (status `sending`, hash, nonce) before anything is broadcast.
+ */
+async function sign(deps: RelayerDeps, job: JobRow): Promise<Signing> {
   if (!isSender(job.sender)) throw new Error(`unknown sender ${job.sender}`);
   const wallet = deps.clients.wallets[job.sender];
   const abi = abiOf(job.abiRef);
-  const call = {
-    address: job.toAddress as Address,
-    abi,
-    functionName: job.functionName,
-    args: decodeArgs(abi, job.functionName, job.args),
-  };
+  const to = job.toAddress as Address;
+  const args = decodeArgs(abi, job.functionName, job.args);
   try {
     await deps.clients.public.simulateContract({
-      ...call,
+      address: to,
+      abi,
+      functionName: job.functionName,
+      args,
       account: wallet.account,
     });
   } catch (error) {
@@ -153,37 +216,61 @@ async function submit(deps: RelayerDeps, job: JobRow): Promise<Submission> {
     if (errorName === undefined) throw error;
     return { kind: "reverted", errorName };
   }
-  const hash = await wallet.writeContract(call);
-  // The hash is what matters; the nonce is for the record only.
-  const nonce = await deps.clients.public
-    .getTransaction({ hash })
-    .then((tx) => tx.nonce)
-    .catch(() => null);
-  const [sent] = await deps.db
-    .update(relayerJobs)
-    .set({ status: "sent", txHash: hash, nonce, updatedAt: sql`now()` })
-    .where(eq(relayerJobs.id, job.id))
-    .returning();
-  if (!sent) throw new Error("relayer job vanished while sending");
-  return { kind: "sent", job: sent };
+  try {
+    const prepared = await wallet.prepareTransactionRequest({
+      to,
+      data: encodeFunctionData({
+        abi,
+        functionName: job.functionName,
+        args,
+      }),
+    });
+    const raw = await wallet.signTransaction(prepared);
+    const stored = await transition(deps.db, job, {
+      status: "sending",
+      rawTx: raw,
+      txHash: keccak256(raw),
+      nonce: prepared.nonce,
+    });
+    return { kind: "signed", job: stored };
+  } catch (error) {
+    // The nonce the manager handed out was never used: make it ask the node.
+    wallet.account.nonceManager?.reset({
+      address: wallet.account.address,
+      chainId: wallet.chain.id,
+    });
+    throw error;
+  }
 }
 
-/** Ends a job as `reverted`. It counts as one attempt and is never retried. */
-async function markReverted(
+/** Sends the stored signed transaction. A node that already has it is fine. */
+async function broadcast(deps: RelayerDeps, raw: Hex): Promise<void> {
+  try {
+    await deps.clients.public.sendRawTransaction({
+      serializedTransaction: raw,
+    });
+  } catch (error) {
+    const known =
+      error instanceof BaseError &&
+      error.walk((e) => e instanceof Error && ALREADY_KNOWN.test(e.message));
+    if (!known) throw error;
+  }
+}
+
+/**
+ * The receipt of `hash`, or undefined when it is not mined. A transport error
+ * surfaces at once, where waiting would swallow it until the timeout.
+ */
+async function findReceipt(
   deps: RelayerDeps,
-  job: JobRow,
-  errorName: string,
-): Promise<void> {
-  await deps.db
-    .update(relayerJobs)
-    .set({
-      status: "reverted",
-      lastError: errorName,
-      attempts: job.attempts + 1,
-      nextAttemptAt: null,
-      updatedAt: sql`now()`,
-    })
-    .where(eq(relayerJobs.id, job.id));
+  hash: Hex,
+): Promise<TransactionReceipt | undefined> {
+  try {
+    return await deps.clients.public.getTransactionReceipt({ hash });
+  } catch (error) {
+    if (error instanceof TransactionReceiptNotFoundError) return undefined;
+    throw error;
+  }
 }
 
 /** Runs the kind's handler and marks the job confirmed, in one DB transaction. */
@@ -192,28 +279,25 @@ async function confirm(
   job: JobRow,
   receipt: TransactionReceipt,
 ): Promise<void> {
-  const compact = compactReceipt(job, receipt);
+  const compact = compactReceipt(receipt);
   await deps.db.transaction(async (tx) => {
     const handler = deps.handlers.get(job.kind as JobKind);
     if (handler) await handler(tx, job, compact);
-    await tx
-      .update(relayerJobs)
-      .set({
-        status: "confirmed",
-        receipt: compact,
-        lastError: null,
-        nextAttemptAt: null,
-        updatedAt: sql`now()`,
-      })
-      .where(eq(relayerJobs.id, job.id));
+    // Throws `LostJob` when the row moved on, which undoes the handler too.
+    await transition(tx, job, {
+      status: "confirmed",
+      receipt: compact,
+      lastError: null,
+      nextAttemptAt: null,
+    });
   });
 }
 
 /**
  * Counts a failed attempt and schedules the next one 2^attempts seconds from
- * now. The job keeps its status (a `sent` job keeps its hash and is retried by
- * reading the receipt again, never by sending again) until `MAX_ATTEMPTS`,
- * when it becomes `failed`.
+ * now. The job keeps its status, and with it any signed transaction, which
+ * the retry broadcasts again rather than signing a new one, until
+ * `MAX_ATTEMPTS`, when it becomes `failed`.
  */
 async function recordFailure(
   deps: RelayerDeps,
@@ -221,7 +305,6 @@ async function recordFailure(
   failure: unknown,
 ): Promise<Outcome> {
   const attempts = job.attempts + 1;
-  const backoff = Math.min(2 ** attempts, MAX_BACKOFF_SECONDS);
   const failed = attempts >= MAX_ATTEMPTS;
   logger.error("relayer_job_attempt_failed", {
     jobId: job.id,
@@ -229,78 +312,153 @@ async function recordFailure(
     attempts,
     errorName: failure instanceof Error ? failure.name : "unknown",
   });
-  await deps.db
-    .update(relayerJobs)
-    .set({
-      status: failed ? "failed" : job.status,
-      attempts,
-      nextAttemptAt: new Date(deps.clock.nowMs() + backoff * 1000),
-      lastError: describeError(failure),
-      updatedAt: sql`now()`,
-    })
-    .where(eq(relayerJobs.id, job.id));
+  await transition(deps.db, job, {
+    status: failed ? "failed" : job.status,
+    attempts,
+    nextAttemptAt: new Date(deps.clock.nowMs() + 2 ** attempts * 1000),
+    lastError: describeError(failure),
+  });
   return failed ? "failed" : "retried";
 }
 
-/**
- * The receipt of `hash`. One direct read first: a transport error surfaces at
- * once, where waiting would swallow it until the timeout. Only a transaction
- * that is not mined yet is waited for.
- */
-async function receiptOf(
-  deps: RelayerDeps,
-  hash: Hex,
-): Promise<TransactionReceipt> {
-  try {
-    return await deps.clients.public.getTransactionReceipt({ hash });
-  } catch (error) {
-    if (!(error instanceof TransactionReceiptNotFoundError)) throw error;
-  }
-  return deps.clients.public.waitForTransactionReceipt({
-    hash,
-    timeout: deps.receiptTimeoutMs ?? DEFAULT_RECEIPT_TIMEOUT_MS,
-    pollingInterval: deps.receiptPollMs ?? DEFAULT_RECEIPT_POLL_MS,
-  });
-}
-
-async function processJob(deps: RelayerDeps, job: JobRow): Promise<Outcome> {
+async function attempt(deps: RelayerDeps, job: JobRow): Promise<Outcome> {
   let current = job;
   try {
-    if (!current.txHash) {
-      const submission = await submit(deps, current);
-      if (submission.kind === "reverted") {
-        await markReverted(deps, current, submission.errorName);
-        return "reverted";
+    if (current.txHash === null) {
+      const signing = await sign(deps, current);
+      if (signing.kind === "reverted") {
+        // A call that reverts after an earlier attempt failed may have been
+        // sent by that attempt: it needs a person, not a terminal verdict.
+        const needsReconcile = current.attempts > 0;
+        await transition(deps.db, current, {
+          status: needsReconcile ? "needs_reconcile" : "reverted",
+          lastError: signing.errorName,
+          attempts: current.attempts + 1,
+          nextAttemptAt: null,
+        });
+        return needsReconcile ? "needsReconcile" : "reverted";
       }
-      current = submission.job;
+      current = signing.job;
     }
-    const receipt = await receiptOf(deps, current.txHash as Hex);
+    const hash = current.txHash as Hex;
+    let receipt = await findReceipt(deps, hash);
+    if (!receipt) {
+      // The same signed bytes every time: harmless if the node has them.
+      if (current.rawTx) await broadcast(deps, current.rawTx as Hex);
+      if (current.status !== "sent") {
+        current = await transition(deps.db, current, { status: "sent" });
+      }
+      receipt = await deps.clients.public.waitForTransactionReceipt({
+        hash,
+        timeout: deps.receiptTimeoutMs ?? DEFAULT_RECEIPT_TIMEOUT_MS,
+        pollingInterval: deps.receiptPollMs ?? DEFAULT_RECEIPT_POLL_MS,
+      });
+    }
     if (receipt.status === "reverted") {
-      await markReverted(deps, current, "TransactionReverted");
+      await transition(deps.db, current, {
+        status: "reverted",
+        lastError: "TransactionReverted",
+        attempts: current.attempts + 1,
+        nextAttemptAt: null,
+      });
       return "reverted";
     }
     await confirm(deps, current, receipt);
     return "confirmed";
   } catch (error) {
+    if (error instanceof LostJob) throw error;
     return recordFailure(deps, current, error);
   }
 }
 
+/** One job; "lost" when another process changed it first. */
+async function processJob(
+  deps: RelayerDeps,
+  job: JobRow,
+): Promise<Outcome | "lost"> {
+  try {
+    return await attempt(deps, job);
+  } catch (error) {
+    if (error instanceof LostJob) return "lost";
+    throw error;
+  }
+}
+
+/**
+ * Runs `run` while holding the global drain lock, a session-level advisory
+ * lock on a connection of its own, so it is released if this process dies.
+ * Resolves undefined without running when another process holds the lock.
+ * (PGlite has one connection, so there the call is only re-entrant.)
+ */
+async function withDrainLock<T>(
+  db: Db,
+  run: () => Promise<T>,
+): Promise<T | undefined> {
+  const client = "$client" in db ? db.$client : undefined;
+  if (typeof client === "function") {
+    const reserved = await (client as Sql).reserve();
+    try {
+      const [row] = await reserved<
+        { locked: boolean }[]
+      >`select pg_try_advisory_lock(${DRAIN_LOCK_KEY}) as locked`;
+      if (!row?.locked) return undefined;
+      try {
+        return await run();
+      } finally {
+        await reserved`select pg_advisory_unlock(${DRAIN_LOCK_KEY})`;
+      }
+    } finally {
+      reserved.release();
+    }
+  }
+  const [row] = rowsOf<{ locked: boolean }>(
+    await db.execute(
+      sql`select pg_try_advisory_lock(${DRAIN_LOCK_KEY}) as locked`,
+    ),
+  );
+  if (!row?.locked) return undefined;
+  try {
+    return await run();
+  } finally {
+    await db.execute(sql`select pg_advisory_unlock(${DRAIN_LOCK_KEY})`);
+  }
+}
+
+/** Databases with a drain running in this process. */
+const draining = new WeakSet<Db>();
+
+const emptyResult = (): DrainResult => ({
+  confirmed: 0,
+  reverted: 0,
+  retried: 0,
+  failed: 0,
+  needsReconcile: 0,
+});
+
 /**
  * Processes every job that is due, oldest first and one at a time, so one
- * sender's jobs never run in parallel and its nonces stay in order. A job
- * whose attempt fails is scheduled into the future, so the loop ends.
+ * sender's jobs never run in parallel and its nonces stay in order. Only one
+ * drain runs at a time: a second call in this process, or in another one
+ * (the advisory lock), returns at once with nothing done. A job whose attempt
+ * fails is scheduled into the future, so the loop ends.
  */
 export async function drain(deps: RelayerDeps): Promise<DrainResult> {
-  const result: DrainResult = {
-    confirmed: 0,
-    reverted: 0,
-    retried: 0,
-    failed: 0,
-  };
-  for (;;) {
-    const job = await nextDueJob(deps);
-    if (!job) return result;
-    result[await processJob(deps, job)] += 1;
+  const result = emptyResult();
+  if (draining.has(deps.db)) return result;
+  draining.add(deps.db);
+  try {
+    await withDrainLock(deps.db, async () => {
+      const lost: string[] = [];
+      for (;;) {
+        const job = await nextDueJob(deps, lost);
+        if (!job) return;
+        const outcome = await processJob(deps, job);
+        if (outcome === "lost") lost.push(job.id);
+        else result[outcome] += 1;
+      }
+    });
+    return result;
+  } finally {
+    draining.delete(deps.db);
   }
 }

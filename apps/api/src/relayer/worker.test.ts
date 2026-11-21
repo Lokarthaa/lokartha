@@ -5,7 +5,13 @@ import { startRelayerWorker } from "./worker";
 vi.mock("./drain");
 
 const deps = {} as RelayerDeps;
-const idle = { confirmed: 0, reverted: 0, retried: 0, failed: 0 };
+const idle = {
+  confirmed: 0,
+  reverted: 0,
+  retried: 0,
+  failed: 0,
+  needsReconcile: 0,
+};
 
 describe("startRelayerWorker", () => {
   beforeEach(() => {

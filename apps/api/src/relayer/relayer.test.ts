@@ -1,6 +1,15 @@
 import { attestationRegistryAbi, mockIdrxAbi } from "@lokartha/shared";
 import { eq } from "drizzle-orm";
-import { type Address, type Hex, toHex } from "viem";
+import {
+  type Address,
+  createWalletClient,
+  encodeFunctionData,
+  type Hex,
+  http,
+  keccak256,
+  parseGwei,
+  toHex,
+} from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import {
   afterAll,
@@ -21,7 +30,7 @@ import { type TestChain, testChain } from "../test/chain";
 import { type TestDb, testDb } from "../test/db";
 import { drain, MAX_ATTEMPTS, type RelayerDeps } from "./drain";
 import { createHandlerRegistry, registerHandler } from "./handlers";
-import { enqueue, type JobRow, type NewJob } from "./jobs";
+import { enqueue, type JobRow, type NewJob, requeueJob } from "./jobs";
 
 const skip = process.env.LOKARTHA_SKIP_CHAIN === "1";
 const DEAD_RPC = "http://127.0.0.1:1";
@@ -155,6 +164,7 @@ describe.skipIf(skip)("relayer", () => {
         reverted: 0,
         retried: 0,
         failed: 0,
+        needsReconcile: 0,
       });
       const row = await jobRow(job.id);
       expect(row.status).toBe("confirmed");
@@ -257,6 +267,7 @@ describe.skipIf(skip)("relayer", () => {
         reverted: 0,
         retried: 0,
         failed: 0,
+        needsReconcile: 0,
       });
       expect((await jobRow(job.id)).attempts).toBe(1);
     });
@@ -299,7 +310,19 @@ describe.skipIf(skip)("relayer", () => {
       expect(row.txHash).toBeNull();
       expect(handler).not.toHaveBeenCalled();
 
+      // `failed` is final: no amount of waiting retries it.
       nowMs += HOUR_MS;
+      expect(await drain(depsWith({ handlers }))).toMatchObject({
+        confirmed: 0,
+      });
+      expect((await jobRow(job.id)).status).toBe("failed");
+
+      // An admin requeues it.
+      expect(await requeueJob(t.db, job.id)).toMatchObject({
+        status: "queued",
+        attempts: 0,
+        lastError: null,
+      });
       expect(await drain(depsWith({ handlers }))).toMatchObject({
         confirmed: 1,
       });
@@ -309,17 +332,13 @@ describe.skipIf(skip)("relayer", () => {
       expect(handler).toHaveBeenCalledTimes(1);
     }, 60_000);
 
-    it("keeps a job that ended failed out of the queue until its backoff passes", async () => {
-      const job = await enqueue(t.db, await validJob("failed-wait"));
-      const dead = depsWith({ clients: deadClients });
-      for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-        nowMs += HOUR_MS;
-        await drain(dead);
-      }
-      expect((await jobRow(job.id)).status).toBe("failed");
-      expect(await drain(depsWith())).toMatchObject({ confirmed: 0 });
-      expect((await jobRow(job.id)).status).toBe("failed");
-    }, 60_000);
+    it("requeues only a failed or needs_reconcile job", async () => {
+      const job = await enqueue(t.db, await validJob("requeue-guard"));
+      expect(await requeueJob(t.db, job.id)).toBeUndefined();
+      await drain(depsWith());
+      expect(await requeueJob(t.db, job.id)).toBeUndefined();
+      expect((await jobRow(job.id)).status).toBe("confirmed");
+    });
   });
 
   describe("idempotency", () => {
@@ -426,6 +445,325 @@ describe.skipIf(skip)("relayer", () => {
       expect(row.txHash).toBe(sent.txHash);
       expect(row.attempts).toBe(2);
       expect(await sentByRelayer()).toBe(before + 1);
+    });
+  });
+
+  // -- Signed transactions, concurrency, ordering --------------------------
+
+  type Public = ChainClients["public"];
+
+  /** `clients` with some public-client calls replaced. */
+  function proxied(
+    overrides: Record<string, (...args: never[]) => unknown>,
+  ): ChainClients {
+    const publicClient = new Proxy(clients.public, {
+      get(target, property) {
+        const replaced =
+          typeof property === "string" ? overrides[property] : undefined;
+        return replaced ?? Reflect.get(target, property, target);
+      },
+    });
+    return { ...clients, public: publicClient };
+  }
+
+  /** A broadcast that reaches the node and then fails, as a dropped connection would. */
+  const broadcastThenFail = (): ChainClients =>
+    proxied({
+      sendRawTransaction: async (
+        ...args: Parameters<Public["sendRawTransaction"]>
+      ) => {
+        await clients.public.sendRawTransaction(...args);
+        throw new Error("socket hang up");
+      },
+    });
+
+  /** A broadcast that never reaches the node. */
+  const broadcastLost = (): ChainClients =>
+    proxied({
+      sendRawTransaction: async () => {
+        throw new Error("socket hang up");
+      },
+    });
+
+  async function rpc(method: string, params: unknown[] = []): Promise<void> {
+    const response = await fetch(chain.rpcUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    });
+    const body = (await response.json()) as { error?: { message: string } };
+    if (body.error) throw new Error(body.error.message);
+  }
+
+  /** Runs `body` with automine off, so transactions wait until `evm_mine`. */
+  async function withoutAutomine(body: () => Promise<void>): Promise<void> {
+    await rpc("evm_setAutomine", [false]);
+    try {
+      await body();
+    } finally {
+      await rpc("evm_setAutomine", [true]);
+    }
+  }
+
+  async function waitForStatus(id: string, status: string): Promise<void> {
+    const deadline = Date.now() + 15_000;
+    while ((await jobRow(id)).status !== status) {
+      if (Date.now() > deadline) throw new Error(`job never became ${status}`);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+
+  const countingHandlers = (): {
+    handlers: ReturnType<typeof createHandlerRegistry>;
+    handler: ReturnType<typeof vi.fn>;
+  } => {
+    const handler = vi.fn(async () => {});
+    const handlers = createHandlerRegistry();
+    registerHandler(handlers, "record", handler);
+    return { handlers, handler };
+  };
+
+  describe("the signed transaction", () => {
+    it("is stored before broadcast, so a broadcast that succeeds and then errors is not sent twice", async () => {
+      const before = await sentByRelayer();
+      const { handlers, handler } = countingHandlers();
+      const job = await enqueue(t.db, await validJob("broadcast-then-fail"));
+
+      expect(
+        await drain(depsWith({ clients: broadcastThenFail(), handlers })),
+      ).toMatchObject({ retried: 1, confirmed: 0 });
+      let row = await jobRow(job.id);
+      expect(row.status).toBe("sending");
+      expect(row.attempts).toBe(1);
+      expect(row.rawTx).toMatch(/^0x/);
+      expect(keccak256(row.rawTx as Hex)).toBe(row.txHash);
+      expect(row.nonce).toBeTypeOf("number");
+      expect(await sentByRelayer()).toBe(before + 1);
+      const { txHash, rawTx, nonce } = row;
+
+      nowMs += HOUR_MS;
+      expect(await drain(depsWith({ handlers }))).toMatchObject({
+        confirmed: 1,
+      });
+      row = await jobRow(job.id);
+      expect(row.status).toBe("confirmed");
+      expect({
+        txHash: row.txHash,
+        rawTx: row.rawTx,
+        nonce: row.nonce,
+      }).toEqual({ txHash, rawTx, nonce });
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(await sentByRelayer()).toBe(before + 1);
+    });
+
+    it("is broadcast again, unchanged, when the first broadcast never arrived", async () => {
+      const before = await sentByRelayer();
+      const { handlers, handler } = countingHandlers();
+      const job = await enqueue(t.db, await validJob("broadcast-lost"));
+
+      await drain(depsWith({ clients: broadcastLost(), handlers }));
+      const stored = await jobRow(job.id);
+      expect(stored.status).toBe("sending");
+      expect(await sentByRelayer()).toBe(before);
+
+      nowMs += HOUR_MS;
+      expect(await drain(depsWith({ handlers }))).toMatchObject({
+        confirmed: 1,
+      });
+      const row = await jobRow(job.id);
+      expect(row.status).toBe("confirmed");
+      expect(row.txHash).toBe(stored.txHash);
+      expect(row.nonce).toBe(stored.nonce);
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(await sentByRelayer()).toBe(before + 1);
+    });
+
+    it("treats a node that already has the transaction as success", async () => {
+      const before = await sentByRelayer();
+      const { handlers, handler } = countingHandlers();
+      const job = await enqueue(t.db, await validJob("already-known"));
+      await withoutAutomine(async () => {
+        // The first broadcast lands in the mempool, then the call errors.
+        await drain(depsWith({ clients: broadcastThenFail(), handlers }));
+        expect((await jobRow(job.id)).status).toBe("sending");
+
+        nowMs += HOUR_MS;
+        const run = drain(depsWith({ handlers }));
+        await waitForStatus(job.id, "sent");
+        await rpc("evm_mine");
+        expect(await run).toMatchObject({ confirmed: 1 });
+      });
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(await sentByRelayer()).toBe(before + 1);
+    });
+
+    it("ends reverted when it is mined and reverts", async () => {
+      const spec = await validJob("mined-revert");
+      const { handlers, handler } = countingHandlers();
+      const job = await enqueue(t.db, spec);
+      await withoutAutomine(async () => {
+        const run = drain(depsWith({ handlers }));
+        await waitForStatus(job.id, "sent");
+        // The same attestation, from another account with a higher tip, is mined first.
+        const competitor = createWalletClient({
+          account: privateKeyToAccount(chain.keys.spare[1] as Hex),
+          chain: clients.wallets.relayer.chain,
+          transport: http(chain.rpcUrl),
+        });
+        await competitor.sendTransaction({
+          to: registryAddress,
+          data: encodeFunctionData({
+            abi: attestationRegistryAbi,
+            functionName: "record",
+            args: spec.args as never,
+          }),
+          gas: 500_000n,
+          maxPriorityFeePerGas: parseGwei("20"),
+          maxFeePerGas: parseGwei("40"),
+        });
+        await rpc("evm_mine");
+        expect(await run).toMatchObject({ reverted: 1, confirmed: 0 });
+      });
+      const row = await jobRow(job.id);
+      expect(row.status).toBe("reverted");
+      expect(row.lastError).toBe("TransactionReverted");
+      expect(row.attempts).toBe(1);
+      expect(row.txHash).toMatch(/^0x/);
+      expect(handler).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("a call that reverts after an earlier attempt failed", () => {
+    it("needs a person to look at it, and can be requeued", async () => {
+      const before = await sentByRelayer();
+      const job = await enqueue(
+        t.db,
+        await recordJob(chain.keys.spare[0] as Hex, "reconcile"),
+      );
+      await drain(depsWith({ clients: deadClients }));
+      expect((await jobRow(job.id)).attempts).toBe(1);
+
+      nowMs += HOUR_MS;
+      expect(await drain(depsWith())).toMatchObject({
+        needsReconcile: 1,
+        reverted: 0,
+      });
+      let row = await jobRow(job.id);
+      expect(row.status).toBe("needs_reconcile");
+      expect(row.lastError).toBe("InvalidSigner");
+      expect(row.attempts).toBe(2);
+      expect(await sentByRelayer()).toBe(before);
+
+      nowMs += HOUR_MS;
+      expect(await drain(depsWith())).toMatchObject({ reverted: 0 });
+      expect((await jobRow(job.id)).status).toBe("needs_reconcile");
+
+      expect(await requeueJob(t.db, job.id)).toMatchObject({
+        status: "queued",
+        attempts: 0,
+      });
+      expect(await drain(depsWith())).toMatchObject({ reverted: 1 });
+      row = await jobRow(job.id);
+      expect(row.status).toBe("reverted");
+      expect(row.attempts).toBe(1);
+    });
+  });
+
+  describe("concurrent drains", () => {
+    it("send one transaction and run the handler once", async () => {
+      const before = await sentByRelayer();
+      const { handlers, handler } = countingHandlers();
+      const job = await enqueue(t.db, await validJob("two-drains"));
+      const deps = depsWith({ handlers });
+
+      const results = await Promise.all([drain(deps), drain(deps)]);
+
+      expect(results.reduce((n, r) => n + r.confirmed, 0)).toBe(1);
+      expect((await jobRow(job.id)).status).toBe("confirmed");
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(await sentByRelayer()).toBe(before + 1);
+    });
+
+    it("cannot confirm a job another process already moved on, and undo the handler's writes", async () => {
+      let failing = true;
+      const handlers = createHandlerRegistry();
+      registerHandler(handlers, "record", async (tx, job) => {
+        await audit(tx, {
+          actorUserId: null,
+          action: "relayer.handled",
+          objectType: "relayer_job",
+          objectId: job.id,
+        });
+        if (failing) throw new Error("not yet");
+      });
+      const job = await enqueue(t.db, await validJob("cas-confirm"));
+      await drain(depsWith({ handlers }));
+      expect((await jobRow(job.id)).status).toBe("sent");
+
+      // Another process ends the job between this drain's read and its confirm.
+      failing = false;
+      nowMs += HOUR_MS;
+      const racing = proxied({
+        getTransactionReceipt: async (
+          ...args: Parameters<Public["getTransactionReceipt"]>
+        ) => {
+          await t.db
+            .update(relayerJobs)
+            .set({ status: "reverted" })
+            .where(eq(relayerJobs.id, job.id));
+          return clients.public.getTransactionReceipt(...args);
+        },
+      });
+      expect(
+        await drain(depsWith({ clients: racing, handlers })),
+      ).toMatchObject({ confirmed: 0 });
+
+      expect((await jobRow(job.id)).status).toBe("reverted");
+      expect(await t.db.select().from(auditLog)).toHaveLength(0);
+    });
+  });
+
+  describe("one sender's jobs", () => {
+    it("wait for an earlier job of that sender, while other senders go on", async () => {
+      const before = await sentByRelayer();
+      const a = await enqueue(t.db, await validJob("order-a"));
+      const b = await enqueue(t.db, await validJob("order-b"));
+      const c = await enqueue(t.db, {
+        ...(await validJob("order-c")),
+        sender: "bridge",
+      });
+      // The node is unreachable for the relayer account's first job only.
+      const flaky = proxied({
+        simulateContract: async (
+          ...args: Parameters<Public["simulateContract"]>
+        ) => {
+          if (args[0].account === clients.wallets.relayer.account) {
+            throw new Error("timeout");
+          }
+          return clients.public.simulateContract(...args);
+        },
+      });
+
+      expect(await drain(depsWith({ clients: flaky }))).toMatchObject({
+        retried: 1,
+        confirmed: 1,
+      });
+      expect((await jobRow(a.id)).status).toBe("queued");
+      expect((await jobRow(a.id)).attempts).toBe(1);
+      const waiting = await jobRow(b.id);
+      expect([waiting.status, waiting.attempts]).toEqual(["queued", 0]);
+      expect((await jobRow(c.id)).status).toBe("confirmed");
+
+      // A is backing off, so B still waits behind it.
+      expect(await drain(depsWith())).toMatchObject({ confirmed: 0 });
+      expect((await jobRow(b.id)).status).toBe("queued");
+      expect(await sentByRelayer()).toBe(before);
+
+      nowMs += HOUR_MS;
+      expect(await drain(depsWith())).toMatchObject({ confirmed: 2 });
+      const [rowA, rowB] = await Promise.all([jobRow(a.id), jobRow(b.id)]);
+      expect(rowA.nonce).toBeTypeOf("number");
+      expect(rowB.nonce).toBe((rowA.nonce ?? -2) + 1);
     });
   });
 });
