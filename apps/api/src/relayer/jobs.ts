@@ -5,15 +5,18 @@ import {
   mockIdrxAbi,
   poolGovernanceAbi,
 } from "@lokartha/shared";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   type Abi,
   type AbiParameter,
   type Address,
   encodeFunctionData,
   getAddress,
+  type Hex,
+  type PublicClient,
   parseEventLogs,
   type TransactionReceipt,
+  TransactionReceiptNotFoundError,
 } from "viem";
 import type { Sender } from "../chain/config";
 import type { Db } from "../db/client";
@@ -233,14 +236,16 @@ export const NONCE_CONSUMED = "NonceConsumed";
  * is only allowed for a `needs_reconcile` job the drain has marked
  * `NONCE_CONSUMED` (the chain showed its nonce taken by another transaction
  * and no receipt for any of its hashes), because signing again anything that
- * might still be mined would send it twice.
+ * might still be mined would send it twice. The receipts of all its stored
+ * hashes are read again first (hence `client`): if any exists, the job is
+ * requeued with its transaction kept, and the next drain confirms it.
  *
  * Returns the job, or undefined when it is in no state that can be requeued.
  */
 export async function requeueJob(
   db: Db,
   id: string,
-  options: { resign?: boolean } = {},
+  options: { resign?: false } | { resign: true; client: PublicClient } = {},
 ): Promise<JobRow | undefined> {
   const requeue = {
     status: "queued",
@@ -249,33 +254,56 @@ export async function requeueJob(
     lastError: null,
     updatedAt: sql`now()`,
   } as const;
-  const [row] = options.resign
-    ? await db
-        .update(relayerJobs)
-        .set({
-          ...requeue,
-          rawTx: null,
-          txHash: null,
-          nonce: null,
-          supersededTxHashes: [],
-        })
-        .where(
-          and(
-            eq(relayerJobs.id, id),
-            eq(relayerJobs.status, "needs_reconcile"),
-            eq(relayerJobs.lastError, NONCE_CONSUMED),
-          ),
-        )
-        .returning()
-    : await db
-        .update(relayerJobs)
-        .set(requeue)
-        .where(
-          and(
-            eq(relayerJobs.id, id),
-            inArray(relayerJobs.status, ["failed", "needs_reconcile"]),
-          ),
-        )
-        .returning();
+  const keepTransaction = async (): Promise<JobRow | undefined> => {
+    const [kept] = await db
+      .update(relayerJobs)
+      .set(requeue)
+      .where(
+        and(
+          eq(relayerJobs.id, id),
+          inArray(relayerJobs.status, ["failed", "needs_reconcile"]),
+        ),
+      )
+      .returning();
+    return kept;
+  };
+  if (!options.resign) return keepTransaction();
+
+  const [job] = await db
+    .select()
+    .from(relayerJobs)
+    .where(eq(relayerJobs.id, id));
+  if (job?.status !== "needs_reconcile" || job.lastError !== NONCE_CONSUMED) {
+    return undefined;
+  }
+  for (const hash of [job.txHash, ...job.supersededTxHashes]) {
+    if (hash === null) continue;
+    try {
+      await options.client.getTransactionReceipt({ hash: hash as Hex });
+      return keepTransaction();
+    } catch (error) {
+      if (!(error instanceof TransactionReceiptNotFoundError)) throw error;
+    }
+  }
+  const [row] = await db
+    .update(relayerJobs)
+    .set({
+      ...requeue,
+      rawTx: null,
+      txHash: null,
+      nonce: null,
+      supersededTxHashes: [],
+    })
+    .where(
+      and(
+        eq(relayerJobs.id, id),
+        eq(relayerJobs.status, "needs_reconcile"),
+        eq(relayerJobs.lastError, NONCE_CONSUMED),
+        job.txHash === null
+          ? isNull(relayerJobs.txHash)
+          : eq(relayerJobs.txHash, job.txHash),
+      ),
+    )
+    .returning();
   return row;
 }

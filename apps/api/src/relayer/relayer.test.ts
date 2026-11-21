@@ -2,6 +2,7 @@ import { attestationRegistryAbi, mockIdrxAbi } from "@lokartha/shared";
 import { eq } from "drizzle-orm";
 import {
   type Address,
+  BaseError,
   createWalletClient,
   encodeFunctionData,
   type Hex,
@@ -508,6 +509,22 @@ describe.skipIf(skip)("relayer", () => {
     }
   }
 
+  /** Runs `body` with the chain's base fee far above any fee signed before it. */
+  async function withHighBaseFee(body: () => Promise<void>): Promise<void> {
+    try {
+      await rpc("anvil_setNextBlockBaseFeePerGas", [
+        numberToHex(parseGwei("500")),
+      ]);
+      await rpc("evm_mine");
+      await body();
+    } finally {
+      await rpc("anvil_setNextBlockBaseFeePerGas", [
+        numberToHex(parseGwei("1")),
+      ]);
+      await rpc("evm_mine");
+    }
+  }
+
   async function waitForStatus(id: string, status: string): Promise<void> {
     const deadline = Date.now() + 15_000;
     while ((await jobRow(id)).status !== status) {
@@ -662,7 +679,12 @@ describe.skipIf(skip)("relayer", () => {
       expect((await jobRow(job.id)).status).toBe("needs_reconcile");
 
       // Signing again is for a nonce the chain proved taken, not for this.
-      expect(await requeueJob(t.db, job.id, { resign: true })).toBeUndefined();
+      expect(
+        await requeueJob(t.db, job.id, {
+          resign: true,
+          client: clients.public,
+        }),
+      ).toBeUndefined();
       expect(await requeueJob(t.db, job.id)).toMatchObject({
         status: "queued",
         attempts: 0,
@@ -841,15 +863,18 @@ describe.skipIf(skip)("relayer", () => {
       // Only the other transaction reached the chain.
       expect(await sentByRelayer()).toBe(before + 1);
 
-      expect(await requeueJob(t.db, stored.id, { resign: true })).toMatchObject(
-        {
-          status: "queued",
-          rawTx: null,
-          txHash: null,
-          nonce: null,
-          attempts: 0,
-        },
-      );
+      expect(
+        await requeueJob(t.db, stored.id, {
+          resign: true,
+          client: clients.public,
+        }),
+      ).toMatchObject({
+        status: "queued",
+        rawTx: null,
+        txHash: null,
+        nonce: null,
+        attempts: 0,
+      });
       expect(await drain(depsWith({ handlers }))).toMatchObject({
         confirmed: 2,
       });
@@ -889,22 +914,12 @@ describe.skipIf(skip)("relayer", () => {
       const old = await jobRow(job.id);
       expect(old.status).toBe("sending");
 
-      try {
-        // The base fee jumps far above the stored transaction's max fee.
-        await rpc("anvil_setNextBlockBaseFeePerGas", [
-          numberToHex(parseGwei("500")),
-        ]);
-        await rpc("evm_mine");
+      await withHighBaseFee(async () => {
         nowMs += HOUR_MS;
         expect(await drain(depsWith({ handlers }))).toMatchObject({
           confirmed: 1,
         });
-      } finally {
-        await rpc("anvil_setNextBlockBaseFeePerGas", [
-          numberToHex(parseGwei("1")),
-        ]);
-        await rpc("evm_mine");
-      }
+      });
 
       const row = await jobRow(job.id);
       expect(row.status).toBe("confirmed");
@@ -912,6 +927,114 @@ describe.skipIf(skip)("relayer", () => {
       expect(row.txHash).not.toBe(old.txHash);
       expect(row.supersededTxHashes).toEqual([old.txHash]);
       expect(keccak256(row.rawTx as Hex)).toBe(row.txHash);
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(await sentByRelayer()).toBe(before + 1);
+    });
+  });
+
+  describe("a re-signed transaction", () => {
+    it("counts a failed broadcast against the re-signed row", async () => {
+      const { handlers, handler } = countingHandlers();
+      const job = await enqueue(t.db, await validJob("resign-fails"));
+      await drain(depsWith({ clients: broadcastLost() }));
+      const old = await jobRow(job.id);
+      let calls = 0;
+      // The stored transaction is refused as underpriced, then the re-signed
+      // one meets a dead connection.
+      const flaky = proxied({
+        sendRawTransaction: async (
+          ...args: Parameters<Public["sendRawTransaction"]>
+        ) => {
+          calls += 1;
+          if (calls === 1) return clients.public.sendRawTransaction(...args);
+          throw new Error("socket hang up");
+        },
+      });
+
+      await withHighBaseFee(async () => {
+        nowMs += HOUR_MS;
+        expect(
+          await drain(depsWith({ clients: flaky, handlers })),
+        ).toMatchObject({ retried: 1 });
+        const row = await jobRow(job.id);
+        expect(row.status).toBe("sending");
+        expect(row.attempts).toBe(2);
+        expect(row.txHash).not.toBe(old.txHash);
+        expect(row.supersededTxHashes).toEqual([old.txHash]);
+
+        nowMs += HOUR_MS;
+        expect(await drain(depsWith({ handlers }))).toMatchObject({
+          confirmed: 1,
+        });
+      });
+      expect(handler).toHaveBeenCalledTimes(1);
+    });
+
+    it("confirms the job when it is the earlier version that gets mined", async () => {
+      const before = await sentByRelayer();
+      const { handlers, handler } = countingHandlers();
+      const job = await enqueue(t.db, await validJob("older-version-mines"));
+      await withoutAutomine(async () => {
+        // The first version reaches the mempool, then the call errors.
+        await drain(depsWith({ clients: broadcastThenFail() }));
+        const first = await jobRow(job.id);
+        let calls = 0;
+        // The node then calls it underpriced, and the re-signed version never leaves.
+        const flaky = proxied({
+          sendRawTransaction: async () => {
+            calls += 1;
+            if (calls === 1) {
+              throw new BaseError("replacement transaction underpriced");
+            }
+            throw new Error("socket hang up");
+          },
+        });
+        nowMs += HOUR_MS;
+        await drain(depsWith({ clients: flaky, handlers }));
+        const resigned = await jobRow(job.id);
+        expect(resigned.txHash).not.toBe(first.txHash);
+        expect(resigned.supersededTxHashes).toEqual([first.txHash]);
+
+        await rpc("evm_mine");
+        nowMs += HOUR_MS;
+        expect(await drain(depsWith({ handlers }))).toMatchObject({
+          confirmed: 1,
+        });
+        const row = await jobRow(job.id);
+        expect(row.status).toBe("confirmed");
+        expect(row.txHash).toBe(first.txHash);
+      });
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(await sentByRelayer()).toBe(before + 1);
+    });
+
+    it("is not signed again by a requeue when the chain shows one of its transactions", async () => {
+      const before = await sentByRelayer();
+      const { handlers, handler } = countingHandlers();
+      const job = await enqueue(t.db, await validJob("stale-mark"));
+      await drain(depsWith({ clients: broadcastThenFail() }));
+      const mined = await jobRow(job.id);
+      // An earlier drain marked it taken, from a node that had not caught up.
+      await t.db
+        .update(relayerJobs)
+        .set({ status: "needs_reconcile", lastError: "NonceConsumed" })
+        .where(eq(relayerJobs.id, job.id));
+
+      const requeued = await requeueJob(t.db, job.id, {
+        resign: true,
+        client: clients.public,
+      });
+
+      expect(requeued).toMatchObject({
+        status: "queued",
+        txHash: mined.txHash,
+        rawTx: mined.rawTx,
+        nonce: mined.nonce,
+      });
+      expect(await drain(depsWith({ handlers }))).toMatchObject({
+        confirmed: 1,
+      });
+      expect((await jobRow(job.id)).txHash).toBe(mined.txHash);
       expect(handler).toHaveBeenCalledTimes(1);
       expect(await sentByRelayer()).toBe(before + 1);
     });

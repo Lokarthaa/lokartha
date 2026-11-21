@@ -48,7 +48,7 @@ const DEFAULT_RECEIPT_TIMEOUT_MS = 30_000;
 const DEFAULT_RECEIPT_POLL_MS = 500;
 const MAX_ERROR_LENGTH = 200;
 /** One global key: at most one drain runs across all API processes. */
-const DRAIN_LOCK_KEY = 727_002;
+export const DRAIN_LOCK_KEY = 727_002;
 
 export interface RelayerDeps {
   db: Db;
@@ -346,6 +346,9 @@ async function resign(deps: RelayerDeps, job: JobRow): Promise<JobRow> {
   const prepared = await wallet.prepareTransactionRequest({
     to: old.to,
     data: old.data,
+    // The same limit: estimating again would run the call on top of the
+    // pending original, which can make it look like a revert.
+    gas: old.gas,
     // An explicit nonce: the nonce manager hands out nothing here.
     nonce: job.nonce,
     maxFeePerGas,
@@ -362,14 +365,22 @@ async function resign(deps: RelayerDeps, job: JobRow): Promise<JobRow> {
 
 /**
  * Broadcasts the job's stored transaction (the same bytes as before, or a
- * re-signed one when the fees no longer pay). Throws `NonceConsumed` when the
- * node says the nonce is used.
+ * re-signed one when the fees no longer pay). `track` is told of the new row
+ * as soon as a re-signed transaction is stored, so a failure after that is
+ * recorded against the row as it is now. Throws `NonceConsumed` when the node
+ * says the nonce is used.
  */
-async function rebroadcast(deps: RelayerDeps, job: JobRow): Promise<JobRow> {
+async function rebroadcast(
+  deps: RelayerDeps,
+  job: JobRow,
+  track: (job: JobRow) => void,
+): Promise<JobRow> {
   const answer = await sendRaw(deps, job.rawTx as Hex);
   if (answer === "nonce-too-low") throw new NonceConsumed();
   if (answer !== "fees-too-low") return job;
   const replacement = await resign(deps, job);
+  // From here the row has the new hash: a failure below must be counted on it.
+  track(replacement);
   if ((await sendRaw(deps, replacement.rawTx as Hex)) === "nonce-too-low") {
     throw new NonceConsumed();
   }
@@ -397,8 +408,13 @@ async function settle(deps: RelayerDeps, job: JobRow): Promise<Pending> {
 async function ensureBroadcast(
   deps: RelayerDeps,
   job: JobRow,
+  track: (job: JobRow) => void,
 ): Promise<Pending> {
   let current = job;
+  const follow = (next: JobRow): void => {
+    current = next;
+    track(next);
+  };
   if (current.rawTx !== null && current.nonce !== null) {
     const latest = await deps.clients.public.getTransactionCount({
       address: walletOf(deps, current).account.address,
@@ -406,7 +422,7 @@ async function ensureBroadcast(
     });
     if (latest > current.nonce) return settle(deps, current);
     try {
-      current = await rebroadcast(deps, current);
+      follow(await rebroadcast(deps, current, follow));
     } catch (error) {
       if (error instanceof NonceConsumed) return settle(deps, current);
       throw error;
@@ -488,7 +504,9 @@ async function attempt(deps: RelayerDeps, job: JobRow): Promise<Outcome> {
     }
     let receipt = await findReceipt(deps, current);
     if (!receipt) {
-      const pending = await ensureBroadcast(deps, current);
+      const pending = await ensureBroadcast(deps, current, (next) => {
+        current = next;
+      });
       if (pending.kind === "waiting") {
         current = pending.job;
         receipt = await deps.clients.public.waitForTransactionReceipt({
