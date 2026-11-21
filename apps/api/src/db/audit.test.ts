@@ -1,7 +1,9 @@
+import { readFileSync } from "node:fs";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { errorChain, rowsOf, type TestDb, testDb } from "../test/db";
+import { errorChain, type TestDb, testDb } from "../test/db";
 import { migrate } from "./migrate";
+import { rowsOf } from "./rows";
 import { auditLog } from "./schema";
 
 let t: TestDb;
@@ -63,6 +65,29 @@ describe("migrations", () => {
     expect(before).toBe(2);
     await migrate(t.db);
     expect(await count()).toBe(before);
+  });
+});
+
+describe("roles migration", () => {
+  it("can be re-executed when the roles and trigger already exist", async () => {
+    const file = new URL(
+      "../../drizzle/0001_roles_grants_audit.sql",
+      import.meta.url,
+    );
+    const statements = readFileSync(file, "utf8")
+      .split("--> statement-breakpoint")
+      .map((statement) => statement.trim())
+      .filter((statement) => statement.length > 0);
+    expect(statements.length).toBeGreaterThan(10);
+    for (const statement of statements) {
+      await t.db.execute(sql.raw(statement));
+    }
+    await t.db
+      .insert(auditLog)
+      .values({ action: "a", objectType: "b", objectId: "c" });
+    expect(
+      await rejection(t.db.execute(sql`update audit_log set action = 'x'`)),
+    ).toMatch(/append-only/);
   });
 });
 

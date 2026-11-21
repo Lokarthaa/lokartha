@@ -1,5 +1,5 @@
 {
-  "id": "ed8ae66c-460d-4e4b-887c-695f7f749dc9",
+  "id": "4d86f223-d1ee-4ca5-9849-e2fcbce7e122",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -124,7 +124,7 @@
         },
         "application_date": {
           "name": "application_date",
-          "type": "text",
+          "type": "date",
           "primaryKey": false,
           "notNull": true
         },
@@ -610,7 +610,13 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "credit_scores_application_id_unique": {
+          "name": "credit_scores_application_id_unique",
+          "nullsNotDistinct": false,
+          "columns": ["application_id"]
+        }
+      },
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
@@ -1003,7 +1009,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "kyc_documents_status_check": {
+          "name": "kyc_documents_status_check",
+          "value": "\"status\" in ('pending', 'verified', 'failed')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.source_data": {
@@ -1142,7 +1153,12 @@
         }
       },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "source_proofs_kind_check": {
+          "name": "source_proofs_kind_check",
+          "value": "\"kind\" in ('bank', 'qris', 'payroll', 'ideb')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.users": {

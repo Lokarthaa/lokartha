@@ -14,7 +14,7 @@ CREATE TABLE "applications" (
 	"amount" bigint NOT NULL,
 	"tenor_weeks" integer NOT NULL,
 	"purpose" text NOT NULL,
-	"application_date" text NOT NULL,
+	"application_date" date NOT NULL,
 	"status" text DEFAULT 'draft' NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "applications_application_ref_unique" UNIQUE("application_ref"),
@@ -82,7 +82,8 @@ CREATE TABLE "credit_scores" (
 	"result" jsonb NOT NULL,
 	"rules_version" text NOT NULL,
 	"rules_hash" text NOT NULL,
-	"created_at" timestamp with time zone DEFAULT now() NOT NULL
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "credit_scores_application_id_unique" UNIQUE("application_id")
 );
 --> statement-breakpoint
 CREATE TABLE "extracted_features" (
@@ -139,7 +140,8 @@ CREATE TABLE "kyc_documents" (
 	"nik_enc" text NOT NULL,
 	"status" text NOT NULL,
 	"fixture_id" text,
-	"created_at" timestamp with time zone DEFAULT now() NOT NULL
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "kyc_documents_status_check" CHECK ("status" in ('pending', 'verified', 'failed'))
 );
 --> statement-breakpoint
 CREATE TABLE "source_data" (
@@ -160,7 +162,8 @@ CREATE TABLE "source_proofs" (
 	"proof_timestamp" timestamp with time zone NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "source_proofs_claim_identifier_unique" UNIQUE("claim_identifier"),
-	CONSTRAINT "source_proofs_nullifier_unique" UNIQUE("nullifier")
+	CONSTRAINT "source_proofs_nullifier_unique" UNIQUE("nullifier"),
+	CONSTRAINT "source_proofs_kind_check" CHECK ("kind" in ('bank', 'qris', 'payroll', 'ideb'))
 );
 --> statement-breakpoint
 CREATE TABLE "users" (

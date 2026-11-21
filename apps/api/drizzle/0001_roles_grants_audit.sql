@@ -9,6 +9,11 @@
 -- lokartha_ics is only ever entered via SET LOCAL ROLE (see withIcsRole), or
 -- through a dedicated login created the same way.
 --
+-- Production logins: the application login must be a non-owner, non-superuser
+-- member of lokartha_app (so the grants below and the audit_log guard apply to
+-- it). The ICS login (DATABASE_URL_ICS) must be a member of lokartha_ics only.
+-- Never connect the API as the table owner or a superuser.
+--
 -- Any table added by a later migration has no grants for either role until
 -- that migration grants them explicitly. lokartha_ics must never be granted
 -- anything beyond the two tables below.
@@ -18,7 +23,7 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'lokartha_ics') THEN
     CREATE ROLE lokartha_ics NOLOGIN;
   END IF;
-EXCEPTION WHEN duplicate_object THEN NULL;
+EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
 END
 $$;
 --> statement-breakpoint
@@ -27,18 +32,29 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'lokartha_app') THEN
     CREATE ROLE lokartha_app NOLOGIN;
   END IF;
-EXCEPTION WHEN duplicate_object THEN NULL;
+EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL;
 END
 $$;
 --> statement-breakpoint
--- Let the migrating user switch into both roles (needed when it is not a
--- superuser).
+-- Let a non-superuser migrating user switch into both roles. Superusers can
+-- already SET ROLE to anything, so nothing is granted (and nothing can race
+-- when several databases migrate in parallel).
 DO $$
+DECLARE
+  r text;
 BEGIN
-  EXECUTE format('GRANT lokartha_ics, lokartha_app TO %I', current_user);
-EXCEPTION WHEN OTHERS THEN NULL;
+  FOREACH r IN ARRAY ARRAY['lokartha_ics', 'lokartha_app'] LOOP
+    IF NOT pg_has_role(current_user, r, 'SET') THEN
+      EXECUTE format('GRANT %I TO %I', r, current_user);
+    END IF;
+  END LOOP;
+EXCEPTION
+  WHEN insufficient_privilege OR unique_violation OR duplicate_object THEN NULL;
 END
 $$;
+--> statement-breakpoint
+-- Functions are executable by PUBLIC by default; stop future ones from being.
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 --> statement-breakpoint
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
 --> statement-breakpoint

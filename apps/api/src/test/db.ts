@@ -6,6 +6,7 @@ import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import type { Db } from "../db/client";
 import { migrate } from "../db/migrate";
+import { rowsOf } from "../db/rows";
 import * as schema from "../db/schema";
 
 export interface TestDb {
@@ -26,15 +27,6 @@ export function errorChain(error: unknown): string {
     messages.push(current.message);
   }
   return messages.join(" | ");
-}
-
-/**
- * Rows of a `db.execute` result. PGlite returns `{ rows }`, postgres.js an
- * array; the shared `Db` type cannot express either, hence `unknown`.
- */
-export function rowsOf<T>(result: unknown): T[] {
-  if (Array.isArray(result)) return result as T[];
-  return (result as { rows: T[] }).rows;
 }
 
 async function truncateAll(db: Db): Promise<void> {
@@ -65,12 +57,12 @@ async function pgliteTestDb(): Promise<TestDb> {
 
 async function postgresTestDb(serverUrl: string): Promise<TestDb> {
   const name = `lokartha_test_${randomBytes(6).toString("hex")}`;
-  const admin = postgres(serverUrl, { max: 1 });
+  const admin = postgres(serverUrl, { max: 1, onnotice: () => {} });
   await admin.unsafe(`create database ${name}`);
 
   const url = new URL(serverUrl);
   url.pathname = `/${name}`;
-  const client = postgres(url.toString(), { max: 4 });
+  const client = postgres(url.toString(), { max: 4, onnotice: () => {} });
   const db = drizzlePostgres(client, { schema });
   try {
     await migrate(db);

@@ -3,6 +3,7 @@ import {
   bigint,
   boolean,
   check,
+  date,
   index,
   integer,
   jsonb,
@@ -30,6 +31,8 @@ export const CONSENT_KINDS = [
   "credit_history_review",
 ] as const;
 export const APPLICATION_STATUSES = ["draft", "submitted"] as const;
+export const PROOF_KINDS = ["bank", "qris", "payroll", "ideb"] as const;
+export const KYC_STATUSES = ["pending", "verified", "failed"] as const;
 
 const inList = (column: string, values: readonly string[]) =>
   sql.raw(`"${column}" in (${values.map((v) => `'${v}'`).join(", ")})`);
@@ -102,17 +105,21 @@ export const borrowers = pgTable(
   ],
 );
 
-export const kycDocuments = pgTable("kyc_documents", {
-  id: id(),
-  borrowerId: uuid("borrower_id")
-    .notNull()
-    .references(() => borrowers.id),
-  ekycNameEnc: text("ekyc_name_enc").notNull(),
-  nikEnc: text("nik_enc").notNull(),
-  status: text("status").notNull(),
-  fixtureId: text("fixture_id"),
-  createdAt: createdAt(),
-});
+export const kycDocuments = pgTable(
+  "kyc_documents",
+  {
+    id: id(),
+    borrowerId: uuid("borrower_id")
+      .notNull()
+      .references(() => borrowers.id),
+    ekycNameEnc: text("ekyc_name_enc").notNull(),
+    nikEnc: text("nik_enc").notNull(),
+    status: text("status").notNull(),
+    fixtureId: text("fixture_id"),
+    createdAt: createdAt(),
+  },
+  () => [check("kyc_documents_status_check", inList("status", KYC_STATUSES))],
+);
 
 export const consents = pgTable(
   "consents",
@@ -146,7 +153,7 @@ export const applications = pgTable(
     amount: bigint("amount", { mode: "number" }).notNull(),
     tenorWeeks: integer("tenor_weeks").notNull(),
     purpose: text("purpose").notNull(),
-    applicationDate: text("application_date").notNull(),
+    applicationDate: date("application_date", { mode: "string" }).notNull(),
     status: text("status").notNull().default("draft"),
     createdAt: createdAt(),
   },
@@ -164,21 +171,25 @@ export const applications = pgTable(
   ],
 );
 
-export const sourceProofs = pgTable("source_proofs", {
-  id: id(),
-  applicationId: uuid("application_id")
-    .notNull()
-    .references(() => applications.id),
-  kind: text("kind").notNull(),
-  month: text("month"),
-  claimIdentifier: text("claim_identifier").notNull().unique(),
-  nullifier: text("nullifier").notNull().unique(),
-  witness: text("witness").notNull(),
-  proofTimestamp: timestamp("proof_timestamp", {
-    withTimezone: true,
-  }).notNull(),
-  createdAt: createdAt(),
-});
+export const sourceProofs = pgTable(
+  "source_proofs",
+  {
+    id: id(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id),
+    kind: text("kind").notNull(),
+    month: text("month"),
+    claimIdentifier: text("claim_identifier").notNull().unique(),
+    nullifier: text("nullifier").notNull().unique(),
+    witness: text("witness").notNull(),
+    proofTimestamp: timestamp("proof_timestamp", {
+      withTimezone: true,
+    }).notNull(),
+    createdAt: createdAt(),
+  },
+  () => [check("source_proofs_kind_check", inList("kind", PROOF_KINDS))],
+);
 
 export const sourceData = pgTable("source_data", {
   id: id(),
@@ -230,8 +241,10 @@ export const icsInputs = pgTable("ics_inputs", {
 
 export const creditScores = pgTable("credit_scores", {
   id: id(),
+  // One recommendation per application: it is computed once and then reused.
   applicationId: uuid("application_id")
     .notNull()
+    .unique()
     .references(() => applications.id),
   result: jsonb("result").notNull(),
   rulesVersion: text("rules_version").notNull(),

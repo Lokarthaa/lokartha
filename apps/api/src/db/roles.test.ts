@@ -1,9 +1,10 @@
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { errorChain, rowsOf, type TestDb, testDb } from "../test/db";
+import { errorChain, type TestDb, testDb } from "../test/db";
 import { seedApplication, seedProof } from "../test/seed";
-import { creditScores, icsInputs } from "./schema";
-import { withIcsRole } from "./with-ics-role";
+import { rowsOf } from "./rows";
+import { creditScores, icsInputs, koperasi } from "./schema";
+import { IcsRoleEscapeError, withIcsRole } from "./with-ics-role";
 
 let t: TestDb;
 
@@ -17,16 +18,17 @@ beforeEach(async () => {
   await t.reset();
 });
 
-const FORBIDDEN_TABLES = [
-  "credit_reviews",
-  "credit_observations",
-  "ideb_reports",
-  "source_data",
-  "extracted_features",
-  "users",
-  "applications",
-  "audit_log",
-];
+const ICS_TABLES = ["ics_inputs", "credit_scores"];
+
+/** Every public table except the two the ICS role may use. */
+async function forbiddenTables(): Promise<string[]> {
+  const result = await t.db.execute(
+    sql`select tablename from pg_tables where schemaname = 'public'`,
+  );
+  return rowsOf<{ tablename: string }>(result)
+    .map((r) => r.tablename)
+    .filter((name) => !ICS_TABLES.includes(name));
+}
 
 async function denied(promise: Promise<unknown>): Promise<string> {
   try {
@@ -38,16 +40,38 @@ async function denied(promise: Promise<unknown>): Promise<string> {
 }
 
 describe("lokartha_ics role", () => {
-  for (const table of FORBIDDEN_TABLES) {
-    it(`cannot read ${table}`, async () => {
+  it("cannot read any table other than ics_inputs and credit_scores", async () => {
+    const tables = await forbiddenTables();
+    expect(tables.length).toBeGreaterThanOrEqual(15);
+    for (const table of tables) {
       const message = await denied(
         withIcsRole(t.db, (tx) =>
-          tx.execute(sql.raw(`select * from ${table}`)),
+          tx.execute(sql.raw(`select * from "${table}"`)),
         ),
       );
-      expect(message).toMatch(/permission denied/);
+      expect(message, table).toMatch(/permission denied/);
+    }
+  });
+
+  it("cannot update or delete credit_scores", async () => {
+    const { applicationId } = await seedApplication(t.db);
+    await t.db.insert(creditScores).values({
+      applicationId,
+      result: {},
+      rulesVersion: "v1",
+      rulesHash: "abc",
     });
-  }
+    for (const statement of [
+      "update credit_scores set rules_version = 'v2'",
+      "delete from credit_scores",
+    ]) {
+      const message = await denied(
+        withIcsRole(t.db, (tx) => tx.execute(sql.raw(statement))),
+      );
+      expect(message).toMatch(/permission denied/);
+    }
+    expect(await t.db.select().from(creditScores)).toHaveLength(1);
+  });
 
   it("cannot insert into ics_inputs", async () => {
     const { applicationId } = await seedApplication(t.db);
@@ -88,6 +112,28 @@ describe("lokartha_ics role", () => {
     );
     await expect(t.db.execute(sql`select * from users`)).resolves.toBeDefined();
   });
+});
+
+describe("withIcsRole escape detection", () => {
+  const escapes: Record<string, string> = {
+    "RESET ROLE": "reset role",
+    "SET ROLE lokartha_app": "set role lokartha_app",
+    "set_config('role', 'none', true)":
+      "select set_config('role', 'none', true)",
+  };
+
+  for (const [name, statement] of Object.entries(escapes)) {
+    it(`rejects and rolls back a callback that runs ${name}`, async () => {
+      await expect(
+        withIcsRole(t.db, async (tx) => {
+          await tx.execute(sql.raw(statement));
+          await tx.insert(koperasi).values({ name: "Bocor", slug: "bocor" });
+          return "ok";
+        }),
+      ).rejects.toBeInstanceOf(IcsRoleEscapeError);
+      expect(await t.db.select().from(koperasi)).toHaveLength(0);
+    });
+  }
 });
 
 describe("lokartha_app role", () => {
