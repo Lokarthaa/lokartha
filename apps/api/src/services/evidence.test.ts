@@ -115,7 +115,7 @@ describe("assembleBankStatement", () => {
   it.each([
     ["a missing middle month", [monthly("2026-08"), monthly("2026-10")]],
     ["a single month", [monthly("2026-10")]],
-    ["two months, under 90 days", [monthly("2026-09"), monthly("2026-10")]],
+    ["two of the three months", [monthly("2026-09"), monthly("2026-10")]],
     ["no proofs", []],
   ])("is INCOMPLETE for %s", (_name, proofs) => {
     expect(assembleBankStatement(proofs, APPLIED)).toBe("INCOMPLETE");
@@ -157,28 +157,32 @@ describe("assembleBankStatement", () => {
     ).toBe("INCOMPLETE");
   });
 
-  it("is INCOMPLETE when the merged period ends more than 30 days before the application", () => {
-    const old = ["2026-05", "2026-06", "2026-07"].map((m) =>
-      monthly(m, { ...FULL, openingBalance: FULL.openingBalance }),
-    );
-    // Same months, but the statement data is irrelevant: only freshness fails.
+  it("is INCOMPLETE when the months are not the three before the application month", () => {
+    const old = ["2026-05", "2026-06", "2026-07"].map((m) => monthly(m));
     expect(assembleBankStatement(old, APPLIED)).toBe("INCOMPLETE");
-  });
-
-  it("accepts a merged period that ends exactly 30 days before the application", () => {
-    // 2026-10-31 is 30 days before 2026-11-30.
-    expect(
-      assembleBankStatement(
-        THREE.map((m) => monthly(m)),
-        "2026-11-30",
-      ),
-    ).not.toBe("INCOMPLETE");
+    // Aug-Oct are the three months before November, not before December.
     expect(
       assembleBankStatement(
         THREE.map((m) => monthly(m)),
         "2026-12-01",
       ),
     ).toBe("INCOMPLETE");
+  });
+
+  it("accepts the three prior months of an application dated at a month end", () => {
+    const months = ["2026-09", "2026-10", "2026-11"].map((m) => monthly(m));
+    expect(assembleBankStatement(months, "2026-12-31")).not.toBe("INCOMPLETE");
+    expect(
+      assembleBankStatement(
+        THREE.map((m) => monthly(m)),
+        "2026-11-30",
+      ),
+    ).not.toBe("INCOMPLETE");
+  });
+
+  it("accepts February to April for a May application in a non-leap year", () => {
+    const months = ["2027-02", "2027-03", "2027-04"].map((m) => monthly(m));
+    expect(assembleBankStatement(months, "2027-05-15")).not.toBe("INCOMPLETE");
   });
 });
 
@@ -246,10 +250,21 @@ describe("assembleQris", () => {
     ).toBe("INCOMPLETE");
   });
 
-  it("is INCOMPLETE when the merged period is stale", () => {
+  it("is INCOMPLETE when the months are not the three prior months", () => {
     expect(
       assembleQris(
         ["2026-05", "2026-06", "2026-07"].map((m) => qrisMonth(m)),
+        APPLIED,
+      ),
+    ).toBe("INCOMPLETE");
+  });
+
+  it("is INCOMPLETE when the months carry different merchants", () => {
+    const other = qrisMonth("2026-09");
+    other.data = { ...other.data, merchantName: "WARUNG LAIN" };
+    expect(
+      assembleQris(
+        [qrisMonth("2026-08"), other, qrisMonth("2026-10")],
         APPLIED,
       ),
     ).toBe("INCOMPLETE");

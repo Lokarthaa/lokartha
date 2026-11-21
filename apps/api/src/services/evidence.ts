@@ -1,15 +1,10 @@
 import {
   addDays,
   type BankStatement,
-  daysBetween,
   type PayrollSlips,
   type QrisSettlements,
 } from "@lokartha/shared";
-
-/** A bank or QRIS proof must cover at least this many days once merged. */
-const MIN_SPAN_DAYS = 90;
-/** The merged period may end at most this many days before the application. */
-const FRESH_DAYS = 30;
+import { MONTHLY_PROOF_MONTHS, priorMonths } from "./months";
 
 /** The stored data of one verified proof. */
 export interface Evidence<T> {
@@ -67,18 +62,16 @@ function newestPerMonth<T>(proofs: Evidence<T>[]): Evidence<T>[] {
   );
 }
 
-/** Months run on without a gap, and together span and reach recent enough. */
-function monthsFit(months: string[], applicationDate: string): boolean {
-  const [first] = months;
-  const last = months.at(-1);
-  if (first === undefined || last === undefined) return false;
-  for (let i = 1; i < months.length; i++) {
-    if (months[i] !== nextMonth(months[i - 1] as string)) return false;
-  }
-  const spanDays = daysBetween(monthStart(first), monthEnd(last)) + 1;
+/**
+ * The per-month proofs are exactly the calendar months a monthly proof may
+ * cover: the three before the application month. The last of them is the month
+ * before the application, so the merged period is recent by construction.
+ */
+function coversPriorMonths(months: string[], applicationDate: string): boolean {
+  const expected = priorMonths(applicationDate, MONTHLY_PROOF_MONTHS).reverse();
   return (
-    spanDays >= MIN_SPAN_DAYS &&
-    monthEnd(last) >= addDays(applicationDate, -FRESH_DAYS)
+    months.length === expected.length &&
+    months.every((month, i) => month === expected[i])
   );
 }
 
@@ -91,9 +84,9 @@ function lastBalance(statement: BankStatement): number {
 /**
  * One bank statement from the stored proofs of an application: the newest
  * full-period proof, else the per-month proofs merged. A merge needs
- * consecutive calendar months of one account, each covering its whole month,
- * with the balance carried from one month to the next, spanning at least 90
- * days and ending no more than 30 days before `applicationDate`.
+ * exactly the three calendar months before the application month, of one
+ * account, each covering its whole month, with the balance carried from one
+ * month to the next.
  */
 export function assembleBankStatement(
   proofs: VerifiedBankPayload[],
@@ -107,7 +100,7 @@ export function assembleBankStatement(
   const last = months.at(-1);
   if (first === undefined || last === undefined) return INCOMPLETE;
   if (
-    !monthsFit(
+    !coversPriorMonths(
       months.map((p) => p.month as string),
       applicationDate,
     )
@@ -143,7 +136,7 @@ export function assembleBankStatement(
 
 /**
  * QRIS settlements from the stored proofs, assembled like a bank statement
- * but with no balance to chain. QRIS is optional: no proof is `undefined`,
+ * but with no balance to chain, and one merchant across the months. QRIS is optional: no proof is `undefined`,
  * and proofs that do not add up are `INCOMPLETE`.
  */
 export function assembleQris(
@@ -158,13 +151,17 @@ export function assembleQris(
   const last = months.at(-1);
   if (last === undefined) return INCOMPLETE;
   if (
-    !monthsFit(
+    !coversPriorMonths(
       months.map((p) => p.month as string),
       applicationDate,
     )
   ) {
     return INCOMPLETE;
   }
+  const sameMerchant = months.every(
+    (p) => p.data.merchantName === last.data.merchantName,
+  );
+  if (!sameMerchant) return INCOMPLETE;
   const insideOwnMonth = months.every((p) =>
     p.data.settlements.every((s) => s.date.startsWith(`${p.month}-`)),
   );

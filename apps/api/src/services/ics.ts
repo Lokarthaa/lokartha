@@ -8,6 +8,12 @@ export interface Scoring {
   created: boolean;
 }
 
+export interface StoredScore {
+  result: IcsResult;
+  /** The features were extracted again after this score was computed. */
+  stale: boolean;
+}
+
 /**
  * Alternative credit score from stored cash-flow aggregates. It holds a store
  * and nothing else: no connection, no transaction, no credit tables. The
@@ -47,9 +53,18 @@ export class IcsService {
     return { result, created: true };
   }
 
-  /** The stored score, or null when none was computed. */
-  get(applicationId: string): Promise<IcsResult | null> {
-    return this.store.readScore(applicationId);
+  /** The stored score and whether its input has changed since, or null when none was computed. */
+  async get(applicationId: string): Promise<StoredScore | null> {
+    const result = await this.store.readScore(applicationId);
+    if (result === null) return null;
+    const [scoredFrom, input] = await Promise.all([
+      this.store.readScoredInputHash(applicationId),
+      this.store.readInput(applicationId),
+    ]);
+    return {
+      result,
+      stale: input === null || scoredFrom !== hashCanonical(input),
+    };
   }
 
   private async replay(

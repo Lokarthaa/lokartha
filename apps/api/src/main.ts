@@ -29,6 +29,9 @@ async function start(): Promise<void> {
     config,
     clock: systemClock,
     db: createDb(config.databaseUrl),
+    ...(config.databaseUrlIcs
+      ? { icsDb: createDb(config.databaseUrlIcs) }
+      : {}),
     auth,
     ekyc: new FixtureEkyc(),
   });

@@ -11,9 +11,10 @@ import type { Db } from "../db/client";
 import { createIcsStore } from "../db/ics-store";
 import { NotFound } from "../errors";
 import { limitBody, rateLimit } from "../http";
-import { audit } from "../services/audit";
+import { requireAllConsents } from "../services/consents";
 import { extractFeatures } from "../services/features";
 import { IcsService } from "../services/ics";
+import { auditScoreComputed } from "../services/score-audit";
 
 const MAX_PER_MINUTE = 30;
 const ONE_MINUTE_MS = 60_000;
@@ -31,14 +32,28 @@ async function requireOwnerOrOfficer(
   }
 }
 
+/**
+ * Both consents must be active before a score is computed, replayed or read.
+ * The check is its own short application-role transaction, so the ICS role
+ * stays out of the consent table. A revocation that commits in the
+ * milliseconds between this check and the ICS insert is not caught: the score
+ * is then stored for an application whose consent was just revoked, and the
+ * next request answers 409.
+ */
+async function requireConsents(db: Db, borrowerId: string): Promise<void> {
+  await db.transaction((tx) => requireAllConsents(tx, borrowerId));
+}
+
 /** Feature extraction and ICS scoring of an application. */
 export function assessmentRoutes(deps: {
   config: ApiConfig;
   clock: Clock;
   db: Db;
+  /** A connection that logs in as `lokartha_ics`; the main one when absent. */
+  icsDb?: Db;
 }): Hono<AppEnv> {
   const { config, clock } = deps;
-  const ics = new IcsService(createIcsStore(deps.db));
+  const ics = new IcsService(createIcsStore(deps.icsDb ?? deps.db));
   const limiter = rateLimit({
     key: (c) => c.var.user.id,
     max: MAX_PER_MINUTE,
@@ -60,26 +75,21 @@ export function assessmentRoutes(deps: {
     .post("/applications/:id/scores", limitBody(), limiter, async (c) => {
       const { db, user } = c.var;
       const application = await requireOwnerOrOfficer(c, c.req.param("id"));
+      await requireConsents(db, application.borrowerId);
       const { result, created } = await ics.score(application.id);
-      if (created) {
-        // Written by the application role, after the ICS transaction is done.
-        await audit(db, {
-          actorUserId: user.id,
-          action: "score.computed",
-          objectType: "credit_score",
-          objectId: application.id,
-          meta: {
-            applicationId: application.id,
-            rulesVersion: result.rulesVersion,
-          },
-        });
-      }
+      await auditScoreComputed(db, {
+        actorUserId: user.id,
+        applicationId: application.id,
+        rulesVersion: result.rulesVersion,
+        onlyIfMissing: !created,
+      });
       return c.json(result, created ? 201 : 200);
     })
     .get("/applications/:id/scores", limitBody(), async (c) => {
       const application = await requireOwnerOrOfficer(c, c.req.param("id"));
-      const result = await ics.get(application.id);
-      if (result === null) throw new NotFound();
-      return c.json(result);
+      await requireConsents(c.var.db, application.borrowerId);
+      const stored = await ics.get(application.id);
+      if (stored === null) throw new NotFound();
+      return c.json({ ...stored.result, stale: stored.stale });
     });
 }

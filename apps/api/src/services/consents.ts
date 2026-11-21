@@ -51,3 +51,17 @@ export async function requireActiveConsent(
     .for("share");
   if (rows.length === 0) throw new ApiError(409, "CONSENT_REQUIRED");
 }
+
+/**
+ * Require both consents an application needs: `cashflow_scoring` and
+ * `credit_history_review`. Each is held with a shared lock like
+ * `requireActiveConsent`. Throws 409 `CONSENT_REQUIRED` when either is missing.
+ */
+export async function requireAllConsents(
+  tx: Db,
+  borrowerId: string,
+): Promise<void> {
+  for (const kind of CONSENT_KINDS) {
+    await requireActiveConsent(tx, borrowerId, kind);
+  }
+}

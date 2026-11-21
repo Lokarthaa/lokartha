@@ -20,6 +20,8 @@ export interface AppDeps {
   config: ApiConfig;
   clock: Clock;
   db: Db;
+  /** Connection for the `lokartha_ics` login (`DATABASE_URL_ICS`); `db` is used when absent. */
+  icsDb?: Db;
   auth: AuthVerifier;
   ekyc: Ekyc;
 }

@@ -14,6 +14,7 @@ import {
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { decryptJson } from "../crypto";
+import { createIcsStore } from "../db/ics-store";
 import {
   applications,
   auditLog,
@@ -23,6 +24,8 @@ import {
   creditScores,
   extractedFeatures,
   icsInputs,
+  koperasi as koperasiTable,
+  users,
 } from "../db/schema";
 import {
   type SeededKoperasi,
@@ -33,6 +36,7 @@ import {
   testConfig,
 } from "../test/app";
 import { TEST_NOW_MS } from "../test/auth";
+import { testDb } from "../test/db";
 import {
   DEV_WITNESSES,
   type ProofOptions,
@@ -191,6 +195,21 @@ const score = (enrolled: Enrolled, did: string | null = enrolled.did) =>
   t.call(did, "POST", `/applications/${enrolled.application.id}/scores`);
 const getScore = (enrolled: Enrolled, did: string | null = enrolled.did) =>
   t.call(did, "GET", `/applications/${enrolled.application.id}/scores`);
+
+async function revoke(
+  enrolled: Enrolled,
+  kind: "cashflow_scoring" | "credit_history_review",
+): Promise<void> {
+  await t.db
+    .update(consents)
+    .set({ revokedAt: new Date(TEST_NOW_MS) })
+    .where(
+      and(
+        eq(consents.borrowerId, enrolled.borrower.id),
+        eq(consents.kind, kind),
+      ),
+    );
+}
 
 async function errorOf(response: Response): Promise<string> {
   return ((await response.json()) as { error: string }).error;
@@ -529,7 +548,7 @@ describe("POST /applications/:id/scores", () => {
     expect(await errorOf(response)).toBe("FEATURES_CHANGED");
     // The stored score is untouched and still readable.
     const stored = await getScore(enrolled);
-    expect(await stored.json()).toEqual(first);
+    expect(await stored.json()).toEqual({ ...first, stale: true });
   });
 
   it("scores warung_kol3_arus_kas_bagus as A: ICS ignores iDeb", async () => {
@@ -595,6 +614,57 @@ describe("POST /applications/:id/scores", () => {
     expect(a?.result).toEqual(b?.result);
   });
 
+  it.each(["cashflow_scoring", "credit_history_review"] as const)(
+    "answers 409 CONSENT_REQUIRED on POST and GET once %s is revoked",
+    async (kind) => {
+      const enrolled = await enroll(await koperasi(), WARUNG);
+      await scored(enrolled, lancar);
+      await revoke(enrolled, kind);
+      for (const response of [
+        await score(enrolled),
+        await getScore(enrolled),
+      ]) {
+        expect(response.status).toBe(409);
+        expect(await errorOf(response)).toBe("CONSENT_REQUIRED");
+      }
+    },
+  );
+
+  it("answers 404 to another borrower of the same koperasi", async () => {
+    const seeded = await koperasi();
+    const enrolled = await enroll(seeded, WARUNG);
+    await enroll(seeded, SECOND);
+    await proveCashflow(enrolled, lancar);
+    expect((await features(enrolled)).status).toBe(201);
+    expect((await score(enrolled, SECOND)).status).toBe(404);
+    expect((await getScore(enrolled, SECOND)).status).toBe(404);
+  });
+
+  it("adds the missing audit row when a stored score is replayed", async () => {
+    const enrolled = await enroll(await koperasi(), WARUNG);
+    await proveCashflow(enrolled, lancar);
+    expect((await features(enrolled)).status).toBe(201);
+    // A score stored by a call that died before its audit row was written.
+    const store = createIcsStore(t.db);
+    const input = await store.readInput(enrolled.application.id);
+    if (!input) throw new Error("no input");
+    const result = scoreIcs(input);
+    await store.insertScore(
+      enrolled.application.id,
+      result,
+      result.rulesVersion,
+      result.versions.rulesHash,
+      hashCanonical(input),
+    );
+    const audits = () =>
+      t.db.select().from(auditLog).where(eq(auditLog.action, "score.computed"));
+    expect(await audits()).toHaveLength(0);
+    expect((await score(enrolled)).status).toBe(200);
+    expect(await audits()).toHaveLength(1);
+    expect((await score(enrolled)).status).toBe(200);
+    expect(await audits()).toHaveLength(1);
+  });
+
   it("answers 409 FEATURES_REQUIRED before features exist", async () => {
     const enrolled = await enroll(await koperasi(), WARUNG);
     const response = await score(enrolled);
@@ -628,7 +698,7 @@ describe("GET /applications/:id/scores", () => {
     for (const did of [enrolled.did, seeded.officerDid]) {
       const response = await getScore(enrolled, did);
       expect(response.status).toBe(200);
-      expect(await response.json()).toEqual(result);
+      expect(await response.json()).toEqual({ ...result, stale: false });
     }
     expect((await getScore(enrolled, STRANGER)).status).toBe(404);
     expect((await getScore(enrolled, null)).status).toBe(401);
@@ -644,5 +714,101 @@ describe("persona matrix", () => {
     const persona = generatePersona(id);
     const enrolled = await enroll(await koperasi(), WARUNG, id);
     expect(await scored(enrolled, persona)).toEqual(direct(persona));
+  });
+});
+
+/** Copy the user, koperasi, borrower and application rows, so `ics_inputs` can reference them. */
+async function copyApplicationTree(
+  from: TestApp["db"],
+  to: TestApp["db"],
+  applicationId: string,
+): Promise<void> {
+  const [application] = await from
+    .select()
+    .from(applications)
+    .where(eq(applications.id, applicationId));
+  const [borrower] = await from
+    .select()
+    .from(borrowers)
+    .where(eq(borrowers.id, application?.borrowerId ?? ""));
+  const [owner] = await from
+    .select()
+    .from(users)
+    .where(eq(users.id, borrower?.userId ?? ""));
+  const [coop] = await from
+    .select()
+    .from(koperasiTable)
+    .where(eq(koperasiTable.id, application?.koperasiId ?? ""));
+  if (!application || !borrower || !owner || !coop) throw new Error("no tree");
+  await to.insert(users).values(owner);
+  await to.insert(koperasiTable).values(coop);
+  await to.insert(borrowers).values(borrower);
+  await to.insert(applications).values(application);
+}
+
+describe("with a separate ICS connection", () => {
+  it("reads and writes scores through icsDb only", async () => {
+    const ics = await testDb();
+    const split = await testApp(
+      { devWitnesses: DEV_WITNESSES },
+      undefined,
+      ics.db,
+    );
+    try {
+      const seeded = await seedKoperasi(split, "gamma");
+      await seedBorrowerMember(
+        split,
+        seeded.koperasiId,
+        seeded.managerDid,
+        WARUNG,
+      );
+      const [row] = await split.db.select().from(borrowers);
+      const [application] = await split.db
+        .insert(applications)
+        .values({
+          borrowerId: row?.id ?? "",
+          koperasiId: seeded.koperasiId,
+          applicationRef: "app-ref-split-0001",
+          amount: 2_000_000,
+          tenorWeeks: 8,
+          purpose: "stok barang",
+          applicationDate: PERSONA_APPLICATION_DATE,
+          status: "submitted",
+        })
+        .returning();
+      if (!row || !application) throw new Error("seed failed");
+      const input = toIcsInput(
+        new RuleBasedExtractor().extract({
+          statement: lancar.statement,
+          ...(lancar.qris ? { qris: lancar.qris } : {}),
+          applicant: lancar.applicant,
+        }),
+      );
+      for (const kind of ["cashflow_scoring", "credit_history_review"]) {
+        await split.db.insert(consents).values({
+          borrowerId: row.id,
+          kind,
+          scope: {},
+          textVersion: "2026-11-v1",
+        });
+      }
+      // Only the ICS database holds the aggregates, so only it can score.
+      await copyApplicationTree(split.db, ics.db, application.id);
+      await ics.db
+        .insert(icsInputs)
+        .values({ applicationId: application.id, input });
+
+      const response = await split.call(
+        WARUNG,
+        "POST",
+        `/applications/${application.id}/scores`,
+      );
+      expect(response.status).toBe(201);
+      expect(await ics.db.select().from(creditScores)).toHaveLength(1);
+      expect(await split.db.select().from(creditScores)).toHaveLength(0);
+    } finally {
+      await split.close();
+      await ics.close();
+    }
   });
 });

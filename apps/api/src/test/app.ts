@@ -68,10 +68,12 @@ export interface TestApp {
  * The app wired to a fresh test database and a test-key Privy verifier.
  * `overrides` replace fields of `testConfig`, for example `devWitnesses`.
  * The clock is frozen at `nowMs`, and the tokens the helpers sign match it.
+ * `icsDb`, when given, is the connection the ICS store uses.
  */
 export async function testApp(
   overrides: Partial<ApiConfig> = {},
   nowMs: number = TEST_NOW_MS,
+  icsDb?: Db,
 ): Promise<TestApp> {
   const t: TestDb = await testDb();
   const clock = fixedClock(nowMs);
@@ -80,6 +82,7 @@ export async function testApp(
     config: { ...testConfig, ...overrides },
     clock,
     db: t.db,
+    ...(icsDb ? { icsDb } : {}),
     auth: new PrivyAuthVerifier(TEST_APP_ID, testVerificationKeyPem, clock),
     ekyc: new FixtureEkyc(),
   });

@@ -22,7 +22,7 @@ import {
 } from "../db/schema";
 import { ApiError } from "../errors";
 import { audit } from "./audit";
-import { requireActiveConsent } from "./consents";
+import { requireAllConsents } from "./consents";
 import {
   assembleBankStatement,
   assembleQris,
@@ -106,8 +106,8 @@ async function loadEvidence(
  * Run the rule-based extractor over the application's stored cash-flow
  * evidence. The features, the loan rows split out as credit observations and
  * the aggregate scoring input are written together, replacing any earlier
- * extraction. Needs an active `cashflow_scoring` consent (held with a shared
- * lock until commit) and a verified eKYC.
+ * extraction. Needs both consents active (held with a shared lock until
+ * commit) and a verified eKYC.
  */
 export async function extractFeatures(
   deps: FeaturesDeps,
@@ -116,7 +116,7 @@ export async function extractFeatures(
 ): Promise<FeaturesResult> {
   const { db, config } = deps;
   return db.transaction(async (tx) => {
-    await requireActiveConsent(tx, application.borrowerId, "cashflow_scoring");
+    await requireAllConsents(tx, application.borrowerId);
 
     const [kyc] = await tx
       .select({

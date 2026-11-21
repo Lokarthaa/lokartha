@@ -21,11 +21,12 @@ import {
 import { ApiError } from "../errors";
 import { audit } from "./audit";
 import { requireActiveConsent } from "./consents";
+import { MONTHLY_PROOF_MONTHS, priorMonths } from "./months";
+
+export { priorMonths };
 
 const SECONDS_PER_DAY = 86_400;
 const DEFAULT_MAX_AGE_S = SECONDS_PER_DAY;
-/** How many calendar months before the application a monthly proof may cover. */
-const MONTHLY_PROOF_MONTHS = 3;
 /** Bank and QRIS data must reach back to this many days before the application. */
 const CASHFLOW_FRESH_DAYS = 30;
 /** How many months before the application month a payroll slip may be the last. */
@@ -66,20 +67,6 @@ type IntakeApplication = Pick<
 >;
 /** The owner of the application: the actor of every audit row below. */
 type IntakeBorrower = Pick<BorrowerRow, "id" | "applicantRef" | "userId">;
-
-const pad2 = (n: number): string => String(n).padStart(2, "0");
-
-/** The `count` calendar months before the month of `date`, as `YYYY-MM`, nearest first. */
-export function priorMonths(date: string, count: number): string[] {
-  const year = Number(date.slice(0, 4));
-  const month = Number(date.slice(5, 7));
-  const months: string[] = [];
-  for (let back = 1; back <= count; back++) {
-    const index = year * 12 + (month - 1) - back;
-    months.push(`${Math.floor(index / 12)}-${pad2((index % 12) + 1)}`);
-  }
-  return months;
-}
 
 /** The largest of `values` (ISO dates and months sort as text), or null when empty. */
 function latest(values: string[]): string | null {
