@@ -91,6 +91,18 @@ describe("roles migration", () => {
   });
 });
 
+describe("function privileges", () => {
+  it("does not let lokartha_ics execute functions created after migration", async () => {
+    await t.db.execute(
+      sql`create function public.zz_probe() returns int language sql as 'select 1'`,
+    );
+    const result = await t.db.execute(
+      sql`select has_function_privilege('lokartha_ics', 'public.zz_probe()', 'execute') as allowed`,
+    );
+    expect(rowsOf<{ allowed: boolean }>(result)[0]?.allowed).toBe(false);
+  });
+});
+
 describe("test harness", () => {
   it("reset empties tables, including audit_log", async () => {
     await t.db

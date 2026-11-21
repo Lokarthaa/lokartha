@@ -53,8 +53,9 @@ EXCEPTION
 END
 $$;
 --> statement-breakpoint
--- Functions are executable by PUBLIC by default; stop future ones from being.
-ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+-- Functions are executable by PUBLIC by default; stop future ones created by
+-- the migrating role from being (a per-schema default cannot revoke that grant).
+ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 --> statement-breakpoint
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
 --> statement-breakpoint

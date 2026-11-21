@@ -10,7 +10,7 @@ This repository is an MVP that runs on the Base Sepolia testnet with synthetic m
 - Node.js 22.15 or newer
 - [Foundry](https://book.getfoundry.sh) (`forge`, `anvil`, `cast`)
 - [gitleaks](https://github.com/gitleaks/gitleaks), used by the pre-commit hook
-- Docker with Compose, for the local database
+- Docker with Compose, for the local database (PostgreSQL 16 or newer is required; the migrations use `pg_has_role` with `SET`)
 - [Slither](https://github.com/crytic/slither) (optional; it also runs in CI)
 
 ## Getting started
