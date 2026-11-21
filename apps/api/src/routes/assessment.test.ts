@@ -607,27 +607,47 @@ describe("POST /applications/:id/scores", () => {
     ).toHaveLength(1);
   });
 
-  it("still answers 200 after a re-extraction of the same evidence", async () => {
-    const enrolled = await enroll(await koperasi(), WARUNG);
-    await scored(enrolled, lancar);
-    expect((await features(enrolled)).status).toBe(201);
-    expect((await score(enrolled)).status).toBe(200);
-  });
-
-  it("answers 409 FEATURES_CHANGED when the features changed after scoring", async () => {
+  it("answers 409 SCORE_LOCKED when features are posted after scoring, changing nothing", async () => {
     const enrolled = await enroll(await koperasi(), WARUNG);
     const first = await scored(enrolled, lancar);
-    // A payroll source adds a third source, so the aggregates differ.
-    await prove(
-      enrolled,
-      generatePersona("pekerja_informal_bergaji"),
-      "payroll",
-    );
-    expect((await features(enrolled)).status).toBe(201);
+    const before = await t.db.select().from(extractedFeatures);
+    const audits = () =>
+      t.db
+        .select()
+        .from(auditLog)
+        .where(eq(auditLog.action, "features.extracted"));
+    expect(await audits()).toHaveLength(1);
+
+    const locked = await features(enrolled);
+    expect(locked.status).toBe(409);
+    expect(await errorOf(locked)).toBe("SCORE_LOCKED");
+    expect(await t.db.select().from(extractedFeatures)).toEqual(before);
+    expect(await audits()).toHaveLength(1);
+    // The stored score is untouched and still replays.
+    const again = await score(enrolled);
+    expect(again.status).toBe(200);
+    expect(await again.json()).toEqual(first);
+  });
+
+  it("answers 409 FEATURES_CHANGED when the inputs differ from the scored ones", async () => {
+    const enrolled = await enroll(await koperasi(), WARUNG);
+    const first = await scored(enrolled, lancar);
+    // Features cannot be re-posted after scoring, so rewrite the aggregates
+    // the way a row stored before the lock could differ.
+    const other = generatePersona("pekerja_informal_bergaji");
+    await t.db.update(icsInputs).set({
+      input: toIcsInput(
+        new RuleBasedExtractor().extract({
+          statement: other.statement,
+          ...(other.payroll ? { payroll: other.payroll } : {}),
+          applicant: other.applicant,
+        }),
+      ),
+    });
     const response = await score(enrolled);
     expect(response.status).toBe(409);
     expect(await errorOf(response)).toBe("FEATURES_CHANGED");
-    // The stored score is untouched and still readable.
+    // The stored score is untouched and still readable, flagged stale.
     const stored = await getScore(enrolled);
     expect(await stored.json()).toEqual({ ...first, stale: true });
   });

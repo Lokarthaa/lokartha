@@ -15,6 +15,7 @@ import type { Db } from "../db/client";
 import {
   accountFingerprints,
   creditObservations,
+  creditScores,
   extractedFeatures,
   icsInputs,
   kycDocuments,
@@ -119,7 +120,8 @@ async function loadEvidence(
  * evidence. The features, the loan rows split out as credit observations and
  * the aggregate scoring input are written together, replacing any earlier
  * extraction. Needs both consents active (held with a shared lock until
- * commit) and a verified eKYC.
+ * commit) and a verified eKYC. Throws 409 `SCORE_LOCKED` once the application
+ * has a score.
  */
 export async function extractFeatures(
   deps: FeaturesDeps,
@@ -129,6 +131,15 @@ export async function extractFeatures(
   const { db, config } = deps;
   return db.transaction(async (tx) => {
     await requireAllConsents(tx, application.borrowerId);
+
+    // The score is computed once; changing its inputs afterwards would leave
+    // a score that no longer matches the features. Re-verification is a status
+    // transition of its own.
+    const [scored] = await tx
+      .select({ id: creditScores.id })
+      .from(creditScores)
+      .where(eq(creditScores.applicationId, application.id));
+    if (scored) throw new ApiError(409, "SCORE_LOCKED");
 
     const [kyc] = await tx
       .select({
