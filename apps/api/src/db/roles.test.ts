@@ -141,6 +141,29 @@ describe("withIcsRole escape detection", () => {
 });
 
 describe("lokartha_app role", () => {
+  const privilege = async (table: string, kind: string): Promise<boolean> => {
+    const result = await t.admin.execute(
+      sql`select has_table_privilege('lokartha_app', ${table}, ${kind}) as allowed`,
+    );
+    return rowsOf<{ allowed: boolean }>(result)[0]?.allowed ?? false;
+  };
+
+  it.each(["credit_scores", "credit_reviews", "source_proofs"])(
+    "can read and insert %s but not update or delete it",
+    async (table) => {
+      expect(await privilege(table, "SELECT")).toBe(true);
+      expect(await privilege(table, "INSERT")).toBe(true);
+      expect(await privilege(table, "UPDATE")).toBe(false);
+      expect(await privilege(table, "DELETE")).toBe(false);
+    },
+  );
+
+  it("still updates the tables the app rewrites", async () => {
+    for (const table of ["consents", "kyc_documents", "ics_inputs", "users"]) {
+      expect(await privilege(table, "UPDATE"), table).toBe(true);
+    }
+  });
+
   it("can read and write ordinary tables but not mutate audit_log", async () => {
     const { userId } = await seedApplication(t.admin);
     await t.admin.execute(

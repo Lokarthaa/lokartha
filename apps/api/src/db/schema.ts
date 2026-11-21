@@ -299,12 +299,16 @@ export const creditReviews = pgTable("credit_reviews", {
   signatureHash: text("signature_hash").notNull(),
 });
 
-export const auditLog = pgTable("audit_log", {
-  id: id(),
-  actorUserId: uuid("actor_user_id").references(() => users.id),
-  action: text("action").notNull(),
-  objectType: text("object_type").notNull(),
-  objectId: text("object_id").notNull(),
-  at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
-  meta: jsonb("meta"),
-});
+export const auditLog = pgTable(
+  "audit_log",
+  {
+    id: id(),
+    actorUserId: uuid("actor_user_id").references(() => users.id),
+    action: text("action").notNull(),
+    objectType: text("object_type").notNull(),
+    objectId: text("object_id").notNull(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    meta: jsonb("meta"),
+  },
+  (t) => [index("audit_log_action_object_idx").on(t.action, t.objectId)],
+);

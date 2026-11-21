@@ -317,11 +317,24 @@ describe("GET /applications/:id", () => {
     expect(response.status).toBe(404);
   });
 
-  it("answers 404 to a manager of the same koperasi and to a malformed id", async () => {
+  it("shows the application to a manager of its koperasi", async () => {
     const { id, koperasi } = await created();
-    expect(
-      (await t.call(koperasi.managerDid, "GET", `/applications/${id}`)).status,
-    ).toBe(404);
+    const response = await t.call(
+      koperasi.managerDid,
+      "GET",
+      `/applications/${id}`,
+    );
+    expect(response.status).toBe(200);
+  });
+
+  it("answers 404 to a manager of another koperasi, to a supervisor and to a malformed id", async () => {
+    const { id, koperasi } = await created();
+    const other = await seedKoperasi(t, "beta");
+    for (const did of [other.managerDid, koperasi.supervisorDid]) {
+      expect((await t.call(did, "GET", `/applications/${id}`)).status).toBe(
+        404,
+      );
+    }
     expect((await t.call(WARUNG, "GET", "/applications/nope")).status).toBe(
       404,
     );

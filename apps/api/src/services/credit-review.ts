@@ -10,7 +10,7 @@ import {
   toUnits,
   weeklyInstallmentUnits,
 } from "@lokartha/shared";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import type { ApplicationRow } from "../auth/guards";
 import { decryptJson, sha256Hex } from "../crypto";
 import type { Db } from "../db/client";
@@ -35,6 +35,8 @@ const OVERRIDE_FLAGS = [
 
 export type CreditFlag = (typeof OVERRIDE_FLAGS)[number] | "GRADE_D";
 
+/** The iDeb reports listed in a review, newest first. */
+export const MAX_IDEB_REPORTS = 20;
 const COLLECTIBILITY_WATCH = 3;
 const MAX_BPS = 10_000;
 /** Observed loan debits cover a 91-day window; a month is taken as 30 days. */
@@ -191,11 +193,32 @@ export async function loadCreditReview(
     .where(eq(koperasi.id, application.koperasiId));
   if (!koperasiRow) throw new Error("koperasi of the application is missing");
 
+  const newestFirst = desc(idebReports.createdAt);
   const reportRows = await tx
     .select()
     .from(idebReports)
     .where(eq(idebReports.applicationId, application.id))
-    .orderBy(desc(idebReports.createdAt));
+    .orderBy(newestFirst)
+    .limit(MAX_IDEB_REPORTS);
+  if (
+    reportRows.length === MAX_IDEB_REPORTS &&
+    !reportRows.some((r) => r.verified)
+  ) {
+    // A pile of newer uploads must not hide the verified report: it takes the
+    // place of the oldest listed one.
+    const [verifiedRow] = await tx
+      .select()
+      .from(idebReports)
+      .where(
+        and(
+          eq(idebReports.applicationId, application.id),
+          eq(idebReports.verified, true),
+        ),
+      )
+      .orderBy(newestFirst)
+      .limit(1);
+    if (verifiedRow) reportRows.splice(-1, 1, verifiedRow);
+  }
   const ideb: IdebView[] = reportRows.map((row) => ({
     verified: row.verified,
     source: row.sourceProofId === null ? "upload" : "proof",

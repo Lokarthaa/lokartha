@@ -12,7 +12,7 @@ import {
 } from "@lokartha/shared";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { sha256Hex } from "../crypto";
+import { encryptJson, sha256Hex } from "../crypto";
 import {
   applications,
   auditLog,
@@ -20,6 +20,7 @@ import {
   consents,
   creditReviews,
   creditScores,
+  idebReports,
   koperasiMembers,
 } from "../db/schema";
 import { withIcsRole } from "../db/with-ics-role";
@@ -29,6 +30,7 @@ import {
   seedKoperasi,
   type TestApp,
   testApp,
+  testConfig,
 } from "../test/app";
 import { TEST_NOW_MS } from "../test/auth";
 import { errorChain } from "../test/db";
@@ -236,7 +238,8 @@ async function setScore(
     .from(creditScores)
     .where(eq(creditScores.applicationId, enrolled.application.id));
   if (!row) throw new Error("no score");
-  await t.db
+  // A fixture: the app role may no longer update a stored score.
+  await t.admin
     .update(creditScores)
     .set({ result: patch(row.result as IcsResult) })
     .where(eq(creditScores.id, row.id));
@@ -421,6 +424,54 @@ describe("GET /applications/:id/credit-review", () => {
       ]);
       const [newest, older] = review.ideb.map((r) => r.createdAt);
       expect(newest && older && newest > older).toBe(true);
+      expect(review.flags).toContain("COLLECTIBILITY_3_PLUS_ACTIVE");
+      expect(review.flags).not.toContain("UNVERIFIED_IDEB");
+    });
+  });
+
+  describe("iDeb list cap", () => {
+    /** `count` unverified uploads, all newer than anything stored so far. */
+    async function pileOfUploads(
+      enrolled: Enrolled,
+      count: number,
+    ): Promise<void> {
+      await t.db.insert(idebReports).values(
+        Array.from({ length: count }, (_, i) => ({
+          applicationId: enrolled.application.id,
+          sourceProofId: null,
+          verified: false,
+          reportEnc: encryptJson(testConfig.columnKey, { facilities: [] }),
+          createdAt: new Date(TEST_NOW_MS + (i + 1) * 1000),
+        })),
+      );
+    }
+
+    it("lists the 20 newest reports", async () => {
+      const enrolled = await enroll(
+        await seedKoperasi(t, "alpha"),
+        WARUNG,
+        "warung_qris_lancar",
+      );
+      await scored(enrolled, false);
+      await pileOfUploads(enrolled, 25);
+      const review = await reviewOf(enrolled);
+      expect(review.ideb).toHaveLength(20);
+      const times = review.ideb.map((r) => r.createdAt);
+      expect(times).toEqual([...times].sort().reverse());
+      expect(review.flags).toEqual(["UNVERIFIED_IDEB"]);
+    });
+
+    it("keeps the verified report in the list when newer uploads pile up", async () => {
+      const enrolled = await enroll(
+        await seedKoperasi(t, "alpha"),
+        WARUNG,
+        "warung_kol3_arus_kas_bagus",
+      );
+      await scored(enrolled);
+      await pileOfUploads(enrolled, 25);
+      const review = await reviewOf(enrolled);
+      expect(review.ideb).toHaveLength(20);
+      expect(review.ideb.filter((r) => r.verified)).toHaveLength(1);
       expect(review.flags).toContain("COLLECTIBILITY_3_PLUS_ACTIVE");
       expect(review.flags).not.toContain("UNVERIFIED_IDEB");
     });

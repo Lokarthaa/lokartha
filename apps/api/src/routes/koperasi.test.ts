@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { auditLog, koperasi, koperasiMembers } from "../db/schema";
 import { ADMIN_DID, seedKoperasi, type TestApp, testApp } from "../test/app";
@@ -63,7 +64,10 @@ describe("POST /koperasi", () => {
     ]);
     expect(members.every((m) => m.koperasiId === created.id)).toBe(true);
 
-    const log = await t.db.select().from(auditLog);
+    const log = await t.db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.action, "koperasi.created"));
     expect(log).toHaveLength(1);
     expect(log[0]).toMatchObject({
       action: "koperasi.created",
@@ -86,7 +90,12 @@ describe("POST /koperasi", () => {
     expect(await body(response)).toEqual({ error: "SLUG_TAKEN" });
     expect(await t.db.select().from(koperasi)).toHaveLength(1);
     expect(await t.db.select().from(koperasiMembers)).toHaveLength(3);
-    expect(await t.db.select().from(auditLog)).toHaveLength(1);
+    expect(
+      await t.db
+        .select()
+        .from(auditLog)
+        .where(eq(auditLog.action, "koperasi.created")),
+    ).toHaveLength(1);
   });
 
   it("answers 400 INVALID_REQUEST for bad bodies", async () => {

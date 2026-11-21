@@ -62,9 +62,20 @@ describe("migrations", () => {
       return rowsOf<{ n: number }>(result)[0]?.n ?? -1;
     };
     const before = await count();
-    expect(before).toBe(6);
+    expect(before).toBe(8);
     await migrate(t.admin);
     expect(await count()).toBe(before);
+  });
+});
+
+describe("audit_log index", () => {
+  it("has an index on action and object_id", async () => {
+    const result = await t.admin.execute(
+      sql`select indexdef from pg_indexes where indexname = 'audit_log_action_object_idx'`,
+    );
+    expect(rowsOf<{ indexdef: string }>(result)[0]?.indexdef).toMatch(
+      /\(action, object_id\)/,
+    );
   });
 });
 

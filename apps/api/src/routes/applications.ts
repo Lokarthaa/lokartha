@@ -5,7 +5,7 @@ import {
   requireActiveBorrower,
   requireBorrowerOf,
   requireKoperasiRole,
-  requireOfficerOf,
+  requireStaffOf,
 } from "../auth/guards";
 import type { Clock } from "../clock";
 import { NotFound } from "../errors";
@@ -84,7 +84,10 @@ export function applicationRoutes(deps: { clock: Clock }): Hono<AppEnv> {
         application = await requireBorrowerOf(c, id);
       } catch (error) {
         if (!(error instanceof NotFound)) throw error;
-        application = await requireOfficerOf(c, id);
+        application = await requireStaffOf(c, id, [
+          "koperasi_officer",
+          "koperasi_manager",
+        ]);
       }
       return c.json(view(application));
     })

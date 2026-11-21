@@ -1,3 +1,4 @@
+import type { ProofRejectReason } from "@lokartha/shared";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
 /** An error that maps to a JSON `{ error: code }` response. */
@@ -29,3 +30,59 @@ export class InvalidRequest extends ApiError {
     this.name = "InvalidRequest";
   }
 }
+
+/** The reasons the proof verifier rejects with; each is sent as a 422 code. */
+const PROOF_REJECT_REASONS = [
+  "MALFORMED",
+  "UNKNOWN_PROVIDER",
+  "IDENTIFIER_MISMATCH",
+  "BAD_SIGNATURE",
+  "UNTRUSTED_WITNESS",
+  "WRONG_APPLICATION",
+  "WRONG_APPLICANT",
+  "STALE",
+  "FUTURE_TIMESTAMP",
+  "MALFORMED_DATA",
+  "INCOMPLETE",
+] as const satisfies readonly ProofRejectReason[];
+
+// Compile error here: a verifier reason is missing from the list above.
+type MissingReason = Exclude<
+  ProofRejectReason,
+  (typeof PROOF_REJECT_REASONS)[number]
+>;
+const proofReasonsComplete: [MissingReason] extends [never] ? true : never =
+  true;
+void proofReasonsComplete;
+
+/**
+ * Every `{ error: CODE }` the API can answer with. A test scans the sources so
+ * a new code cannot be thrown without being listed here.
+ */
+export const API_ERROR_CODES = [
+  "ALREADY_MEMBER",
+  "CONSENT_ACTIVE",
+  "CONSENT_REQUIRED",
+  "EKYC_FAILED",
+  "EKYC_REQUIRED",
+  "FEATURES_CHANGED",
+  "FEATURES_REQUIRED",
+  "INCOMPLETE_BANK_EVIDENCE",
+  "INCOMPLETE_QRIS_EVIDENCE",
+  "INTERNAL",
+  "INVALID_REQUEST",
+  "NOT_FOUND",
+  "OVERRIDE_REASON_REQUIRED",
+  "PAYLOAD_TOO_LARGE",
+  "PROOF_REUSED",
+  "RATE_LIMITED",
+  "SCORE_LOCKED",
+  "SCORE_REQUIRED",
+  "SLUG_TAKEN",
+  "STALE_DATA",
+  "UNAUTHENTICATED",
+  "UNSUPPORTED_MEDIA_TYPE",
+  ...PROOF_REJECT_REASONS,
+] as const;
+
+export type ApiErrorCode = (typeof API_ERROR_CODES)[number];

@@ -1,5 +1,6 @@
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { users } from "../db/schema";
+import { auditLog, users } from "../db/schema";
 import { ADMIN_DID, type TestApp, testApp } from "../test/app";
 import { generateOtherKey, signTestToken, TEST_NOW_S } from "../test/auth";
 
@@ -105,6 +106,51 @@ describe("GET /me", () => {
     expect(((await response.json()) as { isAdmin: boolean }).isAdmin).toBe(
       false,
     );
+  });
+
+  describe("user.admin_changed audit", () => {
+    const changes = () =>
+      t.db
+        .select()
+        .from(auditLog)
+        .where(eq(auditLog.action, "user.admin_changed"));
+
+    it("is written once for a new admin and not on later logins", async () => {
+      const id = await t.userId(ADMIN_DID);
+      await t.call(ADMIN_DID, "GET", "/me");
+      const rows = await changes();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        actorUserId: null,
+        objectType: "user",
+        objectId: id,
+        meta: { userId: id, isAdmin: true },
+      });
+    });
+
+    it("is written once when the first requests of an admin arrive together", async () => {
+      await Promise.all(
+        Array.from({ length: 6 }, () => t.call(ADMIN_DID, "GET", "/me")),
+      );
+      expect(await changes()).toHaveLength(1);
+    });
+
+    it("is written when the mirror is corrected, and not for a plain user", async () => {
+      const id = await t.userId(DID);
+      expect(await changes()).toHaveLength(0);
+      await t.db.update(users).set({ isAdmin: true });
+      await t.call(DID, "GET", "/me");
+      const rows = await changes();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.meta).toEqual({ userId: id, isAdmin: false });
+      await t.call(DID, "GET", "/me");
+      expect(await changes()).toHaveLength(1);
+    });
+
+    it("holds no privy DID", async () => {
+      await t.call(ADMIN_DID, "GET", "/me");
+      expect(JSON.stringify(await changes())).not.toContain(ADMIN_DID);
+    });
   });
 
   it("sets security headers on authenticated responses", async () => {

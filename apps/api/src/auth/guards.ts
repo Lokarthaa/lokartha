@@ -118,12 +118,21 @@ export async function requireBorrowerOf(
   return application;
 }
 
+/** The application, only when the caller is an active member of its koperasi holding one of `roles`. */
+export async function requireStaffOf(
+  c: Context<AppEnv>,
+  applicationId: string,
+  roles: readonly Role[],
+): Promise<ApplicationRow> {
+  const application = await findApplication(c, applicationId);
+  await requireKoperasiRole(c, application.koperasiId, roles);
+  return application;
+}
+
 /** The application, only when the caller is an active officer of its koperasi. */
-export async function requireOfficerOf(
+export function requireOfficerOf(
   c: Context<AppEnv>,
   applicationId: string,
 ): Promise<ApplicationRow> {
-  const application = await findApplication(c, applicationId);
-  await requireKoperasiRole(c, application.koperasiId, ["koperasi_officer"]);
-  return application;
+  return requireStaffOf(c, applicationId, ["koperasi_officer"]);
 }

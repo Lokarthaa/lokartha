@@ -17,6 +17,7 @@ import {
   requireBorrowerOf,
   requireKoperasiRole,
   requireOfficerOf,
+  requireStaffOf,
 } from "./guards";
 import { requireAuth } from "./middleware";
 import { PrivyAuthVerifier } from "./verifier";
@@ -52,6 +53,16 @@ beforeAll(async () => {
   );
   probe.get("/officer/:id", async (c) =>
     c.json({ id: (await requireOfficerOf(c, c.req.param("id"))).id }),
+  );
+  probe.get("/staff/:id", async (c) =>
+    c.json({
+      id: (
+        await requireStaffOf(c, c.req.param("id"), [
+          "koperasi_officer",
+          "koperasi_manager",
+        ])
+      ).id,
+    }),
   );
   probe.onError(handleError);
 });
@@ -195,5 +206,25 @@ describe("requireOfficerOf", () => {
       404,
     );
     expect((await get(alpha.officerDid, "/officer/x")).status).toBe(404);
+  });
+});
+
+describe("requireStaffOf", () => {
+  it("returns the application to the allowed roles of its koperasi only", async () => {
+    const alpha = await seedKoperasi(t, "alpha");
+    const beta = await seedKoperasi(t, "beta");
+    const id = await seedApplication(alpha.koperasiId, "did:privy:owner");
+
+    for (const did of [alpha.officerDid, alpha.managerDid]) {
+      expect(await (await get(did, `/staff/${id}`)).json()).toEqual({ id });
+    }
+    for (const did of [
+      alpha.supervisorDid,
+      beta.officerDid,
+      beta.managerDid,
+      "did:privy:owner",
+    ]) {
+      expect((await get(did, `/staff/${id}`)).status, did).toBe(404);
+    }
   });
 });

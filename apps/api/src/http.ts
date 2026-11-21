@@ -49,12 +49,21 @@ export const DEFAULT_BODY_LIMIT_BYTES = 64 * 1024;
  * Per-route request body limit (413 `PAYLOAD_TOO_LARGE`). Put it after
  * `requireAuth` so an unauthenticated caller gets 401, not a size verdict.
  */
-export function limitBody(maxBytes: number = DEFAULT_BODY_LIMIT_BYTES) {
-  return bodyLimit({
+export function limitBody(
+  maxBytes: number = DEFAULT_BODY_LIMIT_BYTES,
+): MiddlewareHandler {
+  const limit = bodyLimit({
     maxSize: maxBytes,
     onError: (c) => c.json({ error: "PAYLOAD_TOO_LARGE" }, 413),
   });
+  // The function name is the marker the route-table test looks for.
+  return async function bodyLimitGuard(c, next) {
+    return limit(c, next);
+  };
 }
+
+/** `Function.name` of the middleware `limitBody` returns. */
+export const BODY_LIMIT_MARKER = "bodyLimitGuard";
 
 export interface RateLimitOptions {
   /** Who is being limited, for example the user id. */
