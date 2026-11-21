@@ -48,6 +48,29 @@ describe("session cookie", () => {
     ).toBeUndefined();
   });
 
+  it("rejects non-canonical encodings of a valid signature", () => {
+    const token = signSession(SECRET, {
+      persona: "warung_qris_lancar",
+      svc: "bank",
+      nowMs: NOW,
+    });
+    const [body, signature] = token.split(".") as [string, string];
+    // A 32-byte MAC encodes to 43 base64url characters; the last one carries
+    // 2 unused low bits, so flipping them decodes to the same bytes.
+    const alphabet =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    const last = alphabet.indexOf(signature.slice(-1));
+    const sibling = alphabet[last ^ 1] as string;
+    const variants = [
+      `${body}.${signature}=`,
+      `${body}.${signature.slice(0, -1)}${sibling}`,
+    ];
+    expect(readSession(SECRET, token, "bank", NOW)).toBeDefined();
+    for (const variant of variants) {
+      expect(readSession(SECRET, variant, "bank", NOW)).toBeUndefined();
+    }
+  });
+
   it("rejects a payload swapped under an old signature", () => {
     const token = signSession(SECRET, {
       persona: "warung_qris_lancar",

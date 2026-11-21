@@ -47,7 +47,11 @@ export function readSession(
   const [body, signature] = parts as [string, string];
   const given = Buffer.from(signature, "base64url");
   const expected = mac(secret, body);
-  if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
+  if (
+    given.toString("base64url") !== signature ||
+    given.length !== expected.length ||
+    !timingSafeEqual(given, expected)
+  ) {
     return undefined;
   }
   let json: unknown;

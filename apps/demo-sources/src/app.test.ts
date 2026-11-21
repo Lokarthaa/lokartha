@@ -1,6 +1,8 @@
 import {
+  BankStatement,
   generatePersona,
   PERSONA_IDS,
+  type PersonaData,
   type PersonaId,
   type SourceKind,
 } from "@lokartha/shared";
@@ -9,11 +11,13 @@ import { generatePrivateKey } from "viem/accounts";
 import { describe, expect, it } from "vitest";
 import { createApp } from "./app";
 import { type DemoSourcesConfig, loadConfig } from "./config";
+import { payloadFor } from "./services";
 
 const PASSWORD = "demo-password-for-tests";
 const SECRET = "test-session-secret-with-at-least-32-chars";
 const SEED = 1;
 const START = 1_800_000_000_000;
+const MONTHS = ["2026-07", "2026-08", "2026-09", "2026-10"] as const;
 const LABEL = "TIRUAN — data sintetis";
 
 interface Harness {
@@ -83,6 +87,10 @@ function get(
   cookie?: string,
 ): Response | Promise<Response> {
   return app.request(path, cookie ? { headers: { cookie } } : undefined);
+}
+
+function signatureLength(cookie: string): number {
+  return (cookie.split(".")[1] as string).length;
 }
 
 describe("login pages", () => {
@@ -322,6 +330,37 @@ describe("bank statement", () => {
     expect(body.openingBalance).toBe(full.openingBalance);
   });
 
+  it.each(PERSONA_IDS.flatMap((id) => MONTHS.map((month) => [id, month])))(
+    "serves a %s statement for %s that parses as a BankStatement",
+    async (id, month) => {
+      const { app } = harness();
+      const cookie = await login(app, "bank", id as PersonaId);
+      const res = await get(app, `/bank/api/statement?month=${month}`, cookie);
+      expect(res.status).toBe(200);
+      expect(BankStatement.safeParse(await res.json()).success).toBe(true);
+    },
+  );
+
+  it("answers 200 with an empty list for a month inside the period without transactions", () => {
+    const persona = generatePersona("warung_qris_lancar", SEED);
+    const quiet: PersonaData = {
+      ...persona,
+      statement: {
+        ...persona.statement,
+        transactions: persona.statement.transactions.filter(
+          (t) => !t.date.startsWith("2026-09"),
+        ),
+      },
+    };
+    const result = payloadFor("bank", quiet, "2026-09");
+    expect(result.ok).toBe(true);
+    const payload = (result as { payload: BankStatement }).payload;
+    expect(payload.transactions).toEqual([]);
+    expect(payload.periodStart).toBe("2026-09-01");
+    expect(payload.periodEnd).toBe("2026-09-30");
+    expect(BankStatement.safeParse(payload).success).toBe(true);
+  });
+
   it.each(["2026-13", "2026-1", "abc", "2026-10-01", ""])(
     "rejects invalid month %j with 400",
     async (month) => {
@@ -356,11 +395,12 @@ describe("session scoping", () => {
   it("rejects a tampered cookie", async () => {
     const { app } = harness();
     const cookie = await login(app, "bank", "warung_qris_lancar");
-    const last = cookie.slice(-1) === "A" ? "B" : "A";
+    const middle = cookie.length - Math.floor(signatureLength(cookie) / 2);
+    const flipped = cookie[middle] === "A" ? "B" : "A";
     const res = await get(
       app,
       "/bank/api/statement",
-      cookie.slice(0, -1) + last,
+      cookie.slice(0, middle) + flipped + cookie.slice(middle + 1),
     );
     expect(res.status).toBe(401);
   });
