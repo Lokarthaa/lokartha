@@ -14,6 +14,8 @@ export interface DemoSourcesConfig {
   personaSeed: number;
   /** Adds `Secure` to session cookies. */
   production: boolean;
+  /** Origin the signed proof urls point at; defaults to localhost on the default port. */
+  publicBaseUrl?: string;
   /** Clock in epoch milliseconds; tests inject it. Defaults to `Date.now`. */
   now?: () => number;
 }
@@ -63,6 +65,7 @@ const EnvSchema = z.object({
   DEMO_SOURCES_QRIS_SIGNER_KEY: SignerKey,
   DEMO_SOURCES_HR_SIGNER_KEY: SignerKey,
   DEMO_SOURCES_IDEB_SIGNER_KEY: SignerKey,
+  DEMO_SOURCES_PUBLIC_URL: z.url().optional(),
   DEMO_SOURCES_PERSONA_SEED: z.coerce
     .number({ message: "must be a non-negative integer" })
     .int({ message: "must be a non-negative integer" })
@@ -101,6 +104,7 @@ export function loadConfig(
     DEMO_SOURCES_QRIS_SIGNER_KEY: present(env.DEMO_SOURCES_QRIS_SIGNER_KEY),
     DEMO_SOURCES_HR_SIGNER_KEY: present(env.DEMO_SOURCES_HR_SIGNER_KEY),
     DEMO_SOURCES_IDEB_SIGNER_KEY: present(env.DEMO_SOURCES_IDEB_SIGNER_KEY),
+    DEMO_SOURCES_PUBLIC_URL: present(env.DEMO_SOURCES_PUBLIC_URL),
     DEMO_SOURCES_PERSONA_SEED:
       present(env.DEMO_SOURCES_PERSONA_SEED) ?? DEFAULT_PERSONA_SEED,
     DEMO_SOURCES_PORT: present(env.DEMO_SOURCES_PORT) ?? DEFAULT_PORT,
@@ -134,6 +138,9 @@ export function loadConfig(
     signerKeys,
     personaSeed: values.DEMO_SOURCES_PERSONA_SEED,
     production: env.NODE_ENV === "production",
+    publicBaseUrl:
+      values.DEMO_SOURCES_PUBLIC_URL ??
+      `http://localhost:${values.DEMO_SOURCES_PORT}`,
     port: values.DEMO_SOURCES_PORT,
   };
 }

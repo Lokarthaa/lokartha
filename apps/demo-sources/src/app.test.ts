@@ -522,6 +522,27 @@ describe("loadConfig", () => {
     expect(config.production).toBe(true);
   });
 
+  it("defaults the public base url to localhost on the port and reads an explicit one", () => {
+    expect(
+      loadConfig({ ...VALID, DEMO_SOURCES_PORT: "4200" }).publicBaseUrl,
+    ).toBe("http://localhost:4200");
+    expect(
+      loadConfig({
+        ...VALID,
+        DEMO_SOURCES_PUBLIC_URL: "https://tiruan.example.test",
+      }).publicBaseUrl,
+    ).toBe("https://tiruan.example.test");
+    expect(
+      loadConfig({ ...VALID, DEMO_SOURCES_PUBLIC_URL: "" }).publicBaseUrl,
+    ).toBe("http://localhost:4100");
+  });
+
+  it("rejects a public base url that is not a url", () => {
+    expect(() =>
+      loadConfig({ ...VALID, DEMO_SOURCES_PUBLIC_URL: "not a url" }),
+    ).toThrow("DEMO_SOURCES_PUBLIC_URL");
+  });
+
   it("rejects a session secret shorter than 32 characters", () => {
     expect(() =>
       loadConfig({ ...VALID, DEMO_SOURCES_SESSION_SECRET: "too-short" }),

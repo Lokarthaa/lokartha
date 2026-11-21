@@ -2,8 +2,9 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { generatePersona, PERSONA_IDS, type PersonaId } from "@lokartha/shared";
 import { type Context, Hono } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
-import type { DemoSourcesConfig } from "./config";
+import { DEFAULT_PORT, type DemoSourcesConfig } from "./config";
 import { homePage, loginPage } from "./pages";
+import { DevProofRequest, signServiceProof, supportsMonth } from "./proofs";
 import { createLoginLimiter } from "./rate-limit";
 import { payloadFor, SERVICES, type ServiceDef } from "./services";
 import { readSession, SESSION_TTL_MS, signSession } from "./session";
@@ -52,6 +53,7 @@ export function createApp(
   options: AppOptions = {},
 ): Hono {
   const now = config.now ?? Date.now;
+  const baseUrl = config.publicBaseUrl ?? `http://localhost:${DEFAULT_PORT}`;
   const clientIp = options.clientIp ?? defaultClientIp;
   const limiter = createLoginLimiter({
     limit: LOGIN_FAILURE_LIMIT,
@@ -168,6 +170,35 @@ export function createApp(
         }
         return c.json(result.payload);
       };
+
+    routes.post("/api/dev-proof", async (c) => {
+      const persona = sessionPersona(c, service);
+      if (!persona) {
+        return c.json({ error: "UNAUTHENTICATED" }, 401);
+      }
+      const body = await c.req.json().catch(() => undefined);
+      const request = DevProofRequest.safeParse(body);
+      if (!request.success) {
+        return c.json({ error: "INVALID_REQUEST" }, 400);
+      }
+      const { month } = request.data;
+      if (month !== undefined && !supportsMonth(service.kind)) {
+        return c.json({ error: "MONTH_NOT_SUPPORTED" }, 400);
+      }
+      const result = payloadFor(service.kind, personaData(persona), month);
+      if (!result.ok) {
+        return c.json({ error: result.error }, result.status);
+      }
+      const proof = await signServiceProof({
+        service,
+        payload: result.payload,
+        request: request.data,
+        baseUrl,
+        timestampS: Math.floor(now() / 1000),
+        privateKey: config.signerKeys[service.kind],
+      });
+      return c.json(proof);
+    });
 
     for (const endpoint of service.endpoints) {
       routes.get(endpoint.path, serveData(endpoint.path.endsWith(".json")));
