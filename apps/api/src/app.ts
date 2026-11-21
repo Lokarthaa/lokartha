@@ -8,6 +8,7 @@ import type { ApiConfig } from "./config";
 import type { Db } from "./db/client";
 import { handleError } from "./http";
 import { applicationRoutes } from "./routes/applications";
+import { assessmentRoutes } from "./routes/assessment";
 import { consentRoutes } from "./routes/consents";
 import { koperasiRoutes } from "./routes/koperasi";
 import { kycRoutes } from "./routes/kyc";
@@ -52,6 +53,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", kycRoutes(deps));
   app.route("/", applicationRoutes(deps));
   app.route("/", proofRoutes(deps));
+  app.route("/", assessmentRoutes(deps));
 
   app.notFound((c) => c.json({ error: "NOT_FOUND" }, 404));
   app.onError(handleError);

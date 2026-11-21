@@ -1,4 +1,5 @@
 import {
+  type BankStatement,
   type DevProof,
   type PersonaData,
   type SourceKind,
@@ -73,4 +74,27 @@ export function signProof(
     timestampS: opts.timestampS ?? TEST_NOW_S - 60,
     privateKey: opts.key ?? DEV_KEYS[kind],
   });
+}
+
+/**
+ * The persona's bank statement cut down to one calendar month, with the
+ * opening balance carried over from the transactions before it.
+ */
+export function statementOfMonth(
+  statement: BankStatement,
+  month: string,
+): BankStatement {
+  const [year, number] = month.split("-").map(Number);
+  const lastDay = new Date(Date.UTC(year ?? 0, number ?? 0, 0)).getUTCDate();
+  const start = `${month}-01`;
+  const before = statement.transactions.filter((tx) => tx.date < start);
+  return {
+    ...statement,
+    periodStart: start,
+    periodEnd: `${month}-${String(lastDay).padStart(2, "0")}`,
+    openingBalance: before.at(-1)?.balanceAfter ?? statement.openingBalance,
+    transactions: statement.transactions.filter((tx) =>
+      tx.date.startsWith(`${month}-`),
+    ),
+  };
 }
