@@ -1,6 +1,11 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { applications, auditLog, consents } from "../db/schema";
+import {
+  applications,
+  auditLog,
+  consents,
+  koperasiMembers,
+} from "../db/schema";
 import {
   type SeededKoperasi,
   seedBorrowerMember,
@@ -401,5 +406,112 @@ describe("GET /applications", () => {
 
   it("requires authentication", async () => {
     expect((await t.call(null, "GET", "/applications")).status).toBe(401);
+  });
+});
+
+describe("application access boundaries", () => {
+  /** Put the staff member back to a pending membership. */
+  async function makePending(did: string, koperasiId: string): Promise<void> {
+    const userId = await t.userId(did);
+    await t.db
+      .update(koperasiMembers)
+      .set({ status: "pending" })
+      .where(
+        and(
+          eq(koperasiMembers.userId, userId),
+          eq(koperasiMembers.koperasiId, koperasiId),
+        ),
+      );
+  }
+
+  async function created(): Promise<{ id: string; koperasi: SeededKoperasi }> {
+    const koperasi = await ready();
+    const response = await apply(WARUNG, koperasi.koperasiId);
+    const { id } = (await response.json()) as { id: string };
+    return { id, koperasi };
+  }
+
+  it("answers 404 to a supervisor on the list and on the application", async () => {
+    const { id, koperasi } = await created();
+    const list = await t.call(
+      koperasi.supervisorDid,
+      "GET",
+      `/applications?koperasiId=${koperasi.koperasiId}`,
+    );
+    expect(list.status).toBe(404);
+    const one = await t.call(
+      koperasi.supervisorDid,
+      "GET",
+      `/applications/${id}`,
+    );
+    expect(one.status).toBe(404);
+  });
+
+  it("answers 404 to a pending officer on the list and on the application", async () => {
+    const { id, koperasi } = await created();
+    await makePending(koperasi.officerDid, koperasi.koperasiId);
+    const list = await t.call(
+      koperasi.officerDid,
+      "GET",
+      `/applications?koperasiId=${koperasi.koperasiId}`,
+    );
+    expect(list.status).toBe(404);
+    const one = await t.call(koperasi.officerDid, "GET", `/applications/${id}`);
+    expect(one.status).toBe(404);
+  });
+
+  it("answers 404 to a pending manager on the list and on the application", async () => {
+    const { id, koperasi } = await created();
+    await makePending(koperasi.managerDid, koperasi.koperasiId);
+    const list = await t.call(
+      koperasi.managerDid,
+      "GET",
+      `/applications?koperasiId=${koperasi.koperasiId}`,
+    );
+    expect(list.status).toBe(404);
+    const one = await t.call(koperasi.managerDid, "GET", `/applications/${id}`);
+    expect(one.status).toBe(404);
+  });
+
+  it("keeps a borrower of two koperasi apart for staff, and joins them for the borrower", async () => {
+    const alpha = await ready(WARUNG, "alpha");
+    const beta = await ready(WARUNG, "beta");
+    const inAlpha = (await (await apply(WARUNG, alpha.koperasiId)).json()) as {
+      id: string;
+    };
+    const inBeta = (await (await apply(WARUNG, beta.koperasiId)).json()) as {
+      id: string;
+    };
+
+    const idsOf = async (did: string, path: string): Promise<string[]> => {
+      const response = await t.call(did, "GET", path);
+      expect(response.status).toBe(200);
+      return ((await response.json()) as { id: string }[]).map((r) => r.id);
+    };
+    expect(
+      await idsOf(
+        alpha.officerDid,
+        `/applications?koperasiId=${alpha.koperasiId}`,
+      ),
+    ).toEqual([inAlpha.id]);
+    expect(
+      await idsOf(
+        beta.officerDid,
+        `/applications?koperasiId=${beta.koperasiId}`,
+      ),
+    ).toEqual([inBeta.id]);
+    expect((await idsOf(WARUNG, "/applications")).sort()).toEqual(
+      [inAlpha.id, inBeta.id].sort(),
+    );
+
+    // Each officer is blocked from the other koperasi's application.
+    expect(
+      (await t.call(alpha.officerDid, "GET", `/applications/${inBeta.id}`))
+        .status,
+    ).toBe(404);
+    expect(
+      (await t.call(beta.officerDid, "GET", `/applications/${inAlpha.id}`))
+        .status,
+    ).toBe(404);
   });
 });
