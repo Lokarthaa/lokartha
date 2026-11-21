@@ -1,5 +1,7 @@
 import { eq } from "drizzle-orm";
 import type { Hono } from "hono";
+import type { Hex } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
 import { FixtureEkyc } from "../adapters/ekyc";
 import { createApp } from "../app";
 import type { AppEnv } from "../auth/context";
@@ -222,4 +224,21 @@ export async function seedBorrowerMember(
     `/memberships/${id}/approve`,
   );
   if (approved.status !== 200) throw new Error("membership approval failed");
+}
+
+/** Bind the wallet of `key` to `did`'s account through the challenge routes, signing like the frontend does. */
+export async function bindTestWallet(
+  t: TestApp,
+  did: string,
+  key: Hex,
+): Promise<void> {
+  const account = privateKeyToAccount(key);
+  const challenge = await t.call(did, "POST", "/me/wallet/challenge");
+  if (challenge.status !== 200) throw new Error("wallet challenge failed");
+  const { message } = (await challenge.json()) as { message: string };
+  const bound = await t.call(did, "POST", "/me/wallet", {
+    address: account.address,
+    signature: await account.signMessage({ message }),
+  });
+  if (bound.status !== 200) throw new Error("wallet binding failed");
 }

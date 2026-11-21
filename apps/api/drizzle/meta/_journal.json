@@ -78,6 +78,13 @@
       "when": 1795273513111,
       "tag": "0010_relayer_superseded_hashes",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1795275296452,
+      "tag": "0011_wallet_and_pool_provisioning",
+      "breakpoints": true
     }
   ]
 }

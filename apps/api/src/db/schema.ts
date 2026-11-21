@@ -11,6 +11,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -55,19 +56,87 @@ export const RELAYER_JOB_STATUSES = [
 const inList = (column: string, values: readonly string[]) =>
   sql.raw(`"${column}" in (${values.map((v) => `'${v}'`).join(", ")})`);
 
-export const users = pgTable("users", {
-  id: id(),
-  privyDid: text("privy_did").notNull().unique(),
-  isAdmin: boolean("is_admin").notNull().default(false),
-  createdAt: createdAt(),
-});
+export const users = pgTable(
+  "users",
+  {
+    id: id(),
+    privyDid: text("privy_did").notNull().unique(),
+    isAdmin: boolean("is_admin").notNull().default(false),
+    // EIP-55 checksummed, set once by a signed challenge (never replaced by the user).
+    walletAddress: text("wallet_address"),
+    walletBoundAt: timestamp("wallet_bound_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    // One user per address, whatever the casing it was written in.
+    uniqueIndex("users_wallet_address_lower_key").on(
+      sql`lower(${t.walletAddress})`,
+    ),
+  ],
+);
+
+/** One-time messages a user signs with their wallet to bind it to the account. */
+export const walletChallenges = pgTable(
+  "wallet_challenges",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    nonce: text("nonce").notNull().unique(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("wallet_challenges_user_idx").on(t.userId, t.createdAt)],
+);
 
 export const koperasi = pgTable("koperasi", {
   id: id(),
   name: text("name").notNull(),
   slug: text("slug").notNull().unique(),
-  poolAddress: text("pool_address"),
+  poolAddress: text("pool_address").unique(),
+  governanceAddress: text("governance_address").unique(),
   dsrLimitBps: integer("dsr_limit_bps").notNull().default(3500),
+  createdAt: createdAt(),
+});
+
+/**
+ * Salted commitments of a koperasi that go on chain (the withdrawal account
+ * reference). The salt is stored encrypted and never leaves the database.
+ */
+export const koperasiCommitments = pgTable(
+  "koperasi_commitments",
+  {
+    id: id(),
+    koperasiId: uuid("koperasi_id")
+      .notNull()
+      .references(() => koperasi.id),
+    kind: text("kind").notNull(),
+    saltEnc: text("salt_enc").notNull(),
+    commitment: text("commitment").notNull(),
+    preimageHash: text("preimage_hash").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("koperasi_commitments_koperasi_kind_key").on(t.koperasiId, t.kind),
+  ],
+);
+
+/**
+ * The `createPool` transaction prepared for a koperasi. `args_hash` is the
+ * keccak256 of its calldata: the admin's own transaction is accepted only if
+ * it carries exactly this call. `tx_hash` is set once that transaction is
+ * accepted.
+ */
+export const poolProvisioning = pgTable("pool_provisioning", {
+  id: id(),
+  koperasiId: uuid("koperasi_id")
+    .notNull()
+    .unique()
+    .references(() => koperasi.id),
+  argsHash: text("args_hash").notNull(),
+  txHash: text("tx_hash"),
   createdAt: createdAt(),
 });
 

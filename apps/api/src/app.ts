@@ -4,6 +4,7 @@ import type { Ekyc } from "./adapters/ekyc";
 import type { AppEnv } from "./auth/context";
 import { requireAuth } from "./auth/middleware";
 import type { AuthVerifier } from "./auth/verifier";
+import { chainClients } from "./chain/clients";
 import type { Clock } from "./clock";
 import type { ApiConfig } from "./config";
 import type { Db } from "./db/client";
@@ -18,6 +19,7 @@ import { meRoutes } from "./routes/me";
 import { membershipRoutes } from "./routes/memberships";
 import { proofRoutes } from "./routes/proofs";
 import { relayerJobRoutes } from "./routes/relayer-jobs";
+import { walletRoutes } from "./routes/wallet";
 
 export interface AppDeps {
   config: ApiConfig;
@@ -65,7 +67,14 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.use(requireAuth(deps));
 
   app.route("/", meRoutes);
-  app.route("/", koperasiRoutes);
+  app.route("/", walletRoutes(deps));
+  app.route(
+    "/",
+    koperasiRoutes({
+      config: deps.config,
+      client: chainClients(deps.config.chain).public,
+    }),
+  );
   app.route("/", membershipRoutes);
   app.route("/", consentRoutes);
   app.route("/", kycRoutes(deps));

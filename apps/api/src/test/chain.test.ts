@@ -39,6 +39,10 @@ describe.skipIf(skip)("testChain", () => {
         chain.deployments.roles[role],
       );
     }
+    // The admin key is the deployer's: ADMIN on the factory.
+    expect(privateKeyToAccount(chain.keys.admin).address).toBe(
+      chain.deployments.roles.deployer,
+    );
     expect(new Set(chain.keys.spare).size).toBe(chain.keys.spare.length);
     expect(chain.keys.spare.length).toBeGreaterThanOrEqual(3);
   });

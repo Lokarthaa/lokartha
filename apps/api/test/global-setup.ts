@@ -138,6 +138,7 @@ async function dumpState(rpcUrl: string): Promise<string> {
 }
 
 interface FixtureKeys {
+  admin: string;
   relayer: string;
   attestor: string;
   scorer: string;
@@ -157,6 +158,7 @@ async function roleKeys(): Promise<FixtureKeys> {
     return `0x${Buffer.from(key).toString("hex")}`;
   });
   return {
+    admin: env.DEPLOYER_PRIVATE_KEY ?? "",
     relayer: env.RELAYER_PRIVATE_KEY ?? "",
     attestor: env.ATTESTOR_PRIVATE_KEY ?? "",
     scorer: env.SCORER_PRIVATE_KEY ?? "",

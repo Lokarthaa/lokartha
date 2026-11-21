@@ -21,6 +21,8 @@ const START_TIMEOUT_MS = 20_000;
 const LISTENING = /Listening on ([\d.]+):(\d+)/;
 
 export interface TestChainKeys {
+  /** The deployer, which holds ADMIN on the factory: it stands for the Lokartha admin's own wallet. Test helper only. */
+  admin: Hex;
   relayer: Hex;
   attestor: Hex;
   scorer: Hex;
@@ -43,6 +45,7 @@ const HexKey = z.custom<Hex>(
   (value) => typeof value === "string" && /^0x[0-9a-f]{64}$/i.test(value),
 );
 const KeysFile = z.object({
+  admin: HexKey,
   relayer: HexKey,
   attestor: HexKey,
   scorer: HexKey,
@@ -179,6 +182,7 @@ export const REPO_ROOT = join(import.meta.dirname, "..", "..", "..", "..");
 export async function anvilEnv(): Promise<Record<string, string>> {
   const names = [
     "ANVIL_MNEMONIC",
+    "DEPLOYER_PRIVATE_KEY",
     "RELAYER_PRIVATE_KEY",
     "ATTESTOR_PRIVATE_KEY",
     "SCORER_PRIVATE_KEY",
