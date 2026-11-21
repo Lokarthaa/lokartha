@@ -294,6 +294,7 @@ export const creditReviews = pgTable("credit_reviews", {
   dsrBps: integer("dsr_bps").notNull(),
   flags: jsonb("flags").notNull(),
   note: text("note").notNull(),
+  overrideReason: text("override_reason"),
   signedAt: timestamp("signed_at", { withTimezone: true }).notNull(),
   signatureHash: text("signature_hash").notNull(),
 });

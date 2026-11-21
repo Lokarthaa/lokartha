@@ -1,5 +1,4 @@
 import {
-  type CategorizedTx,
   canonicalJson,
   fromUnits,
   generatePersona,
@@ -21,6 +20,7 @@ import {
   consents,
   creditReviews,
   creditScores,
+  koperasiMembers,
 } from "../db/schema";
 import { withIcsRole } from "../db/with-ics-role";
 import {
@@ -199,7 +199,7 @@ interface ReviewBody {
     createdAt: string;
     facilities: { collectibility: number; outstanding: number }[];
   }[];
-  observations: CategorizedTx[];
+  observations: Record<string, unknown>[];
   dsr: {
     dsrBps: number;
     limitBps: number;
@@ -476,8 +476,17 @@ describe("GET /applications/:id/credit-review", () => {
       const review = await reviewOf(enrolled);
       const debits = review.observations
         .filter((o) => o.direction === "out")
-        .reduce((sum, o) => sum + o.amount, 0);
+        .reduce((sum, o) => sum + Number(o.amount), 0);
       expect(debits).toBeGreaterThan(0);
+      for (const observation of review.observations) {
+        expect(Object.keys(observation).sort()).toEqual([
+          "amount",
+          "counterpartyName",
+          "date",
+          "description",
+          "direction",
+        ]);
+      }
       expect(review.dsr.existingMonthly).toBe(Math.ceil((debits * 30) / 91));
     });
   });
@@ -528,8 +537,8 @@ describe("POST /applications/:id/credit-review", () => {
       flags: review.flags,
       signatureHash: body.signatureHash,
     });
-    expect(row?.note).toContain("Kolektibilitas 3 di iDeb.");
-    expect(row?.note).toContain(REASON);
+    expect(row?.note).toBe("Kolektibilitas 3 di iDeb.");
+    expect(row?.overrideReason).toBe(REASON);
     expect(row?.signedAt.getTime()).toBe(TEST_NOW_MS);
     expect(body.signatureHash).toBe(
       sha256Hex(
@@ -544,6 +553,20 @@ describe("POST /applications/:id/credit-review", () => {
         }),
       ),
     );
+    // The stored row alone is enough to verify the signature.
+    expect(
+      sha256Hex(
+        canonicalJson({
+          applicationId: row?.applicationId,
+          officerUserId: row?.officerUserId,
+          dsrBps: row?.dsrBps,
+          flags: row?.flags,
+          note: row?.note,
+          overrideReason: row?.overrideReason,
+          signedAt: row?.signedAt.toISOString(),
+        }),
+      ),
+    ).toBe(row?.signatureHash);
     const [entry] = await t.db
       .select()
       .from(auditLog)
@@ -567,6 +590,7 @@ describe("POST /applications/:id/credit-review", () => {
     expect(response.status).toBe(201);
     const [row] = await t.db.select().from(creditReviews);
     expect(row?.note).toBe("Arus kas sehat, tanpa tunggakan.");
+    expect(row?.overrideReason).toBeNull();
     expect(row?.flags).toEqual([]);
   });
 
@@ -596,6 +620,33 @@ describe("POST /applications/:id/credit-review", () => {
       expect(response.status, did).toBe(404);
     }
     expect(await t.db.select().from(creditReviews)).toHaveLength(0);
+  });
+
+  it("answers 404 to an officer reviewing their own application", async () => {
+    const enrolled = await flagged();
+    await t.db.insert(koperasiMembers).values({
+      userId: enrolled.borrower.userId,
+      koperasiId: enrolled.koperasi.koperasiId,
+      role: "koperasi_officer",
+      status: "active",
+    });
+    expect((await read(enrolled, WARUNG)).status).toBe(404);
+    const response = await sign(enrolled, WARUNG, {
+      note: "ok",
+      overrideReason: REASON,
+    });
+    expect(response.status).toBe(404);
+    expect(await t.db.select().from(creditReviews)).toHaveLength(0);
+    expect(
+      await t.db
+        .select()
+        .from(auditLog)
+        .where(eq(auditLog.action, "credit_review.viewed")),
+    ).toHaveLength(0);
+    // The koperasi's other officer is unaffected.
+    expect((await read(enrolled, enrolled.koperasi.officerDid)).status).toBe(
+      200,
+    );
   });
 
   it("answers 409 SCORE_REQUIRED before scoring", async () => {

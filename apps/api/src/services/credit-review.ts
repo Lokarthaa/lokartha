@@ -148,9 +148,18 @@ export interface IdebView {
   facilities: IdebFacility[];
 }
 
+/** A loan transaction as the officer sees it: no balance and no classifier output. */
+export interface ObservationView {
+  date: string;
+  direction: "in" | "out";
+  amount: number;
+  counterpartyName: string;
+  description: string;
+}
+
 export interface CreditReviewView {
   ideb: IdebView[];
-  observations: CategorizedTx[];
+  observations: ObservationView[];
   dsr: {
     dsrBps: number;
     limitBps: number;
@@ -201,9 +210,17 @@ export async function loadCreditReview(
     .select({ enc: creditObservations.observationsEnc })
     .from(creditObservations)
     .where(eq(creditObservations.applicationId, application.id));
-  const observations = observationRow
-    ? decryptJson<CategorizedTx[]>(columnKey, observationRow.enc)
-    : [];
+  const observations: ObservationView[] = (
+    observationRow
+      ? decryptJson<CategorizedTx[]>(columnKey, observationRow.enc)
+      : []
+  ).map(({ date, direction, amount, counterpartyName, description }) => ({
+    date,
+    direction,
+    amount,
+    counterpartyName,
+    description,
+  }));
 
   // The newest verified report wins; else the newest upload, flagged.
   const verified = ideb.find((report) => report.verified);
@@ -317,11 +334,8 @@ export function signCreditReview(
         officerUserId,
         dsrBps: dsr.dsrBps,
         flags,
-        // credit_reviews has no column for the reason, so it follows the note.
-        note:
-          overrideReason === undefined
-            ? note
-            : `${note}\n\nOverride reason: ${overrideReason}`,
+        note,
+        overrideReason: overrideReason ?? null,
         signedAt,
         signatureHash,
       })

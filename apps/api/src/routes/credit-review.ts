@@ -1,9 +1,12 @@
-import { Hono } from "hono";
+import { eq } from "drizzle-orm";
+import { type Context, Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../auth/context";
-import { requireOfficerOf } from "../auth/guards";
+import { type ApplicationRow, requireOfficerOf } from "../auth/guards";
 import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
+import { borrowers } from "../db/schema";
+import { NotFound } from "../errors";
 import { limitBody, parseBody, rateLimit } from "../http";
 import { signCreditReview, viewCreditReview } from "../services/credit-review";
 
@@ -21,6 +24,24 @@ const SignReview = z.strictObject({
     .max(MAX_TEXT)
     .optional(),
 });
+
+/**
+ * The application, for an officer of its koperasi who is not its borrower:
+ * an officer cannot review their own application (404, like any other
+ * authorization failure).
+ */
+async function requireReviewerOf(
+  c: Context<AppEnv>,
+  applicationId: string,
+): Promise<ApplicationRow> {
+  const application = await requireOfficerOf(c, applicationId);
+  const [borrower] = await c.var.db
+    .select({ userId: borrowers.userId })
+    .from(borrowers)
+    .where(eq(borrowers.id, application.borrowerId));
+  if (borrower?.userId === c.var.user.id) throw new NotFound();
+  return application;
+}
 
 /**
  * The koperasi credit review: iDeb reports, observed loan debits and the DSR,
@@ -41,7 +62,7 @@ export function creditReviewRoutes(deps: {
 
   return new Hono<AppEnv>()
     .get("/applications/:id/credit-review", limitBody(), limiter, async (c) => {
-      const application = await requireOfficerOf(c, c.req.param("id"));
+      const application = await requireReviewerOf(c, c.req.param("id"));
       const view = await viewCreditReview(
         c.var.db,
         config.columnKey,
@@ -55,7 +76,7 @@ export function creditReviewRoutes(deps: {
       limitBody(),
       limiter,
       async (c) => {
-        const application = await requireOfficerOf(c, c.req.param("id"));
+        const application = await requireReviewerOf(c, c.req.param("id"));
         const body = await parseBody(c, SignReview);
         const signed = await signCreditReview(
           c.var.db,
