@@ -69,6 +69,6 @@ describe("isUniqueViolation on a real database error", () => {
     expect(isUniqueViolation(error, ["source_proofs_nullifier_unique"])).toBe(
       false,
     );
-    await t.db.delete(koperasi).where(eq(koperasi.slug, "dup"));
+    await t.admin.delete(koperasi).where(eq(koperasi.slug, "dup"));
   });
 });

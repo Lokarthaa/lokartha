@@ -42,7 +42,10 @@ export const testConfig: ApiConfig = {
 
 export interface TestApp {
   app: Hono<AppEnv>;
+  /** Runs as the non-superuser `app_login`, like the app itself. */
   db: Db;
+  /** The connecting superuser, for fixtures the app role may not write. */
+  admin: Db;
   /** Empty every table. */
   reset(): Promise<void>;
   close(): Promise<void>;
@@ -120,6 +123,7 @@ export async function testApp(
   return {
     app,
     db: t.db,
+    admin: t.admin,
     reset: t.reset,
     close: t.close,
     call,

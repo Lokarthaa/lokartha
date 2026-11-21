@@ -22,7 +22,7 @@ const ICS_TABLES = ["ics_inputs", "credit_scores"];
 
 /** Every public table except the two the ICS role may use. */
 async function forbiddenTables(): Promise<string[]> {
-  const result = await t.db.execute(
+  const result = await t.admin.execute(
     sql`select tablename from pg_tables where schemaname = 'public'`,
   );
   return rowsOf<{ tablename: string }>(result)
@@ -45,7 +45,7 @@ describe("lokartha_ics role", () => {
     expect(tables.length).toBeGreaterThanOrEqual(15);
     for (const table of tables) {
       const message = await denied(
-        withIcsRole(t.db, (tx) =>
+        withIcsRole(t.admin, (tx) =>
           tx.execute(sql.raw(`select * from "${table}"`)),
         ),
       );
@@ -54,8 +54,8 @@ describe("lokartha_ics role", () => {
   });
 
   it("cannot update or delete credit_scores", async () => {
-    const { applicationId } = await seedApplication(t.db);
-    await t.db.insert(creditScores).values({
+    const { applicationId } = await seedApplication(t.admin);
+    await t.admin.insert(creditScores).values({
       applicationId,
       result: {},
       rulesVersion: "v1",
@@ -67,17 +67,17 @@ describe("lokartha_ics role", () => {
       "delete from credit_scores",
     ]) {
       const message = await denied(
-        withIcsRole(t.db, (tx) => tx.execute(sql.raw(statement))),
+        withIcsRole(t.admin, (tx) => tx.execute(sql.raw(statement))),
       );
       expect(message).toMatch(/permission denied/);
     }
-    expect(await t.db.select().from(creditScores)).toHaveLength(1);
+    expect(await t.admin.select().from(creditScores)).toHaveLength(1);
   });
 
   it("cannot insert into ics_inputs", async () => {
-    const { applicationId } = await seedApplication(t.db);
+    const { applicationId } = await seedApplication(t.admin);
     const message = await denied(
-      withIcsRole(t.db, (tx) =>
+      withIcsRole(t.admin, (tx) =>
         tx.insert(icsInputs).values({ applicationId, input: {} }),
       ),
     );
@@ -85,10 +85,10 @@ describe("lokartha_ics role", () => {
   });
 
   it("reads ics_inputs and writes then reads credit_scores", async () => {
-    const { applicationId } = await seedApplication(t.db);
-    await t.db.insert(icsInputs).values({ applicationId, input: { a: 1 } });
+    const { applicationId } = await seedApplication(t.admin);
+    await t.admin.insert(icsInputs).values({ applicationId, input: { a: 1 } });
 
-    const result = await withIcsRole(t.db, async (tx) => {
+    const result = await withIcsRole(t.admin, async (tx) => {
       const inputs = await tx.select().from(icsInputs);
       await tx.insert(creditScores).values({
         applicationId,
@@ -107,12 +107,14 @@ describe("lokartha_ics role", () => {
   });
 
   it("returns to the session role after the transaction", async () => {
-    await withIcsRole(t.db, async () => undefined);
-    const result = await t.db.execute(sql`select current_user`);
+    await withIcsRole(t.admin, async () => undefined);
+    const result = await t.admin.execute(sql`select current_user`);
     expect(rowsOf<{ current_user: string }>(result)[0]?.current_user).not.toBe(
       "lokartha_ics",
     );
-    await expect(t.db.execute(sql`select * from users`)).resolves.toBeDefined();
+    await expect(
+      t.admin.execute(sql`select * from users`),
+    ).resolves.toBeDefined();
   });
 });
 
@@ -127,26 +129,26 @@ describe("withIcsRole escape detection", () => {
   for (const [name, statement] of Object.entries(escapes)) {
     it(`rejects and rolls back a callback that runs ${name}`, async () => {
       await expect(
-        withIcsRole(t.db, async (tx) => {
+        withIcsRole(t.admin, async (tx) => {
           await tx.execute(sql.raw(statement));
           await tx.insert(koperasi).values({ name: "Bocor", slug: "bocor" });
           return "ok";
         }),
       ).rejects.toBeInstanceOf(IcsRoleEscapeError);
-      expect(await t.db.select().from(koperasi)).toHaveLength(0);
+      expect(await t.admin.select().from(koperasi)).toHaveLength(0);
     });
   }
 });
 
 describe("lokartha_app role", () => {
   it("can read and write ordinary tables but not mutate audit_log", async () => {
-    const { userId } = await seedApplication(t.db);
-    await t.db.execute(
+    const { userId } = await seedApplication(t.admin);
+    await t.admin.execute(
       sql`insert into audit_log (actor_user_id, action, object_type, object_id)
           values (${userId}, 'x', 'y', 'z')`,
     );
 
-    await t.db.transaction(async (tx) => {
+    await t.admin.transaction(async (tx) => {
       await tx.execute(sql`set local role lokartha_app`);
       await tx.execute(sql`select * from users`);
       await tx.execute(sql`select * from audit_log`);
@@ -162,7 +164,7 @@ describe("lokartha_app role", () => {
       "truncate audit_log",
     ]) {
       const message = await denied(
-        t.db.transaction(async (tx) => {
+        t.admin.transaction(async (tx) => {
           await tx.execute(sql`set local role lokartha_app`);
           await tx.execute(sql.raw(statement));
         }),
@@ -174,19 +176,19 @@ describe("lokartha_app role", () => {
 
 describe("source_proofs uniqueness", () => {
   it("rejects a duplicate claim_identifier", async () => {
-    const { applicationId } = await seedApplication(t.db);
-    await seedProof(t.db, applicationId, "claim-1", "null-1");
+    const { applicationId } = await seedApplication(t.admin);
+    await seedProof(t.admin, applicationId, "claim-1", "null-1");
     const message = await denied(
-      seedProof(t.db, applicationId, "claim-1", "null-2"),
+      seedProof(t.admin, applicationId, "claim-1", "null-2"),
     );
     expect(message).toMatch(/unique|duplicate/i);
   });
 
   it("rejects a duplicate nullifier", async () => {
-    const { applicationId } = await seedApplication(t.db);
-    await seedProof(t.db, applicationId, "claim-1", "null-1");
+    const { applicationId } = await seedApplication(t.admin);
+    await seedProof(t.admin, applicationId, "claim-1", "null-1");
     const message = await denied(
-      seedProof(t.db, applicationId, "claim-2", "null-1"),
+      seedProof(t.admin, applicationId, "claim-2", "null-1"),
     );
     expect(message).toMatch(/unique|duplicate/i);
   });
