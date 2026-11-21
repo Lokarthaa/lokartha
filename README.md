@@ -86,6 +86,8 @@ contracts/          Solidity contracts, tests and deploy scripts (Foundry)
 apps/api/           Lokartha API: identity, applications, proofs, scoring and credit review (Hono on Bun)
 apps/demo-sources/  Mock bank, QRIS merchant, HR portal and credit bureau serving synthetic data (Hono on Bun)
 packages/shared/    Shared TypeScript types, constants and contract ABIs
+backend/            Reserved for backend work (empty for now)
+frontend/           Reserved for the web frontend (empty for now)
 scripts/            Repository scripts
 .github/workflows/  CI: commit lint, TypeScript, contracts, Slither, secret scan, dependency audit
 ```
