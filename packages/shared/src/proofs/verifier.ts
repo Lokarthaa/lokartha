@@ -1,6 +1,5 @@
 import { type Address, type Hex, recoverMessageAddress } from "viem";
 import { z } from "zod";
-import { canonicalJson } from "../canonical";
 import { IdebReport } from "../credit/ideb";
 import { BankStatement, PayrollSlips, QrisSettlements } from "../evidence";
 import { claimIdentifier, serializeClaim } from "./claim";
@@ -51,13 +50,19 @@ export type VerifiedSource =
   | { kind: "payroll"; data: PayrollSlips }
   | { kind: "ideb"; data: IdebReport };
 
+/**
+ * The on-chain nullifier is HMAC(`claimIdentifier`), computed by the API; it is
+ * never derived from an account number or a stable identity.
+ * `accountFingerprint` feeds the off-chain account-reuse check, which the API
+ * HMACs into `account_fingerprints`. It is set for bank proofs only and carries
+ * no period, so full-statement and per-month proofs of one account match.
+ */
 export type VerifyResult =
   | {
       ok: true;
       source: VerifiedSource;
       claimIdentifier: Hex;
-      /** Canonical string that identifies the proven content, not the submission. */
-      nullifierInput: string;
+      accountFingerprint: string | null;
       timestampS: number;
     }
   | { ok: false; reason: ProofRejectReason };
@@ -223,42 +228,9 @@ function isComplete(source: VerifiedSource, month: string | null): boolean {
   }
 }
 
-function spanOf(values: string[]): { periodStart: string; periodEnd: string } {
-  const sorted = [...values].sort();
-  return {
-    periodStart: sorted[0] ?? "",
-    periodEnd: sorted[sorted.length - 1] ?? "",
-  };
-}
-
-/** iDeb is per person, so its reuse is not an account-reuse signal. */
-function nullifierInputOf(
-  source: VerifiedSource,
-  applicantRef: string,
-): string {
-  switch (source.kind) {
-    case "bank":
-      return canonicalJson({
-        kind: "bank",
-        subject: source.data.accountFingerprint,
-        periodStart: source.data.periodStart,
-        periodEnd: source.data.periodEnd,
-      });
-    case "qris":
-      return canonicalJson({
-        kind: "qris",
-        subject: source.data.merchantName,
-        ...spanOf(source.data.settlements.map((s) => s.date)),
-      });
-    case "payroll":
-      return canonicalJson({
-        kind: "payroll",
-        subject: source.data.employerName,
-        ...spanOf(source.data.slips.map((s) => s.month)),
-      });
-    case "ideb":
-      return canonicalJson({ kind: "ideb", subject: applicantRef });
-  }
+/** Only a bank account is a reuse key; merchant and employer names can repeat across people. */
+function accountFingerprintOf(source: VerifiedSource): string | null {
+  return source.kind === "bank" ? source.data.accountFingerprint : null;
 }
 
 /** Verifies dev proofs signed by demo-source witness keys. Pure: no I/O, never throws. */
@@ -355,7 +327,7 @@ export class DevProofVerifier implements ProofVerifier {
       ok: true,
       source,
       claimIdentifier: claimData.identifier,
-      nullifierInput: nullifierInputOf(source, claim.applicantRef),
+      accountFingerprint: accountFingerprintOf(source),
       timestampS,
     };
   }

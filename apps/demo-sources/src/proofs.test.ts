@@ -372,7 +372,7 @@ describe("POST /{svc}/api/dev-proof", () => {
     expect(res.status).toBe(404);
   });
 
-  it("lets two applicants prove the same account with equal nullifier inputs", async () => {
+  it("lets two applicants prove the same account with equal account fingerprints", async () => {
     const { app, config } = harness();
     const cookie = await login(app, "bank", "rekening_dipakai_dua_pemohon");
     const verifier = new DevProofVerifier();
@@ -398,7 +398,7 @@ describe("POST /{svc}/api/dev-proof", () => {
     expect(first?.ok).toBe(true);
     expect(second?.ok).toBe(true);
     if (first?.ok && second?.ok) {
-      expect(first.nullifierInput).toBe(second.nullifierInput);
+      expect(first.accountFingerprint).toBe(second.accountFingerprint);
       expect(first.claimIdentifier).not.toBe(second.claimIdentifier);
     }
   });

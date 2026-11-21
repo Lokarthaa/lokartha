@@ -739,72 +739,58 @@ describe("DevProofVerifier acceptance", () => {
   });
 });
 
-describe("DevProofVerifier nullifierInput", () => {
-  async function nullifier(
+describe("DevProofVerifier accountFingerprint", () => {
+  async function fingerprint(
     kind: SourceKind,
     payload: unknown,
     over: Parameters<typeof proofFor>[2] = {},
     exp = expectation(),
-  ): Promise<string> {
+  ): Promise<string | null> {
     const result = await verify(await proofFor(kind, payload, over), exp);
     if (!result.ok) throw new Error(`rejected: ${result.reason}`);
-    return result.nullifierInput;
+    return result.accountFingerprint;
   }
 
-  it("identifies a bank statement by account fingerprint and period", async () => {
-    expect(await nullifier("bank", lancar.statement)).toBe(
-      canonicalJson({
-        kind: "bank",
-        subject: lancar.statement.accountFingerprint,
-        periodStart: lancar.statement.periodStart,
-        periodEnd: lancar.statement.periodEnd,
-      }),
+  it("is the account fingerprint of a bank statement", async () => {
+    expect(await fingerprint("bank", lancar.statement)).toBe(
+      lancar.statement.accountFingerprint,
     );
   });
 
-  it("identifies QRIS by merchant name and first and last settlement date", async () => {
-    const dates = (lancar.qris?.settlements ?? []).map((s) => s.date).sort();
-    expect(await nullifier("qris", lancar.qris)).toBe(
-      canonicalJson({
-        kind: "qris",
-        subject: lancar.qris?.merchantName,
-        periodStart: dates[0],
-        periodEnd: dates[dates.length - 1],
-      }),
-    );
-  });
-
-  it("identifies payroll by employer name and first and last month", async () => {
-    const months = (bergaji.payroll?.slips ?? []).map((s) => s.month).sort();
-    expect(await nullifier("payroll", bergaji.payroll)).toBe(
-      canonicalJson({
-        kind: "payroll",
-        subject: bergaji.payroll?.employerName,
-        periodStart: months[0],
-        periodEnd: months[months.length - 1],
-      }),
-    );
-  });
-
-  it("identifies iDeb by applicant only, with no period", async () => {
-    expect(await nullifier("ideb", kol3.ideb)).toBe(
-      canonicalJson({ kind: "ideb", subject: binding.applicantRef }),
-    );
-  });
-
-  it("is the same for the same content bound to another application", async () => {
+  it("is equal for the same account bound to another application", async () => {
     const other = {
       applicationRef: "app_87654321",
       applicantRef: "user-zyxwvuts",
     };
-    expect(
-      await nullifier(
-        "bank",
-        lancar.statement,
-        { binding: other },
-        expectation(other),
-      ),
-    ).toBe(await nullifier("bank", lancar.statement));
+    const first = await verify(await bankProof());
+    const second = await verify(
+      await bankProof({ binding: other }),
+      expectation(other),
+    );
+    if (!first.ok || !second.ok) throw new Error("rejected");
+    expect(first.accountFingerprint).toBe(second.accountFingerprint);
+    expect(first.claimIdentifier).not.toBe(second.claimIdentifier);
+  });
+
+  it("is equal for a full statement and a per-month proof of one account", async () => {
+    const month = await fingerprint(
+      "bank",
+      bankMonth("2026-10"),
+      { url: `${URLS.bank}?month=2026-10` },
+      expectation({ month: "2026-10" }),
+    );
+    expect(month).toBe(await fingerprint("bank", lancar.statement));
+  });
+
+  it("is null for QRIS, payroll and iDeb", async () => {
+    expect(await fingerprint("qris", lancar.qris)).toBeNull();
+    expect(await fingerprint("payroll", bergaji.payroll)).toBeNull();
+    expect(await fingerprint("ideb", kol3.ideb)).toBeNull();
+  });
+
+  it("does not expose a nullifier input", async () => {
+    const result = await verify(await bankProof());
+    expect(result).not.toHaveProperty("nullifierInput");
   });
 });
 
