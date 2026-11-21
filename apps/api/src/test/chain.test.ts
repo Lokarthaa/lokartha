@@ -1,3 +1,6 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { join } from "node:path";
 import { koperasiPoolFactoryAbi } from "@lokartha/shared";
 import { createPublicClient, http } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -75,4 +78,44 @@ describe.skipIf(skip)("testChain", () => {
     const client = createPublicClient({ transport: http(chain.rpcUrl) });
     await expect(client.getChainId()).rejects.toThrow();
   });
+
+  it.each(["SIGTERM", "SIGINT"] as const)(
+    "kills anvil when its parent gets %s",
+    async (signal) => {
+      const child = spawn(
+        "bun",
+        [join(import.meta.dirname, "chain-child.ts")],
+        {
+          stdio: ["ignore", "pipe", "inherit"],
+        },
+      );
+      const [line] = (await once(child.stdout, "data")) as [Buffer];
+      const { pid } = JSON.parse(line.toString()) as { pid: number };
+      expect(isRunning(pid)).toBe(true);
+
+      child.kill(signal);
+      await once(child, "close");
+      await waitUntil(() => !isRunning(pid));
+      expect(isRunning(pid)).toBe(false);
+    },
+  );
 });
+
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function waitUntil(
+  done: () => boolean,
+  timeoutMs = 5_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!done() && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}

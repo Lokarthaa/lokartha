@@ -1,13 +1,20 @@
 import { readFileSync } from "node:fs";
-import { type Address, isAddress } from "viem";
+import { type Address, getAddress, isAddress } from "viem";
 import { z } from "zod";
 
-const EvmAddress = z.custom<Address>(
-  (value) => typeof value === "string" && isAddress(value),
-  { message: "must be a valid EVM address" },
-);
+/** An EVM address, normalised to its EIP-55 checksum form so comparisons never depend on the file's casing. */
+const EvmAddress = z
+  .string()
+  .refine((value): value is Address => isAddress(value), {
+    message: "must be a valid EVM address",
+  })
+  .transform((value) => getAddress(value));
 
-/** The file `contracts/script/Deploy.s.sol` writes to `deployments/<chainId>.json`. */
+/**
+ * The file `contracts/script/Deploy.s.sol` writes to `deployments/<chainId>.json`.
+ * Not strict on purpose: unknown keys are ignored, so a newer deploy script can
+ * add fields without breaking an older API.
+ */
 const ForgeDeployments = z
   .object({
     chainId: z.number().int().positive(),

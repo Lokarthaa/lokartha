@@ -2,6 +2,7 @@ import { type Address, type Hex, isAddress } from "viem";
 import { z } from "zod";
 import { type ChainConfig, SENDERS } from "./chain/config";
 import { readDeployments } from "./chain/deployments";
+import { isAnvilDevKey, LOCAL_CHAIN_ID } from "./chain/dev-keys";
 
 export type WitnessKind = "bank" | "qris" | "payroll" | "ideb";
 
@@ -239,6 +240,17 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
     throw new Error(
       "Invalid environment variables: role keys must be distinct (RELAYER_PRIVATE_KEY, ATTESTOR_PRIVATE_KEY, SCORER_PRIVATE_KEY, BRIDGE_PRIVATE_KEY)",
     );
+  }
+  if (values.CHAIN_ID !== LOCAL_CHAIN_ID) {
+    const known = SENDERS.filter((sender) => isAnvilDevKey(roleKeys[sender]));
+    if (known.length > 0) {
+      const names = known.map(
+        (sender) => `${sender.toUpperCase()}_PRIVATE_KEY`,
+      );
+      throw new Error(
+        `Invalid environment variables: ${names.join(", ")} is a well-known anvil key, which is only allowed on chain ${LOCAL_CHAIN_ID}`,
+      );
+    }
   }
   let deployments: ChainConfig["deployments"];
   try {

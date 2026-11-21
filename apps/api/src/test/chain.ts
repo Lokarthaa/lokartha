@@ -33,6 +33,8 @@ export interface TestChain {
   rpcUrl: string;
   deployments: Deployments;
   keys: TestChainKeys;
+  /** Process id of the anvil child. */
+  pid: number | undefined;
   /** Stops anvil and waits for it to exit. */
   stop(): Promise<void>;
 }
@@ -50,12 +52,18 @@ const KeysFile = z.object({
 
 export interface Anvil {
   rpcUrl: string;
+  pid: number | undefined;
   stop(): Promise<void>;
 }
+
+const KILL_AFTER_MS = 5_000;
+const SIGNALS = ["SIGTERM", "SIGINT"] as const;
 
 /**
  * Starts anvil on a port it picks itself (`--port 0`) and resolves with the
  * URL it reports once it is listening. `args` are extra anvil flags.
+ * The child dies with this process: on exit, and on SIGTERM or SIGINT (the
+ * signal is re-raised once anvil is gone, so the default behaviour holds).
  */
 export async function startAnvil(args: string[] = []): Promise<Anvil> {
   const child = spawn("anvil", ["--port", "0", ...args], {
@@ -64,28 +72,58 @@ export async function startAnvil(args: string[] = []): Promise<Anvil> {
   const killOnExit = (): void => {
     child.kill("SIGKILL");
   };
+  const onSignal = (signal: NodeJS.Signals): void => {
+    killOnExit();
+    removeHandlers();
+    process.kill(process.pid, signal);
+  };
+  const handlers = SIGNALS.map((signal) => {
+    const handler = (): void => onSignal(signal);
+    return [signal, handler] as const;
+  });
+  function removeHandlers(): void {
+    process.off("exit", killOnExit);
+    for (const [signal, handler] of handlers) process.off(signal, handler);
+  }
   process.once("exit", killOnExit);
+  for (const [signal, handler] of handlers) process.on(signal, handler);
 
   const stopped = new Promise<void>((resolve) => {
     child.once("close", () => {
-      process.off("exit", killOnExit);
+      removeHandlers();
       resolve();
     });
   });
   const stop = async (): Promise<void> => {
     if (child.exitCode === null && child.signalCode === null) {
       child.kill("SIGTERM");
+      const escalate = setTimeout(() => child.kill("SIGKILL"), KILL_AFTER_MS);
+      await stopped;
+      clearTimeout(escalate);
+      return;
     }
     await stopped;
   };
 
   try {
     const rpcUrl = await listeningUrl(child);
-    return { rpcUrl, stop };
+    return { rpcUrl, pid: child.pid, stop };
   } catch (error) {
     await stop();
     throw error;
   }
+}
+
+/** Lines that must never reach an error message: anvil's banner prints the dev keys and mnemonic. */
+const SECRET_LINE = /0x[0-9a-fA-F]{64}|private key|mnemonic|test test test/i;
+
+/** The last non-empty output line that holds no key material. */
+function lastSafeLine(output: string): string {
+  const lines = output
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "" && !SECRET_LINE.test(line));
+  return lines.at(-1) ?? "(no output)";
 }
 
 /** Waits for anvil's "Listening on host:port" line. Keeps draining stdout afterwards so anvil never blocks on a full pipe. */
@@ -94,21 +132,27 @@ function listeningUrl(child: ChildProcess): Promise<string> {
     let output = "";
     let found = false;
     const timer = setTimeout(
-      () => reject(new Error(`anvil did not start in time:\n${output}`)),
+      () =>
+        reject(
+          new Error(`anvil did not start in time: ${lastSafeLine(output)}`),
+        ),
       START_TIMEOUT_MS,
     );
-    child.once("error", (error) => {
+    child.once("error", (error: NodeJS.ErrnoException) => {
       clearTimeout(timer);
-      reject(
-        new Error(
-          `cannot run anvil (install Foundry, or set ${SKIP_CHAIN_ENV}=1): ${error.message}`,
-        ),
-      );
+      const hint =
+        error.code === "ENOENT"
+          ? ` (install Foundry, or set ${SKIP_CHAIN_ENV}=1)`
+          : "";
+      reject(new Error(`cannot run anvil${hint}: ${error.message}`));
     });
     child.once("close", (code) => {
       clearTimeout(timer);
-      if (!found)
-        reject(new Error(`anvil exited with code ${code}:\n${output}`));
+      if (!found) {
+        reject(
+          new Error(`anvil exited with code ${code}: ${lastSafeLine(output)}`),
+        );
+      }
     });
     child.stderr?.on("data", (chunk: Buffer) => {
       if (!found) output += chunk.toString();
@@ -163,5 +207,11 @@ export async function testChain(): Promise<TestChain> {
   );
   const deployments = readDeployments(join(fixture, DEPLOYMENTS_FILE));
   const anvil = await startAnvil(["--load-state", join(fixture, STATE_FILE)]);
-  return { rpcUrl: anvil.rpcUrl, deployments, keys, stop: anvil.stop };
+  return {
+    rpcUrl: anvil.rpcUrl,
+    deployments,
+    keys,
+    pid: anvil.pid,
+    stop: anvil.stop,
+  };
 }

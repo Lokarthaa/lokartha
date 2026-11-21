@@ -259,6 +259,22 @@ describe("loadConfig", () => {
       ).toThrow(/distinct/);
     });
 
+    it("rejects well-known anvil keys outside chain 31337", () => {
+      const anvilRelayer =
+        "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
+      expect(() =>
+        loadConfig({
+          ...VALID_ENV,
+          CHAIN_ID: "84532",
+          RELAYER_PRIVATE_KEY: anvilRelayer,
+        }),
+      ).toThrow(/RELAYER_PRIVATE_KEY[\s\S]*anvil/);
+      expect(
+        loadConfig({ ...VALID_ENV, RELAYER_PRIVATE_KEY: anvilRelayer }).chain
+          .keys.relayer,
+      ).toBe(anvilRelayer);
+    });
+
     it("rejects a malformed private key without echoing it", () => {
       const secret = "0xnot-a-key";
       let message = "";

@@ -25,6 +25,15 @@ describe("saltedCommitment", () => {
     expect(saltedCommitment(SALT_A, preimage)).toBe(expected);
   });
 
+  it("matches a pinned vector computed with cast", () => {
+    // cast keccak '{"amount":"5000000","applicationId":"a1"}' gives the preimage
+    // hash 0xb0b5...94e3; cast keccak $(cast abi-encode "f(bytes32,bytes32)" salt hash)
+    // gives the commitment.
+    expect(saltedCommitment(SALT_A, preimage)).toBe(
+      "0x9d56ee7cacc59e3040d980eb8614f9768b9dc8236ccd246c8c3a93cca352d13c",
+    );
+  });
+
   it("changes when the salt changes", () => {
     expect(saltedCommitment(SALT_A, preimage)).not.toBe(
       saltedCommitment(SALT_B, preimage),

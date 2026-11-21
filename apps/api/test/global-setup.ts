@@ -27,6 +27,9 @@ const run = promisify(execFile);
 /** Mnemonic indexes of the funded accounts that hold no role (0-4 and 10 are role accounts). */
 const SPARE_INDEXES = [5, 6, 7, 8, 9];
 const CHAIN_ID = 31337;
+const FORGE_TIMEOUT_MS = 180_000;
+/** Exit status bash gives when `forge` is not on PATH. */
+const COMMAND_NOT_FOUND = 127;
 const DEPLOYMENTS_PATH = join(
   REPO_ROOT,
   "contracts",
@@ -82,18 +85,34 @@ async function deployContracts(rpcUrl: string): Promise<string> {
         "bash",
         rpcUrl,
       ],
-      { cwd: REPO_ROOT, maxBuffer: 64 * 1024 * 1024 },
+      {
+        cwd: REPO_ROOT,
+        maxBuffer: 64 * 1024 * 1024,
+        timeout: FORGE_TIMEOUT_MS,
+      },
     );
     return readFileSync(DEPLOYMENTS_PATH, "utf8");
   } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new Error(
-      `forge script failed (install Foundry, or set ${SKIP_CHAIN_ENV}=1): ${detail}`,
-    );
+    throw new Error(forgeFailure(error));
   } finally {
     if (previous) writeFileSync(DEPLOYMENTS_PATH, previous);
     else rmSync(DEPLOYMENTS_PATH, { force: true });
   }
+}
+
+function forgeFailure(error: unknown): string {
+  const failure = error as {
+    code?: number | string;
+    killed?: boolean;
+    stderr?: string;
+  };
+  const notFound =
+    failure.code === COMMAND_NOT_FOUND || failure.code === "ENOENT";
+  const hint = notFound ? ` (install Foundry, or set ${SKIP_CHAIN_ENV}=1)` : "";
+  const reason = failure.killed
+    ? `timed out after ${FORGE_TIMEOUT_MS} ms`
+    : (failure.stderr ?? "").trim().split("\n").slice(-10).join("\n");
+  return `forge script failed${hint}: ${reason}`;
 }
 
 /** The anvil state as JSON, the format `--load-state` reads. `anvil_dumpState` returns it gzipped and hex-encoded. */

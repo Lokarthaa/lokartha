@@ -31,6 +31,18 @@ describe("parseDeployments", () => {
     expect(parsed.factory).toBe(addr(5));
   });
 
+  it("normalises addresses to their checksum form", () => {
+    const lower = "0x5fbdb2315678afecb367f032d93f642f64180aa3";
+    const parsed = parseDeployments({ ...FORGE_JSON, mockIdrx: lower });
+    expect(parsed.mockIdrx).toBe("0x5FbDB2315678afecb367f032d93F642f64180aa3");
+  });
+
+  it("ignores keys it does not know", () => {
+    expect(() =>
+      parseDeployments({ ...FORGE_JSON, somethingNew: "x" }),
+    ).not.toThrow();
+  });
+
   it("rejects a file without the factory", () => {
     const { koperasiPoolFactory: _factory, ...rest } = FORGE_JSON;
     expect(() => parseDeployments(rest)).toThrow(/koperasiPoolFactory/);
