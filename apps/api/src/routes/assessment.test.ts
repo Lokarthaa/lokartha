@@ -446,27 +446,44 @@ describe("POST /applications/:id/features", () => {
     ]);
   });
 
-  it("raises no PERIOD_GAP for a merged Dec-Feb set and a March application", async () => {
-    // Dec-Feb is 91 days only in a leap year; in other years the merged set is
-    // 90 days, one short of the extractor's 91-day window.
-    const enrolled = await enroll(await koperasi(), WARUNG);
-    await dateApplication(enrolled, "2028-03-10");
+  describe("monthly proofs across the year end", () => {
+    // Nov-Feb is 120 days; Dec-Feb is 90, one short of the extractor's window.
     const winter = shiftedStatement(
       lancar.statement,
-      "2026-08-01",
-      "2027-12-01",
-      91,
+      lancar.statement.periodStart,
+      "2025-11-01",
+      120,
     );
-    for (const month of ["2027-12", "2028-01", "2028-02"]) {
-      await prove(enrolled, lancar, "bank", {
-        month,
-        payload: statementOfMonth(winter, month),
-      });
+    async function proveMonths(
+      enrolled: Enrolled,
+      months: string[],
+    ): Promise<void> {
+      for (const month of months) {
+        await prove(enrolled, lancar, "bank", {
+          month,
+          payload: statementOfMonth(winter, month),
+        });
+      }
     }
-    const response = await features(enrolled);
-    expect(response.status).toBe(201);
-    const body = (await response.json()) as { anomalies: AnomalyCode[] };
-    expect(body.anomalies).not.toContain("PERIOD_GAP");
+
+    it("raises no PERIOD_GAP for November to February and a March application", async () => {
+      const enrolled = await enroll(await koperasi(), WARUNG);
+      await dateApplication(enrolled, "2026-03-10");
+      await proveMonths(enrolled, ["2025-11", "2025-12", "2026-01", "2026-02"]);
+      const response = await features(enrolled);
+      expect(response.status).toBe(201);
+      const body = (await response.json()) as { anomalies: AnomalyCode[] };
+      expect(body.anomalies).not.toContain("PERIOD_GAP");
+    });
+
+    it("answers 422 INCOMPLETE_BANK_EVIDENCE for December to February alone", async () => {
+      const enrolled = await enroll(await koperasi(), WARUNG);
+      await dateApplication(enrolled, "2026-03-10");
+      await proveMonths(enrolled, ["2025-12", "2026-01", "2026-02"]);
+      const response = await features(enrolled);
+      expect(response.status).toBe(422);
+      expect(await errorOf(response)).toBe("INCOMPLETE_BANK_EVIDENCE");
+    });
   });
 
   it("answers 422 INCOMPLETE_BANK_EVIDENCE for two monthly proofs", async () => {

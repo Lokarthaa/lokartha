@@ -1,6 +1,7 @@
 import {
   addDays,
   type BankStatement,
+  daysBetween,
   type PayrollSlips,
   type QrisSettlements,
 } from "@lokartha/shared";
@@ -62,16 +63,32 @@ function newestPerMonth<T>(proofs: Evidence<T>[]): Evidence<T>[] {
   );
 }
 
+/** A merged monthly set must span at least this many days, the extractor's window. */
+const MIN_MERGED_DAYS = 91;
+
 /**
- * The per-month proofs are exactly the calendar months a monthly proof may
- * cover: the three before the application month. The last of them is the month
- * before the application, so the merged period is recent by construction.
+ * The per-month proofs are consecutive calendar months, all among the
+ * `MONTHLY_PROOF_MONTHS` before the application month, ending with the month
+ * right before it, so the merged period is recent by construction.
  */
 function coversPriorMonths(months: string[], applicationDate: string): boolean {
-  const expected = priorMonths(applicationDate, MONTHLY_PROOF_MONTHS).reverse();
+  const allowed = priorMonths(applicationDate, MONTHLY_PROOF_MONTHS);
+  const [nearest] = allowed;
   return (
-    months.length === expected.length &&
-    months.every((month, i) => month === expected[i])
+    months.at(-1) === nearest &&
+    months.every(
+      (month, i) =>
+        allowed.includes(month) &&
+        (i === 0 || month === nextMonth(months[i - 1] as string)),
+    )
+  );
+}
+
+/** Whether the months, first start to last end inclusive, make at least 91 days. */
+function spansEnoughDays(firstMonth: string, lastMonth: string): boolean {
+  return (
+    daysBetween(monthStart(firstMonth), monthEnd(lastMonth)) + 1 >=
+    MIN_MERGED_DAYS
   );
 }
 
@@ -84,9 +101,10 @@ function lastBalance(statement: BankStatement): number {
 /**
  * One bank statement from the stored proofs of an application: the newest
  * full-period proof, else the per-month proofs merged. A merge needs
- * exactly the three calendar months before the application month, of one
- * account, each covering its whole month, with the balance carried from one
- * month to the next.
+ * consecutive calendar months ending with the month before the application
+ * month (at most four back), spanning at least 91 days, of one account, each
+ * covering its whole month, with the balance carried from one month to the
+ * next.
  */
 export function assembleBankStatement(
   proofs: VerifiedBankPayload[],
@@ -105,6 +123,9 @@ export function assembleBankStatement(
       applicationDate,
     )
   ) {
+    return INCOMPLETE;
+  }
+  if (!spansEnoughDays(first.month as string, last.month as string)) {
     return INCOMPLETE;
   }
   for (const [i, proof] of months.entries()) {
@@ -155,6 +176,13 @@ export function assembleQris(
       months.map((p) => p.month as string),
       applicationDate,
     )
+  ) {
+    return INCOMPLETE;
+  }
+  const [first] = months;
+  if (
+    first === undefined ||
+    !spansEnoughDays(first.month as string, last.month as string)
   ) {
     return INCOMPLETE;
   }

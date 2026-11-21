@@ -309,7 +309,7 @@ describe("POST /applications/:id/proofs, accepted proofs", () => {
     expect(JSON.stringify(audit)).not.toContain("KREDIT SIGAP");
   });
 
-  it("accepts a per-month bank proof for one of the three prior months", async () => {
+  it("accepts a per-month bank proof for one of the four prior months", async () => {
     const enrolled = await warung();
     const statement = monthOf(lancar, "2026-10");
     const proof = await makeProof(lancar, "bank", enrolled, {
@@ -459,7 +459,7 @@ describe("POST /applications/:id/proofs, months", () => {
   // Properly signed per-month proofs: only the window check can reject them.
   it.each([
     ["the application month", "2026-11"],
-    ["four months back", "2026-07"],
+    ["five months back", "2026-06"],
     ["the future", "2027-01"],
   ])(
     "answers 422 WRONG_APPLICATION for a signed proof of %s",
@@ -488,7 +488,7 @@ describe("POST /applications/:id/proofs, months", () => {
     expect(await t.db.select().from(sourceProofs)).toHaveLength(0);
   });
 
-  it.each(["2026-08", "2026-09", "2026-10"])(
+  it.each(["2026-07", "2026-08", "2026-09", "2026-10"])(
     "accepts a signed per-month bank proof of %s",
     async (month) => {
       const enrolled = await warung();

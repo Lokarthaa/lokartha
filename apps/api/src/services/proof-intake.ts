@@ -78,7 +78,7 @@ function latest(values: string[]): string | null {
 
 /**
  * Whether the data is recent enough for an application made on
- * `applicationDate`. A monthly bank or QRIS proof is bounded by the three month
+ * `applicationDate`. A monthly bank or QRIS proof is bounded by the four month
  * window instead; the recency of the merged set is judged when evidence is
  * assembled for scoring.
  */

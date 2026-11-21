@@ -19,7 +19,7 @@ const ONE_MINUTE_MS = 60_000;
 
 const ProofBody = z.strictObject({
   proof: z.record(z.string(), z.unknown()),
-  // Any text: a month outside the allowed three is a 422, not a 400.
+  // Any text: a month outside the allowed four is a 422, not a 400.
   month: z.string().max(32).optional(),
 });
 

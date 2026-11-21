@@ -1,5 +1,5 @@
 /** How many calendar months before the application a monthly proof may cover. */
-export const MONTHLY_PROOF_MONTHS = 3;
+export const MONTHLY_PROOF_MONTHS = 4;
 
 const pad2 = (n: number): string => String(n).padStart(2, "0");
 

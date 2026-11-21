@@ -157,7 +157,7 @@ describe("assembleBankStatement", () => {
     ).toBe("INCOMPLETE");
   });
 
-  it("is INCOMPLETE when the months are not the three before the application month", () => {
+  it("is INCOMPLETE when the months do not end the month before the application month", () => {
     const old = ["2026-05", "2026-06", "2026-07"].map((m) => monthly(m));
     expect(assembleBankStatement(old, APPLIED)).toBe("INCOMPLETE");
     // Aug-Oct are the three months before November, not before December.
@@ -180,9 +180,53 @@ describe("assembleBankStatement", () => {
     ).not.toBe("INCOMPLETE");
   });
 
-  it("accepts February to April for a May application in a non-leap year", () => {
+  it("is INCOMPLETE for February to April before a May application in a non-leap year: 89 days", () => {
     const months = ["2027-02", "2027-03", "2027-04"].map((m) => monthly(m));
+    expect(assembleBankStatement(months, "2027-05-15")).toBe("INCOMPLETE");
+  });
+
+  it("accepts January to April for that May application", () => {
+    const months = ["2027-01", "2027-02", "2027-03", "2027-04"].map((m) =>
+      monthly(m),
+    );
     expect(assembleBankStatement(months, "2027-05-15")).not.toBe("INCOMPLETE");
+  });
+
+  it("needs November for a March application: December to February is 90 days", () => {
+    const winter = ["2025-12", "2026-01", "2026-02"].map((m) => monthly(m));
+    expect(assembleBankStatement(winter, "2026-03-10")).toBe("INCOMPLETE");
+    const withNovember = ["2025-11", "2025-12", "2026-01", "2026-02"].map((m) =>
+      monthly(m),
+    );
+    const merged = assembleBankStatement(withNovember, "2026-03-10");
+    expect(merged).toMatchObject({
+      periodStart: "2025-11-01",
+      periodEnd: "2026-02-28",
+    });
+  });
+
+  it("accepts September to November for a December application: exactly 91 days", () => {
+    const months = ["2026-09", "2026-10", "2026-11"].map((m) => monthly(m));
+    expect(assembleBankStatement(months, "2026-12-01")).not.toBe("INCOMPLETE");
+  });
+
+  it("is INCOMPLETE when four months skip one, or do not end the month before", () => {
+    const skipping = ["2026-07", "2026-08", "2026-10"].map((m) => monthly(m));
+    expect(assembleBankStatement(skipping, APPLIED)).toBe("INCOMPLETE");
+    const early = ["2026-06", "2026-07", "2026-08", "2026-09"].map((m) =>
+      monthly(m),
+    );
+    expect(assembleBankStatement(early, APPLIED)).toBe("INCOMPLETE");
+  });
+
+  it("merges four consecutive months", () => {
+    const months = ["2026-07", "2026-08", "2026-09", "2026-10"].map((m) =>
+      monthly(m),
+    );
+    expect(assembleBankStatement(months, APPLIED)).toMatchObject({
+      periodStart: "2026-07-01",
+      periodEnd: "2026-10-31",
+    });
   });
 });
 
@@ -250,7 +294,22 @@ describe("assembleQris", () => {
     ).toBe("INCOMPLETE");
   });
 
-  it("is INCOMPLETE when the months are not the three prior months", () => {
+  it("is INCOMPLETE for QRIS months spanning under 91 days", () => {
+    expect(
+      assembleQris(
+        ["2027-02", "2027-03", "2027-04"].map((m) => qrisMonth(m)),
+        "2027-05-15",
+      ),
+    ).toBe("INCOMPLETE");
+    expect(
+      assembleQris(
+        ["2027-01", "2027-02", "2027-03", "2027-04"].map((m) => qrisMonth(m)),
+        "2027-05-15",
+      ),
+    ).not.toBe("INCOMPLETE");
+  });
+
+  it("is INCOMPLETE when the months are not the prior months", () => {
     expect(
       assembleQris(
         ["2026-05", "2026-06", "2026-07"].map((m) => qrisMonth(m)),
