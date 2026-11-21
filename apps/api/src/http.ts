@@ -1,6 +1,7 @@
-import type { Context } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { z } from "zod";
+import type { Clock } from "./clock";
 import { ApiError, InvalidRequest } from "./errors";
 import { logger } from "./logger";
 
@@ -53,4 +54,38 @@ export function limitBody(maxBytes: number = DEFAULT_BODY_LIMIT_BYTES) {
     maxSize: maxBytes,
     onError: (c) => c.json({ error: "PAYLOAD_TOO_LARGE" }, 413),
   });
+}
+
+export interface RateLimitOptions {
+  /** Who is being limited, for example the user id. */
+  key: (c: Context) => string;
+  /** Requests allowed per window. */
+  max: number;
+  windowMs: number;
+  clock: Clock;
+}
+
+/**
+ * Fixed-window in-memory limiter (429 `RATE_LIMITED`). The counters live in
+ * the closure, so each call gets its own: per app instance, never shared.
+ * Put it after `requireAuth` so the key is a verified user.
+ */
+export function rateLimit(options: RateLimitOptions): MiddlewareHandler {
+  const { key, max, windowMs, clock } = options;
+  const windows = new Map<string, { startMs: number; count: number }>();
+  return async (c, next) => {
+    const nowMs = clock.nowMs();
+    // Drop expired windows so the map stays bounded by active keys.
+    for (const [k, w] of windows) {
+      if (nowMs - w.startMs >= windowMs) windows.delete(k);
+    }
+    const k = key(c);
+    const current = windows.get(k) ?? { startMs: nowMs, count: 0 };
+    if (current.count >= max) {
+      return c.json({ error: "RATE_LIMITED" }, 429);
+    }
+    current.count += 1;
+    windows.set(k, current);
+    await next();
+  };
 }

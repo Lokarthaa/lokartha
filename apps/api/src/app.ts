@@ -7,6 +7,7 @@ import type { Clock } from "./clock";
 import type { ApiConfig } from "./config";
 import type { Db } from "./db/client";
 import { handleError } from "./http";
+import { applicationRoutes } from "./routes/applications";
 import { consentRoutes } from "./routes/consents";
 import { koperasiRoutes } from "./routes/koperasi";
 import { kycRoutes } from "./routes/kyc";
@@ -48,6 +49,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", membershipRoutes);
   app.route("/", consentRoutes);
   app.route("/", kycRoutes(deps));
+  app.route("/", applicationRoutes(deps));
 
   app.notFound((c) => c.json({ error: "NOT_FOUND" }, 404));
   app.onError(handleError);
