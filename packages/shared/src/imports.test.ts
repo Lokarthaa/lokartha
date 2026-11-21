@@ -31,6 +31,9 @@ const BARRELS: ReadonlySet<string> = new Set([
 /** Test data and evaluation code: scoring and extraction must never depend on them. */
 const FIXTURE_SEGMENT = /(?:^|\/)(?:personas|eval)(?:\/|$)/;
 
+/** Dev proofs carry iDeb data, so scoring and extraction must never import them. */
+const PROOFS_SEGMENT = /(?:^|\/)proofs(?:\/|$)/;
+
 function forbiddenSpecifiers(text: string): string[] {
   return [...text.matchAll(SPECIFIER)]
     .map((m) => m[1] ?? "")
@@ -38,6 +41,7 @@ function forbiddenSpecifiers(text: string): string[] {
       (spec) =>
         CREDIT_SEGMENT.test(spec) ||
         FIXTURE_SEGMENT.test(spec) ||
+        PROOFS_SEGMENT.test(spec) ||
         BARRELS.has(spec),
     );
 }
@@ -62,6 +66,8 @@ describe("forbiddenSpecifiers", () => {
     'import { a } from "../eval";',
     'import { a } from "../eval/evaluate";',
     'export * from "../personas";',
+    'import { a } from "../proofs";',
+    'import { signDevProof } from "../proofs/claim";',
   ])("flags %j", (text) => {
     expect(forbiddenSpecifiers(text)).not.toHaveLength(0);
   });
@@ -73,6 +79,7 @@ describe("forbiddenSpecifiers", () => {
     'import { a } from "../features";',
     'import { a } from "./score";',
     'import { a } from "../personas-list";',
+    'import { a } from "../proofs-list";',
     'import { a } from "../evaluate";',
     'import { a } from "zod";',
     'const credit = "../credit";',
