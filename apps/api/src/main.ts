@@ -1,3 +1,4 @@
+import { FixtureEkyc } from "./adapters/ekyc";
 import { createApp } from "./app";
 import { PrivyAuthVerifier } from "./auth/verifier";
 import { systemClock } from "./clock";
@@ -29,6 +30,7 @@ async function start(): Promise<void> {
     clock: systemClock,
     db: createDb(config.databaseUrl),
     auth,
+    ekyc: new FixtureEkyc(),
   });
   const server = Bun.serve({
     hostname: config.host,

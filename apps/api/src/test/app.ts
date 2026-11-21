@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import type { Hono } from "hono";
+import { FixtureEkyc } from "../adapters/ekyc";
 import { createApp } from "../app";
 import type { AppEnv } from "../auth/context";
 import { PrivyAuthVerifier } from "../auth/verifier";
@@ -52,6 +53,13 @@ export interface TestApp {
     path: string,
     body?: unknown,
   ): Promise<Response>;
+  /** Like `call`, with a multipart form body. */
+  callForm(
+    did: string | null,
+    method: string,
+    path: string,
+    form: FormData,
+  ): Promise<Response>;
   /** Id of the user for `did`, created on first sight like a real login. */
   userId(did: string): Promise<string>;
 }
@@ -65,6 +73,7 @@ export async function testApp(): Promise<TestApp> {
     clock,
     db: t.db,
     auth: new PrivyAuthVerifier(TEST_APP_ID, testVerificationKeyPem, clock),
+    ekyc: new FixtureEkyc(),
   });
 
   async function call(
@@ -83,12 +92,25 @@ export async function testApp(): Promise<TestApp> {
     });
   }
 
+  async function callForm(
+    did: string | null,
+    method: string,
+    path: string,
+    form: FormData,
+  ): Promise<Response> {
+    // No Content-Type: the runtime adds the multipart boundary itself.
+    const headers: Record<string, string> = {};
+    if (did) headers.Authorization = `Bearer ${await signTestToken(did)}`;
+    return app.request(path, { method, headers, body: form });
+  }
+
   return {
     app,
     db: t.db,
     reset: t.reset,
     close: t.close,
     call,
+    callForm,
     async userId(did) {
       await call(did, "GET", "/me");
       const [row] = await t.db
@@ -128,4 +150,29 @@ export async function seedKoperasi(
   if (response.status !== 201) throw new Error("koperasi seed failed");
   const { id } = (await response.json()) as { id: string };
   return { koperasiId: id, officerDid, managerDid, supervisorDid };
+}
+
+/** Make `did` an active borrower of `koperasiId`: request, then manager approval. */
+export async function seedBorrowerMember(
+  t: TestApp,
+  koperasiId: string,
+  managerDid: string,
+  did: string,
+): Promise<void> {
+  const requested = await t.call(did, "POST", "/memberships", {
+    koperasiId,
+    businessProfile: {
+      businessName: "Warung Contoh",
+      businessType: "grocery",
+      address: "Jl. Uji No. 1",
+    },
+  });
+  if (requested.status !== 201) throw new Error("membership seed failed");
+  const { id } = (await requested.json()) as { id: string };
+  const approved = await t.call(
+    managerDid,
+    "POST",
+    `/memberships/${id}/approve`,
+  );
+  if (approved.status !== 200) throw new Error("membership approval failed");
 }

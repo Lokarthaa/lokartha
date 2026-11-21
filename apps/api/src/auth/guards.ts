@@ -7,10 +7,11 @@ import {
   type KOPERASI_ROLES,
   koperasiMembers,
 } from "../db/schema";
-import { NotFound } from "../errors";
+import { InvalidRequest, NotFound } from "../errors";
 import type { AppEnv } from "./context";
 
 type Role = (typeof KOPERASI_ROLES)[number];
+export type BorrowerRow = typeof borrowers.$inferSelect;
 export type MembershipRow = typeof koperasiMembers.$inferSelect;
 export type ApplicationRow = typeof applications.$inferSelect;
 
@@ -43,6 +44,46 @@ export async function requireKoperasiRole(
     .limit(1);
   if (!membership) throw new NotFound();
   return membership;
+}
+
+/**
+ * The caller's borrower record in a koperasi where they are an active
+ * borrower member. `koperasiId` picks one when the caller belongs to several;
+ * without it, exactly one active membership must exist. No active borrower
+ * membership at all is `NotFound`; an unresolved choice is `InvalidRequest`.
+ */
+export async function requireActiveBorrower(
+  c: Context<AppEnv>,
+  koperasiId?: string,
+): Promise<BorrowerRow> {
+  if (koperasiId !== undefined && !Uuid.safeParse(koperasiId).success) {
+    throw new NotFound();
+  }
+  const rows = await c.var.db
+    .select({ borrower: borrowers })
+    .from(koperasiMembers)
+    .innerJoin(
+      borrowers,
+      and(
+        eq(borrowers.userId, koperasiMembers.userId),
+        eq(borrowers.koperasiId, koperasiMembers.koperasiId),
+      ),
+    )
+    .where(
+      and(
+        eq(koperasiMembers.userId, c.var.user.id),
+        eq(koperasiMembers.role, "borrower"),
+        eq(koperasiMembers.status, "active"),
+        koperasiId === undefined
+          ? undefined
+          : eq(koperasiMembers.koperasiId, koperasiId),
+      ),
+    )
+    .limit(2);
+  const [first, second] = rows;
+  if (!first) throw new NotFound();
+  if (second) throw new InvalidRequest();
+  return first.borrower;
 }
 
 async function findApplication(

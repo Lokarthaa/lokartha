@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import type { Ekyc } from "./adapters/ekyc";
 import type { AppEnv } from "./auth/context";
 import { requireAuth } from "./auth/middleware";
 import type { AuthVerifier } from "./auth/verifier";
@@ -6,7 +7,9 @@ import type { Clock } from "./clock";
 import type { ApiConfig } from "./config";
 import type { Db } from "./db/client";
 import { handleError } from "./http";
+import { consentRoutes } from "./routes/consents";
 import { koperasiRoutes } from "./routes/koperasi";
+import { kycRoutes } from "./routes/kyc";
 import { meRoutes } from "./routes/me";
 import { membershipRoutes } from "./routes/memberships";
 
@@ -15,6 +18,7 @@ export interface AppDeps {
   clock: Clock;
   db: Db;
   auth: AuthVerifier;
+  ekyc: Ekyc;
 }
 
 export function createApp(deps: AppDeps): Hono<AppEnv> {
@@ -42,6 +46,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", meRoutes);
   app.route("/", koperasiRoutes);
   app.route("/", membershipRoutes);
+  app.route("/", consentRoutes);
+  app.route("/", kycRoutes(deps));
 
   app.notFound((c) => c.json({ error: "NOT_FOUND" }, 404));
   app.onError(handleError);
