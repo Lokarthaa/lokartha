@@ -116,3 +116,22 @@ export {
   type PersonaData,
   type PersonaId,
 } from "./personas";
+export {
+  BindingRef,
+  buildContext,
+  claimIdentifier,
+  DEFAULT_MAX_AGE_S,
+  type DevProof,
+  DevProofSchema,
+  DevProofVerifier,
+  MAX_FUTURE_SKEW_S,
+  PROVIDERS,
+  type ProofExpectation,
+  type ProofRejectReason,
+  type ProofVerifier,
+  type SourceKind,
+  serializeClaim,
+  signDevProof,
+  type VerifiedSource,
+  type VerifyResult,
+} from "./proofs";
