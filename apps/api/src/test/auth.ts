@@ -28,6 +28,8 @@ export interface TestTokenOptions {
   exp?: number;
   /** Signing key; defaults to the key `testVerificationKeyPem` verifies. */
   key?: CryptoKey;
+  /** Issue time in epoch seconds, for an app whose clock is not `TEST_NOW_S`. */
+  nowS?: number;
 }
 
 /** A Privy-shaped access token (ES256, iss `privy.io`) for `did`. */
@@ -35,7 +37,7 @@ export function signTestToken(
   did: string,
   options: TestTokenOptions = {},
 ): Promise<string> {
-  const now = TEST_NOW_S;
+  const now = options.nowS ?? TEST_NOW_S;
   return new SignJWT({})
     .setProtectedHeader({ alg: ALGORITHM, typ: "JWT" })
     .setIssuer("privy.io")

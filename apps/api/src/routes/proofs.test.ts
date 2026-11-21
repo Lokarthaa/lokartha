@@ -490,10 +490,27 @@ describe("POST /applications/:id/proofs, rejected proofs", () => {
 });
 
 describe("POST /applications/:id/proofs, months", () => {
+  // Properly signed per-month proofs: only the window check can reject them.
   it.each([
     ["the application month", "2026-11"],
     ["four months back", "2026-07"],
     ["the future", "2027-01"],
+  ])(
+    "answers 422 WRONG_APPLICATION for a signed proof of %s",
+    async (_name, month) => {
+      const enrolled = await warung();
+      const proof = await makeProof(lancar, "bank", enrolled, {
+        month,
+        payload: monthOf(lancar, month),
+      });
+      const response = await submit(enrolled, proof, month);
+      expect(response.status).toBe(422);
+      expect(await response.json()).toEqual({ error: "WRONG_APPLICATION" });
+      expect(await t.db.select().from(sourceProofs)).toHaveLength(0);
+    },
+  );
+
+  it.each([
     ["a malformed month", "2026-1"],
     ["text", "last month"],
   ])("answers 422 WRONG_APPLICATION for %s", async (_name, month) => {
@@ -504,6 +521,20 @@ describe("POST /applications/:id/proofs, months", () => {
     expect(await response.json()).toEqual({ error: "WRONG_APPLICATION" });
     expect(await t.db.select().from(sourceProofs)).toHaveLength(0);
   });
+
+  it.each(["2026-08", "2026-09", "2026-10"])(
+    "accepts a signed per-month bank proof of %s",
+    async (month) => {
+      const enrolled = await warung();
+      const proof = await makeProof(lancar, "bank", enrolled, {
+        month,
+        payload: monthOf(lancar, month),
+      });
+      const response = await submit(enrolled, proof, month);
+      expect(response.status).toBe(201);
+      expect(await response.json()).toMatchObject({ kind: "bank", month });
+    },
+  );
 
   it("answers 422 WRONG_APPLICATION when the proof url month differs from the body month", async () => {
     const enrolled = await warung();
@@ -524,17 +555,6 @@ describe("POST /applications/:id/proofs, months", () => {
     });
     const response = await submit(enrolled, proof);
     expect(await errorOf(response)).toBe("WRONG_APPLICATION");
-  });
-
-  it("answers 422 STALE_DATA for an allowed month that ended too long ago", async () => {
-    const enrolled = await warung();
-    const proof = await makeProof(lancar, "bank", enrolled, {
-      month: "2026-08",
-      payload: monthOf(lancar, "2026-08"),
-    });
-    const response = await submit(enrolled, proof, "2026-08");
-    expect(response.status).toBe(422);
-    expect(await response.json()).toEqual({ error: "STALE_DATA" });
   });
 });
 
@@ -900,5 +920,78 @@ describe("POST /applications/:id/ideb-upload", () => {
     const path = `/applications/${mine.application.id}/ideb-upload`;
     expect((await t.callForm(other.did, "POST", path, form)).status).toBe(404);
     expect((await t.callForm(null, "POST", path, form)).status).toBe(401);
+  });
+});
+
+describe("proof intake after creating the application over HTTP", () => {
+  const NOW_MS = Date.UTC(2026, 10, 1);
+  const PNG = new Uint8Array(1024).fill(0);
+  PNG.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+  it("accepts a bank proof for an application dated on the clock day", async () => {
+    const e = await testApp({ devWitnesses: WITNESSES }, NOW_MS);
+    try {
+      const koperasi = await seedKoperasi(e, "alpha");
+      await seedBorrowerMember(
+        e,
+        koperasi.koperasiId,
+        koperasi.managerDid,
+        WARUNG,
+      );
+      const kyc = new FormData();
+      kyc.set("ktp", new File([PNG], "a.png", { type: "image/png" }));
+      kyc.set("selfie", new File([PNG], "b.png", { type: "image/png" }));
+      kyc.set("fixtureId", "warung_qris_lancar");
+      kyc.set("koperasiId", koperasi.koperasiId);
+      expect((await e.callForm(WARUNG, "POST", "/kyc", kyc)).status).toBe(201);
+      for (const body of [cashflow, credit]) {
+        const response = await e.call(WARUNG, "POST", "/consents", {
+          ...body,
+          koperasiId: koperasi.koperasiId,
+        });
+        expect(response.status).toBe(201);
+      }
+
+      const created = await e.call(WARUNG, "POST", "/applications", {
+        koperasiId: koperasi.koperasiId,
+        amount: 2_000_000,
+        tenorWeeks: 8,
+        purpose: "stok barang",
+      });
+      expect(created.status).toBe(201);
+      const application = (await created.json()) as {
+        id: string;
+        applicationRef: string;
+        applicationDate: string;
+      };
+      expect(application.applicationDate).toBe(PERSONA_APPLICATION_DATE);
+
+      const [borrower] = await e.db.select().from(borrowers);
+      if (!borrower) throw new Error("no borrower");
+      const proof = await signDevProof({
+        kind: "bank",
+        url: URLS.bank,
+        payload: lancar.statement,
+        binding: {
+          applicationRef: application.applicationRef,
+          applicantRef: borrower.applicantRef,
+        },
+        timestampS: NOW_MS / 1000 - 60,
+        privateKey: KEYS.bank,
+      });
+      const response = await e.call(
+        WARUNG,
+        "POST",
+        `/applications/${application.id}/proofs`,
+        { proof },
+      );
+      expect(response.status).toBe(201);
+      expect(await response.json()).toMatchObject({
+        kind: "bank",
+        month: null,
+      });
+    } finally {
+      await e.close();
+    }
   });
 });

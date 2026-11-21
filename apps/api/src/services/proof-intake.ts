@@ -31,6 +31,11 @@ const CASHFLOW_FRESH_DAYS = 30;
 /** How many months before the application month a payroll slip may be the last. */
 const PAYROLL_FRESH_MONTHS = 2;
 const IDEB_FRESH_S = 30 * SECONDS_PER_DAY;
+/** The unique constraints that make a proof single-use. */
+const PROOF_UNIQUE_CONSTRAINTS = [
+  "source_proofs_claim_identifier_unique",
+  "source_proofs_nullifier_unique",
+] as const;
 
 export interface IntakeDeps {
   db: Db;
@@ -84,12 +89,19 @@ function latest(values: string[]): string | null {
   );
 }
 
-/** Whether the data is recent enough for an application made on `applicationDate`. */
+/**
+ * Whether the data is recent enough for an application made on
+ * `applicationDate`. A monthly bank or QRIS proof is bounded by the three month
+ * window instead; the recency of the merged set is judged when evidence is
+ * assembled for scoring.
+ */
 function isFresh(
   source: VerifiedSource,
+  month: string | null,
   applicationDate: string,
   ageS: number,
 ): boolean {
+  if (month !== null) return true;
   const earliest = addDays(applicationDate, -CASHFLOW_FRESH_DAYS);
   switch (source.kind) {
     case "bank":
@@ -160,7 +172,14 @@ export async function intakeProof(
         .where(eq(sourceProofs.claimIdentifier, result.claimIdentifier))
         .limit(1);
       if (existing) throw new ApiError(409, "PROOF_REUSED");
-      if (!isFresh(source, applicationDate, nowS - result.timestampS)) {
+      if (
+        !isFresh(
+          source,
+          result.month,
+          applicationDate,
+          nowS - result.timestampS,
+        )
+      ) {
         throw new ApiError(422, "STALE_DATA");
       }
 
@@ -225,8 +244,10 @@ export async function intakeProof(
       return { id: proof.id, kind: source.kind, month: result.month };
     });
   } catch (error) {
-    // A racing request with the same proof loses at the unique constraints.
-    if (isUniqueViolation(error)) throw new ApiError(409, "PROOF_REUSED");
+    // A racing request with the same proof loses at the unique constraints;
+    // any other unique violation is a different bug and rethrows.
+    if (isUniqueViolation(error, PROOF_UNIQUE_CONSTRAINTS))
+      throw new ApiError(409, "PROOF_REUSED");
     throw error;
   }
 }

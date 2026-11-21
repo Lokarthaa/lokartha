@@ -67,12 +67,15 @@ export interface TestApp {
 /**
  * The app wired to a fresh test database and a test-key Privy verifier.
  * `overrides` replace fields of `testConfig`, for example `devWitnesses`.
+ * The clock is frozen at `nowMs`, and the tokens the helpers sign match it.
  */
 export async function testApp(
   overrides: Partial<ApiConfig> = {},
+  nowMs: number = TEST_NOW_MS,
 ): Promise<TestApp> {
   const t: TestDb = await testDb();
-  const clock = fixedClock(TEST_NOW_MS);
+  const clock = fixedClock(nowMs);
+  const nowS = Math.floor(nowMs / 1000);
   const app = createApp({
     config: { ...testConfig, ...overrides },
     clock,
@@ -88,7 +91,8 @@ export async function testApp(
     body?: unknown,
   ): Promise<Response> {
     const headers: Record<string, string> = {};
-    if (did) headers.Authorization = `Bearer ${await signTestToken(did)}`;
+    if (did)
+      headers.Authorization = `Bearer ${await signTestToken(did, { nowS })}`;
     if (body !== undefined) headers["Content-Type"] = "application/json";
     return app.request(path, {
       method,
@@ -105,7 +109,8 @@ export async function testApp(
   ): Promise<Response> {
     // No Content-Type: the runtime adds the multipart boundary itself.
     const headers: Record<string, string> = {};
-    if (did) headers.Authorization = `Bearer ${await signTestToken(did)}`;
+    if (did)
+      headers.Authorization = `Bearer ${await signTestToken(did, { nowS })}`;
     return app.request(path, { method, headers, body: form });
   }
 
