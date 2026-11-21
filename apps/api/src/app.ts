@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { cors } from "hono/cors";
 import type { Ekyc } from "./adapters/ekyc";
 import type { AppEnv } from "./auth/context";
 import { requireAuth } from "./auth/middleware";
@@ -39,6 +40,19 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
       "default-src 'none'; frame-ancestors 'none'",
     );
   });
+
+  // The preflight must not need a token, so CORS sits before authentication.
+  // With no configured origin the middleware is absent: no CORS headers at all.
+  if (deps.config.corsOrigins.length > 0) {
+    app.use(
+      cors({
+        origin: deps.config.corsOrigins,
+        credentials: false,
+        allowHeaders: ["Authorization", "Content-Type"],
+        allowMethods: ["GET", "POST", "DELETE"],
+      }),
+    );
+  }
 
   app.get("/health", (c) => c.json({ ok: true }));
 

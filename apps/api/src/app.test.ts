@@ -24,3 +24,70 @@ describe("GET /health", () => {
     expect(await response.json()).toEqual({ error: "NOT_FOUND" });
   });
 });
+
+describe("CORS", () => {
+  const ALLOWED = "https://app.example.test";
+  const OTHER = "https://evil.example.test";
+  let cors: TestApp;
+  beforeAll(async () => {
+    cors = await testApp({ corsOrigins: [ALLOWED] });
+  });
+  afterAll(async () => {
+    await cors.close();
+  });
+
+  const withOrigin = (origin: string) => ({ headers: { Origin: origin } });
+
+  it("allows a listed origin without credentials", async () => {
+    const response = await cors.app.request("/health", withOrigin(ALLOWED));
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe(ALLOWED);
+    expect(response.headers.get("Access-Control-Allow-Credentials")).toBeNull();
+  });
+
+  it("sends no allow-origin header to another origin", async () => {
+    const response = await cors.app.request("/health", withOrigin(OTHER));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBeNull();
+  });
+
+  it("answers the preflight of a listed origin with 204 and no token", async () => {
+    const response = await cors.app.request("/applications", {
+      method: "OPTIONS",
+      headers: {
+        Origin: ALLOWED,
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "authorization,content-type",
+      },
+    });
+    expect(response.status).toBe(204);
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe(ALLOWED);
+    expect(response.headers.get("Access-Control-Allow-Methods")).toBe(
+      "GET,POST,DELETE",
+    );
+    expect(response.headers.get("Access-Control-Allow-Headers")).toBe(
+      "Authorization,Content-Type",
+    );
+    expect(response.headers.get("Access-Control-Allow-Credentials")).toBeNull();
+  });
+
+  it("gives the preflight of another origin no allow-origin header", async () => {
+    const response = await cors.app.request("/applications", {
+      method: "OPTIONS",
+      headers: { Origin: OTHER, "Access-Control-Request-Method": "POST" },
+    });
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBeNull();
+  });
+
+  it("adds no CORS headers at all when no origin is configured", async () => {
+    const response = await t.app.request("/health", withOrigin(ALLOWED));
+    expect(
+      [...response.headers.keys()].filter((k) => /^access-control/i.test(k)),
+    ).toEqual([]);
+    const preflight = await t.app.request("/applications", {
+      method: "OPTIONS",
+      headers: { Origin: ALLOWED, "Access-Control-Request-Method": "POST" },
+    });
+    expect(preflight.headers.get("Access-Control-Allow-Origin")).toBeNull();
+    expect(preflight.headers.get("Access-Control-Allow-Methods")).toBeNull();
+  });
+});
