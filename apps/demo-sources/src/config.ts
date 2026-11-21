@@ -40,6 +40,33 @@ const SIGNER_VARIABLES: Record<SourceKind, string> = {
   ideb: "DEMO_SOURCES_IDEB_SIGNER_KEY",
 };
 
+/**
+ * The origin of an http(s) url that has no credentials, path (other than
+ * "/"), query or fragment; undefined for anything else.
+ */
+function originOf(value: string): string | undefined {
+  if (value.includes("?") || value.includes("#")) {
+    return undefined;
+  }
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return undefined;
+  }
+  const httpLike = url.protocol === "http:" || url.protocol === "https:";
+  const bare = url.pathname === "/" && !url.username && !url.password;
+  return httpLike && bare ? url.origin : undefined;
+}
+
+/** The configured public origin, else localhost on `port`. */
+export function resolvePublicBaseUrl(
+  configured: string | undefined,
+  port: number,
+): string {
+  return configured ?? `http://localhost:${port}`;
+}
+
 function isUsableKey(value: string): boolean {
   if (!/^0x[0-9a-fA-F]{64}$/.test(value)) {
     return false;
@@ -65,7 +92,13 @@ const EnvSchema = z.object({
   DEMO_SOURCES_QRIS_SIGNER_KEY: SignerKey,
   DEMO_SOURCES_HR_SIGNER_KEY: SignerKey,
   DEMO_SOURCES_IDEB_SIGNER_KEY: SignerKey,
-  DEMO_SOURCES_PUBLIC_URL: z.url().optional(),
+  DEMO_SOURCES_PUBLIC_URL: z
+    .string()
+    .refine((value) => originOf(value) !== undefined, {
+      message: "must be an http(s) origin without path, query or fragment",
+    })
+    .transform((value) => originOf(value) as string)
+    .optional(),
   DEMO_SOURCES_PERSONA_SEED: z.coerce
     .number({ message: "must be a non-negative integer" })
     .int({ message: "must be a non-negative integer" })
@@ -138,9 +171,10 @@ export function loadConfig(
     signerKeys,
     personaSeed: values.DEMO_SOURCES_PERSONA_SEED,
     production: env.NODE_ENV === "production",
-    publicBaseUrl:
-      values.DEMO_SOURCES_PUBLIC_URL ??
-      `http://localhost:${values.DEMO_SOURCES_PORT}`,
+    publicBaseUrl: resolvePublicBaseUrl(
+      values.DEMO_SOURCES_PUBLIC_URL,
+      values.DEMO_SOURCES_PORT,
+    ),
     port: values.DEMO_SOURCES_PORT,
   };
 }

@@ -96,6 +96,18 @@ describe("login", () => {
     expect(res.status).toBe(400);
   });
 
+  it("answers 413 for a login body over 4096 bytes", async () => {
+    const { app } = harness();
+    const res = await loginRequest(
+      app,
+      "bank",
+      "warung_qris_lancar",
+      "x".repeat(5000),
+    );
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ error: "PAYLOAD_TOO_LARGE" });
+  });
+
   it("limits failed attempts to 10 per minute per IP", async () => {
     const { app, advance } = harness();
     for (let i = 0; i < 10; i++) {
@@ -537,10 +549,28 @@ describe("loadConfig", () => {
     ).toBe("http://localhost:4100");
   });
 
-  it("rejects a public base url that is not a url", () => {
+  it.each([
+    "not a url",
+    "ftp://tiruan.example.test",
+    "javascript:alert(1)",
+    "https://tiruan.example.test/app",
+    "https://tiruan.example.test/?x=1",
+    "https://tiruan.example.test?",
+    "https://tiruan.example.test#frag",
+    "https://user:pass@tiruan.example.test",
+  ])("rejects public base url %j", (url) => {
     expect(() =>
-      loadConfig({ ...VALID, DEMO_SOURCES_PUBLIC_URL: "not a url" }),
+      loadConfig({ ...VALID, DEMO_SOURCES_PUBLIC_URL: url }),
     ).toThrow("DEMO_SOURCES_PUBLIC_URL");
+  });
+
+  it("stores the origin of the public base url", () => {
+    expect(
+      loadConfig({
+        ...VALID,
+        DEMO_SOURCES_PUBLIC_URL: "https://Tiruan.example.test:8443/",
+      }).publicBaseUrl,
+    ).toBe("https://tiruan.example.test:8443");
   });
 
   it("rejects a session secret shorter than 32 characters", () => {

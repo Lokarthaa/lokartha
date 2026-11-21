@@ -34,11 +34,12 @@ async function postProof(
   svc: string,
   body: unknown,
   cookie?: string,
+  contentType = "application/json",
 ): Promise<Response> {
   return await app.request(`/${svc}/api/dev-proof`, {
     method: "POST",
     headers: {
-      "content-type": "application/json",
+      "content-type": contentType,
       ...(cookie ? { cookie } : {}),
     },
     body: typeof body === "string" ? body : JSON.stringify(body),
@@ -88,23 +89,55 @@ describe("POST /{svc}/api/dev-proof", () => {
     },
   );
 
-  it("carries exactly the data the endpoint serves", async () => {
-    const { app } = harness();
-    const cookie = await login(app, "hr", "pekerja_informal_bergaji");
-    const served = await app.request("/hr/api/slips", {
-      headers: { cookie },
-    });
-    const res = await postProof(
-      app,
-      "hr",
-      { applicationRef: APPLICATION, applicantRef: APPLICANT },
-      cookie,
-    );
-    const proof = DevProofSchema.parse(await res.json());
-    expect(JSON.parse(proof.extractedParameterValues.data)).toEqual(
-      await served.json(),
-    );
-  });
+  it.each(CASES)(
+    "carries exactly the data the %s endpoint serves for %s",
+    async (kind, persona) => {
+      const { app } = harness();
+      const { prefix, endpoints } = service(kind);
+      const cookie = await login(app, prefix, persona);
+      const served = await app.request(
+        `/${prefix}${endpoints[0]?.path as string}`,
+        { headers: { cookie } },
+      );
+      const res = await postProof(
+        app,
+        prefix,
+        { applicationRef: APPLICATION, applicantRef: APPLICANT },
+        cookie,
+      );
+      const proof = DevProofSchema.parse(await res.json());
+      expect(JSON.parse(proof.extractedParameterValues.data)).toEqual(
+        await served.json(),
+      );
+    },
+  );
+
+  it.each(["bank", "qris"] as const)(
+    "carries exactly the per-month data the %s endpoint serves",
+    async (kind) => {
+      const { app } = harness();
+      const { prefix, endpoints } = service(kind);
+      const cookie = await login(app, prefix, "warung_qris_lancar");
+      const served = await app.request(
+        `/${prefix}${endpoints[0]?.path as string}?month=2026-09`,
+        { headers: { cookie } },
+      );
+      const res = await postProof(
+        app,
+        prefix,
+        {
+          applicationRef: APPLICATION,
+          applicantRef: APPLICANT,
+          month: "2026-09",
+        },
+        cookie,
+      );
+      const proof = DevProofSchema.parse(await res.json());
+      const data: unknown = JSON.parse(proof.extractedParameterValues.data);
+      expect(data).toEqual(await served.json());
+      expect(JSON.stringify(data)).toContain("2026-09");
+    },
+  );
 
   it("signs the absolute data url, from the public base url when set", async () => {
     const { app } = harness({ publicBaseUrl: "https://tiruan.example.test/" });
@@ -185,12 +218,66 @@ describe("POST /{svc}/api/dev-proof", () => {
       { applicationRef: APPLICATION, applicantRef: APPLICANT, month: "2026-1" },
     ],
     ["not json", "{nope"],
+    [
+      "unexpected key",
+      { applicationRef: APPLICATION, applicantRef: APPLICANT, extra: 1 },
+    ],
   ])("rejects an invalid body (%s) with 400", async (_name, body) => {
     const { app } = harness();
     const cookie = await login(app, "bank", "warung_qris_lancar");
     const res = await postProof(app, "bank", body, cookie);
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: "INVALID_REQUEST" });
+  });
+
+  it("answers 415 unless the body is JSON, ignoring content-type parameters", async () => {
+    const { app } = harness();
+    const cookie = await login(app, "bank", "warung_qris_lancar");
+    const body = { applicationRef: APPLICATION, applicantRef: APPLICANT };
+    for (const type of [
+      "text/plain",
+      "application/x-www-form-urlencoded",
+      "",
+    ]) {
+      const res = await postProof(app, "bank", body, cookie, type);
+      expect(res.status).toBe(415);
+      expect(await res.json()).toEqual({ error: "UNSUPPORTED_MEDIA_TYPE" });
+    }
+    const withParams = await postProof(
+      app,
+      "bank",
+      body,
+      cookie,
+      "Application/JSON; charset=utf-8",
+    );
+    expect(withParams.status).toBe(200);
+  });
+
+  it("answers 413 for a body over 4096 bytes", async () => {
+    const { app } = harness();
+    const cookie = await login(app, "bank", "warung_qris_lancar");
+    const big = {
+      applicationRef: APPLICATION,
+      applicantRef: APPLICANT,
+      padding: "x".repeat(5000),
+    };
+    const res = await postProof(app, "bank", big, cookie);
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ error: "PAYLOAD_TOO_LARGE" });
+  });
+
+  it("checks in order: 401, then 413, then 415, then 400", async () => {
+    const { app } = harness();
+    const cookie = await login(app, "bank", "warung_qris_lancar");
+    const big = "x".repeat(5000);
+    expect((await postProof(app, "bank", big)).status).toBe(401);
+    expect(
+      (await postProof(app, "bank", big, cookie, "text/plain")).status,
+    ).toBe(413);
+    expect(
+      (await postProof(app, "bank", "{}", cookie, "text/plain")).status,
+    ).toBe(415);
+    expect((await postProof(app, "bank", "{}", cookie)).status).toBe(400);
   });
 
   it.each(["hr", "ideb"] as const)(

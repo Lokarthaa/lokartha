@@ -1,8 +1,13 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { generatePersona, PERSONA_IDS, type PersonaId } from "@lokartha/shared";
 import { type Context, Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { getCookie, setCookie } from "hono/cookie";
-import { DEFAULT_PORT, type DemoSourcesConfig } from "./config";
+import {
+  DEFAULT_PORT,
+  type DemoSourcesConfig,
+  resolvePublicBaseUrl,
+} from "./config";
 import { homePage, loginPage } from "./pages";
 import { DevProofRequest, signServiceProof, supportsMonth } from "./proofs";
 import { createLoginLimiter } from "./rate-limit";
@@ -13,6 +18,17 @@ const SESSION_COOKIE = "tiruan_session";
 const LOGIN_FAILURE_LIMIT = 10;
 const LOGIN_WINDOW_MS = 60_000;
 const UNKNOWN_IP = "unknown";
+const MAX_BODY_BYTES = 4096;
+
+const limitBody = bodyLimit({
+  maxSize: MAX_BODY_BYTES,
+  onError: (c) => c.json({ error: "PAYLOAD_TOO_LARGE" }, 413),
+});
+
+function isJson(c: Context): boolean {
+  const type = c.req.header("content-type")?.split(";")[0]?.trim();
+  return type?.toLowerCase() === "application/json";
+}
 
 export interface AppOptions {
   /** Resolves the client address used to rate-limit logins. */
@@ -53,7 +69,7 @@ export function createApp(
   options: AppOptions = {},
 ): Hono {
   const now = config.now ?? Date.now;
-  const baseUrl = config.publicBaseUrl ?? `http://localhost:${DEFAULT_PORT}`;
+  const baseUrl = resolvePublicBaseUrl(config.publicBaseUrl, DEFAULT_PORT);
   const clientIp = options.clientIp ?? defaultClientIp;
   const limiter = createLoginLimiter({
     limit: LOGIN_FAILURE_LIMIT,
@@ -101,7 +117,7 @@ export function createApp(
 
     routes.get("/login", (c) => c.html(loginPage(service)));
 
-    routes.post("/login", async (c) => {
+    routes.post("/login", limitBody, async (c) => {
       const ip = clientIp(c);
       if (limiter.isBlocked(ip)) {
         c.header("Retry-After", String(limiter.retryAfterS(ip)));
@@ -171,34 +187,48 @@ export function createApp(
         return c.json(result.payload);
       };
 
-    routes.post("/api/dev-proof", async (c) => {
-      const persona = sessionPersona(c, service);
-      if (!persona) {
-        return c.json({ error: "UNAUTHENTICATED" }, 401);
-      }
-      const body = await c.req.json().catch(() => undefined);
-      const request = DevProofRequest.safeParse(body);
-      if (!request.success) {
-        return c.json({ error: "INVALID_REQUEST" }, 400);
-      }
-      const { month } = request.data;
-      if (month !== undefined && !supportsMonth(service.kind)) {
-        return c.json({ error: "MONTH_NOT_SUPPORTED" }, 400);
-      }
-      const result = payloadFor(service.kind, personaData(persona), month);
-      if (!result.ok) {
-        return c.json({ error: result.error }, result.status);
-      }
-      const proof = await signServiceProof({
-        service,
-        payload: result.payload,
-        request: request.data,
-        baseUrl,
-        timestampS: Math.floor(now() / 1000),
-        privateKey: config.signerKeys[service.kind],
-      });
-      return c.json(proof);
-    });
+    // Check order: 401 (no session), 413 (over 4096 bytes), 415 (not JSON),
+    // 400 (bad body or month), then the payload (404) and the signature.
+    routes.post(
+      "/api/dev-proof",
+      async (c, next) => {
+        return sessionPersona(c, service)
+          ? await next()
+          : c.json({ error: "UNAUTHENTICATED" }, 401);
+      },
+      limitBody,
+      async (c) => {
+        const persona = sessionPersona(c, service);
+        if (!persona) {
+          return c.json({ error: "UNAUTHENTICATED" }, 401);
+        }
+        if (!isJson(c)) {
+          return c.json({ error: "UNSUPPORTED_MEDIA_TYPE" }, 415);
+        }
+        const body = await c.req.json().catch(() => undefined);
+        const request = DevProofRequest.safeParse(body);
+        if (!request.success) {
+          return c.json({ error: "INVALID_REQUEST" }, 400);
+        }
+        const { month } = request.data;
+        if (month !== undefined && !supportsMonth(service.kind)) {
+          return c.json({ error: "MONTH_NOT_SUPPORTED" }, 400);
+        }
+        const result = payloadFor(service.kind, personaData(persona), month);
+        if (!result.ok) {
+          return c.json({ error: result.error }, result.status);
+        }
+        const proof = await signServiceProof({
+          service,
+          payload: result.payload,
+          request: request.data,
+          baseUrl,
+          timestampS: Math.floor(now() / 1000),
+          privateKey: config.signerKeys[service.kind],
+        });
+        return c.json(proof);
+      },
+    );
 
     for (const endpoint of service.endpoints) {
       routes.get(endpoint.path, serveData(endpoint.path.endsWith(".json")));

@@ -11,7 +11,7 @@ import type { ServiceDef, SourcePayload } from "./services";
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 /** Body of `POST /{svc}/api/dev-proof`. */
-export const DevProofRequest = z.object({
+export const DevProofRequest = z.strictObject({
   applicationRef: BindingRef,
   applicantRef: BindingRef,
   month: z.string().regex(MONTH).optional(),
