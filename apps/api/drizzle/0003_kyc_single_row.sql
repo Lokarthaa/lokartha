@@ -1,0 +1,1 @@
+ALTER TABLE "kyc_documents" ADD CONSTRAINT "kyc_documents_borrower_key" UNIQUE("borrower_id");

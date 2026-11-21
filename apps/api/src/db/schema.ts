@@ -1,0 +1,314 @@
+import { sql } from "drizzle-orm";
+import {
+  bigint,
+  boolean,
+  check,
+  date,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  unique,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+const id = () => uuid("id").primaryKey().defaultRandom();
+const createdAt = () =>
+  timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+
+export const KOPERASI_ROLES = [
+  "borrower",
+  "koperasi_officer",
+  "koperasi_manager",
+  "koperasi_supervisor",
+  "member",
+] as const;
+export const MEMBERSHIP_STATUSES = ["pending", "active"] as const;
+export const CONSENT_KINDS = [
+  "cashflow_scoring",
+  "credit_history_review",
+] as const;
+export const APPLICATION_STATUSES = ["draft", "submitted"] as const;
+export const PROOF_KINDS = ["bank", "qris", "payroll", "ideb"] as const;
+export const KYC_STATUSES = ["pending", "verified", "failed"] as const;
+
+const inList = (column: string, values: readonly string[]) =>
+  sql.raw(`"${column}" in (${values.map((v) => `'${v}'`).join(", ")})`);
+
+export const users = pgTable("users", {
+  id: id(),
+  privyDid: text("privy_did").notNull().unique(),
+  isAdmin: boolean("is_admin").notNull().default(false),
+  createdAt: createdAt(),
+});
+
+export const koperasi = pgTable("koperasi", {
+  id: id(),
+  name: text("name").notNull(),
+  slug: text("slug").notNull().unique(),
+  poolAddress: text("pool_address"),
+  dsrLimitBps: integer("dsr_limit_bps").notNull().default(3500),
+  createdAt: createdAt(),
+});
+
+export const koperasiMembers = pgTable(
+  "koperasi_members",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    koperasiId: uuid("koperasi_id")
+      .notNull()
+      .references(() => koperasi.id),
+    role: text("role").notNull(),
+    status: text("status").notNull().default("pending"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("koperasi_members_user_koperasi_role_key").on(
+      t.userId,
+      t.koperasiId,
+      t.role,
+    ),
+    check("koperasi_members_role_check", inList("role", KOPERASI_ROLES)),
+    check(
+      "koperasi_members_status_check",
+      inList("status", MEMBERSHIP_STATUSES),
+    ),
+  ],
+);
+
+export const borrowers = pgTable(
+  "borrowers",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    koperasiId: uuid("koperasi_id")
+      .notNull()
+      .references(() => koperasi.id),
+    applicantRef: text("applicant_ref").notNull().unique(),
+    businessName: text("business_name"),
+    businessType: text("business_type"),
+    address: text("address"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("borrowers_user_koperasi_key").on(t.userId, t.koperasiId),
+    check(
+      "borrowers_applicant_ref_check",
+      sql`${t.applicantRef} ~ '^[A-Za-z0-9_-]{8,64}$'`,
+    ),
+  ],
+);
+
+export const kycDocuments = pgTable(
+  "kyc_documents",
+  {
+    id: id(),
+    borrowerId: uuid("borrower_id")
+      .notNull()
+      .references(() => borrowers.id),
+    ekycNameEnc: text("ekyc_name_enc").notNull(),
+    nikEnc: text("nik_enc").notNull(),
+    status: text("status").notNull(),
+    fixtureId: text("fixture_id"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    // One current eKYC result per borrower.
+    unique("kyc_documents_borrower_key").on(t.borrowerId),
+    check("kyc_documents_status_check", inList("status", KYC_STATUSES)),
+  ],
+);
+
+export const consents = pgTable(
+  "consents",
+  {
+    id: id(),
+    borrowerId: uuid("borrower_id")
+      .notNull()
+      .references(() => borrowers.id),
+    kind: text("kind").notNull(),
+    scope: jsonb("scope").notNull(),
+    textVersion: text("text_version").notNull(),
+    grantedAt: timestamp("granted_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  () => [check("consents_kind_check", inList("kind", CONSENT_KINDS))],
+);
+
+export const applications = pgTable(
+  "applications",
+  {
+    id: id(),
+    borrowerId: uuid("borrower_id")
+      .notNull()
+      .references(() => borrowers.id),
+    koperasiId: uuid("koperasi_id")
+      .notNull()
+      .references(() => koperasi.id),
+    applicationRef: text("application_ref").notNull().unique(),
+    amount: bigint("amount", { mode: "number" }).notNull(),
+    tenorWeeks: integer("tenor_weeks").notNull(),
+    purpose: text("purpose").notNull(),
+    applicationDate: date("application_date", { mode: "string" }).notNull(),
+    status: text("status").notNull().default("draft"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check(
+      "applications_tenor_weeks_check",
+      sql`${t.tenorWeeks} between 2 and 12`,
+    ),
+    check("applications_amount_check", sql`${t.amount} > 0`),
+    check(
+      "applications_application_ref_check",
+      sql`${t.applicationRef} ~ '^[A-Za-z0-9_-]{8,64}$'`,
+    ),
+    check("applications_status_check", inList("status", APPLICATION_STATUSES)),
+  ],
+);
+
+export const sourceProofs = pgTable(
+  "source_proofs",
+  {
+    id: id(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id),
+    kind: text("kind").notNull(),
+    month: text("month"),
+    claimIdentifier: text("claim_identifier").notNull().unique(),
+    nullifier: text("nullifier").notNull().unique(),
+    witness: text("witness").notNull(),
+    proofTimestamp: timestamp("proof_timestamp", {
+      withTimezone: true,
+    }).notNull(),
+    createdAt: createdAt(),
+  },
+  () => [check("source_proofs_kind_check", inList("kind", PROOF_KINDS))],
+);
+
+export const sourceData = pgTable("source_data", {
+  id: id(),
+  sourceProofId: uuid("source_proof_id")
+    .notNull()
+    .references(() => sourceProofs.id),
+  payloadEnc: text("payload_enc").notNull(),
+  createdAt: createdAt(),
+});
+
+export const accountFingerprints = pgTable(
+  "account_fingerprints",
+  {
+    id: id(),
+    fingerprintHmac: text("fingerprint_hmac").notNull(),
+    borrowerId: uuid("borrower_id")
+      .notNull()
+      .references(() => borrowers.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("account_fingerprints_hmac_borrower_key").on(
+      t.fingerprintHmac,
+      t.borrowerId,
+    ),
+    index("account_fingerprints_hmac_idx").on(t.fingerprintHmac),
+  ],
+);
+
+export const extractedFeatures = pgTable("extracted_features", {
+  id: id(),
+  // One row per application: re-extraction replaces it.
+  applicationId: uuid("application_id")
+    .notNull()
+    .unique()
+    .references(() => applications.id),
+  modelVersion: text("model_version").notNull(),
+  outputHash: text("output_hash").notNull(),
+  featuresEnc: text("features_enc").notNull(),
+  createdAt: createdAt(),
+});
+
+export const icsInputs = pgTable("ics_inputs", {
+  id: id(),
+  applicationId: uuid("application_id")
+    .notNull()
+    .unique()
+    .references(() => applications.id),
+  input: jsonb("input").notNull(),
+  createdAt: createdAt(),
+});
+
+export const creditScores = pgTable("credit_scores", {
+  id: id(),
+  // One recommendation per application: it is computed once and then reused.
+  applicationId: uuid("application_id")
+    .notNull()
+    .unique()
+    .references(() => applications.id),
+  result: jsonb("result").notNull(),
+  // Canonical hash of the ics_inputs row the result was scored from.
+  inputHash: text("input_hash").notNull(),
+  rulesVersion: text("rules_version").notNull(),
+  rulesHash: text("rules_hash").notNull(),
+  createdAt: createdAt(),
+});
+
+export const creditObservations = pgTable("credit_observations", {
+  id: id(),
+  applicationId: uuid("application_id")
+    .notNull()
+    .unique()
+    .references(() => applications.id),
+  observationsEnc: text("observations_enc").notNull(),
+  createdAt: createdAt(),
+});
+
+export const idebReports = pgTable("ideb_reports", {
+  id: id(),
+  applicationId: uuid("application_id")
+    .notNull()
+    .references(() => applications.id),
+  sourceProofId: uuid("source_proof_id").references(() => sourceProofs.id),
+  verified: boolean("verified").notNull(),
+  reportEnc: text("report_enc").notNull(),
+  createdAt: createdAt(),
+});
+
+export const creditReviews = pgTable("credit_reviews", {
+  id: id(),
+  applicationId: uuid("application_id")
+    .notNull()
+    .references(() => applications.id),
+  officerUserId: uuid("officer_user_id")
+    .notNull()
+    .references(() => users.id),
+  dsrBps: integer("dsr_bps").notNull(),
+  flags: jsonb("flags").notNull(),
+  note: text("note").notNull(),
+  overrideReason: text("override_reason"),
+  signedAt: timestamp("signed_at", { withTimezone: true }).notNull(),
+  signatureHash: text("signature_hash").notNull(),
+});
+
+export const auditLog = pgTable(
+  "audit_log",
+  {
+    id: id(),
+    actorUserId: uuid("actor_user_id").references(() => users.id),
+    action: text("action").notNull(),
+    objectType: text("object_type").notNull(),
+    objectId: text("object_id").notNull(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    meta: jsonb("meta"),
+  },
+  (t) => [index("audit_log_action_object_idx").on(t.action, t.objectId)],
+);

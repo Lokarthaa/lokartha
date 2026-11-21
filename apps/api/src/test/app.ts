@@ -1,0 +1,196 @@
+import { eq } from "drizzle-orm";
+import type { Hono } from "hono";
+import { FixtureEkyc } from "../adapters/ekyc";
+import { createApp } from "../app";
+import type { AppEnv } from "../auth/context";
+import { PrivyAuthVerifier } from "../auth/verifier";
+import { fixedClock } from "../clock";
+import type { ApiConfig } from "../config";
+import type { Db } from "../db/client";
+import { users } from "../db/schema";
+import {
+  signTestToken,
+  TEST_APP_ID,
+  TEST_NOW_MS,
+  testVerificationKeyPem,
+} from "./auth";
+import { type TestDb, testDb } from "./db";
+
+const key = (byte: number): Uint8Array => new Uint8Array(32).fill(byte);
+const address = "0x1111111111111111111111111111111111111111";
+
+export const ADMIN_DID = "did:privy:test-admin";
+
+export const testConfig: ApiConfig = {
+  port: 4000,
+  host: "127.0.0.1",
+  databaseUrl: "postgres://localhost/test",
+  privyAppId: TEST_APP_ID,
+  privyVerificationKey: testVerificationKeyPem,
+  adminPrivyDids: [ADMIN_DID],
+  nullifierKey: key(1),
+  fingerprintKey: key(2),
+  columnKey: key(3),
+  devWitnesses: {
+    bank: address,
+    qris: address,
+    payroll: address,
+    ideb: address,
+  },
+  corsOrigins: [],
+  allowUnsafeDbLogin: false,
+};
+
+export interface TestApp {
+  app: Hono<AppEnv>;
+  /** Runs as the non-superuser `app_login`, like the app itself. */
+  db: Db;
+  /** The connecting superuser, for fixtures the app role may not write. */
+  admin: Db;
+  /** Empty every table. */
+  reset(): Promise<void>;
+  close(): Promise<void>;
+  /** Send a request as `did` (a valid token), or without a token when `did` is null. */
+  call(
+    did: string | null,
+    method: string,
+    path: string,
+    body?: unknown,
+  ): Promise<Response>;
+  /** Like `call`, with a multipart form body. */
+  callForm(
+    did: string | null,
+    method: string,
+    path: string,
+    form: FormData,
+  ): Promise<Response>;
+  /** Id of the user for `did`, created on first sight like a real login. */
+  userId(did: string): Promise<string>;
+}
+
+/**
+ * The app wired to a fresh test database and a test-key Privy verifier.
+ * `overrides` replace fields of `testConfig`, for example `devWitnesses`.
+ * The clock is frozen at `nowMs`, and the tokens the helpers sign match it.
+ * `icsDb`, when given, is the connection the ICS store uses.
+ */
+export async function testApp(
+  overrides: Partial<ApiConfig> = {},
+  nowMs: number = TEST_NOW_MS,
+  icsDb?: Db,
+): Promise<TestApp> {
+  const t: TestDb = await testDb();
+  const clock = fixedClock(nowMs);
+  const nowS = Math.floor(nowMs / 1000);
+  const app = createApp({
+    config: { ...testConfig, ...overrides },
+    clock,
+    db: t.db,
+    ...(icsDb ? { icsDb } : {}),
+    auth: new PrivyAuthVerifier(TEST_APP_ID, testVerificationKeyPem, clock),
+    ekyc: new FixtureEkyc(),
+  });
+
+  async function call(
+    did: string | null,
+    method: string,
+    path: string,
+    body?: unknown,
+  ): Promise<Response> {
+    const headers: Record<string, string> = {};
+    if (did)
+      headers.Authorization = `Bearer ${await signTestToken(did, { nowS })}`;
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    return app.request(path, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  }
+
+  async function callForm(
+    did: string | null,
+    method: string,
+    path: string,
+    form: FormData,
+  ): Promise<Response> {
+    // No Content-Type: the runtime adds the multipart boundary itself.
+    const headers: Record<string, string> = {};
+    if (did)
+      headers.Authorization = `Bearer ${await signTestToken(did, { nowS })}`;
+    return app.request(path, { method, headers, body: form });
+  }
+
+  return {
+    app,
+    db: t.db,
+    admin: t.admin,
+    reset: t.reset,
+    close: t.close,
+    call,
+    callForm,
+    async userId(did) {
+      await call(did, "GET", "/me");
+      const [row] = await t.db
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.privyDid, did));
+      if (!row) throw new Error("user was not created");
+      return row.id;
+    },
+  };
+}
+
+export interface SeededKoperasi {
+  koperasiId: string;
+  officerDid: string;
+  managerDid: string;
+  supervisorDid: string;
+}
+
+/** Create a koperasi through the admin route, with one signer per role. */
+export async function seedKoperasi(
+  t: TestApp,
+  slug: string,
+): Promise<SeededKoperasi> {
+  const officerDid = `did:privy:${slug}-officer`;
+  const managerDid = `did:privy:${slug}-manager`;
+  const supervisorDid = `did:privy:${slug}-supervisor`;
+  const response = await t.call(ADMIN_DID, "POST", "/koperasi", {
+    name: `Koperasi ${slug}`,
+    slug,
+    signers: {
+      officerUserIds: [await t.userId(officerDid)],
+      managerUserIds: [await t.userId(managerDid)],
+      supervisorUserIds: [await t.userId(supervisorDid)],
+    },
+  });
+  if (response.status !== 201) throw new Error("koperasi seed failed");
+  const { id } = (await response.json()) as { id: string };
+  return { koperasiId: id, officerDid, managerDid, supervisorDid };
+}
+
+/** Make `did` an active borrower of `koperasiId`: request, then manager approval. */
+export async function seedBorrowerMember(
+  t: TestApp,
+  koperasiId: string,
+  managerDid: string,
+  did: string,
+): Promise<void> {
+  const requested = await t.call(did, "POST", "/memberships", {
+    koperasiId,
+    businessProfile: {
+      businessName: "Warung Contoh",
+      businessType: "grocery",
+      address: "Jl. Uji No. 1",
+    },
+  });
+  if (requested.status !== 201) throw new Error("membership seed failed");
+  const { id } = (await requested.json()) as { id: string };
+  const approved = await t.call(
+    managerDid,
+    "POST",
+    `/memberships/${id}/approve`,
+  );
+  if (approved.status !== 200) throw new Error("membership approval failed");
+}

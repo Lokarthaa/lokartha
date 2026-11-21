@@ -1,0 +1,218 @@
+import { sql } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { errorChain, type TestDb, testDb } from "../test/db";
+import { seedApplication, seedProof } from "../test/seed";
+import { rowsOf } from "./rows";
+import { creditScores, icsInputs, koperasi } from "./schema";
+import { IcsRoleEscapeError, withIcsRole } from "./with-ics-role";
+
+let t: TestDb;
+
+beforeAll(async () => {
+  t = await testDb();
+});
+afterAll(async () => {
+  await t.close();
+});
+beforeEach(async () => {
+  await t.reset();
+});
+
+const ICS_TABLES = ["ics_inputs", "credit_scores"];
+
+/** Every public table except the two the ICS role may use. */
+async function forbiddenTables(): Promise<string[]> {
+  const result = await t.admin.execute(
+    sql`select tablename from pg_tables where schemaname = 'public'`,
+  );
+  return rowsOf<{ tablename: string }>(result)
+    .map((r) => r.tablename)
+    .filter((name) => !ICS_TABLES.includes(name));
+}
+
+async function denied(promise: Promise<unknown>): Promise<string> {
+  try {
+    await promise;
+  } catch (error) {
+    return errorChain(error);
+  }
+  throw new Error("expected the query to be rejected");
+}
+
+describe("lokartha_ics role", () => {
+  it("cannot read any table other than ics_inputs and credit_scores", async () => {
+    const tables = await forbiddenTables();
+    expect(tables.length).toBeGreaterThanOrEqual(15);
+    for (const table of tables) {
+      const message = await denied(
+        withIcsRole(t.admin, (tx) =>
+          tx.execute(sql.raw(`select * from "${table}"`)),
+        ),
+      );
+      expect(message, table).toMatch(/permission denied/);
+    }
+  });
+
+  it("cannot update or delete credit_scores", async () => {
+    const { applicationId } = await seedApplication(t.admin);
+    await t.admin.insert(creditScores).values({
+      applicationId,
+      result: {},
+      rulesVersion: "v1",
+      rulesHash: "abc",
+      inputHash: "0xabc",
+    });
+    for (const statement of [
+      "update credit_scores set rules_version = 'v2'",
+      "delete from credit_scores",
+    ]) {
+      const message = await denied(
+        withIcsRole(t.admin, (tx) => tx.execute(sql.raw(statement))),
+      );
+      expect(message).toMatch(/permission denied/);
+    }
+    expect(await t.admin.select().from(creditScores)).toHaveLength(1);
+  });
+
+  it("cannot insert into ics_inputs", async () => {
+    const { applicationId } = await seedApplication(t.admin);
+    const message = await denied(
+      withIcsRole(t.admin, (tx) =>
+        tx.insert(icsInputs).values({ applicationId, input: {} }),
+      ),
+    );
+    expect(message).toMatch(/permission denied/);
+  });
+
+  it("reads ics_inputs and writes then reads credit_scores", async () => {
+    const { applicationId } = await seedApplication(t.admin);
+    await t.admin.insert(icsInputs).values({ applicationId, input: { a: 1 } });
+
+    const result = await withIcsRole(t.admin, async (tx) => {
+      const inputs = await tx.select().from(icsInputs);
+      await tx.insert(creditScores).values({
+        applicationId,
+        result: { grade: "B" },
+        rulesVersion: "v1",
+        rulesHash: "abc",
+        inputHash: "0xabc",
+      });
+      const scores = await tx.select().from(creditScores);
+      return { inputs, scores };
+    });
+
+    expect(result.inputs).toHaveLength(1);
+    expect(result.scores).toHaveLength(1);
+    expect(result.scores[0]?.result).toEqual({ grade: "B" });
+  });
+
+  it("returns to the session role after the transaction", async () => {
+    await withIcsRole(t.admin, async () => undefined);
+    const result = await t.admin.execute(sql`select current_user`);
+    expect(rowsOf<{ current_user: string }>(result)[0]?.current_user).not.toBe(
+      "lokartha_ics",
+    );
+    await expect(
+      t.admin.execute(sql`select * from users`),
+    ).resolves.toBeDefined();
+  });
+});
+
+describe("withIcsRole escape detection", () => {
+  const escapes: Record<string, string> = {
+    "RESET ROLE": "reset role",
+    "SET ROLE lokartha_app": "set role lokartha_app",
+    "set_config('role', 'none', true)":
+      "select set_config('role', 'none', true)",
+  };
+
+  for (const [name, statement] of Object.entries(escapes)) {
+    it(`rejects and rolls back a callback that runs ${name}`, async () => {
+      await expect(
+        withIcsRole(t.admin, async (tx) => {
+          await tx.execute(sql.raw(statement));
+          await tx.insert(koperasi).values({ name: "Bocor", slug: "bocor" });
+          return "ok";
+        }),
+      ).rejects.toBeInstanceOf(IcsRoleEscapeError);
+      expect(await t.admin.select().from(koperasi)).toHaveLength(0);
+    });
+  }
+});
+
+describe("lokartha_app role", () => {
+  const privilege = async (table: string, kind: string): Promise<boolean> => {
+    const result = await t.admin.execute(
+      sql`select has_table_privilege('lokartha_app', ${table}, ${kind}) as allowed`,
+    );
+    return rowsOf<{ allowed: boolean }>(result)[0]?.allowed ?? false;
+  };
+
+  it.each(["credit_scores", "credit_reviews", "source_proofs"])(
+    "can read and insert %s but not update or delete it",
+    async (table) => {
+      expect(await privilege(table, "SELECT")).toBe(true);
+      expect(await privilege(table, "INSERT")).toBe(true);
+      expect(await privilege(table, "UPDATE")).toBe(false);
+      expect(await privilege(table, "DELETE")).toBe(false);
+    },
+  );
+
+  it("still updates the tables the app rewrites", async () => {
+    for (const table of ["consents", "kyc_documents", "ics_inputs", "users"]) {
+      expect(await privilege(table, "UPDATE"), table).toBe(true);
+    }
+  });
+
+  it("can read and write ordinary tables but not mutate audit_log", async () => {
+    const { userId } = await seedApplication(t.admin);
+    await t.admin.execute(
+      sql`insert into audit_log (actor_user_id, action, object_type, object_id)
+          values (${userId}, 'x', 'y', 'z')`,
+    );
+
+    await t.admin.transaction(async (tx) => {
+      await tx.execute(sql`set local role lokartha_app`);
+      await tx.execute(sql`select * from users`);
+      await tx.execute(sql`select * from audit_log`);
+      await tx.execute(
+        sql`insert into audit_log (action, object_type, object_id)
+            values ('a', 'b', 'c')`,
+      );
+    });
+
+    for (const statement of [
+      "update audit_log set action = 'tampered'",
+      "delete from audit_log",
+      "truncate audit_log",
+    ]) {
+      const message = await denied(
+        t.admin.transaction(async (tx) => {
+          await tx.execute(sql`set local role lokartha_app`);
+          await tx.execute(sql.raw(statement));
+        }),
+      );
+      expect(message).toMatch(/permission denied/);
+    }
+  });
+});
+
+describe("source_proofs uniqueness", () => {
+  it("rejects a duplicate claim_identifier", async () => {
+    const { applicationId } = await seedApplication(t.admin);
+    await seedProof(t.admin, applicationId, "claim-1", "null-1");
+    const message = await denied(
+      seedProof(t.admin, applicationId, "claim-1", "null-2"),
+    );
+    expect(message).toMatch(/unique|duplicate/i);
+  });
+
+  it("rejects a duplicate nullifier", async () => {
+    const { applicationId } = await seedApplication(t.admin);
+    await seedProof(t.admin, applicationId, "claim-1", "null-1");
+    const message = await denied(
+      seedProof(t.admin, applicationId, "claim-2", "null-1"),
+    );
+    expect(message).toMatch(/unique|duplicate/i);
+  });
+});
