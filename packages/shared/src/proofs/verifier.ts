@@ -40,7 +40,12 @@ export interface ProofExpectation {
   /** Maximum proof age in seconds; defaults to 86_400. */
   maxAgeS?: number;
   trustedWitnesses: Record<SourceKind, Address[]>;
-  /** `YYYY-MM`: the proof must be the per-month proof for exactly this month. */
+  /**
+   * `YYYY-MM`: the proof must be the per-month proof for exactly this month.
+   * A mismatch, or a month present on only one side, is reported as
+   * WRONG_APPLICATION. The API must set this month itself from the
+   * application, never from the proof.
+   */
   month?: string;
 }
 
@@ -63,6 +68,10 @@ export type VerifyResult =
       source: VerifiedSource;
       claimIdentifier: Hex;
       accountFingerprint: string | null;
+      /** The `month` of the proof url, or null for a full-period proof. */
+      month: string | null;
+      /** The recovered signer, checksummed. */
+      witness: Address;
       timestampS: number;
     }
   | { ok: false; reason: ProofRejectReason };
@@ -286,7 +295,8 @@ export class DevProofVerifier implements ProofVerifier {
     ) {
       return reject("BAD_SIGNATURE");
     }
-    const trusted = expect.trustedWitnesses?.[kind] ?? [];
+    const configured = expect.trustedWitnesses?.[kind];
+    const trusted = Array.isArray(configured) ? configured : [];
     if (!trusted.some((a) => sameAddress(a, signer))) {
       return reject("UNTRUSTED_WITNESS");
     }
@@ -328,6 +338,8 @@ export class DevProofVerifier implements ProofVerifier {
       source,
       claimIdentifier: claimData.identifier,
       accountFingerprint: accountFingerprintOf(source),
+      month: claim.month,
+      witness: signer,
       timestampS,
     };
   }

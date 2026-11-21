@@ -2,6 +2,7 @@ import type { Address, Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";
 import { canonicalJson } from "../canonical";
+import { type ExtractorInput, RuleBasedExtractor } from "../features";
 import { generatePersona, type PersonaData } from "../personas";
 import { buildContext, claimIdentifier, signDevProof } from "./claim";
 import type { DevProof, SourceKind } from "./types";
@@ -9,6 +10,7 @@ import {
   DevProofVerifier,
   type ProofExpectation,
   type ProofRejectReason,
+  type VerifiedSource,
   type VerifyResult,
 } from "./verifier";
 
@@ -597,6 +599,19 @@ describe("DevProofVerifier rejections", () => {
       ],
       "UNTRUSTED_WITNESS",
     ],
+    [
+      "a trustedWitnesses entry that is not an array",
+      async () => [
+        await bankProof(),
+        expectation({
+          trustedWitnesses: {
+            ...TRUSTED,
+            bank: TRUSTED.bank[0],
+          } as unknown as ProofExpectation["trustedWitnesses"],
+        }),
+      ],
+      "UNTRUSTED_WITNESS",
+    ],
     ...[Number.NaN, Number.POSITIVE_INFINITY, 1.5].map(
       (
         nowS,
@@ -669,6 +684,28 @@ describe("DevProofVerifier acceptance", () => {
       timestampS: TIMESTAMP,
       claimIdentifier: proof.claimData.identifier,
     });
+  });
+
+  it("reports the witness as the checksummed signer address", async () => {
+    const result = await verify(await bankProof());
+    expect(result).toMatchObject({ ok: true, witness: TRUSTED.bank[0] });
+  });
+
+  it("reports a null month on a full-statement proof", async () => {
+    expect(await verify(await bankProof())).toMatchObject({
+      ok: true,
+      month: null,
+    });
+  });
+
+  it("reports the proof month on a per-month proof", async () => {
+    const result = await verify(
+      await proofFor("bank", bankMonth("2026-10"), {
+        url: `${URLS.bank}?month=2026-10`,
+      }),
+      expectation({ month: "2026-10" }),
+    );
+    expect(result).toMatchObject({ ok: true, month: "2026-10" });
   });
 
   it("accepts a per-month bank proof for the expected month", async () => {
@@ -791,6 +828,29 @@ describe("DevProofVerifier accountFingerprint", () => {
   it("does not expose a nullifier input", async () => {
     const result = await verify(await bankProof());
     expect(result).not.toHaveProperty("nullifierInput");
+  });
+});
+
+describe("VerifiedSource types", () => {
+  it("keeps an iDeb source out of the feature extractor", () => {
+    // Type-level only: compiled by `tsc`, never called.
+    const compileOnly = (source: VerifiedSource): void => {
+      if (source.kind !== "ideb") return;
+      const applicant = {
+        ekycName: "x",
+        applicationDate: "2026-11-01",
+        accountReusedByOtherApplicant: false,
+      };
+      // @ts-expect-error an iDeb source is not a bank statement
+      const statement: ExtractorInput["statement"] = source;
+      new RuleBasedExtractor().extract({
+        // @ts-expect-error an iDeb source is not a bank statement
+        statement: source,
+        applicant,
+      });
+      void statement;
+    };
+    expect(compileOnly).toBeTypeOf("function");
   });
 });
 
