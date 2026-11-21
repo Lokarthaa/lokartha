@@ -1,0 +1,103 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { users } from "../db/schema";
+import { ADMIN_DID, type TestApp, testApp } from "../test/app";
+import { generateOtherKey, signTestToken } from "../test/auth";
+
+let t: TestApp;
+beforeAll(async () => {
+  t = await testApp();
+});
+afterAll(async () => {
+  await t.close();
+});
+beforeEach(async () => {
+  await t.reset();
+});
+
+const DID = "did:privy:warung-1";
+
+async function getMe(headers: Record<string, string>): Promise<Response> {
+  return t.app.request("/me", { headers });
+}
+
+describe("authentication", () => {
+  it("answers 401 UNAUTHENTICATED without a token", async () => {
+    const response = await t.call(null, "GET", "/me");
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: "UNAUTHENTICATED" });
+  });
+
+  it("answers 401 for a wrong audience, an expired token or another key", async () => {
+    const bad = [
+      await signTestToken(DID, { aud: "someone-else" }),
+      await signTestToken(DID, { exp: Math.floor(Date.now() / 1000) - 5 }),
+      await signTestToken(DID, { key: await generateOtherKey() }),
+    ];
+    for (const token of bad) {
+      const response = await getMe({ Authorization: `Bearer ${token}` });
+      expect(response.status).toBe(401);
+      expect(await response.json()).toEqual({ error: "UNAUTHENTICATED" });
+    }
+    expect(await t.db.select().from(users)).toHaveLength(0);
+  });
+
+  it("rejects a malformed Authorization header", async () => {
+    const token = await signTestToken(DID);
+    for (const header of [token, `Basic ${token}`, "Bearer", "Bearer a b"]) {
+      expect((await getMe({ Authorization: header })).status).toBe(401);
+    }
+  });
+
+  it("protects every route but /health, including unknown ones", async () => {
+    expect((await t.app.request("/health")).status).toBe(200);
+    expect((await t.app.request("/nope")).status).toBe(401);
+    expect((await t.call(DID, "GET", "/nope")).status).toBe(404);
+  });
+});
+
+describe("GET /me", () => {
+  it("creates the user once and returns the same id on every call", async () => {
+    const first = await t.call(DID, "GET", "/me");
+    expect(first.status).toBe(200);
+    const a = (await first.json()) as { id: string; isAdmin: boolean };
+    const b = (await (await t.call(DID, "GET", "/me")).json()) as {
+      id: string;
+    };
+
+    expect(b.id).toBe(a.id);
+    expect(a.isAdmin).toBe(false);
+    const rows = await t.db.select().from(users);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.privyDid).toBe(DID);
+  });
+
+  it("creates distinct users for distinct DIDs", async () => {
+    const a = await t.userId("did:privy:a");
+    const b = await t.userId("did:privy:b");
+    expect(a).not.toBe(b);
+  });
+
+  it("marks admins from the configured DIDs and mirrors the flag", async () => {
+    const response = await t.call(ADMIN_DID, "GET", "/me");
+    expect(((await response.json()) as { isAdmin: boolean }).isAdmin).toBe(
+      true,
+    );
+    const [row] = await t.db.select().from(users);
+    expect(row?.isAdmin).toBe(true);
+  });
+
+  it("derives admin from the config, not from the stored column", async () => {
+    await t.userId(DID);
+    await t.db.update(users).set({ isAdmin: true });
+    const response = await t.call(DID, "GET", "/me");
+    expect(((await response.json()) as { isAdmin: boolean }).isAdmin).toBe(
+      false,
+    );
+  });
+
+  it("sets security headers on authenticated responses", async () => {
+    const response = await t.call(DID, "GET", "/me");
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+  });
+});

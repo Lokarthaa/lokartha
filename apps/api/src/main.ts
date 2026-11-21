@@ -1,9 +1,11 @@
 import { createApp } from "./app";
+import { PrivyAuthVerifier } from "./auth/verifier";
 import { systemClock } from "./clock";
 import { type ApiConfig, loadConfig } from "./config";
+import { createDb } from "./db/client";
 import { logger } from "./logger";
 
-function start(): void {
+async function start(): Promise<void> {
   let config: ApiConfig;
   try {
     config = loadConfig(process.env);
@@ -11,12 +13,28 @@ function start(): void {
     console.error(error instanceof Error ? error.message : error);
     process.exit(1);
   }
+  const auth = new PrivyAuthVerifier(
+    config.privyAppId,
+    config.privyVerificationKey,
+  );
+  try {
+    await auth.ready();
+  } catch {
+    console.error("PRIVY_VERIFICATION_KEY is not a valid ES256 public key");
+    process.exit(1);
+  }
+  const app = createApp({
+    config,
+    clock: systemClock,
+    db: createDb(config.databaseUrl),
+    auth,
+  });
   const server = Bun.serve({
     hostname: config.host,
     port: config.port,
-    fetch: createApp({ config, clock: systemClock }).fetch,
+    fetch: app.fetch,
   });
   logger.info("api_listening", { url: server.url.toString() });
 }
 
-start();
+await start();
