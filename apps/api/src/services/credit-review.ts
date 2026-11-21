@@ -23,7 +23,7 @@ import {
 } from "../db/schema";
 import { ApiError } from "../errors";
 import { audit } from "./audit";
-import { requireActiveConsent } from "./consents";
+import { requireAllConsents } from "./consents";
 
 /** Flags that need a written override reason before a review can be signed. */
 const OVERRIDE_FLAGS = [
@@ -170,8 +170,8 @@ export interface CreditReviewView {
 
 /**
  * Everything an officer reads for one application. The caller holds the
- * transaction in which the borrower's `credit_history_review` consent was
- * checked. Throws 409 `SCORE_REQUIRED` before the application is scored.
+ * transaction in which the borrower's two consents were checked. Throws 409
+ * `SCORE_REQUIRED` before the application is scored.
  */
 export async function loadCreditReview(
   tx: Db,
@@ -263,11 +263,7 @@ export function viewCreditReview(
   officerUserId: string,
 ): Promise<CreditReviewView> {
   return db.transaction(async (tx) => {
-    await requireActiveConsent(
-      tx,
-      application.borrowerId,
-      "credit_history_review",
-    );
+    await requireAllConsents(tx, application.borrowerId);
     const view = await loadCreditReview(tx, columnKey, application);
     await audit(tx, {
       actorUserId: officerUserId,
@@ -300,11 +296,7 @@ export function signCreditReview(
   signedAt: Date,
 ): Promise<SignedReview> {
   return db.transaction(async (tx) => {
-    await requireActiveConsent(
-      tx,
-      application.borrowerId,
-      "credit_history_review",
-    );
+    await requireAllConsents(tx, application.borrowerId);
     const { dsr, flags } = await loadCreditReview(tx, columnKey, application);
     const { note, overrideReason } = body;
     if (

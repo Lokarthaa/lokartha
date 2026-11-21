@@ -327,39 +327,43 @@ describe("GET /applications/:id/credit-review", () => {
     expect(await errorOf(response)).toBe("SCORE_REQUIRED");
   });
 
-  it("answers 409 CONSENT_REQUIRED once credit_history_review is revoked", async () => {
-    const enrolled = await enroll(
-      await seedKoperasi(t, "alpha"),
-      WARUNG,
-      "warung_kol3_arus_kas_bagus",
-    );
-    await scored(enrolled);
-    await t.db
-      .update(consents)
-      .set({ revokedAt: new Date(TEST_NOW_MS) })
-      .where(
-        and(
-          eq(consents.borrowerId, enrolled.borrower.id),
-          eq(consents.kind, "credit_history_review"),
-        ),
+  it.each(["cashflow_scoring", "credit_history_review"] as const)(
+    "answers 409 CONSENT_REQUIRED once %s is revoked",
+    async (kind) => {
+      const enrolled = await enroll(
+        await seedKoperasi(t, "alpha"),
+        WARUNG,
+        "warung_kol3_arus_kas_bagus",
       );
-    for (const response of [
-      await read(enrolled, enrolled.koperasi.officerDid),
-      await sign(enrolled, enrolled.koperasi.officerDid, {
-        note: "Catatan",
-        overrideReason: REASON,
-      }),
-    ]) {
-      expect(response.status).toBe(409);
-      expect(await errorOf(response)).toBe("CONSENT_REQUIRED");
-    }
-    expect(
+      await scored(enrolled);
       await t.db
-        .select()
-        .from(auditLog)
-        .where(eq(auditLog.action, "credit_review.viewed")),
-    ).toHaveLength(0);
-  });
+        .update(consents)
+        .set({ revokedAt: new Date(TEST_NOW_MS) })
+        .where(
+          and(
+            eq(consents.borrowerId, enrolled.borrower.id),
+            eq(consents.kind, kind),
+          ),
+        );
+      for (const response of [
+        await read(enrolled, enrolled.koperasi.officerDid),
+        await sign(enrolled, enrolled.koperasi.officerDid, {
+          note: "Catatan",
+          overrideReason: REASON,
+        }),
+      ]) {
+        expect(response.status).toBe(409);
+        expect(await errorOf(response)).toBe("CONSENT_REQUIRED");
+      }
+      expect(
+        await t.db
+          .select()
+          .from(auditLog)
+          .where(eq(auditLog.action, "credit_review.viewed")),
+      ).toHaveLength(0);
+      expect(await t.db.select().from(creditReviews)).toHaveLength(0);
+    },
+  );
 
   describe("iDeb selection", () => {
     it("flags NO_IDEB and has no existing facilities without any report", async () => {
