@@ -499,6 +499,131 @@ describe("DevProofVerifier rejections", () => {
       "UNTRUSTED_WITNESS",
     ],
     [
+      "a changed mirror and a bad signature together",
+      async () => {
+        const proof = await bankProof();
+        return [
+          {
+            ...proof,
+            signatures: [`0x${"00".repeat(65)}`],
+            extractedParameterValues: { data: canonicalJson({}) },
+          },
+        ];
+      },
+      "IDENTIFIER_MISMATCH",
+    ],
+    [
+      "a wrong application and a wrong applicant together",
+      async () => [
+        await bankProof(),
+        expectation({
+          applicationRef: "app_87654321",
+          applicantRef: "user-zyxwvuts",
+        }),
+      ],
+      "WRONG_APPLICATION",
+    ],
+    [
+      "a wrong applicant and a stale proof together",
+      async () => [
+        await bankProof(),
+        expectation({
+          applicantRef: "user-zyxwvuts",
+          nowS: TIMESTAMP + 90_000,
+        }),
+      ],
+      "WRONG_APPLICANT",
+    ],
+    [
+      "a bad signature and an untrusted witness together",
+      async () => [
+        { ...(await bankProof()), signatures: [`0x${"00".repeat(65)}`] },
+        expectation({ trustedWitnesses: { ...TRUSTED, bank: [] } }),
+      ],
+      "BAD_SIGNATURE",
+    ],
+    ...[
+      ["r = 0", `0x${"00".repeat(32)}${"00".repeat(31)}01${"1b"}`],
+      ["all 0xff", `0x${"ff".repeat(65)}`],
+      ["s out of range", `0x${"00".repeat(31)}01${"ff".repeat(32)}1b`],
+      ["a bad v", `0x${"00".repeat(31)}01${"00".repeat(31)}0105`],
+    ].map(
+      ([name, signature]): [
+        string,
+        () => Promise<[unknown, ProofExpectation?]>,
+        ProofRejectReason,
+      ] => [
+        `an invalid-point signature (${name})`,
+        async () => [{ ...(await bankProof()), signatures: [signature] }],
+        "BAD_SIGNATURE",
+      ],
+    ),
+    [
+      "a url with two month parameters",
+      async () => [
+        await proofFor("bank", bankMonth("2026-10"), {
+          url: `${URLS.bank}?month=2026-10&month=2026-10`,
+        }),
+        expectation({ month: "2026-10" }),
+      ],
+      "MALFORMED",
+    ],
+    [
+      "a month on a payroll url",
+      async () => [
+        await proofFor("payroll", bergaji.payroll, {
+          url: `${URLS.payroll}?month=2026-10`,
+        }),
+        expectation({ month: "2026-10" }),
+      ],
+      "MALFORMED",
+    ],
+    [
+      "a month on an iDeb url",
+      async () => [
+        await proofFor("ideb", kol3.ideb, {
+          url: `${URLS.ideb}?month=2026-10`,
+        }),
+      ],
+      "MALFORMED",
+    ],
+    [
+      "an empty trustedWitnesses record",
+      async () => [
+        await bankProof(),
+        expectation({
+          trustedWitnesses: {} as ProofExpectation["trustedWitnesses"],
+        }),
+      ],
+      "UNTRUSTED_WITNESS",
+    ],
+    ...[Number.NaN, Number.POSITIVE_INFINITY, 1.5].map(
+      (
+        nowS,
+      ): [
+        string,
+        () => Promise<[unknown, ProofExpectation?]>,
+        ProofRejectReason,
+      ] => [
+        `a nowS of ${nowS}`,
+        async () => [await bankProof(), expectation({ nowS })],
+        "STALE",
+      ],
+    ),
+    ...[0, -1, Number.NaN, Number.POSITIVE_INFINITY].map(
+      (
+        maxAgeS,
+      ): [
+        string,
+        () => Promise<[unknown, ProofExpectation?]>,
+        ProofRejectReason,
+      ] => [
+        `a maxAgeS of ${maxAgeS}`,
+        async () => [await bankProof(), expectation({ maxAgeS })],
+        "STALE",
+      ],
+    ),
+    [
       "stale and malformed data together",
       async () => [
         await proofFor("bank", [1]),

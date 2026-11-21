@@ -99,7 +99,9 @@ function parseJson(text: string): unknown {
 
 function queryMonth(url: string): string | null | undefined {
   try {
-    return new URL(url).searchParams.get("month");
+    const months = new URL(url).searchParams.getAll("month");
+    if (months.length > 1) return undefined;
+    return months[0] ?? null;
   } catch {
     return undefined;
   }
@@ -278,6 +280,10 @@ export class DevProofVerifier implements ProofVerifier {
 
     const kind = kindOf(claimData.provider);
     if (kind === undefined) return reject("UNKNOWN_PROVIDER");
+    // A month applies to per-month bank and QRIS proofs only.
+    if (claim.month !== null && kind !== "bank" && kind !== "qris") {
+      return reject("MALFORMED");
+    }
 
     const recomputed = claimIdentifier(
       claimData.provider,
@@ -308,7 +314,8 @@ export class DevProofVerifier implements ProofVerifier {
     ) {
       return reject("BAD_SIGNATURE");
     }
-    if (!expect.trustedWitnesses[kind].some((a) => sameAddress(a, signer))) {
+    const trusted = expect.trustedWitnesses?.[kind] ?? [];
+    if (!trusted.some((a) => sameAddress(a, signer))) {
       return reject("UNTRUSTED_WITNESS");
     }
 
@@ -323,7 +330,14 @@ export class DevProofVerifier implements ProofVerifier {
     }
 
     const { timestampS } = claimData;
-    if (expect.nowS - timestampS > (expect.maxAgeS ?? DEFAULT_MAX_AGE_S)) {
+    const maxAgeS = expect.maxAgeS ?? DEFAULT_MAX_AGE_S;
+    // Fail closed on a clock or age limit that cannot be trusted.
+    if (
+      !Number.isSafeInteger(expect.nowS) ||
+      !Number.isFinite(maxAgeS) ||
+      maxAgeS <= 0 ||
+      expect.nowS - timestampS > maxAgeS
+    ) {
       return reject("STALE");
     }
     if (timestampS - expect.nowS > MAX_FUTURE_SKEW_S) {
