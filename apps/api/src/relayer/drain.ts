@@ -86,6 +86,17 @@ class LostJob extends Error {
   }
 }
 
+/** `last_error` of a stored transaction with no gas limit, which is never estimated again. */
+const MISSING_GAS_LIMIT = "MissingGasLimit";
+
+/** The stored transaction carries no gas limit to reuse. */
+class MissingGasLimit extends Error {
+  constructor() {
+    super("stored transaction has no gas limit");
+    this.name = MISSING_GAS_LIMIT;
+  }
+}
+
 const isSender = (value: string): value is Sender =>
   (SENDERS as readonly string[]).includes(value);
 
@@ -334,6 +345,9 @@ async function resign(deps: RelayerDeps, job: JobRow): Promise<JobRow> {
   if (job.nonce === null || !old.to || !old.data || !("maxFeePerGas" in old)) {
     throw new Error("stored transaction cannot be signed again");
   }
+  // Without the original limit viem would estimate one on top of the pending
+  // call, which can make it look like a revert: a person decides instead.
+  if (old.gas === undefined) throw new MissingGasLimit();
   const estimate = await deps.clients.public.estimateFeesPerGas();
   const maxPriorityFeePerGas = larger(
     estimate.maxPriorityFeePerGas ?? 0n,
@@ -346,8 +360,6 @@ async function resign(deps: RelayerDeps, job: JobRow): Promise<JobRow> {
   const prepared = await wallet.prepareTransactionRequest({
     to: old.to,
     data: old.data,
-    // The same limit: estimating again would run the call on top of the
-    // pending original, which can make it look like a revert.
     gas: old.gas,
     // An explicit nonce: the nonce manager hands out nothing here.
     nonce: job.nonce,
@@ -543,6 +555,15 @@ async function attempt(deps: RelayerDeps, job: JobRow): Promise<Outcome> {
     return "confirmed";
   } catch (error) {
     if (error instanceof LostJob) throw error;
+    if (error instanceof MissingGasLimit) {
+      await transition(deps.db, current, {
+        status: "needs_reconcile",
+        lastError: MISSING_GAS_LIMIT,
+        attempts: current.attempts + 1,
+        nextAttemptAt: null,
+      });
+      return "needsReconcile";
+    }
     return recordFailure(deps, current, error);
   }
 }

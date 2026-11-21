@@ -10,6 +10,7 @@ import {
   keccak256,
   numberToHex,
   parseGwei,
+  parseTransaction,
   toHex,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -968,6 +969,52 @@ describe.skipIf(skip)("relayer", () => {
         });
       });
       expect(handler).toHaveBeenCalledTimes(1);
+    });
+
+    it("never estimates a gas limit again: a stored transaction without one needs a person", async () => {
+      const { handlers, handler } = countingHandlers();
+      const job = await enqueue(t.db, await validJob("no-gas-limit"));
+      await drain(depsWith({ clients: broadcastLost() }));
+      const stored = await jobRow(job.id);
+      const old = parseTransaction(stored.rawTx as Hex);
+      if (old.type !== "eip1559" || !old.to) throw new Error("unexpected tx");
+      // The same call and nonce, signed with a zero gas limit (read back as none).
+      const raw = await privateKeyToAccount(chain.keys.relayer).signTransaction(
+        {
+          type: "eip1559",
+          chainId: old.chainId,
+          nonce: old.nonce,
+          to: old.to,
+          data: old.data,
+          gas: 0n,
+          maxFeePerGas: old.maxFeePerGas,
+          maxPriorityFeePerGas: old.maxPriorityFeePerGas,
+        },
+      );
+      expect(parseTransaction(raw).gas).toBeUndefined();
+      await t.db
+        .update(relayerJobs)
+        .set({ rawTx: raw, txHash: keccak256(raw) })
+        .where(eq(relayerJobs.id, job.id));
+      const underpriced = proxied({
+        sendRawTransaction: async () => {
+          throw new BaseError("replacement transaction underpriced");
+        },
+      });
+      const estimate = vi.spyOn(clients.public, "estimateGas");
+
+      nowMs += HOUR_MS;
+      expect(
+        await drain(depsWith({ clients: underpriced, handlers })),
+      ).toMatchObject({ needsReconcile: 1, confirmed: 0 });
+
+      const row = await jobRow(job.id);
+      expect(row.status).toBe("needs_reconcile");
+      expect(row.lastError).toBe("MissingGasLimit");
+      expect(row.rawTx).toBe(raw);
+      expect(estimate).not.toHaveBeenCalled();
+      expect(handler).not.toHaveBeenCalled();
+      estimate.mockRestore();
     });
 
     it("confirms the job when it is the earlier version that gets mined", async () => {
