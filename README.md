@@ -44,6 +44,7 @@ Run from the repository root with `bun run <script>`.
 | `hooks:install`          | Install the git hooks (lefthook)                                                                                                                        |
 | `db:up` / `db:down`      | Start or stop the local Postgres                                                                                                                        |
 | `demo-sources:dev`       | Serve the mock data sources (bank, QRIS merchant, HR portal, credit bureau) with synthetic data; fill in the `DEMO_SOURCES_*` variables in `.env` first |
+| `api:dev`                | Serve the API (Hono on Bun); fill in the API variables in `.env` first                                                                                  |
 
 ## Running the contracts locally
 
@@ -82,6 +83,7 @@ Tokens leave a pool only to the koperasi-approved off-ramp or to the fixed fee r
 
 ```
 contracts/          Solidity contracts, tests and deploy scripts (Foundry)
+apps/api/           Lokartha API: identity, applications, proofs, scoring and credit review (Hono on Bun)
 apps/demo-sources/  Mock bank, QRIS merchant, HR portal and credit bureau serving synthetic data (Hono on Bun)
 packages/shared/    Shared TypeScript types, constants and contract ABIs
 scripts/            Repository scripts
