@@ -51,7 +51,7 @@ Run from the repository root with `bun run <script>`.
 | `check:ts`               | Biome, typecheck and unit tests                                                                                                                         |
 | `check:contracts`        | `forge fmt --check`, `forge build` (warnings fail the build) and `forge test`                                                                           |
 | `typecheck`              | `tsc --noEmit` for the root and every `@lokartha/*` package                                                                                             |
-| `test`                   | Unit tests with Vitest                                                                                                                                  |
+| `test`                   | Unit tests with Vitest. The API chain tests deploy the contracts to a throwaway anvil node (needs Foundry); set `LOKARTHA_SKIP_CHAIN=1` to skip that    |
 | `lint` / `fmt`           | Lint or format with Biome                                                                                                                               |
 | `contracts:deploy:local` | Deploy the contracts to a local anvil node and write `contracts/deployments/31337.json`                                                                 |
 | `contracts:demo:local`   | Seed a demo koperasi with a Rp50,000,000 pool and run one Rp5,000,000 loan to Active                                                                    |
@@ -62,6 +62,7 @@ Run from the repository root with `bun run <script>`.
 | `db:generate`            | Generate a Drizzle migration after a schema change in `apps/api/src/db/schema.ts`                                                                       |
 | `demo-sources:dev`       | Serve the mock data sources (bank, QRIS merchant, HR portal, credit bureau) with synthetic data; fill in the `DEMO_SOURCES_*` variables in `.env` first |
 | `api:dev`                | Serve the API (Hono on Bun); fill in the API variables in `.env` first                                                                                  |
+| `api:dev:local`          | Like `api:dev`, against a local anvil node: fills in the chain variables and the anvil role keys (deploy first)                                         |
 
 ## Running the contracts locally
 

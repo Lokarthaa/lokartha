@@ -1,5 +1,7 @@
-import { type Address, isAddress } from "viem";
+import { type Address, type Hex, isAddress } from "viem";
 import { z } from "zod";
+import { type ChainConfig, SENDERS } from "./chain/config";
+import { readDeployments } from "./chain/deployments";
 
 export type WitnessKind = "bank" | "qris" | "payroll" | "ideb";
 
@@ -24,9 +26,13 @@ export interface ApiConfig {
   corsOrigins: string[];
   /** Local development only: start even when the database login is a superuser or can edit `audit_log`. */
   allowUnsafeDbLogin: boolean;
+  chain: ChainConfig;
+  /** How often the relayer looks for queued jobs, in milliseconds. */
+  relayerPollMs: number;
 }
 
 export const DEFAULT_PORT = 4000;
+export const DEFAULT_RELAYER_POLL_MS = 2000;
 /** Loopback only: expose the API through a reverse proxy, not by binding wide. */
 export const DEFAULT_HOST = "127.0.0.1";
 const KEY_BYTES = 32;
@@ -42,6 +48,14 @@ const REQUIRED_VARIABLES = [
   "DEV_WITNESS_QRIS_ADDRESS",
   "DEV_WITNESS_HR_ADDRESS",
   "DEV_WITNESS_IDEB_ADDRESS",
+  "CHAIN_RPC_URL",
+  "CHAIN_ID",
+  "DEPLOYMENTS_FILE",
+  "FEE_RECIPIENT_ADDRESS",
+  "RELAYER_PRIVATE_KEY",
+  "ATTESTOR_PRIVATE_KEY",
+  "SCORER_PRIVATE_KEY",
+  "BRIDGE_PRIVATE_KEY",
 ] as const;
 
 const HEX_KEY = /^[0-9a-fA-F]{64}$/;
@@ -73,6 +87,11 @@ const KeyBytes = z.string().transform((value, ctx) => {
 const WitnessAddress = z.custom<Address>(
   (value) => typeof value === "string" && isAddress(value),
   { message: "must be a valid EVM address" },
+);
+
+const PrivateKey = z.custom<Hex>(
+  (value) => typeof value === "string" && /^0x[0-9a-fA-F]{64}$/.test(value),
+  { message: "must be a 0x-prefixed 32-byte hex private key" },
 );
 
 const List = z
@@ -108,6 +127,21 @@ const EnvSchema = z.object({
   DEV_WITNESS_IDEB_ADDRESS: WitnessAddress,
   API_CORS_ORIGINS: List,
   ALLOW_UNSAFE_DB_LOGIN: z.string().optional(),
+  CHAIN_RPC_URL: z.url({ message: "must be a URL" }),
+  CHAIN_ID: z.coerce
+    .number({ message: "must be a positive integer" })
+    .int({ message: "must be a positive integer" })
+    .positive({ message: "must be a positive integer" }),
+  DEPLOYMENTS_FILE: z.string().min(1),
+  FEE_RECIPIENT_ADDRESS: WitnessAddress,
+  RELAYER_PRIVATE_KEY: PrivateKey,
+  ATTESTOR_PRIVATE_KEY: PrivateKey,
+  SCORER_PRIVATE_KEY: PrivateKey,
+  BRIDGE_PRIVATE_KEY: PrivateKey,
+  RELAYER_POLL_MS: z.coerce
+    .number({ message: "must be a positive integer" })
+    .int({ message: "must be a positive integer" })
+    .positive({ message: "must be a positive integer" }),
 });
 
 function present(value: string | undefined): string | undefined {
@@ -150,6 +184,15 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
     DEV_WITNESS_IDEB_ADDRESS: present(env.DEV_WITNESS_IDEB_ADDRESS),
     API_CORS_ORIGINS: env.API_CORS_ORIGINS,
     ALLOW_UNSAFE_DB_LOGIN: present(env.ALLOW_UNSAFE_DB_LOGIN),
+    CHAIN_RPC_URL: present(env.CHAIN_RPC_URL),
+    CHAIN_ID: present(env.CHAIN_ID),
+    DEPLOYMENTS_FILE: present(env.DEPLOYMENTS_FILE),
+    FEE_RECIPIENT_ADDRESS: present(env.FEE_RECIPIENT_ADDRESS),
+    RELAYER_PRIVATE_KEY: present(env.RELAYER_PRIVATE_KEY),
+    ATTESTOR_PRIVATE_KEY: present(env.ATTESTOR_PRIVATE_KEY),
+    SCORER_PRIVATE_KEY: present(env.SCORER_PRIVATE_KEY),
+    BRIDGE_PRIVATE_KEY: present(env.BRIDGE_PRIVATE_KEY),
+    RELAYER_POLL_MS: present(env.RELAYER_POLL_MS) ?? DEFAULT_RELAYER_POLL_MS,
   });
   const invalid = parsed.success
     ? []
@@ -183,6 +226,35 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
     );
   }
 
+  const roleKeys = {
+    relayer: values.RELAYER_PRIVATE_KEY,
+    attestor: values.ATTESTOR_PRIVATE_KEY,
+    scorer: values.SCORER_PRIVATE_KEY,
+    bridge: values.BRIDGE_PRIVATE_KEY,
+  };
+  const distinctRoleKeys = new Set(
+    SENDERS.map((sender) => roleKeys[sender].toLowerCase()),
+  );
+  if (distinctRoleKeys.size !== SENDERS.length) {
+    throw new Error(
+      "Invalid environment variables: role keys must be distinct (RELAYER_PRIVATE_KEY, ATTESTOR_PRIVATE_KEY, SCORER_PRIVATE_KEY, BRIDGE_PRIVATE_KEY)",
+    );
+  }
+  let deployments: ChainConfig["deployments"];
+  try {
+    deployments = readDeployments(values.DEPLOYMENTS_FILE);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `Invalid environment variables: DEPLOYMENTS_FILE: ${reason}`,
+    );
+  }
+  if (deployments.chainId !== values.CHAIN_ID) {
+    throw new Error(
+      `Invalid environment variables: CHAIN_ID ${values.CHAIN_ID} does not match the deployments file (chain ${deployments.chainId})`,
+    );
+  }
+
   return {
     port: values.API_PORT,
     host: values.API_HOST,
@@ -202,5 +274,13 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
     },
     corsOrigins: values.API_CORS_ORIGINS,
     allowUnsafeDbLogin: values.ALLOW_UNSAFE_DB_LOGIN === "true",
+    chain: {
+      rpcUrl: values.CHAIN_RPC_URL,
+      chainId: values.CHAIN_ID,
+      keys: roleKeys,
+      feeRecipient: values.FEE_RECIPIENT_ADDRESS,
+      deployments,
+    },
+    relayerPollMs: values.RELAYER_POLL_MS,
   };
 }

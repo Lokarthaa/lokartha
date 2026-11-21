@@ -39,6 +39,35 @@ export const testConfig: ApiConfig = {
   },
   corsOrigins: [],
   allowUnsafeDbLogin: false,
+  // Inert: route tests that touch the chain override this with `testChain()`.
+  chain: {
+    rpcUrl: "http://127.0.0.1:1",
+    chainId: 31337,
+    keys: {
+      relayer: `0x${"01".repeat(32)}`,
+      attestor: `0x${"02".repeat(32)}`,
+      scorer: `0x${"03".repeat(32)}`,
+      bridge: `0x${"04".repeat(32)}`,
+    },
+    feeRecipient: address,
+    deployments: {
+      chainId: 31337,
+      mockIdrx: address,
+      attestationRegistry: address,
+      factory: address,
+      poolImplementation: address,
+      governanceImplementation: address,
+      roles: {
+        deployer: address,
+        relayer: address,
+        attestor: address,
+        scorer: address,
+        bridge: address,
+        roleAdmin: address,
+      },
+    },
+  },
+  relayerPollMs: 2000,
 };
 
 export interface TestApp {
