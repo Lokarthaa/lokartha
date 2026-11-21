@@ -8,7 +8,9 @@ import { ApiError, InvalidRequest, NotFound } from "../errors";
 import { limitBody, parseBody } from "../http";
 import { audit } from "../services/audit";
 
-const SignerIds = z.array(z.uuid()).min(1).max(20);
+/** PoolGovernance allows at most 10 signers per role. */
+const MAX_SIGNERS_PER_ROLE = 10;
+const SignerIds = z.array(z.uuid()).min(1).max(MAX_SIGNERS_PER_ROLE);
 
 const CreateKoperasi = z.object({
   name: z.string().trim().min(1).max(120),
@@ -39,6 +41,13 @@ export const koperasiRoutes = new Hono<AppEnv>()
     const officers = [...new Set(body.signers.officerUserIds)];
     const managers = [...new Set(body.signers.managerUserIds)];
     const supervisors = [...new Set(body.signers.supervisorUserIds)];
+    // One user holds one signer role: PoolGovernance needs distinct signers.
+    if (
+      new Set([...officers, ...managers, ...supervisors]).size !==
+      officers.length + managers.length + supervisors.length
+    ) {
+      throw new InvalidRequest();
+    }
     const signers = [
       ...officers.map((userId) => ({ userId, role: "koperasi_officer" })),
       ...managers.map((userId) => ({ userId, role: "koperasi_manager" })),

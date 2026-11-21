@@ -1,4 +1,3 @@
-import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { auditLog, koperasi, koperasiMembers } from "../db/schema";
 import { ADMIN_DID, seedKoperasi, type TestApp, testApp } from "../test/app";
@@ -142,21 +141,45 @@ describe("POST /koperasi", () => {
     expect(await body(response)).toEqual({ error: "UNAUTHENTICATED" });
   });
 
-  it("accepts a user who holds several roles once per role", async () => {
+  it.each([
+    ["officer and manager", "officerUserIds", "managerUserIds"],
+    ["manager and supervisor", "managerUserIds", "supervisorUserIds"],
+    ["officer and supervisor", "officerUserIds", "supervisorUserIds"],
+  ])("answers 400 when one user is both %s", async (_name, first, second) => {
     const both = await t.userId("did:privy:both");
     const payload = await validBody();
-    payload.signers.officerUserIds = [both, both];
-    payload.signers.managerUserIds = [both];
+    payload.signers[first] = [both];
+    payload.signers[second] = [both];
+    const response = await t.call(ADMIN_DID, "POST", "/koperasi", payload);
+    expect(response.status).toBe(400);
+    expect(await body(response)).toEqual({ error: "INVALID_REQUEST" });
+    expect(await t.db.select().from(koperasi)).toHaveLength(0);
+    expect(await t.db.select().from(koperasiMembers)).toHaveLength(0);
+  });
+
+  it("counts a user listed twice in one role once", async () => {
+    const payload = await validBody();
+    const [officer] = payload.signers.officerUserIds ?? [];
+    payload.signers.officerUserIds = [officer ?? "", officer ?? ""];
     const response = await t.call(ADMIN_DID, "POST", "/koperasi", payload);
     expect(response.status).toBe(201);
-    const rows = await t.db
-      .select()
-      .from(koperasiMembers)
-      .where(eq(koperasiMembers.userId, both));
-    expect(rows.map((r) => r.role).sort()).toEqual([
-      "koperasi_manager",
-      "koperasi_officer",
-    ]);
+    expect(await t.db.select().from(koperasiMembers)).toHaveLength(3);
+  });
+
+  it("takes at most 10 signers per role", async () => {
+    const payload = await validBody();
+    const officers: string[] = [];
+    for (let i = 0; i < 11; i++) {
+      officers.push(await t.userId(`did:privy:extra-${i}`));
+    }
+    payload.signers.officerUserIds = officers.slice(0, 11);
+    const tooMany = await t.call(ADMIN_DID, "POST", "/koperasi", payload);
+    expect(tooMany.status).toBe(400);
+    expect(await t.db.select().from(koperasi)).toHaveLength(0);
+
+    payload.signers.officerUserIds = officers.slice(0, 10);
+    const ok = await t.call(ADMIN_DID, "POST", "/koperasi", payload);
+    expect(ok.status).toBe(201);
   });
 });
 
