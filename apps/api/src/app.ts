@@ -13,6 +13,7 @@ import { koperasiRoutes } from "./routes/koperasi";
 import { kycRoutes } from "./routes/kyc";
 import { meRoutes } from "./routes/me";
 import { membershipRoutes } from "./routes/memberships";
+import { proofRoutes } from "./routes/proofs";
 
 export interface AppDeps {
   config: ApiConfig;
@@ -50,6 +51,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", consentRoutes);
   app.route("/", kycRoutes(deps));
   app.route("/", applicationRoutes(deps));
+  app.route("/", proofRoutes(deps));
 
   app.notFound((c) => c.json({ error: "NOT_FOUND" }, 404));
   app.onError(handleError);

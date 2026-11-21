@@ -2,6 +2,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client";
 import { CONSENT_KINDS, consents } from "../db/schema";
+import { ApiError } from "../errors";
 
 export type ConsentKind = (typeof CONSENT_KINDS)[number];
 
@@ -24,4 +25,29 @@ export async function activeConsents(
     if (parsed.success) kinds.add(parsed.data);
   }
   return kinds;
+}
+
+/**
+ * Require an active consent of `kind` and hold a shared lock on its rows until
+ * the transaction ends, so a revocation cannot slip in between this check and
+ * the write it guards. Call it with the transaction that writes.
+ * Throws 409 `CONSENT_REQUIRED` when there is none.
+ */
+export async function requireActiveConsent(
+  tx: Db,
+  borrowerId: string,
+  kind: ConsentKind,
+): Promise<void> {
+  const rows = await tx
+    .select({ id: consents.id })
+    .from(consents)
+    .where(
+      and(
+        eq(consents.borrowerId, borrowerId),
+        eq(consents.kind, kind),
+        isNull(consents.revokedAt),
+      ),
+    )
+    .for("share");
+  if (rows.length === 0) throw new ApiError(409, "CONSENT_REQUIRED");
 }

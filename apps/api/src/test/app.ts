@@ -64,12 +64,17 @@ export interface TestApp {
   userId(did: string): Promise<string>;
 }
 
-/** The app wired to a fresh test database and a test-key Privy verifier. */
-export async function testApp(): Promise<TestApp> {
+/**
+ * The app wired to a fresh test database and a test-key Privy verifier.
+ * `overrides` replace fields of `testConfig`, for example `devWitnesses`.
+ */
+export async function testApp(
+  overrides: Partial<ApiConfig> = {},
+): Promise<TestApp> {
   const t: TestDb = await testDb();
   const clock = fixedClock(TEST_NOW_MS);
   const app = createApp({
-    config: testConfig,
+    config: { ...testConfig, ...overrides },
     clock,
     db: t.db,
     auth: new PrivyAuthVerifier(TEST_APP_ID, testVerificationKeyPem, clock),
