@@ -36,6 +36,29 @@ describe("encryptJson / decryptJson", () => {
     expect(() => decryptJson(key, `v1:${raw.toString("base64")}`)).toThrow();
   });
 
+  it("throws when a byte in the IV is flipped", () => {
+    const blob = encryptJson(key, { a: 1 });
+    const raw = Buffer.from(blob.slice(3), "base64");
+    raw[0] = (raw[0] ?? 0) ^ 0x01;
+    expect(() => decryptJson(key, `v1:${raw.toString("base64")}`)).toThrow();
+  });
+
+  it("throws when a byte in the ciphertext is flipped", () => {
+    const blob = encryptJson(key, { a: 1 });
+    const raw = Buffer.from(blob.slice(3), "base64");
+    raw[12] = (raw[12] ?? 0) ^ 0x01;
+    expect(() => decryptJson(key, `v1:${raw.toString("base64")}`)).toThrow();
+  });
+
+  it("throws when the blob is truncated by one byte", () => {
+    const blob = encryptJson(key, { a: 1 });
+    const raw = Buffer.from(blob.slice(3), "base64");
+    const truncated = raw.subarray(0, raw.length - 1);
+    expect(() =>
+      decryptJson(key, `v1:${truncated.toString("base64")}`),
+    ).toThrow();
+  });
+
   it("throws when decrypting with another key", () => {
     const blob = encryptJson(key, { a: 1 });
     expect(() => decryptJson(randomBytes(32), blob)).toThrow();

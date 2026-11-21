@@ -8,9 +8,9 @@ export const logger = {
   info(event: string, fields: LogFields = {}): void {
     console.log(
       JSON.stringify({
+        ...fields,
         level: "info",
         event,
-        ...fields,
         at: new Date().toISOString(),
       }),
     );

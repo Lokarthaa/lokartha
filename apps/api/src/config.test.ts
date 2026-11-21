@@ -112,8 +112,61 @@ describe("loadConfig", () => {
   });
 
   it("does not echo secret values in errors", () => {
+    const secret = "supersecretvalue";
+    let message = "";
+    try {
+      loadConfig({ ...VALID_ENV, NULLIFIER_HMAC_KEY: secret });
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toContain("NULLIFIER_HMAC_KEY");
+    expect(message).not.toContain(secret);
+  });
+
+  it.each([
+    ["64 characters that are not hex", "g".repeat(64)],
+    ["44 characters without padding", "A".repeat(44)],
+    ["63 hex characters", "a".repeat(63)],
+    ["65 hex characters", "a".repeat(65)],
+  ])("rejects a key of %s", (_label, value) => {
     expect(() =>
-      loadConfig({ ...VALID_ENV, NULLIFIER_HMAC_KEY: "supersecretvalue" }),
-    ).toThrow(expect.not.stringContaining("supersecretvalue"));
+      loadConfig({ ...VALID_ENV, COLUMN_ENCRYPTION_KEY: value }),
+    ).toThrow(/COLUMN_ENCRYPTION_KEY/);
+  });
+
+  it("rejects a mixed-case address with a bad checksum", () => {
+    expect(() =>
+      loadConfig({
+        ...VALID_ENV,
+        DEV_WITNESS_BANK_ADDRESS: "0x5AAeb6053F3E94C9b9A09f33669435E7Ef1BeAed",
+      }),
+    ).toThrow(/DEV_WITNESS_BANK_ADDRESS/);
+  });
+
+  it("accepts a correctly checksummed address", () => {
+    const config = loadConfig({
+      ...VALID_ENV,
+      DEV_WITNESS_BANK_ADDRESS: "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed",
+    });
+    expect(config.devWitnesses.bank).toBe(
+      "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed",
+    );
+  });
+
+  it("reports missing and invalid variables in one error", () => {
+    const { DATABASE_URL: _omitted, ...rest } = VALID_ENV;
+    expect(() => loadConfig({ ...rest, API_PORT: "99999" })).toThrow(
+      /Missing[\s\S]*DATABASE_URL[\s\S]*Invalid[\s\S]*API_PORT/,
+    );
+  });
+
+  it("unescapes literal \\n sequences in the Privy verification key", () => {
+    const config = loadConfig({
+      ...VALID_ENV,
+      PRIVY_VERIFICATION_KEY: "-----BEGIN-----\\nabc\\n-----END-----",
+    });
+    expect(config.privyVerificationKey).toBe(
+      "-----BEGIN-----\nabc\n-----END-----",
+    );
   });
 });

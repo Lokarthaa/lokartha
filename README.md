@@ -90,4 +90,4 @@ scripts/            Repository scripts
 .github/workflows/  CI: commit lint, TypeScript, contracts, Slither, secret scan, dependency audit
 ```
 
-Planned: `apps/api` (Hono on Bun), `apps/web` (Next.js) and `apps/indexer` (Envio).
+Planned: `apps/web` (Next.js) and `apps/indexer` (Envio).

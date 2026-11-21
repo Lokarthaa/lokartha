@@ -61,16 +61,17 @@ const KeyBytes = z.string().transform((value, ctx) => {
   if (!bytes) {
     ctx.addIssue({
       code: "custom",
-      message: `must be ${KEY_BYTES} bytes as 64 hex characters or base64`,
+      message: `must be ${KEY_BYTES} bytes as 64 hex characters or 44-character base64`,
     });
     return z.NEVER;
   }
   return bytes;
 });
 
-const WitnessAddress = z.string().refine((value) => isAddress(value), {
-  message: "must be a valid EVM address",
-});
+const WitnessAddress = z.custom<Address>(
+  (value) => typeof value === "string" && isAddress(value),
+  { message: "must be a valid EVM address" },
+);
 
 const List = z
   .string()
@@ -122,12 +123,9 @@ function allDistinct(keys: Uint8Array[]): boolean {
  * and clearly.
  */
 export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
-  const missing = REQUIRED_VARIABLES.filter((name) => !present(env[name]));
-  if (missing.length > 0) {
-    throw new Error(
-      `Missing required environment variables: ${missing.join(", ")}`,
-    );
-  }
+  const missing: string[] = REQUIRED_VARIABLES.filter(
+    (name) => !present(env[name]),
+  );
 
   const parsed = EnvSchema.safeParse({
     API_PORT: present(env.API_PORT) ?? DEFAULT_PORT,
@@ -135,7 +133,10 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
     DATABASE_URL: present(env.DATABASE_URL),
     DATABASE_URL_ICS: present(env.DATABASE_URL_ICS),
     PRIVY_APP_ID: present(env.PRIVY_APP_ID),
-    PRIVY_VERIFICATION_KEY: present(env.PRIVY_VERIFICATION_KEY),
+    PRIVY_VERIFICATION_KEY: present(env.PRIVY_VERIFICATION_KEY)?.replaceAll(
+      "\\n",
+      "\n",
+    ),
     ADMIN_PRIVY_DIDS: env.ADMIN_PRIVY_DIDS,
     NULLIFIER_HMAC_KEY: present(env.NULLIFIER_HMAC_KEY),
     ACCOUNT_FINGERPRINT_HMAC_KEY: present(env.ACCOUNT_FINGERPRINT_HMAC_KEY),
@@ -146,11 +147,24 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
     DEV_WITNESS_IDEB_ADDRESS: present(env.DEV_WITNESS_IDEB_ADDRESS),
     API_CORS_ORIGINS: env.API_CORS_ORIGINS,
   });
+  const invalid = parsed.success
+    ? []
+    : parsed.error.issues
+        .filter((issue) => !missing.includes(String(issue.path[0])))
+        .map((issue) => `${String(issue.path[0])}: ${issue.message}`);
+  if (missing.length > 0 || invalid.length > 0) {
+    const parts = [
+      missing.length > 0
+        ? `Missing required environment variables: ${missing.join(", ")}`
+        : undefined,
+      invalid.length > 0
+        ? `Invalid environment variables: ${invalid.join("; ")}`
+        : undefined,
+    ];
+    throw new Error(parts.filter(Boolean).join(". "));
+  }
   if (!parsed.success) {
-    const problems = parsed.error.issues.map(
-      (issue) => `${String(issue.path[0])}: ${issue.message}`,
-    );
-    throw new Error(`Invalid environment variables: ${problems.join("; ")}`);
+    throw new Error("Invalid environment variables");
   }
   const values = parsed.data;
 
@@ -177,10 +191,10 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
     fingerprintKey: values.ACCOUNT_FINGERPRINT_HMAC_KEY,
     columnKey: values.COLUMN_ENCRYPTION_KEY,
     devWitnesses: {
-      bank: values.DEV_WITNESS_BANK_ADDRESS as Address,
-      qris: values.DEV_WITNESS_QRIS_ADDRESS as Address,
-      payroll: values.DEV_WITNESS_HR_ADDRESS as Address,
-      ideb: values.DEV_WITNESS_IDEB_ADDRESS as Address,
+      bank: values.DEV_WITNESS_BANK_ADDRESS,
+      qris: values.DEV_WITNESS_QRIS_ADDRESS,
+      payroll: values.DEV_WITNESS_HR_ADDRESS,
+      ideb: values.DEV_WITNESS_IDEB_ADDRESS,
     },
     corsOrigins: values.API_CORS_ORIGINS,
   };
