@@ -20,6 +20,17 @@ export async function parseBody<S extends z.ZodType>(
   return parsed.data;
 }
 
+/** Parse a multipart/form-data body; any failure, including a malformed one, is a generic 400. */
+export async function parseForm(
+  c: Context,
+): Promise<Record<string, string | File | (string | File)[]>> {
+  try {
+    return await c.req.parseBody();
+  } catch {
+    throw new InvalidRequest();
+  }
+}
+
 /** The app-wide error handler: `ApiError` maps to its code, anything else is a 500. */
 export function handleError(error: Error, c: Context): Response {
   if (error instanceof ApiError) {

@@ -22,6 +22,13 @@
       "when": 1795237820341,
       "tag": "0002_business_address",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795240759666,
+      "tag": "0003_kyc_single_row",
+      "breakpoints": true
     }
   ]
 }

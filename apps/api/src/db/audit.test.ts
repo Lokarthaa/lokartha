@@ -62,7 +62,7 @@ describe("migrations", () => {
       return rowsOf<{ n: number }>(result)[0]?.n ?? -1;
     };
     const before = await count();
-    expect(before).toBe(3);
+    expect(before).toBe(4);
     await migrate(t.db);
     expect(await count()).toBe(before);
   });

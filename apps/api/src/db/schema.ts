@@ -119,7 +119,11 @@ export const kycDocuments = pgTable(
     fixtureId: text("fixture_id"),
     createdAt: createdAt(),
   },
-  () => [check("kyc_documents_status_check", inList("status", KYC_STATUSES))],
+  (t) => [
+    // One current eKYC result per borrower.
+    unique("kyc_documents_borrower_key").on(t.borrowerId),
+    check("kyc_documents_status_check", inList("status", KYC_STATUSES)),
+  ],
 );
 
 export const consents = pgTable(

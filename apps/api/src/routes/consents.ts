@@ -12,7 +12,10 @@ import { ConsentKindSchema } from "../services/consents";
 const Source = z.enum(["bank", "qris", "payroll", "ideb"]);
 
 const Scope = z.strictObject({
-  sources: z.array(Source).min(1),
+  sources: z
+    .array(Source)
+    .min(1)
+    .refine((sources) => new Set(sources).size === sources.length),
   periodDays: z.literal(90),
   purpose: z.string().trim().min(1).max(300),
   retentionDays: z.number().int().min(1).max(3650),
@@ -53,7 +56,7 @@ export const consentRoutes = new Hono<AppEnv>()
       // Serialise grants of one kind per borrower: no unique index covers
       // "one active consent", so the check below must not race.
       await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtext(${`${borrower.id}:${body.kind}`}))`,
+        sql`select pg_advisory_xact_lock(hashtextextended(${`${borrower.id}:${body.kind}`}, 0))`,
       );
       const [active] = await tx
         .select({ id: consents.id })

@@ -103,6 +103,7 @@ describe("POST /consents", () => {
       { ...cashflow.scope, retentionDays: 1.5 },
       { ...cashflow.scope, sources: ["bank", "ideb"] },
       { ...cashflow.scope, sources: ["telegram"] },
+      { ...cashflow.scope, sources: ["bank", "bank"] },
       { ...cashflow.scope, purpose: undefined },
     ];
     for (const scope of bad) {

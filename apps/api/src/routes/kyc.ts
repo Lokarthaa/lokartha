@@ -1,4 +1,4 @@
-import { desc, eq } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { Ekyc } from "../adapters/ekyc";
@@ -8,8 +8,9 @@ import type { ApiConfig } from "../config";
 import { encryptJson } from "../crypto";
 import { kycDocuments } from "../db/schema";
 import { ApiError, InvalidRequest } from "../errors";
-import { limitBody } from "../http";
+import { limitBody, parseForm } from "../http";
 import { audit } from "../services/audit";
+import { kycStatus } from "../services/kyc";
 
 const KYC_BODY_LIMIT_BYTES = 5 * 1024 * 1024;
 const MAGIC_BYTES_READ = 8;
@@ -52,7 +53,7 @@ export function kycRoutes(deps: {
   return new Hono<AppEnv>()
     .post("/kyc", limitBody(KYC_BODY_LIMIT_BYTES), async (c) => {
       const { user, db } = c.var;
-      const form = await c.req.parseBody();
+      const form = await parseForm(c);
       const fixtureId = FixtureId.safeParse(form.fixtureId);
       const koperasiId =
         form.koperasiId === undefined
@@ -69,32 +70,28 @@ export function kycRoutes(deps: {
       const status = identity ? "verified" : "failed";
 
       await db.transaction(async (tx) => {
-        const [existing] = await tx
-          .select({ id: kycDocuments.id, status: kycDocuments.status })
-          .from(kycDocuments)
-          .where(eq(kycDocuments.borrowerId, borrower.id))
-          .orderBy(desc(kycDocuments.createdAt))
-          .limit(1);
+        // The unique key on borrower_id keeps one row; the lock also makes
+        // the "never downgrade a verified result" check below race-free.
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtextextended(${`${borrower.id}:kyc`}, 0))`,
+        );
+        const current = await kycStatus(tx, borrower.id);
         // A failed retry never downgrades a verified result.
-        const keepVerified = !identity && existing?.status === "verified";
-        if (!keepVerified) {
+        if (identity || current !== "verified") {
           const values = {
             ekycNameEnc: encryptJson(config.columnKey, identity?.name ?? ""),
             nikEnc: encryptJson(config.columnKey, identity?.nik ?? ""),
             status,
-            fixtureId: fixtureId.data,
-            createdAt: new Date(),
+            // Only a fixture the adapter recognised is worth keeping.
+            fixtureId: identity ? fixtureId.data : null,
           };
-          if (existing) {
-            await tx
-              .update(kycDocuments)
-              .set(values)
-              .where(eq(kycDocuments.id, existing.id));
-          } else {
-            await tx
-              .insert(kycDocuments)
-              .values({ borrowerId: borrower.id, ...values });
-          }
+          await tx
+            .insert(kycDocuments)
+            .values({ borrowerId: borrower.id, ...values })
+            .onConflictDoUpdate({
+              target: kycDocuments.borrowerId,
+              set: { ...values, createdAt: sql`now()` },
+            });
         }
         await audit(tx, {
           actorUserId: user.id,
@@ -109,18 +106,12 @@ export function kycRoutes(deps: {
       return c.json({ status }, 201);
     })
     .get("/kyc", limitBody(), async (c) => {
-      const { db } = c.var;
-      const koperasiId = KoperasiId.safeParse(c.req.query("koperasiId"));
-      const borrower = await requireActiveBorrower(
-        c,
-        koperasiId.success ? koperasiId.data : undefined,
-      );
-      const [row] = await db
-        .select({ status: kycDocuments.status })
-        .from(kycDocuments)
-        .where(eq(kycDocuments.borrowerId, borrower.id))
-        .orderBy(desc(kycDocuments.createdAt))
-        .limit(1);
-      return c.json({ status: row?.status ?? "pending" });
+      const raw = c.req.query("koperasiId");
+      const koperasiId =
+        raw === undefined ? undefined : KoperasiId.safeParse(raw);
+      if (koperasiId && !koperasiId.success) throw new InvalidRequest();
+      const borrower = await requireActiveBorrower(c, koperasiId?.data);
+      const status = await kycStatus(c.var.db, borrower.id);
+      return c.json({ status: status ?? "pending" });
     });
 }

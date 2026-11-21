@@ -2,7 +2,8 @@ import { desc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { FixtureEkyc } from "../adapters/ekyc";
 import { decryptJson } from "../crypto";
-import { auditLog, kycDocuments } from "../db/schema";
+import { auditLog, borrowers, kycDocuments } from "../db/schema";
+import { kycStatus } from "../services/kyc";
 import {
   type SeededKoperasi,
   seedBorrowerMember,
@@ -11,6 +12,7 @@ import {
   testApp,
   testConfig,
 } from "../test/app";
+import { signTestToken } from "../test/auth";
 
 let t: TestApp;
 beforeAll(async () => {
@@ -261,7 +263,105 @@ describe("POST /kyc", () => {
   });
 });
 
+describe("POST /kyc, malformed and persisted data", () => {
+  async function raw(contentType: string, body: string): Promise<Response> {
+    const token = await signTestToken(WARUNG);
+    return t.app.request("/kyc", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": contentType,
+      },
+      body,
+    });
+  }
+
+  it("rejects a multipart body with no boundary with 400", async () => {
+    await member();
+    const response = await raw("multipart/form-data", "garbage");
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "INVALID_REQUEST" });
+  });
+
+  it("rejects a truncated multipart body with 400", async () => {
+    await member();
+    const body =
+      '--xyz\r\nContent-Disposition: form-data; name="ktp"; filename="a.png"\r\nContent-Type: image/png\r\n\r\n\x89PNG';
+    const response = await raw("multipart/form-data; boundary=xyz", body);
+    expect(response.status).toBe(400);
+  });
+
+  it("does not persist an unrecognised fixtureId", async () => {
+    await member();
+    const unknown = "unknown-fixture-string-9f3";
+    await t.callForm(WARUNG, "POST", "/kyc", kycForm({ fixtureId: unknown }));
+    const [row] = await t.db.select().from(kycDocuments);
+    expect(row?.status).toBe("failed");
+    expect(row?.fixtureId).toBeNull();
+    expect(JSON.stringify(row)).not.toContain(unknown);
+  });
+
+  it("keeps a single row per borrower, in the schema and through the API", async () => {
+    await member();
+    await t.callForm(WARUNG, "POST", "/kyc", kycForm());
+    await t.callForm(
+      WARUNG,
+      "POST",
+      "/kyc",
+      kycForm({ fixtureId: "warung_tanpa_qris" }),
+    );
+    const [row] = await t.db.select().from(kycDocuments);
+    if (!row) throw new Error("no kyc row");
+    expect(await t.db.select().from(kycDocuments)).toHaveLength(1);
+    await expect(
+      t.db.insert(kycDocuments).values({
+        borrowerId: row.borrowerId,
+        ekycNameEnc: "x",
+        nikEnc: "y",
+        status: "failed",
+      }),
+    ).rejects.toThrow();
+    expect(await kycStatus(t.db, row.borrowerId)).toBe("verified");
+  });
+
+  it("serialises concurrent submissions into one row", async () => {
+    await member();
+    const responses = await Promise.all([
+      t.callForm(WARUNG, "POST", "/kyc", kycForm()),
+      t.callForm(
+        WARUNG,
+        "POST",
+        "/kyc",
+        kycForm({ fixtureId: "warung_tanpa_qris" }),
+      ),
+      t.callForm(WARUNG, "POST", "/kyc", kycForm({ fixtureId: "nobody" })),
+    ]);
+    expect(responses.every((r) => r.status === 201 || r.status === 422)).toBe(
+      true,
+    );
+    expect(await t.db.select().from(kycDocuments)).toHaveLength(1);
+  });
+});
+
+describe("kycStatus", () => {
+  it("is null before any submission", async () => {
+    await member();
+    const userId = await t.userId(WARUNG);
+    const [b] = await t.db
+      .select()
+      .from(borrowers)
+      .where(eq(borrowers.userId, userId));
+    expect(await kycStatus(t.db, b?.id ?? "")).toBeNull();
+  });
+});
+
 describe("GET /kyc", () => {
+  it("rejects a malformed koperasiId with 400", async () => {
+    await member();
+    const response = await t.call(WARUNG, "GET", "/kyc?koperasiId=nope");
+    expect(response.status).toBe(400);
+  });
+
   it("returns only the status, never the name or NIK", async () => {
     await member();
     await t.callForm(WARUNG, "POST", "/kyc", kycForm());
