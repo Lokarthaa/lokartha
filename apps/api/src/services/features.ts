@@ -27,6 +27,7 @@ import {
 import { ApiError } from "../errors";
 import {
   type AttestedKind,
+  attestationFresh,
   attestationPeriodEnd,
   enqueueAttestation,
 } from "./attestations";
@@ -37,9 +38,7 @@ import {
   assembleQris,
   type Evidence,
   INCOMPLETE,
-  newest,
   newestPayroll,
-  proofsUsed,
 } from "./evidence";
 
 export interface FeaturesDeps {
@@ -170,15 +169,61 @@ export async function extractFeatures(
 
     const evidence = await loadEvidence(tx, config, application.id);
     const { applicationDate } = application;
-    const statement = assembleBankStatement(evidence.bank, applicationDate);
-    if (statement === INCOMPLETE) {
+    const assembledBank = assembleBankStatement(evidence.bank, applicationDate);
+    if (assembledBank === INCOMPLETE) {
       throw new ApiError(422, "INCOMPLETE_BANK_EVIDENCE");
     }
-    const qris = assembleQris(evidence.qris, applicationDate);
-    if (qris === INCOMPLETE) {
+    const assembledQris = assembleQris(evidence.qris, applicationDate);
+    if (assembledQris === INCOMPLETE) {
       throw new ApiError(422, "INCOMPLETE_QRIS_EVIDENCE");
     }
-    const payroll = newestPayroll(evidence.payroll);
+    const assembledPayroll = newestPayroll(evidence.payroll);
+    const statement = assembledBank.data;
+    const qris = assembledQris?.data;
+    const payroll = assembledPayroll?.data;
+
+    // Each kind of evidence the assembly used is attested on chain, once. The
+    // registry only takes a recent period, so stale evidence is refused here,
+    // before anything is written.
+    const nowS = Math.floor(clock.nowMs() / 1000);
+    const attested: {
+      kind: AttestedKind;
+      source: VerifiedSource;
+      used: Evidence<unknown>[];
+    }[] = [
+      {
+        kind: "bank",
+        source: { kind: "bank", data: statement },
+        used: assembledBank.used,
+      },
+      ...(assembledQris
+        ? [
+            {
+              kind: "qris" as const,
+              source: { kind: "qris" as const, data: assembledQris.data },
+              used: assembledQris.used,
+            },
+          ]
+        : []),
+      ...(assembledPayroll
+        ? [
+            {
+              kind: "payroll" as const,
+              source: { kind: "payroll" as const, data: assembledPayroll.data },
+              used: assembledPayroll.used,
+            },
+          ]
+        : []),
+    ];
+    const periods = attested.map((item) => ({
+      ...item,
+      periodEnd: attestationPeriodEnd(item.source),
+    }));
+    for (const { periodEnd } of periods) {
+      if (periodEnd === null || !attestationFresh(periodEnd, nowS)) {
+        throw new ApiError(422, "STALE_DATA");
+      }
+    }
 
     const [elsewhere] = await tx
       .select({ id: accountFingerprints.id })
@@ -240,44 +285,12 @@ export async function extractFeatures(
         set: aggregates,
       });
 
-    // Each kind of evidence the assembly used is attested on chain, once.
-    const nowS = Math.floor(clock.nowMs() / 1000);
-    const claimsOf = (proofs: Evidence<unknown>[]): string[] =>
-      proofs.flatMap((p) =>
-        p.claimIdentifier === undefined ? [] : [p.claimIdentifier],
-      );
-    const newestPayrollProof = newest(evidence.payroll);
-    const attested: {
-      kind: AttestedKind;
-      source: VerifiedSource | undefined;
-      claimIdentifiers: string[];
-    }[] = [
-      {
-        kind: "bank",
-        source: { kind: "bank", data: statement },
-        claimIdentifiers: claimsOf(proofsUsed(evidence.bank)),
-      },
-      {
-        kind: "qris",
-        source: qris ? { kind: "qris", data: qris } : undefined,
-        claimIdentifiers: claimsOf(proofsUsed(evidence.qris)),
-      },
-      {
-        kind: "payroll",
-        source: payroll ? { kind: "payroll", data: payroll } : undefined,
-        claimIdentifiers: claimsOf(
-          newestPayrollProof ? [newestPayrollProof] : [],
-        ),
-      },
-    ];
-    for (const { kind, source, claimIdentifiers } of attested) {
-      const periodEnd = source ? attestationPeriodEnd(source) : null;
-      if (periodEnd === null) continue;
+    for (const { kind, used, periodEnd } of periods) {
       await enqueueAttestation(tx, config, {
         application,
         kind,
-        claimIdentifiers,
-        periodEnd,
+        claimIdentifiers: used.map((p) => p.claimIdentifier),
+        periodEnd: periodEnd as number,
         nowS,
       });
     }

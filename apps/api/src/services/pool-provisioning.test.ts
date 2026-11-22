@@ -524,14 +524,13 @@ describe.skipIf(skip)("pool provisioning", () => {
     });
 
     it("accepts the factory's own log for the right koperasiRef (the stub is sound)", async () => {
-      const { koperasiId, outcome } = await confirmWith("stub-ok", (id) => [
+      const { outcome } = await confirmWith("stub-ok", (id) => [
         poolCreated(chain.deployments.factory, koperasiRefOf(id)),
       ]);
       await expect(outcome).resolves.toEqual({
         poolAddress: POOL,
         governanceAddress: GOVERNANCE,
       });
-      expect(koperasiId).toBeTruthy();
     });
   });
 });

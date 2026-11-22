@@ -178,6 +178,10 @@ export async function preparePoolTransaction(
   });
   // Every call prepared stays acceptable: the admin may have sent an earlier
   // one while a later GET (after a configuration change) prepared another.
+  // The history cannot hold a stale signer set today: the signers are fixed
+  // when the koperasi is created and no route changes them. When a route that
+  // changes signers lands, it must clear `args_hashes` so a call prepared for
+  // the old signers can no longer create the pool.
   const argsHash = keccak256(data);
   await db
     .insert(poolProvisioning)

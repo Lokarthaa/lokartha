@@ -3,6 +3,7 @@ import {
   canonicalJson,
   generatePersona,
   type PersonaData,
+  type PersonaId,
   type SourceKind,
 } from "@lokartha/shared";
 import { eq } from "drizzle-orm";
@@ -33,7 +34,6 @@ import { drain } from "../relayer/drain";
 import { createHandlerRegistry } from "../relayer/handlers";
 import { registerJobHandlers } from "../relayer/register";
 import {
-  ADMIN_DID,
   seedBorrowerMember,
   seedKoperasi,
   seedPool,
@@ -302,8 +302,9 @@ describe.skipIf(skip)("applications and attestations on chain", () => {
       expect(confirmed).toHaveLength(2);
       for (const row of confirmed) {
         expect(row.attestationId).toBe(row.nullifier);
-        // The evidence ends on 2026-10-31: the period ends at 00:00 UTC the day after.
-        expect(row.periodEnd).toBe(NOW_S);
+        // The evidence ends on 2026-10-31, so its period ends at 00:00 UTC on
+        // 2026-11-01, which is the test clock: attested as ending five minutes before it.
+        expect(row.periodEnd).toBe(NOW_S - 300);
         expect(
           await clients.public.readContract({
             address: chain.deployments.attestationRegistry,
@@ -356,10 +357,42 @@ describe.skipIf(skip)("applications and attestations on chain", () => {
       const slips =
         bergaji.payroll?.slips.map((slip) => slip.month).sort() ?? [];
       expect(slips.at(-1)).toBe("2026-10");
-      expect(payroll?.periodEnd).toBe(NOW_S);
+      expect(payroll?.periodEnd).toBe(NOW_S - 300);
       expect(rows.every((row) => row.attestationId === row.nullifier)).toBe(
         true,
       );
+    });
+
+    it("queues a new job for an attestation whose job reverted, and it confirms", async () => {
+      const applied = await enroll(t, "chain-retry", LANCAR);
+      await sendProof(t, applied, generatePersona(LANCAR), "bank");
+      expect((await extract(applied)).status).toBe(201);
+      const [first] = await jobsOf("record");
+      if (!first) throw new Error("no job");
+      // The registry refused it (its signature had expired, say).
+      await t.admin
+        .update(relayerJobs)
+        .set({ status: "reverted", lastError: "DeadlineExpired" })
+        .where(eq(relayerJobs.id, first.id));
+
+      expect((await extract(applied)).status).toBe(201);
+
+      const jobs = await jobsOf("record");
+      expect(jobs).toHaveLength(2);
+      const retry = jobs.find((job) => job.id !== first.id);
+      expect(retry?.idempotencyKey).toBe(`${first.idempotencyKey}:1`);
+      const [row] = await t.db.select().from(attestations);
+      expect(row?.relayerJobId).toBe(retry?.id);
+      // Once its job is live, asking again changes nothing.
+      expect((await extract(applied)).status).toBe(201);
+      expect(await jobsOf("record")).toHaveLength(2);
+
+      await drainAll();
+      const [after] = await t.db.select().from(attestations);
+      expect(after?.attestationId).toBe(after?.nullifier);
+      expect(
+        (await jobsOf("record")).find((job) => job.id === retry?.id)?.status,
+      ).toBe("confirmed");
     });
 
     it("takes evidence that ended three weeks before (the registry's window is 45 days)", async () => {
@@ -394,18 +427,13 @@ describe.skipIf(skip)("applications and attestations on chain", () => {
       return out;
     };
 
-    it("puts nothing on chain that derives from the applicant's name, NIK, account, refs or claim", async () => {
-      const lancar = generatePersona(LANCAR);
-      const applied = await enroll(t, "chain-privacy", LANCAR);
-      for (const kind of ["bank", "qris"] as const) {
-        expect((await sendProof(t, applied, lancar, kind)).status).toBe(201);
-      }
-      expect((await extract(applied)).status).toBe(201);
-      await drainAll();
-
-      // Everything the submit and record jobs put on chain: calldata, topics, data.
+    /**
+     * Everything the submit and record jobs put on chain: each 32-byte word of
+     * the calldata (after its selector), each log topic and data word, and the
+     * same bytes joined in one lower-case hex string for substring checks.
+     */
+    async function onChain(): Promise<{ seen: Set<string>; blob: string }> {
       const jobs = [...(await jobsOf("submit")), ...(await jobsOf("record"))];
-      expect(jobs).toHaveLength(3);
       const seen = new Set<string>();
       let blob = "";
       for (const job of jobs) {
@@ -413,10 +441,10 @@ describe.skipIf(skip)("applications and attestations on chain", () => {
         const hash = job.txHash as Hex;
         const transaction = await clients.public.getTransaction({ hash });
         const receipt = await clients.public.getTransactionReceipt({ hash });
-        // Calldata after its 4-byte selector, then each log's topics and data.
-        const input = transaction.input;
-        for (const word of words(`0x${input.slice(10)}`)) seen.add(word);
-        blob += input.slice(2);
+        for (const word of words(`0x${transaction.input.slice(10)}`)) {
+          seen.add(word);
+        }
+        blob += transaction.input.slice(2);
         for (const log of receipt.logs) {
           for (const topic of log.topics) {
             seen.add(topic as string);
@@ -426,37 +454,67 @@ describe.skipIf(skip)("applications and attestations on chain", () => {
           blob += log.data.slice(2);
         }
       }
-      blob = blob.toLowerCase();
+      return { seen, blob: blob.toLowerCase() };
+    }
 
-      const identity = await new FixtureEkyc().verify({ fixtureId: LANCAR });
-      if (!identity || !lancar.statement.accountFingerprint) {
-        throw new Error("persona has no identity");
+    /** The application with `kinds` of proofs, assessed and drained, leaks none of what identifies the applicant. */
+    async function expectNothingLeaks(
+      slug: string,
+      fixtureId: string,
+      kinds: SourceKind[],
+    ): Promise<void> {
+      const persona = generatePersona(fixtureId as PersonaId);
+      const applied = await enroll(t, slug, fixtureId);
+      for (const kind of kinds) {
+        expect((await sendProof(t, applied, persona, kind)).status).toBe(201);
       }
-      const [proofRow] = await t.db.select().from(sourceProofs);
-      const claims = (await t.db.select().from(sourceProofs)).map(
-        (row) => row.claimIdentifier,
-      );
-      expect(proofRow).toBeDefined();
+      expect((await extract(applied)).status).toBe(201);
+      await drainAll();
+      const { seen, blob } = await onChain();
+      expect((await jobsOf("record")).length).toBe(kinds.length);
+
+      const identity = await new FixtureEkyc().verify({ fixtureId });
+      if (!identity) throw new Error("persona has no identity");
+      const proofs = await t.db.select().from(sourceProofs);
+      // What the attestations were computed from: the claims of each kind,
+      // the preimage of its commitment and the one of its keyed nullifier.
+      const attestationPreimages = proofs.flatMap((proof) => [
+        canonicalJson({
+          kind: proof.kind,
+          claimIdentifiers: [proof.claimIdentifier],
+        }),
+        `attest:${proof.kind}:${proof.claimIdentifier}`,
+      ]);
       const secrets = [
         identity.name,
         identity.nik,
-        lancar.statement.accountFingerprint,
-        lancar.statement.accountHolderName,
+        persona.statement.accountFingerprint,
+        persona.statement.accountHolderName,
         applied.applicantRef,
-        ...claims,
-        // The nullifier is HMAC(key, claimIdentifier): the claim is its preimage.
-        ...claims.map((claim) => canonicalJson({ claimIdentifier: claim })),
         "stok barang",
+        ...(persona.qris ? [persona.qris.merchantName] : []),
+        ...(persona.payroll ? [persona.payroll.employerName] : []),
+        ...proofs.map((proof) => proof.claimIdentifier),
+        ...attestationPreimages,
       ];
       const forbidden = new Map<string, string>();
       for (const secret of secrets) {
         const bytes = stringToBytes(secret);
-        forbidden.set(keccak256(bytes), `keccak256(${secret.slice(0, 8)}...)`);
-        forbidden.set(sha256(bytes), `sha256(${secret.slice(0, 8)}...)`);
+        forbidden.set(keccak256(bytes), `keccak256(${secret.slice(0, 12)})`);
+        forbidden.set(sha256(bytes), `sha256(${secret.slice(0, 12)})`);
         // A value that already is a bytes32 must not appear as it is either.
         if (/^0x[0-9a-fA-F]{64}$/.test(secret)) {
-          forbidden.set(secret.toLowerCase(), `raw ${secret.slice(0, 8)}...`);
+          forbidden.set(secret.toLowerCase(), `raw ${secret.slice(0, 12)}`);
         }
+      }
+      // The unsalted hash of each stored preimage (application, consent).
+      const committed = await t.db.select().from(chainCommitments);
+      expect(committed.map((row) => row.kind).sort()).toEqual([
+        "application",
+        "consent",
+      ]);
+      for (const row of committed) {
+        forbidden.set(row.preimageHash, `preimage hash of ${row.kind}`);
       }
       for (const [hash, label] of forbidden) {
         expect(seen.has(hash), `${label} is a 32-byte word on chain`).toBe(
@@ -468,20 +526,27 @@ describe.skipIf(skip)("applications and attestations on chain", () => {
         ).toBe(false);
       }
 
-      // The check can see: the allowed values are in what was collected.
-      expect(seen.has(loanIdOf(applied.applicationRef))).toBe(true);
+      // The collection can see what is allowed there: the loan id and the keyed nullifiers.
+      const loanId = loanIdOf(applied.applicationRef);
+      expect(seen.has(loanId)).toBe(true);
       const nullifiers = (await t.db.select().from(attestations)).map(
         (row) => row.nullifier,
       );
-      expect(nullifiers).toHaveLength(2);
-      for (const nullifier of nullifiers)
-        expect(seen.has(nullifier)).toBe(true);
-      // ... and it flags a leak when there is one.
-      expect(forbidden.has(keccak256(stringToBytes(identity.name)))).toBe(true);
-      expect(blob.includes(loanIdOf(applied.applicationRef).slice(2))).toBe(
-        true,
-      );
-      expect(ADMIN_DID).toBeTruthy();
+      expect(nullifiers).toHaveLength(kinds.length);
+      for (const nullifier of nullifiers) {
+        expect(blob.includes(nullifier.slice(2))).toBe(true);
+      }
+    }
+
+    it("puts nothing on chain that derives from the applicant, for a bank and QRIS application", async () => {
+      await expectNothingLeaks("chain-privacy-qris", LANCAR, ["bank", "qris"]);
+    });
+
+    it("puts nothing on chain that derives from the applicant, for a bank and payroll application", async () => {
+      await expectNothingLeaks("chain-privacy-payroll", BERGAJI, [
+        "bank",
+        "payroll",
+      ]);
     });
   });
 });

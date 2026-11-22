@@ -20,6 +20,7 @@ import { decryptJson } from "../crypto";
 import { createIcsStore } from "../db/ics-store";
 import {
   applications,
+  attestations,
   auditLog,
   borrowers,
   consents,
@@ -28,6 +29,7 @@ import {
   extractedFeatures,
   icsInputs,
   koperasi as koperasiTable,
+  relayerJobs,
   users,
 } from "../db/schema";
 import {
@@ -454,12 +456,26 @@ describe("POST /applications/:id/features", () => {
       "2025-11-01",
       120,
     );
+    // The application is dated 2026-03-10, so the clock is too: evidence that
+    // ended in February is fresh for the registry only on a clock near it.
+    const MARCH_10_MS = Date.UTC(2026, 2, 10);
+    let outer: TestApp;
+    beforeAll(async () => {
+      outer = t;
+      t = await testApp({ devWitnesses: DEV_WITNESSES }, MARCH_10_MS);
+    });
+    afterAll(async () => {
+      await t.close();
+      t = outer;
+    });
+
     async function proveMonths(
       enrolled: Enrolled,
       months: string[],
     ): Promise<void> {
       for (const month of months) {
         await prove(enrolled, lancar, "bank", {
+          timestampS: MARCH_10_MS / 1000 - 60,
           month,
           payload: statementOfMonth(winter, month),
         });
@@ -578,6 +594,40 @@ describe("POST /applications/:id/features", () => {
       "/applications/not-a-uuid/features",
     );
     expect(response.status).toBe(404);
+  });
+});
+
+describe("POST /applications/:id/features, attestation freshness", () => {
+  it("answers 422 STALE_DATA and writes nothing when the evidence is too old for the registry", async () => {
+    const enrolled = await enroll(await koperasi(), WARUNG);
+    // Ends on the oldest day the intake takes (application date less 30 days);
+    // the test clock runs 20 days past the application date, so the period
+    // ended 49 days ago, past the registry's 45 days less a day.
+    const oldest = addDays(PERSONA_APPLICATION_DATE, -30);
+    const statement = {
+      ...lancar.statement,
+      periodEnd: oldest,
+      transactions: lancar.statement.transactions.filter(
+        (tx) => tx.date <= oldest,
+      ),
+    };
+    await prove(enrolled, lancar, "bank", { payload: statement });
+    const response = await features(enrolled);
+    expect(response.status).toBe(422);
+    expect(await errorOf(response)).toBe("STALE_DATA");
+    expect(await t.db.select().from(extractedFeatures)).toHaveLength(0);
+    expect(await t.db.select().from(attestations)).toHaveLength(0);
+    expect(await t.db.select().from(relayerJobs)).toHaveLength(0);
+  });
+
+  it("accepts a full-period bank statement and payroll of the month before", async () => {
+    const bergaji = generatePersona("pekerja_informal_bergaji");
+    const enrolled = await enroll(await koperasi(), WARUNG);
+    await prove(enrolled, bergaji, "bank");
+    await prove(enrolled, bergaji, "payroll");
+    expect((await features(enrolled)).status).toBe(201);
+    const rows = await t.db.select().from(attestations);
+    expect(rows.map((row) => row.kind).sort()).toEqual(["bank", "payroll"]);
   });
 });
 

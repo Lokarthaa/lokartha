@@ -1012,24 +1012,27 @@ describe.skipIf(skip)("relayer", () => {
             /"eth_(estimateGas|fillTransaction)"/.test(init.body),
         ).length;
 
-      nowMs += HOUR_MS;
-      expect(
-        await drain(depsWith({ clients: underpriced, handlers })),
-      ).toMatchObject({ needsReconcile: 1, confirmed: 0 });
+      try {
+        nowMs += HOUR_MS;
+        expect(
+          await drain(depsWith({ clients: underpriced, handlers })),
+        ).toMatchObject({ needsReconcile: 1, confirmed: 0 });
 
-      const row = await jobRow(job.id);
-      expect(row.status).toBe("needs_reconcile");
-      expect(row.lastError).toBe("MissingGasLimit");
-      expect(row.rawTx).toBe(raw);
-      expect(estimates()).toBe(0);
-      expect(handler).not.toHaveBeenCalled();
-      // The spy does see an estimate when one is made.
-      await clients.wallets.relayer.prepareTransactionRequest({
-        to: chain.deployments.roles.deployer,
-        value: 1n,
-      });
-      expect(estimates()).toBe(1);
-      fetched.mockRestore();
+        const row = await jobRow(job.id);
+        expect(row.status).toBe("needs_reconcile");
+        expect(row.lastError).toBe("MissingGasLimit");
+        expect(row.rawTx).toBe(raw);
+        expect(estimates()).toBe(0);
+        expect(handler).not.toHaveBeenCalled();
+        // The spy does see an estimate when one is made.
+        await clients.wallets.relayer.prepareTransactionRequest({
+          to: chain.deployments.roles.deployer,
+          value: 1n,
+        });
+        expect(estimates()).toBe(1);
+      } finally {
+        fetched.mockRestore();
+      }
     });
 
     it("confirms the job when it is the earlier version that gets mined", async () => {

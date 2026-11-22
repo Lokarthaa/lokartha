@@ -13,8 +13,8 @@ export interface Evidence<T> {
   month: string | null;
   /** When the source signed the proof, in epoch seconds. */
   timestampS: number;
-  /** The proof's claim identifier, when known: the attestation names the proofs it covers by it. */
-  claimIdentifier?: string;
+  /** The proof's claim identifier: the attestation names the proofs it covers by it. */
+  claimIdentifier: string;
   data: T;
 }
 
@@ -22,12 +22,18 @@ export type VerifiedBankPayload = Evidence<BankStatement>;
 export type VerifiedQrisPayload = Evidence<QrisSettlements>;
 export type VerifiedPayrollPayload = Evidence<PayrollSlips>;
 
+/** An assembled source and the proofs it was built from. */
+export interface Assembled<T> {
+  data: T;
+  used: Evidence<T>[];
+}
+
 /** The proofs do not add up to one usable period. */
 export const INCOMPLETE = "INCOMPLETE";
 export type Incomplete = typeof INCOMPLETE;
 
 /** The last of equally dated proofs wins, so callers pass them oldest first. */
-export function newest<T>(proofs: Evidence<T>[]): Evidence<T> | undefined {
+function newest<T>(proofs: Evidence<T>[]): Evidence<T> | undefined {
   return proofs.reduce<Evidence<T> | undefined>(
     (best, proof) =>
       best === undefined || proof.timestampS >= best.timestampS ? proof : best,
@@ -63,15 +69,6 @@ function newestPerMonth<T>(proofs: Evidence<T>[]): Evidence<T>[] {
   return [...byMonth.values()].sort((a, b) =>
     (a.month ?? "") < (b.month ?? "") ? -1 : 1,
   );
-}
-
-/**
- * The proofs `assembleBankStatement` and `assembleQris` build from: the newest
- * full-period proof, else the newest proof of each month.
- */
-export function proofsUsed<T>(proofs: Evidence<T>[]): Evidence<T>[] {
-  const fullPeriod = newest(proofs.filter((p) => p.month === null));
-  return fullPeriod ? [fullPeriod] : newestPerMonth(proofs);
 }
 
 /** A merged monthly set must span at least this many days, the extractor's window. */
@@ -120,9 +117,9 @@ function lastBalance(statement: BankStatement): number {
 export function assembleBankStatement(
   proofs: VerifiedBankPayload[],
   applicationDate: string,
-): BankStatement | Incomplete {
+): Assembled<BankStatement> | Incomplete {
   const fullPeriod = newest(proofs.filter((p) => p.month === null));
-  if (fullPeriod) return fullPeriod.data;
+  if (fullPeriod) return { data: fullPeriod.data, used: [fullPeriod] };
 
   const months = newestPerMonth(proofs);
   const [first] = months;
@@ -155,14 +152,17 @@ export function assembleBankStatement(
     }
   }
   return {
-    ...last.data,
-    ...(first.data.accountOpenedAt === undefined
-      ? {}
-      : { accountOpenedAt: first.data.accountOpenedAt }),
-    periodStart: first.data.periodStart,
-    periodEnd: last.data.periodEnd,
-    openingBalance: first.data.openingBalance,
-    transactions: months.flatMap((p) => p.data.transactions),
+    data: {
+      ...last.data,
+      ...(first.data.accountOpenedAt === undefined
+        ? {}
+        : { accountOpenedAt: first.data.accountOpenedAt }),
+      periodStart: first.data.periodStart,
+      periodEnd: last.data.periodEnd,
+      openingBalance: first.data.openingBalance,
+      transactions: months.flatMap((p) => p.data.transactions),
+    },
+    used: months,
   };
 }
 
@@ -174,10 +174,10 @@ export function assembleBankStatement(
 export function assembleQris(
   proofs: VerifiedQrisPayload[],
   applicationDate: string,
-): QrisSettlements | Incomplete | undefined {
+): Assembled<QrisSettlements> | Incomplete | undefined {
   if (proofs.length === 0) return undefined;
   const fullPeriod = newest(proofs.filter((p) => p.month === null));
-  if (fullPeriod) return fullPeriod.data;
+  if (fullPeriod) return { data: fullPeriod.data, used: [fullPeriod] };
 
   const months = newestPerMonth(proofs);
   const last = months.at(-1);
@@ -206,14 +206,18 @@ export function assembleQris(
   );
   if (!insideOwnMonth) return INCOMPLETE;
   return {
-    ...last.data,
-    settlements: months.flatMap((p) => p.data.settlements),
+    data: {
+      ...last.data,
+      settlements: months.flatMap((p) => p.data.settlements),
+    },
+    used: months,
   };
 }
 
 /** The newest payroll proof, or undefined when there is none. */
 export function newestPayroll(
   proofs: VerifiedPayrollPayload[],
-): PayrollSlips | undefined {
-  return newest(proofs)?.data;
+): Assembled<PayrollSlips> | undefined {
+  const proof = newest(proofs);
+  return proof ? { data: proof.data, used: [proof] } : undefined;
 }

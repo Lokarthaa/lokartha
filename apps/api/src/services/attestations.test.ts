@@ -5,7 +5,12 @@ import { attestations, relayerJobs } from "../db/schema";
 import { testConfig } from "../test/app";
 import { type TestDb, testDb } from "../test/db";
 import { seedApplication } from "../test/seed";
-import { attestationPeriodEnd, enqueueAttestation } from "./attestations";
+import {
+  attestationFresh,
+  attestationPeriodEnd,
+  enqueueAttestation,
+  REGISTRY_MAX_PERIOD_AGE_S,
+} from "./attestations";
 
 const DAY_S = 86_400;
 const NOV_1 = Date.UTC(2026, 10, 1) / 1000;
@@ -61,6 +66,14 @@ describe("attestationPeriodEnd", () => {
   });
 });
 
+describe("attestationFresh", () => {
+  it("mirrors the registry's 45 days, less a day", () => {
+    expect(REGISTRY_MAX_PERIOD_AGE_S).toBe(45 * DAY_S);
+    expect(attestationFresh(NOV_1, NOV_1 + 44 * DAY_S)).toBe(true);
+    expect(attestationFresh(NOV_1, NOV_1 + 44 * DAY_S + 1)).toBe(false);
+  });
+});
+
 describe("enqueueAttestation", () => {
   let t: TestDb;
   beforeAll(async () => {
@@ -81,7 +94,7 @@ describe("enqueueAttestation", () => {
     kind: "bank" as const,
     claimIdentifiers: ["0xb", "0xa"],
     periodEnd: NOV_1,
-    nowS: NOV_1 + 60,
+    nowS: NOV_1 + 3_600,
     ...over,
   });
 
@@ -111,6 +124,18 @@ describe("enqueueAttestation", () => {
     expect(await t.db.select().from(relayerJobs)).toHaveLength(1);
   });
 
+  it("refuses an attestation that names no claim", async () => {
+    const { applicationId } = await seedApplication(t.db);
+    await expect(
+      enqueueAttestation(
+        t.db,
+        testConfig,
+        input(applicationId, { claimIdentifiers: [] }),
+      ),
+    ).rejects.toThrow(/at least one claim/);
+    expect(await t.db.select().from(attestations)).toHaveLength(0);
+  });
+
   it("makes another attestation for another kind or other claims", async () => {
     const { applicationId } = await seedApplication(t.db);
     await enqueueAttestation(t.db, testConfig, input(applicationId));
@@ -128,7 +153,7 @@ describe("enqueueAttestation", () => {
     expect(new Set(rows.map((row) => row.nullifier)).size).toBe(3);
   });
 
-  it("attests a period that ends later than now as ending now", async () => {
+  it("attests a period that ends later than now as ending five minutes before now", async () => {
     const { applicationId } = await seedApplication(t.db);
     await enqueueAttestation(
       t.db,
@@ -136,6 +161,6 @@ describe("enqueueAttestation", () => {
       input(applicationId, { periodEnd: NOV_1 + DAY_S, nowS: NOV_1 + 60 }),
     );
     const [row] = await t.db.select().from(attestations);
-    expect(row?.periodEnd).toBe(NOV_1 + 60);
+    expect(row?.periodEnd).toBe(NOV_1 + 60 - 300);
   });
 });

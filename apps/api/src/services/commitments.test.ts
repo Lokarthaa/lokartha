@@ -118,14 +118,13 @@ describe("preimages", () => {
   });
 
   it("lists the active consents ordered by kind, without the revoked one", async () => {
-    const { userId, applicationId } = await seedApplication(t.db);
+    const { userId } = await seedApplication(t.db);
     const [borrower] = await t.db
       .select({ id: borrowers.id })
       .from(borrowers)
       .where(eq(borrowers.userId, userId));
-    expect(applicationId).toBeTruthy();
     const scope = { sources: ["bank"], periodDays: 90 };
-    const [credit, cashflow, revoked] = await t.db
+    const [credit, cashflow] = await t.db
       .insert(consents)
       .values([
         {
@@ -149,12 +148,28 @@ describe("preimages", () => {
         },
       ])
       .returning({ id: consents.id });
-    expect(revoked?.id).toBeTruthy();
     expect(await consentPreimage(t.db, borrower?.id ?? "")).toEqual({
       consents: [
         { id: cashflow?.id, kind: "cashflow_scoring", textVersion: "v1" },
         { id: credit?.id, kind: "credit_history_review", textVersion: "v2" },
       ],
     });
+  });
+
+  it("refuses to describe an application with one of the two consents missing", async () => {
+    const { userId } = await seedApplication(t.db);
+    const [borrower] = await t.db
+      .select({ id: borrowers.id })
+      .from(borrowers)
+      .where(eq(borrowers.userId, userId));
+    await t.db.insert(consents).values({
+      borrowerId: borrower?.id ?? "",
+      kind: "cashflow_scoring",
+      textVersion: "v1",
+      scope: {},
+    });
+    await expect(
+      consentPreimage(t.db, borrower?.id ?? ""),
+    ).rejects.toMatchObject({ status: 409, code: "CONSENT_REQUIRED" });
   });
 });

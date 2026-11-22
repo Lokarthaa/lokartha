@@ -7,9 +7,11 @@ import { encryptJson, sha256Hex } from "../crypto";
 import type { Db } from "../db/client";
 import {
   type COMMITMENT_KINDS,
+  CONSENT_KINDS,
   chainCommitments,
   consents,
 } from "../db/schema";
+import { ApiError } from "../errors";
 
 export type CommitmentKind = (typeof COMMITMENT_KINDS)[number];
 
@@ -38,7 +40,7 @@ export function applicationPreimage(application: {
 /**
  * What the `consent` commitment covers: the ids and text versions of the
  * borrower's active consents, ordered by kind so the same consents always give
- * the same preimage.
+ * the same preimage. Both kinds must be there (409 `CONSENT_REQUIRED`).
  */
 export async function consentPreimage(
   db: Db,
@@ -53,6 +55,11 @@ export async function consentPreimage(
     .from(consents)
     .where(and(eq(consents.borrowerId, borrowerId), isNull(consents.revokedAt)))
     .orderBy(asc(consents.kind));
+  // An application is committed to both consents, never to one of them.
+  const kinds = rows.map((row) => row.kind).sort();
+  if (kinds.join() !== [...CONSENT_KINDS].sort().join()) {
+    throw new ApiError(409, "CONSENT_REQUIRED");
+  }
   return { consents: rows };
 }
 

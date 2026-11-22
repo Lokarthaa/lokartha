@@ -195,6 +195,31 @@ describe("POST /applications", () => {
       ),
     );
 
+    // The consent commitment covers both consents, by kind order.
+    const granted = await t.db.select().from(consents);
+    const idOf = (kind: string): string =>
+      granted.find((consent) => consent.kind === kind)?.id ?? "";
+    expect(byKind.consent?.preimageHash).toBe(
+      keccak256(
+        stringToBytes(
+          JSON.stringify({
+            consents: [
+              {
+                id: idOf("cashflow_scoring"),
+                kind: "cashflow_scoring",
+                textVersion: "2026-11-v1",
+              },
+              {
+                id: idOf("credit_history_review"),
+                kind: "credit_history_review",
+                textVersion: "2026-11-v1",
+              },
+            ],
+          }),
+        ),
+      ),
+    );
+
     const [job] = await t.db
       .select()
       .from(relayerJobs)

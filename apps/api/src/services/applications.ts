@@ -10,7 +10,7 @@ import type { JobHandler } from "../relayer/handlers";
 import { enqueue } from "../relayer/jobs";
 import { audit } from "./audit";
 import { applicationPreimage, commit, consentPreimage } from "./commitments";
-import { activeConsents } from "./consents";
+import { requireAllConsents } from "./consents";
 import { kycStatus } from "./kyc";
 
 /** The most applications a list returns. */
@@ -65,13 +65,9 @@ export async function submitApplication(
     if ((await kycStatus(tx, borrowerId)) !== "verified") {
       throw new ApiError(409, "EKYC_REQUIRED");
     }
-    const consented = await activeConsents(tx, borrowerId);
-    if (
-      !consented.has("cashflow_scoring") ||
-      !consented.has("credit_history_review")
-    ) {
-      throw new ApiError(409, "CONSENT_REQUIRED");
-    }
+    // Held with a shared lock until commit, so the consents the commitment
+    // covers cannot be revoked in between.
+    await requireAllConsents(tx, borrowerId);
     const [pool] = await tx
       .select({ poolAddress: koperasi.poolAddress })
       .from(koperasi)
