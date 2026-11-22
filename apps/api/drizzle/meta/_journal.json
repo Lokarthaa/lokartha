@@ -120,6 +120,13 @@
       "when": 1795318239206,
       "tag": "0016_koperasi_approvals",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1795329443473,
+      "tag": "0017_prepared_approval_reason",
+      "breakpoints": true
     }
   ]
 }

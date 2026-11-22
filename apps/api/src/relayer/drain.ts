@@ -34,6 +34,7 @@ import { relayerJobs } from "../db/schema";
 import { logger } from "../logger";
 import type { HandlerRegistry } from "./handlers";
 import {
+  abiForSimulation,
   abiOf,
   compactReceipt,
   decodeArgs,
@@ -240,7 +241,9 @@ async function sign(deps: RelayerDeps, job: JobRow): Promise<Signing> {
   try {
     await deps.clients.public.simulateContract({
       address: to,
-      abi,
+      // With the errors of every known contract, so a revert from a contract
+      // the call reaches (the pool's governance) surfaces by name.
+      abi: abiForSimulation(job.abiRef),
       functionName: job.functionName,
       args,
       account: wallet.account,

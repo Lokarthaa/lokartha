@@ -615,6 +615,8 @@ export const preparedApprovals = pgTable(
     nonce: text("nonce").notNull(),
     paramsHash: text("params_hash").notNull(),
     commitment: text("commitment"),
+    // Hash of the written reason, to hand the same unused preparation out again.
+    reasonHash: text("reason_hash"),
     deadline: timestamp("deadline", { withTimezone: true }).notNull(),
     usedAt: timestamp("used_at", { withTimezone: true }),
     createdAt: createdAt(),

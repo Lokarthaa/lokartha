@@ -75,6 +75,28 @@ export function toJson(value: unknown): Json {
   return value as Json;
 }
 
+/** The error fragments of all `ABI_REFS`, once per signature. */
+const ALL_ERRORS: Abi = (() => {
+  const bySignature = new Map<string, Abi[number]>();
+  for (const abi of Object.values(ABI_REFS) as Abi[]) {
+    for (const item of abi) {
+      if (item.type !== "error") continue;
+      const types = item.inputs.map((input) => input.type).join(",");
+      bySignature.set(`${item.name}(${types})`, item);
+    }
+  }
+  return [...bySignature.values()];
+})();
+
+/**
+ * The ABI behind `ref` plus every error any known contract declares, for
+ * decoding a revert. A pool call can revert inside another contract (the
+ * governance, say), and its error is only a name if that ABI is known too.
+ */
+export function abiForSimulation(ref: string): Abi {
+  return [...abiOf(ref), ...ALL_ERRORS];
+}
+
 const ARRAY_TYPE = /^(.*)\[\d*\]$/;
 const INTEGER_TYPE = /^u?int\d*$/;
 

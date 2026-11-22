@@ -35,6 +35,7 @@ import {
 } from "../db/schema";
 import { drain } from "../relayer/drain";
 import { createHandlerRegistry } from "../relayer/handlers";
+import { enqueue } from "../relayer/jobs";
 import { registerJobHandlers } from "../relayer/register";
 import { hasCurrentSignedScore } from "../services/signed-score";
 import {
@@ -240,17 +241,26 @@ describe.skipIf(skip)("koperasi approvals", () => {
     return applied;
   }
 
-  async function drainAll(): Promise<void> {
+  function drainRaw(): ReturnType<typeof drain> {
     const handlers = createHandlerRegistry();
     registerJobHandlers(handlers, chain.deployments);
-    const result = await drain({
+    return drain({
       db: t.db,
       clients,
       clock: fixedClock(NOW_MS),
       handlers,
       receiptPollMs: 50,
     });
-    expect(result).toMatchObject({ reverted: 0, failed: 0, needsReconcile: 0 });
+  }
+
+  async function drainAll(): Promise<void> {
+    const result = await drainRaw();
+    expect(result).toMatchObject({
+      reverted: 0,
+      failed: 0,
+      needsReconcile: 0,
+      retried: 0,
+    });
   }
 
   async function chainStatus(applied: Applied): Promise<number> {
@@ -665,7 +675,7 @@ describe.skipIf(skip)("koperasi approvals", () => {
       ).toBe(202);
       const again = await send(applied, "StartReview", ready.nonce, signature);
       expect(again.status).toBe(409);
-      expect(await again.json()).toEqual({ error: "APPROVAL_EXPIRED" });
+      expect(await again.json()).toEqual({ error: "APPROVAL_USED" });
       expect(await jobsOf("startReview")).toHaveLength(1);
       expect(await t.db.select().from(signedApprovals)).toHaveLength(1);
     });
@@ -675,12 +685,12 @@ describe.skipIf(skip)("koperasi approvals", () => {
       const ready = await prepared(applied, "StartReview");
       const signature = await signWith(applied.officerKey, ready);
       const unknown = await send(applied, "StartReview", "12345", signature);
-      expect(unknown.status).toBe(409);
-      expect(await unknown.json()).toEqual({ error: "APPROVAL_EXPIRED" });
+      expect(unknown.status).toBe(404);
+      expect(await unknown.json()).toEqual({ error: "NOT_FOUND" });
       // The nonce of a StartReview does not open a Reject.
       expect(
         (await send(applied, "Reject", ready.nonce, signature)).status,
-      ).toBe(409);
+      ).toBe(404);
       for (const nonce of ["-1", "abc", "1".repeat(79)]) {
         expect(
           (await send(applied, "StartReview", nonce, signature)).status,
@@ -725,8 +735,201 @@ describe.skipIf(skip)("koperasi approvals", () => {
         await signWith(secondKey, ready),
         second,
       );
-      expect(response.status).toBe(409);
+      expect(response.status).toBe(404);
       expect(await jobsOf("startReview")).toHaveLength(0);
+    });
+
+    it("lets only one of several concurrent requests with one signature through", async () => {
+      const applied = await enroll("approve-race");
+      const ready = await prepared(applied, "StartReview");
+      const signature = await signWith(applied.officerKey, ready);
+      const responses = await Promise.all(
+        Array.from({ length: 4 }, () =>
+          send(applied, "StartReview", ready.nonce, signature),
+        ),
+      );
+      const statuses = responses.map((response) => response.status).sort();
+      expect(statuses).toEqual([202, 409, 409, 409]);
+      for (const response of responses.filter((r) => r.status === 409)) {
+        expect(await response.json()).toEqual({ error: "APPROVAL_USED" });
+      }
+      expect(await jobsOf("startReview")).toHaveLength(1);
+      expect(await t.db.select().from(signedApprovals)).toHaveLength(1);
+    });
+
+    it("refuses the signature once the officer is no longer active staff", async () => {
+      const applied = await enroll("approve-pending");
+      const ready = await prepared(applied, "StartReview");
+      await t.admin
+        .update(koperasiMembers)
+        .set({ status: "pending" })
+        .where(eq(koperasiMembers.role, "koperasi_officer"));
+      const response = await send(
+        applied,
+        "StartReview",
+        ready.nonce,
+        await signWith(applied.officerKey, ready),
+      );
+      expect(response.status).toBe(404);
+      expect(await jobsOf("startReview")).toHaveLength(0);
+    });
+
+    it("hands out the same preparation again until it is used, and writes one commitment", async () => {
+      const applied = await enroll("approve-reuse");
+      const first = await prepared(applied, "Reject", { reason: REASON });
+      const again = await prepared(applied, "Reject", { reason: REASON });
+      expect(again.nonce).toBe(first.nonce);
+      expect(again.typedData).toEqual(first.typedData);
+      expect(await t.db.select().from(preparedApprovals)).toHaveLength(1);
+      const decisions = await t.db
+        .select()
+        .from(chainCommitments)
+        .where(eq(chainCommitments.kind, "decision"));
+      expect(decisions).toHaveLength(1);
+      // Another reason is another preparation; a used one is not handed out again.
+      const other = await prepared(applied, "Reject", {
+        reason: "Alasan lain yang berbeda",
+      });
+      expect(other.nonce).not.toBe(first.nonce);
+      const start = await prepared(applied, "StartReview");
+      expect((await prepared(applied, "StartReview")).nonce).toBe(start.nonce);
+      await send(
+        applied,
+        "StartReview",
+        start.nonce,
+        await signWith(applied.officerKey, start),
+      );
+      await drainAll();
+      const reject = await prepared(applied, "Reject", { reason: REASON });
+      expect(reject.nonce).toBe(first.nonce);
+    });
+  });
+
+  describe("reverts the pool reports by name", () => {
+    /** The officer's Reverify, signed and confirmed once; returns what was sent. */
+    async function confirmedReverify(applied: Applied): Promise<{
+      commitment: Hex;
+      officer: {
+        signer: Address;
+        nonce: bigint;
+        deadline: bigint;
+        signature: Hex;
+      };
+    }> {
+      await startReview(applied);
+      const ready = await prepared(applied, "Reverify", { reason: REASON });
+      const signature = await signWith(applied.officerKey, ready);
+      expect(
+        (await send(applied, "Reverify", ready.nonce, signature)).status,
+      ).toBe(202);
+      await drainAll();
+      const [row] = await t.db
+        .select()
+        .from(preparedApprovals)
+        .where(eq(preparedApprovals.nonce, ready.nonce));
+      return {
+        commitment: row?.commitment as Hex,
+        officer: {
+          signer: privateKeyToAccount(applied.officerKey).address,
+          nonce: BigInt(ready.nonce),
+          deadline: BigInt(ready.deadline),
+          signature,
+        },
+      };
+    }
+
+    const requeue = (
+      applied: Applied,
+      key: string,
+      commitment: Hex,
+      officer: unknown,
+    ): Promise<unknown> =>
+      enqueue(t.db, {
+        kind: "reverify",
+        idempotencyKey: key,
+        sender: "relayer",
+        address: applied.pool,
+        abi: "koperasiPool",
+        functionName: "requestReverification",
+        args: [loanIdOf(applied.applicationRef), commitment, officer],
+        applicationId: applied.applicationId,
+      });
+
+    const lastJob = async () => {
+      const [job] = await t.db
+        .select()
+        .from(relayerJobs)
+        .orderBy(desc(relayerJobs.createdAt))
+        .limit(1);
+      return job;
+    };
+
+    it("ends a replayed approval as reverted with NonceAlreadyUsed", async () => {
+      const applied = await enroll("approve-revert-nonce");
+      const { commitment, officer } = await confirmedReverify(applied);
+      await requeue(applied, "replay-1", commitment, officer);
+      const result = await drainRaw();
+      expect(result).toMatchObject({ reverted: 1, retried: 0, failed: 0 });
+      expect(await lastJob()).toMatchObject({
+        status: "reverted",
+        lastError: "NonceAlreadyUsed",
+      });
+    });
+
+    it("ends an approval past its deadline as reverted with DeadlineExpired", async () => {
+      const applied = await enroll("approve-revert-deadline");
+      const { commitment } = await confirmedReverify(applied);
+      const ready = await prepared(applied, "Reverify", {
+        reason: "Alasan lain yang berbeda",
+      });
+      const [row] = await t.db
+        .select()
+        .from(preparedApprovals)
+        .where(eq(preparedApprovals.nonce, ready.nonce));
+      expect(row?.commitment).not.toBe(commitment);
+      // The officer's own, valid signature, over a deadline the chain has passed.
+      const late: PreparedBody = {
+        ...ready,
+        typedData: {
+          ...ready.typedData,
+          message: { ...ready.typedData.message, deadline: String(NOW_S) },
+        },
+      };
+      await requeue(applied, "late-1", row?.commitment as Hex, {
+        signer: privateKeyToAccount(applied.officerKey).address,
+        nonce: BigInt(ready.nonce),
+        deadline: BigInt(NOW_S),
+        signature: await signWith(applied.officerKey, late),
+      });
+      const result = await drainRaw();
+      expect(result).toMatchObject({ reverted: 1, retried: 0, failed: 0 });
+      expect(await lastJob()).toMatchObject({
+        status: "reverted",
+        lastError: "DeadlineExpired",
+      });
+    });
+
+    it("names a signer the governance does not know, and a wrong signature", async () => {
+      const applied = await enroll("approve-revert-signer");
+      const { commitment, officer } = await confirmedReverify(applied);
+      const stranger = privateKeyToAccount(generatePrivateKey()).address;
+      const fresh = BigInt(`0x${"ab".repeat(31)}`);
+      await requeue(applied, "stranger-1", commitment, {
+        ...officer,
+        signer: stranger,
+        nonce: fresh,
+      });
+      expect(await drainRaw()).toMatchObject({ reverted: 1 });
+      expect(await lastJob()).toMatchObject({
+        lastError: "SignerNotRegistered",
+      });
+
+      await requeue(applied, "badsig-1", commitment, {
+        ...officer,
+        nonce: fresh + 1n,
+      });
+      expect(await drainRaw()).toMatchObject({ reverted: 1 });
+      expect(await lastJob()).toMatchObject({ lastError: "InvalidSignature" });
     });
   });
 

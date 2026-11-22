@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { poolGovernanceAbi } from "@lokartha/shared";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import {
   type Address,
   encodeAbiParameters,
@@ -28,7 +28,7 @@ import {
   signedScores,
   users,
 } from "../db/schema";
-import { ApiError } from "../errors";
+import { ApiError, NotFound } from "../errors";
 import type { JobHandler } from "../relayer/handlers";
 import { enqueue, type JobKind, toJson } from "../relayer/jobs";
 import { audit } from "./audit";
@@ -309,54 +309,85 @@ export async function prepareApproval(
   if (wantsReason !== (input.reason !== undefined)) {
     throw new ApiError(400, "INVALID_REQUEST");
   }
-  const nowS = Math.floor(ctx.clock.nowMs() / 1000);
-  const nonce = BigInt(toHex(randomBytes(NONCE_BYTES)));
-  const deadline = BigInt(nowS + APPROVAL_TTL_S);
+  const now = new Date(ctx.clock.nowMs());
+  const reasonHash =
+    input.reason === undefined ? null : sha256Hex(input.reason);
 
   return ctx.db.transaction(async (tx) => {
+    // One preparation at a time per officer, application and action.
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${`prepare:${input.applicationId}:${userId}:${action}`}))`,
+    );
     const facts = await factsOf(tx, input.applicationId);
     requireStatus(action, facts.status);
 
-    let commitment: Hex | null = null;
-    if (spec.reason) {
-      commitment = await commit(tx, ctx.config, facts.id, "decision", {
-        kind: spec.reason,
-        reasonHash: sha256Hex(input.reason ?? ""),
+    // Asking again for the same thing gives the same typed data, until it is
+    // used or expires: no new nonce, no new commitment version.
+    const [open] = await tx
+      .select()
+      .from(preparedApprovals)
+      .where(
+        and(
+          eq(preparedApprovals.applicationId, facts.id),
+          eq(preparedApprovals.userId, userId),
+          eq(preparedApprovals.action, action),
+          reasonHash === null
+            ? isNull(preparedApprovals.reasonHash)
+            : eq(preparedApprovals.reasonHash, reasonHash),
+          isNull(preparedApprovals.usedAt),
+          gt(preparedApprovals.deadline, now),
+        ),
+      )
+      .orderBy(desc(preparedApprovals.createdAt))
+      .limit(1);
+
+    let row = open;
+    if (!row) {
+      let commitment: Hex | null = null;
+      if (spec.reason) {
+        commitment = await commit(tx, ctx.config, facts.id, "decision", {
+          kind: spec.reason,
+          reasonHash,
+        });
+      }
+      const nowS = Math.floor(now.getTime() / 1000);
+      [row] = await tx
+        .insert(preparedApprovals)
+        .values({
+          applicationId: facts.id,
+          userId,
+          action,
+          nonce: BigInt(toHex(randomBytes(NONCE_BYTES))).toString(),
+          paramsHash: commitment ? commitmentParamsHash(commitment) : ZERO_HASH,
+          commitment,
+          reasonHash,
+          deadline: new Date((nowS + APPROVAL_TTL_S) * 1000),
+        })
+        .returning();
+      await audit(tx, {
+        actorUserId: userId,
+        action: "approval.prepared",
+        objectType: "application",
+        objectId: facts.id,
+        meta: { applicationId: facts.id, approval: action },
       });
     }
-    const paramsHash = commitment
-      ? commitmentParamsHash(commitment)
-      : ZERO_HASH;
+    if (!row) throw new Error("prepared approval insert returned no row");
+    const deadline = BigInt(Math.floor(row.deadline.getTime() / 1000));
     const { typedData, summary } = approvalTypedData(ctx, action, {
       pool: facts.pool,
       governance: facts.governance,
       loanId: loanIdOf(facts.applicationRef),
-      paramsHash,
-      nonce,
+      paramsHash: row.paramsHash as Hex,
+      nonce: BigInt(row.nonce),
       deadline,
       application: facts,
       ...(input.reason === undefined ? {} : { reason: input.reason }),
     });
-    await tx.insert(preparedApprovals).values({
-      applicationId: facts.id,
-      userId,
-      action,
-      nonce: nonce.toString(),
-      paramsHash,
-      commitment,
-      deadline: new Date(Number(deadline) * 1000),
-    });
-    await audit(tx, {
-      actorUserId: userId,
-      action: "approval.prepared",
-      objectType: "application",
-      objectId: facts.id,
-      meta: { applicationId: facts.id, approval: action },
-    });
     return {
       typedData: serializable(typedData),
       summary,
-      nonce: nonce.toString(),
+      nonce: row.nonce,
       deadline: deadline.toString(),
     };
   });
@@ -383,7 +414,8 @@ async function recoverSigner(
  * call. This is the custody guard: nothing reaches the chain unless
  *
  * 1. it matches what was prepared for this user, once, before its deadline
- *    (409 `APPROVAL_EXPIRED` otherwise, which a replay meets too),
+ *    (404 when none was ever prepared, 409 `APPROVAL_USED` for a replay and
+ *    409 `APPROVAL_EXPIRED` past the deadline),
  * 2. the application is still in a status the action may start from
  *    (409 `INVALID_STATUS`),
  * 3. the signature recovers, over typed data rebuilt from the database, to the
@@ -430,9 +462,10 @@ export async function verifyApproval(
         eq(preparedApprovals.nonce, nonce.toString()),
       ),
     );
-  if (!prepared || prepared.usedAt !== null || prepared.deadline <= now) {
-    throw new ApiError(409, "APPROVAL_EXPIRED");
-  }
+  // Never prepared for this officer, action and application: nothing to find.
+  if (!prepared) throw new NotFound();
+  if (prepared.usedAt !== null) throw new ApiError(409, "APPROVAL_USED");
+  if (prepared.deadline <= now) throw new ApiError(409, "APPROVAL_EXPIRED");
   const facts = await factsOf(ctx.db, input.applicationId);
   requireStatus(action, facts.status);
 
@@ -481,7 +514,7 @@ export async function verifyApproval(
         ),
       )
       .returning({ id: preparedApprovals.id });
-    if (!consumed) throw new ApiError(409, "APPROVAL_EXPIRED");
+    if (!consumed) throw new ApiError(409, "APPROVAL_USED");
 
     const officer = {
       signer,
@@ -519,7 +552,7 @@ export async function verifyApproval(
         .returning();
     } catch (error) {
       if (isUniqueViolation(error, ["signed_approvals_signer_nonce_key"])) {
-        throw new ApiError(409, "APPROVAL_EXPIRED");
+        throw new ApiError(409, "APPROVAL_USED");
       }
       throw error;
     }

@@ -74,6 +74,17 @@ describe("lokartha_ics role", () => {
     expect(await t.admin.select().from(creditScores)).toHaveLength(1);
   });
 
+  it("cannot set the superseded mark of a score", async () => {
+    for (const table of ["credit_scores", "signed_scores"]) {
+      const result = await t.admin.execute(
+        sql`select has_column_privilege('lokartha_ics', ${table}, 'superseded_at', 'UPDATE') as allowed`,
+      );
+      expect(rowsOf<{ allowed: boolean }>(result)[0]?.allowed, table).toBe(
+        false,
+      );
+    }
+  });
+
   it("cannot insert into ics_inputs", async () => {
     const { applicationId } = await seedApplication(t.admin);
     const message = await denied(
