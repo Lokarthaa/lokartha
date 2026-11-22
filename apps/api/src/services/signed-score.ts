@@ -24,7 +24,7 @@ import {
 } from "../db/schema";
 import { ApiError } from "../errors";
 import { audit } from "./audit";
-import { commit, commitmentOf } from "./commitments";
+import { commit, commitmentFor } from "./commitments";
 import type { IcsService } from "./ics";
 
 const SECONDS_PER_DAY = 86_400;
@@ -144,6 +144,11 @@ async function currentEvidence(
   return { attestationIds, earliestRecordedS };
 }
 
+/** What the `feature` commitment covers: the extractor's output hash. */
+const featurePreimage = (outputHash: string): { outputHash: string } => ({
+  outputHash,
+});
+
 const attestationsHashOf = (ids: Hex[]): Hex =>
   keccak256(
     encodePacked(
@@ -188,8 +193,8 @@ export async function storedSignedScore(
 
 /**
  * The stored signature when it can still be used: the pool has more than an
- * hour left to consume it, and it covers the feature commitment and the
- * attestations as they stand now.
+ * hour left to consume it, and it covers the feature commitment (of the
+ * features as they stand now) and the attestations as they stand now.
  */
 async function currentSignedScore(
   tx: Db,
@@ -206,7 +211,19 @@ async function currentSignedScore(
   ) {
     return null;
   }
-  const feature = await commitmentOf(tx, applicationId, "feature");
+  // The feature commitment is derived from the features as they stand now:
+  // re-extracted features make a new version, and the old signature is stale.
+  const [features] = await tx
+    .select({ outputHash: extractedFeatures.outputHash })
+    .from(extractedFeatures)
+    .where(eq(extractedFeatures.applicationId, applicationId));
+  if (!features) return null;
+  const feature = await commitmentFor(
+    tx,
+    applicationId,
+    "feature",
+    featurePreimage(features.outputHash),
+  );
   return feature === signed.score.featureCommitment ? signed : null;
 }
 
@@ -287,7 +304,7 @@ export async function signScore(
       config,
       applicationId,
       "feature",
-      { outputHash: features.outputHash },
+      featurePreimage(features.outputHash),
     );
     const score: ScoreMessage = {
       applicationRef: loanIdOf(application.applicationRef),

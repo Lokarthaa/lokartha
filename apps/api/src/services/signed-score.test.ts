@@ -605,6 +605,107 @@ describe.skipIf(skip)("signed score", () => {
     expect((await readScore(applied)).signed).toBe(true);
   });
 
+  it("signs again when the attestations behind the signature changed", async () => {
+    const applied = await enroll("sign-hash", LANCAR);
+    await extracted(applied, LANCAR, ["bank", "qris"]);
+    await drainAll();
+    expect(
+      ((await (await scores(applied)).json()) as { signed: boolean }).signed,
+    ).toBe(true);
+    const old = await latestRow();
+    expect(
+      await hasCurrentSignedScore(
+        t.db,
+        fixedClock(NOW_MS),
+        applied.applicationId,
+      ),
+    ).toBe(true);
+
+    // A newer, confirmed bank attestation replaces the one the score covers.
+    const [job] = await t.db
+      .select()
+      .from(relayerJobs)
+      .where(eq(relayerJobs.kind, "record"));
+    await t.admin.insert(attestations).values({
+      applicationId: applied.applicationId,
+      kind: "bank",
+      attestationId: `0x${"33".repeat(32)}`,
+      commitment: `0x${"11".repeat(32)}`,
+      saltEnc: "v1:x",
+      periodEnd: NOW_S - 600,
+      nullifier: `0x${"22".repeat(32)}`,
+      relayerJobId: job?.id ?? "",
+      recordedAt: new Date(NOW_MS),
+      createdAt: new Date(Date.now() + 60_000),
+    });
+
+    expect(
+      await hasCurrentSignedScore(
+        t.db,
+        fixedClock(NOW_MS),
+        applied.applicationId,
+      ),
+    ).toBe(false);
+    const fresh = await signScore(direct(), applied.applicationId);
+    if (typeof fresh === "string") throw new Error(fresh);
+    expect(fresh.score.attestationsHash).not.toBe(
+      (old.score as Record<string, string>).attestationsHash,
+    );
+    expect(fresh.attestationIds).toContain(`0x${"33".repeat(32)}`);
+    expect(fresh.score.nonce.toString()).not.toBe(old.nonce);
+    expect(await t.db.select().from(signedScores)).toHaveLength(2);
+    expect(
+      await hasCurrentSignedScore(
+        t.db,
+        fixedClock(NOW_MS),
+        applied.applicationId,
+      ),
+    ).toBe(true);
+  });
+
+  it("signs again over a new feature commitment once the features were extracted again", async () => {
+    const applied = await enroll("sign-feature", LANCAR);
+    await extracted(applied, LANCAR, ["bank", "qris"]);
+    await drainAll();
+    expect(
+      ((await (await scores(applied)).json()) as { signed: boolean }).signed,
+    ).toBe(true);
+    const old = await latestRow();
+
+    await t.admin
+      .update(extractedFeatures)
+      .set({ outputHash: `0x${"44".repeat(32)}` });
+
+    expect(
+      await hasCurrentSignedScore(
+        t.db,
+        fixedClock(NOW_MS),
+        applied.applicationId,
+      ),
+    ).toBe(false);
+    const fresh = await signScore(direct(), applied.applicationId);
+    if (typeof fresh === "string") throw new Error(fresh);
+    expect(fresh.score.featureCommitment).not.toBe(
+      (old.score as Record<string, string>).featureCommitment,
+    );
+    expect(fresh.score.nonce.toString()).not.toBe(old.nonce);
+    expect(await t.db.select().from(signedScores)).toHaveLength(2);
+    const versions = await t.db
+      .select()
+      .from(chainCommitments)
+      .where(eq(chainCommitments.kind, "feature"))
+      .orderBy(asc(chainCommitments.version));
+    expect(versions.map((row) => row.version)).toEqual([1, 2]);
+    expect(versions[1]?.commitment).toBe(fresh.score.featureCommitment);
+    expect(
+      await hasCurrentSignedScore(
+        t.db,
+        fixedClock(NOW_MS),
+        applied.applicationId,
+      ),
+    ).toBe(true);
+  });
+
   it("ends the deadline an hour before the earliest attestation expires on chain", async () => {
     const applied = await enroll("sign-cap", LANCAR);
     await extracted(applied, LANCAR, ["bank", "qris"]);

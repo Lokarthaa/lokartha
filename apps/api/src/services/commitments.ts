@@ -1,5 +1,5 @@
 import { canonicalJson } from "@lokartha/shared";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import { type Hex, keccak256, stringToBytes } from "viem";
 import { newSalt, saltedCommitment } from "../chain/ids";
 import type { ApiConfig } from "../config";
@@ -63,15 +63,19 @@ export async function consentPreimage(
   return { consents: rows };
 }
 
+/** The kinds that can be committed again, as a new version, when their preimage changes. */
+const VERSIONED_KINDS: readonly CommitmentKind[] = ["feature", "decision"];
+
 /**
  * Stores a salted commitment of `preimage` for an application and returns it.
  * The salt is 32 random bytes kept encrypted; only the commitment goes on
  * chain, so nothing there can be recomputed from the preimage. Call it with
  * the transaction that needs the commitment.
  *
- * A kind is committed once: asking again for the same preimage returns the
- * stored commitment, and a different preimage is an error rather than a
- * silent second commitment.
+ * Asking again for the same preimage returns the stored commitment. A
+ * different preimage is a new version for the kinds `feature` and `decision`
+ * (the highest version is the current one, older rows stay), and an error for
+ * every other kind, which is committed once.
  */
 export async function commit(
   tx: Db,
@@ -81,21 +85,13 @@ export async function commit(
   preimage: unknown,
 ): Promise<Hex> {
   const preimageHash = keccak256(stringToBytes(canonicalJson(preimage)));
-  const salt = newSalt();
-  const [created] = await tx
-    .insert(chainCommitments)
-    .values({
-      applicationId,
-      kind,
-      saltEnc: encryptJson(config.columnKey, salt),
-      commitment: saltedCommitment(salt, preimage),
-      preimageHash,
-    })
-    .onConflictDoNothing()
-    .returning({ commitment: chainCommitments.commitment });
-  if (created) return created.commitment as Hex;
-  const [existing] = await tx
+  // One writer at a time per application and kind, so versions never collide.
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtext(${`commit:${applicationId}:${kind}`}))`,
+  );
+  const [latest] = await tx
     .select({
+      version: chainCommitments.version,
       commitment: chainCommitments.commitment,
       preimageHash: chainCommitments.preimageHash,
     })
@@ -105,15 +101,27 @@ export async function commit(
         eq(chainCommitments.applicationId, applicationId),
         eq(chainCommitments.kind, kind),
       ),
-    );
-  if (!existing) throw new Error("commitment vanished after a conflict");
-  if (existing.preimageHash !== preimageHash) {
+    )
+    .orderBy(desc(chainCommitments.version))
+    .limit(1);
+  if (latest?.preimageHash === preimageHash) return latest.commitment as Hex;
+  if (latest && !VERSIONED_KINDS.includes(kind)) {
     throw new Error(`the ${kind} commitment was made for another preimage`);
   }
-  return existing.commitment as Hex;
+  const salt = newSalt();
+  const commitment = saltedCommitment(salt, preimage);
+  await tx.insert(chainCommitments).values({
+    applicationId,
+    kind,
+    version: (latest?.version ?? 0) + 1,
+    saltEnc: encryptJson(config.columnKey, salt),
+    commitment,
+    preimageHash,
+  });
+  return commitment;
 }
 
-/** The stored commitment of `kind` for an application, if there is one. */
+/** The current (highest version) commitment of `kind` for an application, if there is one. */
 export async function commitmentOf(
   db: Db,
   applicationId: string,
@@ -127,6 +135,39 @@ export async function commitmentOf(
         eq(chainCommitments.applicationId, applicationId),
         eq(chainCommitments.kind, kind),
       ),
-    );
+    )
+    .orderBy(desc(chainCommitments.version))
+    .limit(1);
   return row?.commitment as Hex | undefined;
+}
+
+/**
+ * The current commitment of `kind`, only when it was made for exactly
+ * `preimage`: undefined when there is none or the preimage has moved on since.
+ * A read, never a write.
+ */
+export async function commitmentFor(
+  db: Db,
+  applicationId: string,
+  kind: CommitmentKind,
+  preimage: unknown,
+): Promise<Hex | undefined> {
+  const [row] = await db
+    .select({
+      commitment: chainCommitments.commitment,
+      preimageHash: chainCommitments.preimageHash,
+    })
+    .from(chainCommitments)
+    .where(
+      and(
+        eq(chainCommitments.applicationId, applicationId),
+        eq(chainCommitments.kind, kind),
+      ),
+    )
+    .orderBy(desc(chainCommitments.version))
+    .limit(1);
+  const preimageHash = keccak256(stringToBytes(canonicalJson(preimage)));
+  return row?.preimageHash === preimageHash
+    ? (row.commitment as Hex)
+    : undefined;
 }

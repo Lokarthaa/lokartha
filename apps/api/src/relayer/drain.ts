@@ -452,8 +452,9 @@ async function confirm(
   job: JobRow,
   receipt: TransactionReceipt,
 ): Promise<void> {
+  // By hash, so a reorganised block can never lend its timestamp to the receipt.
   const block = await deps.clients.public.getBlock({
-    blockNumber: receipt.blockNumber,
+    blockHash: receipt.blockHash,
   });
   const compact = compactReceipt(receipt, Number(block.timestamp));
   await deps.db.transaction(async (tx) => {

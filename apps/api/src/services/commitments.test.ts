@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { saltedCommitment } from "../chain/ids";
 import { decryptJson, sha256Hex } from "../crypto";
@@ -79,7 +79,53 @@ describe("commit", () => {
     expect(await t.db.select().from(chainCommitments)).toHaveLength(1);
   });
 
-  it("allows one commitment per kind and application, and only the known kinds", async () => {
+  it("writes a new version of a feature or decision commitment when the preimage differs", async () => {
+    const { applicationId } = await seedApplication(t.db);
+    for (const kind of ["feature", "decision"] as const) {
+      const first = await commit(t.db, testConfig, applicationId, kind, {
+        n: 1,
+      });
+      // The same preimage is the same commitment, not a new version.
+      expect(
+        await commit(t.db, testConfig, applicationId, kind, { n: 1 }),
+      ).toBe(first);
+      const second = await commit(t.db, testConfig, applicationId, kind, {
+        n: 2,
+      });
+      expect(second).not.toBe(first);
+      expect(await commitmentOf(t.db, applicationId, kind)).toBe(second);
+      // Back to the older preimage: a third version, never a rewrite.
+      const third = await commit(t.db, testConfig, applicationId, kind, {
+        n: 1,
+      });
+      expect(third).not.toBe(first);
+      expect(await commitmentOf(t.db, applicationId, kind)).toBe(third);
+      const rows = await t.db
+        .select({ version: chainCommitments.version })
+        .from(chainCommitments)
+        .where(
+          and(
+            eq(chainCommitments.applicationId, applicationId),
+            eq(chainCommitments.kind, kind),
+          ),
+        )
+        .orderBy(asc(chainCommitments.version));
+      expect(rows.map((row) => row.version)).toEqual([1, 2, 3]);
+    }
+  });
+
+  it("keeps application, consent and terms commitments write-once", async () => {
+    const { applicationId } = await seedApplication(t.db);
+    for (const kind of ["application", "consent", "terms"] as const) {
+      await commit(t.db, testConfig, applicationId, kind, { n: 1 });
+      await expect(
+        commit(t.db, testConfig, applicationId, kind, { n: 2 }),
+      ).rejects.toThrow(/another preimage/);
+    }
+    expect(await t.db.select().from(chainCommitments)).toHaveLength(3);
+  });
+
+  it("allows one commitment per kind, application and version, and only the known kinds", async () => {
     const { applicationId } = await seedApplication(t.db);
     for (const kind of [
       "application",

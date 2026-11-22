@@ -285,7 +285,10 @@ export const applications = pgTable(
 /**
  * The salted commitments of an application that go on chain. The salt is kept
  * encrypted and never leaves the database; `preimage_hash` is the unsalted
- * hash of what was committed, kept to prove the preimage later.
+ * hash of what was committed, kept to prove the preimage later. The kinds
+ * `feature` and `decision` can be committed again for another preimage, as a
+ * new `version`; the highest version is the current one. The other kinds are
+ * written once.
  */
 export const chainCommitments = pgTable(
   "chain_commitments",
@@ -296,16 +299,24 @@ export const chainCommitments = pgTable(
       .references(() => applications.id),
     kind: text("kind").notNull(),
     saltEnc: text("salt_enc").notNull(),
+    // 1 for a write-once kind; `feature` and `decision` count up when their preimage changes.
+    version: integer("version").notNull().default(1),
     commitment: text("commitment").notNull(),
     preimageHash: text("preimage_hash").notNull(),
     createdAt: createdAt(),
   },
   (t) => [
-    unique("chain_commitments_application_kind_key").on(
+    unique("chain_commitments_application_kind_version_key").on(
       t.applicationId,
       t.kind,
+      t.version,
     ),
     check("chain_commitments_kind_check", inList("kind", COMMITMENT_KINDS)),
+    // Only these kinds can be committed again.
+    check(
+      "chain_commitments_version_check",
+      sql`${t.version} = 1 or ${t.kind} in ('feature', 'decision')`,
+    ),
   ],
 );
 
