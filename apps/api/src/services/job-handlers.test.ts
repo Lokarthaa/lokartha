@@ -5,7 +5,7 @@ import { loanIdOf } from "../chain/ids";
 import { applications, attestations, auditLog } from "../db/schema";
 import { enqueue, type JobReceipt, type JobRow } from "../relayer/jobs";
 import { type TestDb, testDb } from "../test/db";
-import { seedApplication, seedProof } from "../test/seed";
+import { seedApplication } from "../test/seed";
 import { submitConfirmed } from "./applications";
 import { recordConfirmed } from "./attestations";
 
@@ -94,9 +94,6 @@ describe("recordConfirmed", () => {
   const nullifier = word("nullifier");
 
   async function recordJob(applicationId: string): Promise<JobRow> {
-    await seedProof(t.db, applicationId, "claim-1", nullifier.slice(2));
-    const [proof] = await t.db.query.sourceProofs.findMany();
-    if (!proof) throw new Error("no proof");
     const input = {
       applicationRef: loanIdOf(await refOf(applicationId)),
       commitment: word("commitment"),
@@ -107,7 +104,7 @@ describe("recordConfirmed", () => {
     };
     const job = await enqueue(t.db, {
       kind: "record",
-      idempotencyKey: `record:${proof.id}`,
+      idempotencyKey: `record:${applicationId}:bank:${nullifier}`,
       sender: "relayer",
       address: REGISTRY,
       abi: "attestationRegistry",
@@ -116,8 +113,8 @@ describe("recordConfirmed", () => {
       applicationId,
     });
     await t.db.insert(attestations).values({
-      sourceProofId: proof.id,
       applicationId,
+      kind: "bank",
       commitment: input.commitment,
       saltEnc: "v1:x",
       periodEnd: 1,
@@ -132,7 +129,7 @@ describe("recordConfirmed", () => {
     args: { id, applicationRef },
   });
 
-  it("keeps the id of the registry's own event for this proof and loan", async () => {
+  it("keeps the id of the registry's own event for this attestation and loan", async () => {
     const { applicationId } = await seedApplication(t.db);
     const job = await recordJob(applicationId);
     const loanId = loanIdOf(await refOf(applicationId));

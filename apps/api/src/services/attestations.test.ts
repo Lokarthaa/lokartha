@@ -1,6 +1,11 @@
 import type { VerifiedSource } from "@lokartha/shared";
-import { describe, expect, it } from "vitest";
-import { attestationPeriodEnd, periodEndAccepted } from "./attestations";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { hmacHex } from "../crypto";
+import { attestations, relayerJobs } from "../db/schema";
+import { testConfig } from "../test/app";
+import { type TestDb, testDb } from "../test/db";
+import { seedApplication } from "../test/seed";
+import { attestationPeriodEnd, enqueueAttestation } from "./attestations";
 
 const DAY_S = 86_400;
 const NOV_1 = Date.UTC(2026, 10, 1) / 1000;
@@ -56,19 +61,81 @@ describe("attestationPeriodEnd", () => {
   });
 });
 
-describe("periodEndAccepted", () => {
-  it("takes a period that has ended and is not older than the registry's window less a margin", () => {
-    expect(periodEndAccepted(NOV_1, NOV_1)).toBe(true);
-    expect(periodEndAccepted(NOV_1, NOV_1 + 6 * DAY_S)).toBe(true);
+describe("enqueueAttestation", () => {
+  let t: TestDb;
+  beforeAll(async () => {
+    t = await testDb();
+  });
+  afterAll(async () => {
+    await t.close();
+  });
+  beforeEach(async () => {
+    await t.reset();
   });
 
-  it("refuses a period that ends in the future", () => {
-    expect(periodEndAccepted(NOV_1 + 1, NOV_1)).toBe(false);
+  const input = (
+    applicationId: string,
+    over: Partial<Parameters<typeof enqueueAttestation>[2]> = {},
+  ) => ({
+    application: { id: applicationId, applicationRef: "ref-0123456789" },
+    kind: "bank" as const,
+    claimIdentifiers: ["0xb", "0xa"],
+    periodEnd: NOV_1,
+    nowS: NOV_1 + 60,
+    ...over,
   });
 
-  it("refuses a period the registry would call too old, with the queue margin kept back", () => {
-    expect(periodEndAccepted(NOV_1, NOV_1 + 7 * DAY_S)).toBe(false);
-    expect(periodEndAccepted(NOV_1, NOV_1 + 7 * DAY_S - 3_600)).toBe(true);
-    expect(periodEndAccepted(NOV_1, NOV_1 + 7 * DAY_S - 3_599)).toBe(false);
+  it("keys the nullifier over the kind and the sorted claim identifiers", async () => {
+    const { applicationId } = await seedApplication(t.db);
+    await enqueueAttestation(t.db, testConfig, input(applicationId));
+    const [row] = await t.db.select().from(attestations);
+    expect(row?.nullifier).toBe(
+      `0x${hmacHex(testConfig.nullifierKey, "attest:bank:0xa,0xb")}`,
+    );
+    expect(row?.periodEnd).toBe(NOV_1);
+    const [job] = await t.db.select().from(relayerJobs);
+    expect(job?.idempotencyKey).toBe(
+      `record:${applicationId}:bank:${row?.nullifier}`,
+    );
+  });
+
+  it("does nothing the second time for the same evidence, in any order", async () => {
+    const { applicationId } = await seedApplication(t.db);
+    await enqueueAttestation(t.db, testConfig, input(applicationId));
+    await enqueueAttestation(
+      t.db,
+      testConfig,
+      input(applicationId, { claimIdentifiers: ["0xa", "0xb"] }),
+    );
+    expect(await t.db.select().from(attestations)).toHaveLength(1);
+    expect(await t.db.select().from(relayerJobs)).toHaveLength(1);
+  });
+
+  it("makes another attestation for another kind or other claims", async () => {
+    const { applicationId } = await seedApplication(t.db);
+    await enqueueAttestation(t.db, testConfig, input(applicationId));
+    await enqueueAttestation(
+      t.db,
+      testConfig,
+      input(applicationId, { kind: "qris" }),
+    );
+    await enqueueAttestation(
+      t.db,
+      testConfig,
+      input(applicationId, { claimIdentifiers: ["0xa", "0xb", "0xc"] }),
+    );
+    const rows = await t.db.select().from(attestations);
+    expect(new Set(rows.map((row) => row.nullifier)).size).toBe(3);
+  });
+
+  it("attests a period that ends later than now as ending now", async () => {
+    const { applicationId } = await seedApplication(t.db);
+    await enqueueAttestation(
+      t.db,
+      testConfig,
+      input(applicationId, { periodEnd: NOV_1 + DAY_S, nowS: NOV_1 + 60 }),
+    );
+    const [row] = await t.db.select().from(attestations);
+    expect(row?.periodEnd).toBe(NOV_1 + 60);
   });
 });

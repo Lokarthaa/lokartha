@@ -1,5 +1,5 @@
 {
-  "id": "183c5b75-892b-49e9-91b9-84f1a8d89cc2",
+  "id": "0e5da419-390f-4a5e-99f9-39fb5d198b1d",
   "prevId": "7fe937ca-f978-4527-a5dc-71b99fa8d322",
   "version": "7",
   "dialect": "postgresql",
@@ -204,15 +204,15 @@
           "notNull": true,
           "default": "gen_random_uuid()"
         },
-        "source_proof_id": {
-          "name": "source_proof_id",
+        "application_id": {
+          "name": "application_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
         },
-        "application_id": {
-          "name": "application_id",
-          "type": "uuid",
+        "kind": {
+          "name": "kind",
+          "type": "text",
           "primaryKey": false,
           "notNull": true
         },
@@ -262,15 +262,6 @@
       },
       "indexes": {},
       "foreignKeys": {
-        "attestations_source_proof_id_source_proofs_id_fk": {
-          "name": "attestations_source_proof_id_source_proofs_id_fk",
-          "tableFrom": "attestations",
-          "tableTo": "source_proofs",
-          "columnsFrom": ["source_proof_id"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
         "attestations_application_id_applications_id_fk": {
           "name": "attestations_application_id_applications_id_fk",
           "tableFrom": "attestations",
@@ -292,11 +283,6 @@
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "attestations_source_proof_id_unique": {
-          "name": "attestations_source_proof_id_unique",
-          "nullsNotDistinct": false,
-          "columns": ["source_proof_id"]
-        },
         "attestations_attestation_id_unique": {
           "name": "attestations_attestation_id_unique",
           "nullsNotDistinct": false,
@@ -306,10 +292,20 @@
           "name": "attestations_nullifier_unique",
           "nullsNotDistinct": false,
           "columns": ["nullifier"]
+        },
+        "attestations_application_kind_nullifier_key": {
+          "name": "attestations_application_kind_nullifier_key",
+          "nullsNotDistinct": false,
+          "columns": ["application_id", "kind", "nullifier"]
         }
       },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "attestations_kind_check": {
+          "name": "attestations_kind_check",
+          "value": "\"kind\" in ('bank', 'qris', 'payroll')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.audit_log": {

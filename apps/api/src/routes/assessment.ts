@@ -66,7 +66,7 @@ export function assessmentRoutes(deps: {
       const { db, user } = c.var;
       const application = await requireOwnerOrOfficer(c, c.req.param("id"));
       const result = await extractFeatures(
-        { db, config },
+        { db, config, clock },
         application,
         user.id,
       );

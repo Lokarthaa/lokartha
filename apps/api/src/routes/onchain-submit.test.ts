@@ -193,6 +193,7 @@ describe.skipIf(skip)("applications and attestations on chain", () => {
     persona: PersonaData,
     kind: SourceKind,
     timestampS = NOW_S - 60,
+    payload?: unknown,
   ): Promise<Response> {
     const proof = await signProof(
       persona,
@@ -201,7 +202,7 @@ describe.skipIf(skip)("applications and attestations on chain", () => {
         applicationRef: applied.applicationRef,
         applicantRef: applied.applicantRef,
       },
-      { timestampS },
+      { timestampS, ...(payload === undefined ? {} : { payload }) },
     );
     return app.call(
       applied.did,
@@ -269,23 +270,30 @@ describe.skipIf(skip)("applications and attestations on chain", () => {
     });
   });
 
+  const extract = (applied: Applied): Promise<Response> =>
+    t.call(
+      applied.did,
+      "POST",
+      `/applications/${applied.applicationId}/features`,
+    );
+
   describe("attestations", () => {
-    it("records a bank and a QRIS proof, valid for the loan, and none for iDeb", async () => {
+    it("queues none at intake; features queue one per kind used, none for iDeb", async () => {
       const lancar = generatePersona(LANCAR);
       const applied = await enroll(t, "chain-attest", LANCAR);
       for (const kind of ["bank", "qris", "ideb"] as const) {
         expect((await sendProof(t, applied, lancar, kind)).status).toBe(201);
       }
-      // iDeb is accepted as a proof but is never put on chain.
-      expect(await jobsOf("record")).toHaveLength(2);
+      expect(await jobsOf("record")).toHaveLength(0);
+      expect(await t.db.select().from(attestations)).toHaveLength(0);
+
+      expect((await extract(applied)).status).toBe(201);
+
       const rows = await t.db.select().from(attestations);
-      expect(rows).toHaveLength(2);
+      expect(rows.map((row) => row.kind).sort()).toEqual(["bank", "qris"]);
+      expect(await jobsOf("record")).toHaveLength(2);
       expect(rows.every((row) => row.attestationId === null)).toBe(true);
       expect(rows.every((row) => row.saltEnc.startsWith("v1:"))).toBe(true);
-      const proofKinds = await t.db
-        .select({ id: sourceProofs.id, kind: sourceProofs.kind })
-        .from(sourceProofs);
-      expect(proofKinds).toHaveLength(3);
 
       await drainAll();
 
@@ -294,7 +302,7 @@ describe.skipIf(skip)("applications and attestations on chain", () => {
       expect(confirmed).toHaveLength(2);
       for (const row of confirmed) {
         expect(row.attestationId).toBe(row.nullifier);
-        // The statement ends on 2026-10-31: the period ends at 00:00 UTC the day after.
+        // The evidence ends on 2026-10-31: the period ends at 00:00 UTC the day after.
         expect(row.periodEnd).toBe(NOW_S);
         expect(
           await clients.public.readContract({
@@ -312,51 +320,67 @@ describe.skipIf(skip)("applications and attestations on chain", () => {
       expect(audits).toHaveLength(2);
     });
 
-    it("records a payroll proof with the first day after the last slip month", async () => {
+    it("names the claims used: the same evidence reuses its rows, new evidence adds one", async () => {
+      const lancar = generatePersona(LANCAR);
+      const applied = await enroll(t, "chain-again", LANCAR);
+      await sendProof(t, applied, lancar, "bank");
+      expect((await extract(applied)).status).toBe(201);
+      const first = await t.db.select().from(attestations);
+      expect(first).toHaveLength(1);
+
+      expect((await extract(applied)).status).toBe(201);
+      const again = await t.db.select().from(attestations);
+      expect(again.map((row) => row.id)).toEqual(first.map((row) => row.id));
+      expect(await jobsOf("record")).toHaveLength(1);
+
+      // A QRIS proof adds its own attestation; the bank one is unchanged.
+      await sendProof(t, applied, lancar, "qris");
+      expect((await extract(applied)).status).toBe(201);
+      const withQris = await t.db.select().from(attestations);
+      expect(withQris.map((row) => row.kind).sort()).toEqual(["bank", "qris"]);
+      expect(withQris.find((row) => row.kind === "bank")?.id).toBe(
+        first[0]?.id,
+      );
+    });
+
+    it("records a payroll attestation with the first day after the last slip month", async () => {
       const bergaji = generatePersona(BERGAJI);
       const applied = await enroll(t, "chain-payroll", BERGAJI);
-      expect((await sendProof(t, applied, bergaji, "payroll")).status).toBe(
-        201,
-      );
+      for (const kind of ["bank", "payroll"] as const) {
+        expect((await sendProof(t, applied, bergaji, kind)).status).toBe(201);
+      }
+      expect((await extract(applied)).status).toBe(201);
       await drainAll();
-      const [row] = await t.db.select().from(attestations);
+      const rows = await t.db.select().from(attestations);
+      const payroll = rows.find((row) => row.kind === "payroll");
       const slips =
         bergaji.payroll?.slips.map((slip) => slip.month).sort() ?? [];
       expect(slips.at(-1)).toBe("2026-10");
-      expect(row?.periodEnd).toBe(NOW_S);
-      expect(row?.attestationId).toBe(row?.nullifier);
+      expect(payroll?.periodEnd).toBe(NOW_S);
+      expect(rows.every((row) => row.attestationId === row.nullifier)).toBe(
+        true,
+      );
     });
 
-    it("queues nothing for a period the registry would refuse, and says so in the audit log", async () => {
-      // Eleven days later the statement's period ended 11 days ago: past the 7-day window.
-      const late = await testApp(
-        { devWitnesses: DEV_WITNESSES, chain: chainConfig },
-        NOW_MS + 10 * DAY_S * 1000,
-      );
-      try {
-        const applied = await enroll(late, "chain-late", LANCAR);
-        const response = await sendProof(
-          late,
-          applied,
-          generatePersona(LANCAR),
-          "bank",
-          NOW_S + 10 * DAY_S - 60,
-        );
-        expect(response.status).toBe(201);
-        expect(await late.db.select().from(attestations)).toHaveLength(0);
-        const jobs = await late.db.select().from(relayerJobs);
-        expect(jobs.map((job) => job.kind)).toEqual(["submit"]);
-        const skipped = await late.db
-          .select()
-          .from(auditLog)
-          .where(eq(auditLog.action, "attestation.skipped"));
-        expect(skipped).toHaveLength(1);
-        expect(skipped[0]?.meta).toMatchObject({
-          reason: "PERIOD_OUT_OF_WINDOW",
-        });
-      } finally {
-        await late.close();
-      }
+    it("takes evidence that ended three weeks before (the registry's window is 45 days)", async () => {
+      const lancar = generatePersona(LANCAR);
+      const applied = await enroll(t, "chain-old", LANCAR);
+      const older = {
+        ...lancar.statement,
+        periodEnd: "2026-10-12",
+        transactions: lancar.statement.transactions.filter(
+          (tx) => tx.date <= "2026-10-12",
+        ),
+      };
+      expect(
+        (await sendProof(t, applied, lancar, "bank", NOW_S - 60, older)).status,
+      ).toBe(201);
+      expect((await extract(applied)).status).toBe(201);
+      await drainAll();
+      const [row] = await t.db.select().from(attestations);
+      // 2026-10-13 00:00 UTC, 19 days before the chain's clock.
+      expect(row?.periodEnd).toBe(NOW_S - 19 * DAY_S);
+      expect(row?.attestationId).toBe(row?.nullifier);
     });
   });
 
@@ -376,6 +400,7 @@ describe.skipIf(skip)("applications and attestations on chain", () => {
       for (const kind of ["bank", "qris"] as const) {
         expect((await sendProof(t, applied, lancar, kind)).status).toBe(201);
       }
+      expect((await extract(applied)).status).toBe(201);
       await drainAll();
 
       // Everything the submit and record jobs put on chain: calldata, topics, data.

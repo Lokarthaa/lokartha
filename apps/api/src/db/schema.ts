@@ -47,6 +47,8 @@ export const COMMITMENT_KINDS = [
   "decision",
   "terms",
 ] as const;
+/** The evidence kinds put on chain; iDeb never is. */
+export const ATTESTED_KINDS = ["bank", "qris", "payroll"] as const;
 export const PROOF_KINDS = ["bank", "qris", "payroll", "ideb"] as const;
 export const KYC_STATUSES = ["pending", "verified", "failed"] as const;
 export const RELAYER_SENDERS = [
@@ -493,26 +495,36 @@ export const relayerJobs = pgTable(
 );
 
 /**
- * The on-chain attestation of one accepted cash-flow proof. `nullifier` is the
- * HMAC nullifier as bytes32 hex, which is also the attestation id on chain;
- * `attestation_id` is filled from the registry's event once the job is
- * confirmed. The commitment's salt is kept encrypted.
+ * The on-chain attestation of one kind of assembled evidence (bank, qris or
+ * payroll) of an application, made when its features are extracted. The
+ * `nullifier` is an HMAC over the kind and the sorted claim identifiers used,
+ * as bytes32 hex: the same evidence always gives the same row. It is also the
+ * attestation id on chain; `attestation_id` is filled from the registry's
+ * event once the job is confirmed. The commitment's salt is kept encrypted.
  */
-export const attestations = pgTable("attestations", {
-  id: id(),
-  sourceProofId: uuid("source_proof_id")
-    .notNull()
-    .unique()
-    .references(() => sourceProofs.id),
-  applicationId: uuid("application_id")
-    .notNull()
-    .references(() => applications.id),
-  attestationId: text("attestation_id").unique(),
-  commitment: text("commitment").notNull(),
-  saltEnc: text("salt_enc").notNull(),
-  // Epoch seconds at 00:00 UTC of the day after the evidence period.
-  periodEnd: integer("period_end").notNull(),
-  nullifier: text("nullifier").notNull().unique(),
-  relayerJobId: uuid("relayer_job_id").references(() => relayerJobs.id),
-  createdAt: createdAt(),
-});
+export const attestations = pgTable(
+  "attestations",
+  {
+    id: id(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id),
+    kind: text("kind").notNull(),
+    attestationId: text("attestation_id").unique(),
+    commitment: text("commitment").notNull(),
+    saltEnc: text("salt_enc").notNull(),
+    // Epoch seconds at 00:00 UTC of the day after the evidence period.
+    periodEnd: integer("period_end").notNull(),
+    nullifier: text("nullifier").notNull().unique(),
+    relayerJobId: uuid("relayer_job_id").references(() => relayerJobs.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("attestations_application_kind_nullifier_key").on(
+      t.applicationId,
+      t.kind,
+      t.nullifier,
+    ),
+    check("attestations_kind_check", inList("kind", ATTESTED_KINDS)),
+  ],
+);

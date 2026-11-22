@@ -13,6 +13,8 @@ export interface Evidence<T> {
   month: string | null;
   /** When the source signed the proof, in epoch seconds. */
   timestampS: number;
+  /** The proof's claim identifier, when known: the attestation names the proofs it covers by it. */
+  claimIdentifier?: string;
   data: T;
 }
 
@@ -25,7 +27,7 @@ export const INCOMPLETE = "INCOMPLETE";
 export type Incomplete = typeof INCOMPLETE;
 
 /** The last of equally dated proofs wins, so callers pass them oldest first. */
-function newest<T>(proofs: Evidence<T>[]): Evidence<T> | undefined {
+export function newest<T>(proofs: Evidence<T>[]): Evidence<T> | undefined {
   return proofs.reduce<Evidence<T> | undefined>(
     (best, proof) =>
       best === undefined || proof.timestampS >= best.timestampS ? proof : best,
@@ -61,6 +63,15 @@ function newestPerMonth<T>(proofs: Evidence<T>[]): Evidence<T>[] {
   return [...byMonth.values()].sort((a, b) =>
     (a.month ?? "") < (b.month ?? "") ? -1 : 1,
   );
+}
+
+/**
+ * The proofs `assembleBankStatement` and `assembleQris` build from: the newest
+ * full-period proof, else the newest proof of each month.
+ */
+export function proofsUsed<T>(proofs: Evidence<T>[]): Evidence<T>[] {
+  const fullPeriod = newest(proofs.filter((p) => p.month === null));
+  return fullPeriod ? [fullPeriod] : newestPerMonth(proofs);
 }
 
 /** A merged monthly set must span at least this many days, the extractor's window. */

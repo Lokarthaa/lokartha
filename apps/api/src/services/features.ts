@@ -6,9 +6,11 @@ import {
   QrisSettlements,
   RuleBasedExtractor,
   toIcsInput,
+  type VerifiedSource,
 } from "@lokartha/shared";
 import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import type { ApplicationRow } from "../auth/guards";
+import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
 import { decryptJson, encryptJson, hmacHex } from "../crypto";
 import type { Db } from "../db/client";
@@ -23,6 +25,11 @@ import {
   sourceProofs,
 } from "../db/schema";
 import { ApiError } from "../errors";
+import {
+  type AttestedKind,
+  attestationPeriodEnd,
+  enqueueAttestation,
+} from "./attestations";
 import { audit } from "./audit";
 import { requireAllConsents } from "./consents";
 import {
@@ -30,12 +37,18 @@ import {
   assembleQris,
   type Evidence,
   INCOMPLETE,
+  newest,
   newestPayroll,
+  proofsUsed,
 } from "./evidence";
 
 export interface FeaturesDeps {
   db: Db;
-  config: Pick<ApiConfig, "columnKey" | "fingerprintKey">;
+  config: Pick<
+    ApiConfig,
+    "columnKey" | "fingerprintKey" | "nullifierKey" | "chain"
+  >;
+  clock: Clock;
 }
 
 export interface FeaturesResult {
@@ -72,6 +85,7 @@ async function loadEvidence(
   const rows = await tx
     .select({
       kind: sourceProofs.kind,
+      claimIdentifier: sourceProofs.claimIdentifier,
       month: sourceProofs.month,
       proofTimestamp: sourceProofs.proofTimestamp,
       payloadEnc: sourceData.payloadEnc,
@@ -93,6 +107,7 @@ async function loadEvidence(
   };
   for (const row of rows) {
     const common = {
+      claimIdentifier: row.claimIdentifier,
       month: row.month,
       timestampS: Math.floor(row.proofTimestamp.getTime() / 1000),
     };
@@ -125,10 +140,13 @@ async function loadEvidence(
  */
 export async function extractFeatures(
   deps: FeaturesDeps,
-  application: Pick<ApplicationRow, "id" | "borrowerId" | "applicationDate">,
+  application: Pick<
+    ApplicationRow,
+    "id" | "applicationRef" | "borrowerId" | "applicationDate"
+  >,
   actorUserId: string,
 ): Promise<FeaturesResult> {
-  const { db, config } = deps;
+  const { db, config, clock } = deps;
   return db.transaction(async (tx) => {
     await requireAllConsents(tx, application.borrowerId);
 
@@ -221,6 +239,48 @@ export async function extractFeatures(
         target: icsInputs.applicationId,
         set: aggregates,
       });
+
+    // Each kind of evidence the assembly used is attested on chain, once.
+    const nowS = Math.floor(clock.nowMs() / 1000);
+    const claimsOf = (proofs: Evidence<unknown>[]): string[] =>
+      proofs.flatMap((p) =>
+        p.claimIdentifier === undefined ? [] : [p.claimIdentifier],
+      );
+    const newestPayrollProof = newest(evidence.payroll);
+    const attested: {
+      kind: AttestedKind;
+      source: VerifiedSource | undefined;
+      claimIdentifiers: string[];
+    }[] = [
+      {
+        kind: "bank",
+        source: { kind: "bank", data: statement },
+        claimIdentifiers: claimsOf(proofsUsed(evidence.bank)),
+      },
+      {
+        kind: "qris",
+        source: qris ? { kind: "qris", data: qris } : undefined,
+        claimIdentifiers: claimsOf(proofsUsed(evidence.qris)),
+      },
+      {
+        kind: "payroll",
+        source: payroll ? { kind: "payroll", data: payroll } : undefined,
+        claimIdentifiers: claimsOf(
+          newestPayrollProof ? [newestPayrollProof] : [],
+        ),
+      },
+    ];
+    for (const { kind, source, claimIdentifiers } of attested) {
+      const periodEnd = source ? attestationPeriodEnd(source) : null;
+      if (periodEnd === null) continue;
+      await enqueueAttestation(tx, config, {
+        application,
+        kind,
+        claimIdentifiers,
+        periodEnd,
+        nowS,
+      });
+    }
 
     await audit(tx, {
       actorUserId,

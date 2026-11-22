@@ -1,7 +1,7 @@
 CREATE TABLE "attestations" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-	"source_proof_id" uuid NOT NULL,
 	"application_id" uuid NOT NULL,
+	"kind" text NOT NULL,
 	"attestation_id" text,
 	"commitment" text NOT NULL,
 	"salt_enc" text NOT NULL,
@@ -9,9 +9,10 @@ CREATE TABLE "attestations" (
 	"nullifier" text NOT NULL,
 	"relayer_job_id" uuid,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "attestations_source_proof_id_unique" UNIQUE("source_proof_id"),
 	CONSTRAINT "attestations_attestation_id_unique" UNIQUE("attestation_id"),
-	CONSTRAINT "attestations_nullifier_unique" UNIQUE("nullifier")
+	CONSTRAINT "attestations_nullifier_unique" UNIQUE("nullifier"),
+	CONSTRAINT "attestations_application_kind_nullifier_key" UNIQUE("application_id","kind","nullifier"),
+	CONSTRAINT "attestations_kind_check" CHECK ("kind" in ('bank', 'qris', 'payroll'))
 );
 --> statement-breakpoint
 CREATE TABLE "chain_commitments" (
@@ -27,7 +28,6 @@ CREATE TABLE "chain_commitments" (
 );
 --> statement-breakpoint
 ALTER TABLE "applications" DROP CONSTRAINT "applications_status_check";--> statement-breakpoint
-ALTER TABLE "attestations" ADD CONSTRAINT "attestations_source_proof_id_source_proofs_id_fk" FOREIGN KEY ("source_proof_id") REFERENCES "public"."source_proofs"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "attestations" ADD CONSTRAINT "attestations_application_id_applications_id_fk" FOREIGN KEY ("application_id") REFERENCES "public"."applications"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "attestations" ADD CONSTRAINT "attestations_relayer_job_id_relayer_jobs_id_fk" FOREIGN KEY ("relayer_job_id") REFERENCES "public"."relayer_jobs"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "chain_commitments" ADD CONSTRAINT "chain_commitments_application_id_applications_id_fk" FOREIGN KEY ("application_id") REFERENCES "public"."applications"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
