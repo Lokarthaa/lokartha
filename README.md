@@ -85,6 +85,17 @@ forge script script/Deploy.s.sol --rpc-url $BASE_SEPOLIA_RPC_URL --broadcast
 
 A broadcast writes `contracts/deployments/<chainId>.json`.
 
+## Running the API against a chain
+
+`api:dev:local` covers a local anvil node. To point the API at another chain (Base Sepolia), set the `CHAIN_*` variables and the four role keys in `.env`, then start it with `bun run api:dev`.
+
+- **Role keys.** `RELAYER_PRIVATE_KEY`, `ATTESTOR_PRIVATE_KEY`, `SCORER_PRIVATE_KEY` and `BRIDGE_PRIVATE_KEY` must be the keys of the addresses the deployment gave those roles (the `relayer`, `attestor`, `scorer` and `bridge` entries of `contracts/deployments/<chainId>.json`). At startup the API compares each key's address with the deployments file and checks that the RPC endpoint answers with `CHAIN_ID`; it exits with a message that names the role, never the key, when something differs.
+- **Gas.** Fund the relayer, attestor and bridge addresses with testnet ETH. They send the API's transactions; the scorer only signs.
+- **Pool creation.** `createPool` is sent from the factory's `ADMIN` key (the deployer), not by the API. `GET /koperasi/:id/pool/transaction` returns the calldata for an admin; send it from that wallet, then post the transaction hash to `POST /koperasi/:id/pool`, which checks the receipt before it stores the pool's address.
+- **Relayer worker.** The worker runs inside the API process and polls every `RELAYER_POLL_MS`; there is no separate service. At most one drain runs across processes (a database advisory lock).
+- **Confirmations.** `CHAIN_CONFIRMATIONS` is the number of blocks a transaction needs before its job counts as final and Rupiah moves for it. It defaults to 1 on the local chain and 3 elsewhere.
+- **Stuck jobs.** As an admin, `GET /admin/relayer-jobs` lists jobs (filter by `status`, `kind` or `applicationId`) and `POST /admin/relayer-jobs/:id/requeue` puts a `failed`, `needs_reconcile` or `handler_failed` job back in the queue. `POST /admin/applications/:id/retry-disbursement` queues a reverted disbursement or burn again once its cause is gone. Each of these is audited.
+
 ## Contracts
 
 | Contract              | Role                                                                                                    |
@@ -101,7 +112,7 @@ Tokens leave a pool only to the koperasi-approved off-ramp or to the fixed fee r
 
 ```
 contracts/          Solidity contracts, tests and deploy scripts (Foundry)
-apps/api/           Lokartha API: identity, applications, proofs, scoring and credit review (Hono on Bun)
+apps/api/           Lokartha API: identity, applications, proofs, scoring, credit review, approvals, disbursement and the on-chain relayer (Hono on Bun)
 apps/demo-sources/  Mock bank, QRIS merchant, HR portal and credit bureau serving synthetic data (Hono on Bun)
 packages/shared/    Shared TypeScript types, constants and contract ABIs
 backend/            Reserved for backend work (empty for now)
