@@ -84,6 +84,18 @@ export async function commit(
   kind: CommitmentKind,
   preimage: unknown,
 ): Promise<Hex> {
+  return (await commitWithId(tx, config, applicationId, kind, preimage))
+    .commitment;
+}
+
+/** Like `commit`, with the id of the `chain_commitments` row that holds the commitment. */
+export async function commitWithId(
+  tx: Db,
+  config: CommitmentConfig,
+  applicationId: string,
+  kind: CommitmentKind,
+  preimage: unknown,
+): Promise<{ id: string; commitment: Hex }> {
   const preimageHash = keccak256(stringToBytes(canonicalJson(preimage)));
   // One writer at a time per application and kind, so versions never collide.
   await tx.execute(
@@ -91,6 +103,7 @@ export async function commit(
   );
   const [latest] = await tx
     .select({
+      id: chainCommitments.id,
       version: chainCommitments.version,
       commitment: chainCommitments.commitment,
       preimageHash: chainCommitments.preimageHash,
@@ -104,21 +117,27 @@ export async function commit(
     )
     .orderBy(desc(chainCommitments.version))
     .limit(1);
-  if (latest?.preimageHash === preimageHash) return latest.commitment as Hex;
+  if (latest?.preimageHash === preimageHash) {
+    return { id: latest.id, commitment: latest.commitment as Hex };
+  }
   if (latest && !VERSIONED_KINDS.includes(kind)) {
     throw new Error(`the ${kind} commitment was made for another preimage`);
   }
   const salt = newSalt();
   const commitment = saltedCommitment(salt, preimage);
-  await tx.insert(chainCommitments).values({
-    applicationId,
-    kind,
-    version: (latest?.version ?? 0) + 1,
-    saltEnc: encryptJson(config.columnKey, salt),
-    commitment,
-    preimageHash,
-  });
-  return commitment;
+  const [row] = await tx
+    .insert(chainCommitments)
+    .values({
+      applicationId,
+      kind,
+      version: (latest?.version ?? 0) + 1,
+      saltEnc: encryptJson(config.columnKey, salt),
+      commitment,
+      preimageHash,
+    })
+    .returning({ id: chainCommitments.id });
+  if (!row) throw new Error("commitment insert returned no row");
+  return { id: row.id, commitment };
 }
 
 /** The current (highest version) commitment of `kind` for an application, if there is one. */

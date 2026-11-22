@@ -141,6 +141,13 @@
       "when": 1795330916886,
       "tag": "0019_field_visit_photo_index",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1795331183425,
+      "tag": "0020_decisions",
+      "breakpoints": true
     }
   ]
 }

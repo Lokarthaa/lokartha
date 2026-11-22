@@ -43,10 +43,15 @@ export const APPLICATION_STATUSES = [
 /** The koperasi approvals an officer signs (the contract's `Action` names). */
 export const APPROVAL_ACTIONS = [
   "StartReview",
+  "Approve",
   "Reject",
   "Reverify",
   "Cancel",
 ] as const;
+/** Who signs an approval: the pool governance's `Officer` and `Manager` roles. */
+export const SIGNER_KINDS = ["officer", "manager"] as const;
+export const DECISION_KINDS = ["approve"] as const;
+export const DECISION_STATUSES = ["open", "submitted", "superseded"] as const;
 export const COMMITMENT_KINDS = [
   "application",
   "consent",
@@ -495,6 +500,8 @@ export const creditReviews = pgTable("credit_reviews", {
   overrideReason: text("override_reason"),
   signedAt: timestamp("signed_at", { withTimezone: true }).notNull(),
   signatureHash: text("signature_hash").notNull(),
+  // The database's own clock, comparable with the time a score was stored.
+  createdAt: createdAt(),
 });
 
 /**
@@ -653,6 +660,10 @@ export const preparedApprovals = pgTable(
     commitment: text("commitment"),
     // Hash of the written reason, to hand the same unused preparation out again.
     reasonHash: text("reason_hash"),
+    // The role the signer signs as; an approval is verified against it.
+    signerRole: text("signer_role").notNull().default("officer"),
+    // The decision an Approve is prepared for; its params hash covers it.
+    decisionId: uuid("decision_id").references(() => decisions.id),
     deadline: timestamp("deadline", { withTimezone: true }).notNull(),
     usedAt: timestamp("used_at", { withTimezone: true }),
     createdAt: createdAt(),
@@ -662,6 +673,10 @@ export const preparedApprovals = pgTable(
     check(
       "prepared_approvals_action_check",
       inList("action", APPROVAL_ACTIONS),
+    ),
+    check(
+      "prepared_approvals_signer_role_check",
+      inList("signer_role", SIGNER_KINDS),
     ),
   ],
 );
@@ -688,13 +703,69 @@ export const signedApprovals = pgTable(
     nonce: text("nonce").notNull(),
     deadline: timestamp("deadline", { withTimezone: true }).notNull(),
     signature: text("signature").notNull(),
+    // Null while an Approve waits for the other signer.
     consumedByJobId: uuid("consumed_by_job_id").references(
       () => relayerJobs.id,
     ),
+    signerRole: text("signer_role").notNull().default("officer"),
+    decisionId: uuid("decision_id").references(() => decisions.id),
     createdAt: createdAt(),
   },
   (t) => [
     unique("signed_approvals_signer_nonce_key").on(t.signerAddress, t.nonce),
     check("signed_approvals_action_check", inList("action", APPROVAL_ACTIONS)),
+    check(
+      "signed_approvals_signer_role_check",
+      inList("signer_role", SIGNER_KINDS),
+    ),
+    // One signature per role for a decision.
+    uniqueIndex("signed_approvals_decision_role_key")
+      .on(t.decisionId, t.signerRole)
+      .where(sql`${t.decisionId} is not null`),
+  ],
+);
+
+/**
+ * An officer's decision on an application. Only one is open at a time: a new
+ * decision, a new signed score or a reverification supersedes the open one,
+ * and an approval signed for a superseded decision is never sent. `principal`
+ * is in rupiah. `commitment_id` and `signed_score_id` name the exact rows the
+ * decision's on-chain commitment and score digest come from, and
+ * `manager_required` is whether the principal was above the pool's single
+ * approval limit when it was decided.
+ */
+export const decisions = pgTable(
+  "decisions",
+  {
+    id: id(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id),
+    kind: text("kind").notNull(),
+    principal: integer("principal").notNull(),
+    termWeeks: integer("term_weeks").notNull(),
+    reasonHash: text("reason_hash").notNull(),
+    overrideReason: text("override_reason"),
+    decidedBy: uuid("decided_by")
+      .notNull()
+      .references(() => users.id),
+    commitmentId: uuid("commitment_id")
+      .notNull()
+      .references(() => chainCommitments.id),
+    signedScoreId: uuid("signed_score_id")
+      .notNull()
+      .references(() => signedScores.id),
+    managerRequired: boolean("manager_required").notNull(),
+    status: text("status").notNull().default("open"),
+    relayerJobId: uuid("relayer_job_id").references(() => relayerJobs.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check("decisions_kind_check", inList("kind", DECISION_KINDS)),
+    check("decisions_status_check", inList("status", DECISION_STATUSES)),
+    uniqueIndex("decisions_open_application_key")
+      .on(t.applicationId, t.kind)
+      .where(sql`${t.status} = 'open'`),
+    index("decisions_application_idx").on(t.applicationId, t.createdAt),
   ],
 );

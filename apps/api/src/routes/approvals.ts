@@ -2,7 +2,7 @@ import { type Context, Hono } from "hono";
 import type { PublicClient } from "viem";
 import { z } from "zod";
 import type { AppEnv } from "../auth/context";
-import { requireReviewerOf } from "../auth/guards";
+import { requireApproverOf, requireReviewerOf } from "../auth/guards";
 import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
 import { NotFound } from "../errors";
@@ -40,6 +40,18 @@ function actionOf(c: Context<AppEnv>): ApprovalAction {
   return name;
 }
 
+/** An approve is signed by an officer and, above the limit, a manager; the rest by an officer. */
+function requireSignerOf(
+  c: Context<AppEnv>,
+  action: ApprovalAction,
+): ReturnType<typeof requireReviewerOf> {
+  const id = c.req.param("id");
+  if (id === undefined) throw new NotFound();
+  return action === "Approve"
+    ? requireApproverOf(c, id)
+    : requireReviewerOf(c, id);
+}
+
 /**
  * The koperasi officer's approvals (start review, reject, reverify, cancel):
  * the API prepares what to sign, the officer's wallet signs it, and the
@@ -72,7 +84,7 @@ export function approvalRoutes(deps: {
       limiter,
       async (c) => {
         const action = actionOf(c);
-        const application = await requireReviewerOf(c, c.req.param("id"));
+        const application = await requireSignerOf(c, action);
         // The actions without a reason may send no body at all.
         const body =
           (await c.req.text()) === "" ? {} : await parseBody(c, Prepare);
@@ -93,16 +105,22 @@ export function approvalRoutes(deps: {
       limiter,
       async (c) => {
         const action = actionOf(c);
-        const application = await requireReviewerOf(c, c.req.param("id"));
+        const application = await requireSignerOf(c, action);
         const body = await parseBody(c, Signed);
-        const approval = await verifyApproval(contextOf(c), {
+        const verified = await verifyApproval(contextOf(c), {
           applicationId: application.id,
           userId: c.var.user.id,
           action,
           nonce: body.nonce,
           signature: body.signature,
         });
-        return c.json({ jobId: approval.consumedByJobId }, 202);
+        // An approve with a signer still missing has no job yet.
+        return c.json(
+          verified.jobId === null
+            ? { pending: verified.pending }
+            : { jobId: verified.jobId },
+          202,
+        );
       },
     );
 }

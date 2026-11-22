@@ -25,6 +25,7 @@ import {
 import { ApiError } from "../errors";
 import { audit } from "./audit";
 import { commit, commitmentFor } from "./commitments";
+import { supersedeOpenDecisions } from "./decision-state";
 import type { IcsService } from "./ics";
 
 const SECONDS_PER_DAY = 86_400;
@@ -69,6 +70,8 @@ export interface ScoreMessage {
 }
 
 export interface SignedScore {
+  /** The `signed_scores` row. */
+  id: string;
   score: ScoreMessage;
   /** The ordered attestation ids whose packed hash is `score.attestationsHash`. */
   attestationIds: Hex[];
@@ -157,7 +160,7 @@ const attestationsHashOf = (ids: Hex[]): Hex =>
     ),
   );
 
-const reviveScore = (
+export const reviveScore = (
   stored: Record<string, string | number>,
 ): ScoreMessage => ({
   applicationRef: stored.applicationRef as Hex,
@@ -189,6 +192,7 @@ export async function storedSignedScore(
     .limit(1);
   if (!row) return null;
   return {
+    id: row.id,
     score: reviveScore(row.score as Record<string, string | number>),
     attestationIds: row.attestationIds as Hex[],
     signature: row.signature as Hex,
@@ -232,16 +236,28 @@ async function currentSignedScore(
   return feature === signed.score.featureCommitment ? signed : null;
 }
 
+/**
+ * The signed score that can be used now, or null: see `currentSignedScore`.
+ * It needs the application on chain and every attestation confirmed.
+ */
+export async function currentSignedScoreOf(
+  db: Db,
+  clock: Clock,
+  applicationId: string,
+): Promise<SignedScore | null> {
+  const evidence = await currentEvidence(db, applicationId);
+  if (!evidence) return null;
+  const nowS = Math.floor(clock.nowMs() / 1000);
+  return currentSignedScore(db, applicationId, nowS, evidence);
+}
+
 /** Whether a signed score is current: what `GET /scores` reports as `signed`. */
 export async function hasCurrentSignedScore(
   db: Db,
   clock: Clock,
   applicationId: string,
 ): Promise<boolean> {
-  const evidence = await currentEvidence(db, applicationId);
-  if (!evidence) return false;
-  const nowS = Math.floor(clock.nowMs() / 1000);
-  return (await currentSignedScore(db, applicationId, nowS, evidence)) !== null;
+  return (await currentSignedScoreOf(db, clock, applicationId)) !== null;
 }
 
 /**
@@ -337,17 +353,23 @@ export async function signScore(
     ).signTypedData(typed);
     const digest = hashTypedData(typed);
 
-    await tx.insert(signedScores).values({
-      applicationId,
-      score: Object.fromEntries(
-        Object.entries(score).map(([key, value]) => [key, String(value)]),
-      ),
-      attestationIds: evidence.attestationIds,
-      signature,
-      digest,
-      nonce: score.nonce.toString(),
-      deadline: new Date(deadlineS * 1000),
-    });
+    const [inserted] = await tx
+      .insert(signedScores)
+      .values({
+        applicationId,
+        score: Object.fromEntries(
+          Object.entries(score).map(([key, value]) => [key, String(value)]),
+        ),
+        attestationIds: evidence.attestationIds,
+        signature,
+        digest,
+        nonce: score.nonce.toString(),
+        deadline: new Date(deadlineS * 1000),
+      })
+      .returning({ id: signedScores.id });
+    if (!inserted) throw new Error("signed score insert returned no row");
+    // A decision was made for the score that this one replaces: the officer decides again.
+    await supersedeOpenDecisions(tx, applicationId);
     await audit(tx, {
       actorUserId: null,
       action: "score.signed",
@@ -356,6 +378,7 @@ export async function signScore(
       meta: { applicationId, digest },
     });
     return {
+      id: inserted.id,
       score,
       attestationIds: evidence.attestationIds,
       signature,

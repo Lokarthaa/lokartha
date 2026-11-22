@@ -1008,7 +1008,7 @@ describe.skipIf(skip)("koperasi approvals", () => {
       );
       expect(ready.summary).not.toMatch(/wallet|token|gas|blockchain/i);
       expect(ready.typedData.message.action).toBe(4);
-      expect((await prepare(applied, "Approve", {})).status).toBe(404);
+      expect((await prepare(applied, "approve", {})).status).toBe(404);
       expect((await prepare(applied, "nonsense", {})).status).toBe(404);
     });
   });

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { poolGovernanceAbi } from "@lokartha/shared";
+import { poolGovernanceAbi, UNITS_PER_RUPIAH } from "@lokartha/shared";
 import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import {
   type Address,
@@ -23,6 +23,7 @@ import {
   applications,
   creditScores,
   koperasi,
+  koperasiMembers,
   preparedApprovals,
   signedApprovals,
   signedScores,
@@ -31,8 +32,18 @@ import {
 import { ApiError, NotFound } from "../errors";
 import type { JobHandler } from "../relayer/handlers";
 import { enqueue, type JobKind, toJson } from "../relayer/jobs";
+import {
+  approveParamsHash,
+  type DecisionFacts,
+  enqueueApproveIfComplete,
+  loadDecision,
+  loadOpenDecision,
+  requiredSignersOf,
+  type SignerKind,
+} from "./approve-job";
 import { audit } from "./audit";
 import { commit } from "./commitments";
+import { supersedeOpenDecisions } from "./decision-state";
 
 export type ApprovalAction = (typeof APPROVAL_ACTIONS)[number];
 export type SignedApprovalRow = typeof signedApprovals.$inferSelect;
@@ -47,8 +58,8 @@ const NONCE_BYTES = 32;
 const MAX_UINT256 = 2n ** 256n - 1n;
 const DECIMAL = /^\d{1,78}$/;
 
-/** The pool governance's `SignerRole.Officer`. */
-const SIGNER_ROLE_OFFICER = 1;
+/** The pool governance's `SignerRole` values of the two signers of an approve. */
+const SIGNER_ROLE: Record<SignerKind, number> = { officer: 1, manager: 2 };
 const SIGNATURE_BYTES = 65;
 
 /** The EIP-712 domain name and version of a pool's governance, as the contract defines them. */
@@ -91,6 +102,15 @@ const ACTIONS = {
     poolFunction: "startReview",
     event: "ReviewStarted",
     audit: "application.review_started",
+  },
+  Approve: {
+    code: 1,
+    from: ["under_review"],
+    to: "approved",
+    job: "approve",
+    poolFunction: "approve",
+    event: "LoanApproved",
+    audit: "application.approved",
   },
   Reject: {
     code: 2,
@@ -169,11 +189,15 @@ function summaryOf(
   action: ApprovalAction,
   application: { amount: number; tenorWeeks: number },
   reason: string | undefined,
+  decision: ApprovedTerms | undefined,
 ): string {
   const loan = `pengajuan ${rupiah(application.amount)} untuk ${application.tenorWeeks} minggu`;
   switch (action) {
     case "StartReview":
       return `Mulai meninjau ${loan}`;
+    case "Approve":
+      if (!decision) throw new Error("an approve summary needs its decision");
+      return `Setujui pinjaman ${rupiah(decision.principal)} untuk ${decision.termWeeks} minggu (grade ${decision.grade}, rekomendasi ${rupiah(decision.recommendedLimit)})`;
     case "Reject":
       return `Tolak ${loan}, alasan: ${reason}`;
     case "Reverify":
@@ -182,6 +206,23 @@ function summaryOf(
       return `Batalkan ${loan} yang sudah disetujui`;
   }
 }
+
+/** What an approve says about the loan: the officer's terms next to the recommendation. */
+export interface ApprovedTerms {
+  principal: number;
+  termWeeks: number;
+  grade: string;
+  recommendedLimit: number;
+}
+
+const GRADES = ["A", "B", "C"] as const;
+
+const termsOf = (decision: DecisionFacts): ApprovedTerms => ({
+  principal: decision.principal,
+  termWeeks: decision.termWeeks,
+  grade: GRADES[decision.score.grade] ?? "?",
+  recommendedLimit: Number(decision.score.recommendedLimit / UNITS_PER_RUPIAH),
+});
 
 export interface ApprovalParams {
   pool: Address;
@@ -193,6 +234,8 @@ export interface ApprovalParams {
   application: { amount: number; tenorWeeks: number };
   /** The written reason of a reject or reverify. */
   reason?: string;
+  /** The terms of an approve. */
+  decision?: ApprovedTerms;
 }
 
 /**
@@ -222,7 +265,12 @@ export function approvalTypedData(
         deadline: params.deadline,
       },
     },
-    summary: summaryOf(action, params.application, params.reason),
+    summary: summaryOf(
+      action,
+      params.application,
+      params.reason,
+      params.decision,
+    ),
   };
 }
 
@@ -242,6 +290,7 @@ export interface PreparedApproval {
 
 interface ApplicationFacts {
   id: string;
+  koperasiId: string;
   applicationRef: string;
   amount: number;
   tenorWeeks: number;
@@ -258,6 +307,7 @@ async function factsOf(
   const [row] = await tx
     .select({
       id: applications.id,
+      koperasiId: applications.koperasiId,
       applicationRef: applications.applicationRef,
       amount: applications.amount,
       tenorWeeks: applications.tenorWeeks,
@@ -285,6 +335,50 @@ function requireStatus(action: ApprovalAction, status: string): void {
 
 const serializable = (typedData: ApprovalTypedData): unknown =>
   toJson(typedData);
+
+const mismatch = (): ApiError => new ApiError(422, "APPROVAL_SIGNER_MISMATCH");
+
+/**
+ * The role `userId` signs a decision as: the first role the decision still
+ * needs that the user holds in the koperasi. 422 `APPROVAL_SIGNER_MISMATCH`
+ * when they hold none of the needed roles (a manager, below the single-approval
+ * limit), and 409 `APPROVAL_USED` when those roles already signed.
+ */
+async function signerRoleOf(
+  tx: Db,
+  koperasiId: string,
+  userId: string,
+  decision: DecisionFacts,
+): Promise<SignerKind> {
+  const memberships = await tx
+    .select({ role: koperasiMembers.role })
+    .from(koperasiMembers)
+    .where(
+      and(
+        eq(koperasiMembers.userId, userId),
+        eq(koperasiMembers.koperasiId, koperasiId),
+        eq(koperasiMembers.status, "active"),
+        inArray(koperasiMembers.role, ["koperasi_officer", "koperasi_manager"]),
+      ),
+    );
+  const held = new Set<SignerKind>(
+    memberships.map((row) =>
+      row.role === "koperasi_officer" ? "officer" : "manager",
+    ),
+  );
+  const eligible = requiredSignersOf(decision.managerRequired).filter((kind) =>
+    held.has(kind),
+  );
+  if (eligible.length === 0) throw mismatch();
+  const signed = await tx
+    .select({ role: signedApprovals.signerRole })
+    .from(signedApprovals)
+    .where(eq(signedApprovals.decisionId, decision.id));
+  const taken = new Set(signed.map((row) => row.role));
+  const next = eligible.find((kind) => !taken.has(kind));
+  if (!next) throw new ApiError(409, "APPROVAL_USED");
+  return next;
+}
 
 /**
  * Prepares the approval of `action` for the officer `userId`: the typed data
@@ -325,6 +419,12 @@ export async function prepareApproval(
     );
     const facts = await factsOf(tx, input.applicationId);
     requireStatus(action, facts.status);
+    // An approve is prepared for the open decision, as the role the user signs it in.
+    const decision =
+      action === "Approve" ? await loadOpenDecision(tx, facts.id) : undefined;
+    const signerRole = decision
+      ? await signerRoleOf(tx, facts.koperasiId, userId, decision)
+      : "officer";
 
     // Asking again for the same thing gives the same typed data, until it is
     // used or nearly expired: no new nonce, no new commitment version.
@@ -339,6 +439,10 @@ export async function prepareApproval(
           reasonHash === null
             ? isNull(preparedApprovals.reasonHash)
             : eq(preparedApprovals.reasonHash, reasonHash),
+          eq(preparedApprovals.signerRole, signerRole),
+          decision
+            ? eq(preparedApprovals.decisionId, decision.id)
+            : isNull(preparedApprovals.decisionId),
           isNull(preparedApprovals.usedAt),
           gt(preparedApprovals.deadline, reusableUntil),
         ),
@@ -363,9 +467,15 @@ export async function prepareApproval(
           userId,
           action,
           nonce: BigInt(toHex(randomBytes(NONCE_BYTES))).toString(),
-          paramsHash: commitment ? commitmentParamsHash(commitment) : ZERO_HASH,
+          paramsHash: decision
+            ? approveParamsHash(decision)
+            : commitment
+              ? commitmentParamsHash(commitment)
+              : ZERO_HASH,
           commitment,
           reasonHash,
+          signerRole,
+          decisionId: decision?.id ?? null,
           deadline: new Date((nowS + APPROVAL_TTL_S) * 1000),
         })
         .returning();
@@ -388,6 +498,7 @@ export async function prepareApproval(
       deadline,
       application: facts,
       ...(input.reason === undefined ? {} : { reason: input.reason }),
+      ...(decision ? { decision: termsOf(decision) } : {}),
     });
     return {
       typedData: serializable(typedData),
@@ -397,8 +508,6 @@ export async function prepareApproval(
     };
   });
 }
-
-const mismatch = (): ApiError => new ApiError(422, "APPROVAL_SIGNER_MISMATCH");
 
 /** The signer the signature recovers to, or undefined for a malformed one. */
 async function recoverSigner(
@@ -414,22 +523,34 @@ async function recoverSigner(
   }
 }
 
+/** What `verifyApproval` did with a signature. */
+export interface VerifiedApproval {
+  approval: SignedApprovalRow;
+  /** The pool call that carries it; null while an approve waits for another signer. */
+  jobId: string | null;
+  /** The signers an approve still needs. */
+  pending: SignerKind[];
+}
+
 /**
- * Verifies the officer's signature of a prepared approval and queues the pool
- * call. This is the custody guard: nothing reaches the chain unless
+ * Verifies the signature of a prepared approval and queues the pool call.
+ * This is the custody guard: nothing reaches the chain unless
  *
  * 1. it matches what was prepared for this user, once, before its deadline
  *    (404 when none was ever prepared, 409 `APPROVAL_USED` for a replay and
  *    409 `APPROVAL_EXPIRED` past the deadline),
  * 2. the application is still in a status the action may start from
- *    (409 `INVALID_STATUS`),
+ *    (409 `INVALID_STATUS`), and an approve's decision is still open,
  * 3. the signature recovers, over typed data rebuilt from the database, to the
  *    wallet bound to the logged-in user (never to an address from the
  *    request), and
- * 4. that wallet is an Officer of the pool's governance on chain
+ * 4. that wallet holds the role it was prepared for (an Officer, or for an
+ *    approve a Manager too) in the pool's governance on chain
  *    (422 `APPROVAL_SIGNER_MISMATCH` for both).
  *
- * The signature is stored with the pool call that carries it.
+ * The signature is stored with the pool call that carries it. An approve
+ * carries the signatures of every signer it needs, so its call is queued by
+ * the last of them; until then `pending` names who is missing.
  */
 export async function verifyApproval(
   ctx: ApprovalContext,
@@ -440,7 +561,7 @@ export async function verifyApproval(
     nonce: string;
     signature: string;
   },
-): Promise<SignedApprovalRow> {
+): Promise<VerifiedApproval> {
   const { action, userId } = input;
   const spec: ActionSpec = ACTIONS[action];
   if (!DECIMAL.test(input.nonce) || BigInt(input.nonce) > MAX_UINT256) {
@@ -475,9 +596,17 @@ export async function verifyApproval(
   requireStatus(action, facts.status);
 
   const loanId = loanIdOf(facts.applicationRef);
-  const paramsHash = prepared.commitment
-    ? commitmentParamsHash(prepared.commitment as Hex)
-    : ZERO_HASH;
+  const decision = prepared.decisionId
+    ? await loadDecision(ctx.db, prepared.decisionId)
+    : undefined;
+  if (action === "Approve" && decision?.status !== "open") {
+    throw new ApiError(409, "INVALID_STATUS");
+  }
+  let paramsHash = ZERO_HASH;
+  if (decision) paramsHash = approveParamsHash(decision);
+  else if (prepared.commitment) {
+    paramsHash = commitmentParamsHash(prepared.commitment as Hex);
+  }
   if (paramsHash !== prepared.paramsHash) {
     throw new Error("a prepared approval no longer matches its commitment");
   }
@@ -489,6 +618,7 @@ export async function verifyApproval(
     nonce,
     deadline: BigInt(Math.floor(prepared.deadline.getTime() / 1000)),
     application: facts,
+    ...(decision ? { decision: termsOf(decision) } : {}),
   });
 
   const signer = await recoverSigner(typedData, signature);
@@ -499,13 +629,14 @@ export async function verifyApproval(
   if (!signer || !user?.wallet || getAddress(user.wallet) !== signer) {
     throw mismatch();
   }
+  const signerRole = prepared.signerRole as SignerKind;
   const role = await ctx.client.readContract({
     address: facts.governance,
     abi: poolGovernanceAbi,
     functionName: "roleOf",
     args: [signer],
   });
-  if (Number(role) !== SIGNER_ROLE_OFFICER) throw mismatch();
+  if (Number(role) !== SIGNER_ROLE[signerRole]) throw mismatch();
 
   return ctx.db.transaction(async (tx) => {
     // Once: the first request to mark it used wins.
@@ -527,18 +658,21 @@ export async function verifyApproval(
       deadline: BigInt(Math.floor(prepared.deadline.getTime() / 1000)),
       signature,
     };
-    const job = await enqueue(tx, {
-      kind: spec.job,
-      idempotencyKey: `${action}:${facts.id}:${nonce}`,
-      sender: "relayer",
-      address: facts.pool,
-      abi: "koperasiPool",
-      functionName: spec.poolFunction,
-      args: prepared.commitment
-        ? [loanId, prepared.commitment, officer]
-        : [loanId, officer],
-      applicationId: facts.id,
-    });
+    // An approve waits for the other signer; the rest are sent at once.
+    const job = decision
+      ? null
+      : await enqueue(tx, {
+          kind: spec.job,
+          idempotencyKey: `${action}:${facts.id}:${nonce}`,
+          sender: "relayer",
+          address: facts.pool,
+          abi: "koperasiPool",
+          functionName: spec.poolFunction,
+          args: prepared.commitment
+            ? [loanId, prepared.commitment, officer]
+            : [loanId, officer],
+          applicationId: facts.id,
+        });
     let row: SignedApprovalRow | undefined;
     try {
       [row] = await tx
@@ -552,24 +686,39 @@ export async function verifyApproval(
           nonce: nonce.toString(),
           deadline: prepared.deadline,
           signature,
-          consumedByJobId: job.id,
+          consumedByJobId: job?.id ?? null,
+          signerRole,
+          decisionId: decision?.id ?? null,
         })
         .returning();
     } catch (error) {
-      if (isUniqueViolation(error, ["signed_approvals_signer_nonce_key"])) {
+      if (
+        isUniqueViolation(error, [
+          "signed_approvals_signer_nonce_key",
+          "signed_approvals_decision_role_key",
+        ])
+      ) {
         throw new ApiError(409, "APPROVAL_USED");
       }
       throw error;
     }
     if (!row) throw new Error("signed approval insert returned no row");
+    const outcome = decision
+      ? await enqueueApproveIfComplete(tx, ctx.clock, decision.id)
+      : { jobId: job?.id ?? null, pending: [] };
     await audit(tx, {
       actorUserId: userId,
       action: "approval.signed",
       objectType: "application",
       objectId: facts.id,
-      meta: { applicationId: facts.id, approval: action, jobId: job.id },
+      meta: {
+        applicationId: facts.id,
+        approval: action,
+        jobId: outcome.jobId,
+        ...(decision ? { signer: signerRole } : {}),
+      },
     });
-    return row;
+    return { approval: row, ...outcome };
   });
 }
 
@@ -650,6 +799,8 @@ async function supersedeScores(tx: Db, applicationId: string): Promise<void> {
   // The database's own clock: the scoring service compares it with the time
   // features were stored, which is the database's `now()` too.
   const mark = sql`now()`;
+  // Whatever was decided for the replaced score is void.
+  await supersedeOpenDecisions(tx, applicationId);
   await tx
     .update(creditScores)
     .set({ supersededAt: mark })

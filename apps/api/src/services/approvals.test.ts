@@ -19,12 +19,19 @@ const params = {
   deadline: 900n,
   application: { amount: 5_000_000, tenorWeeks: 8 },
   reason: "Bukti penghasilan perlu dilengkapi",
+  decision: {
+    principal: 5_000_000,
+    termWeeks: 8,
+    grade: "B",
+    recommendedLimit: 6_000_000,
+  },
 } as const;
 
 describe("approvalTypedData", () => {
   it("uses the governance domain and the contract's action values", () => {
     const codes: Record<ApprovalAction, number> = {
       StartReview: 0,
+      Approve: 1,
       Reject: 2,
       Reverify: 3,
       Cancel: 4,
@@ -88,6 +95,15 @@ describe("approvalTypedData", () => {
       application: { amount: 950, tenorWeeks: 2 },
     }).summary;
     expect(small).toBe("Mulai meninjau pengajuan Rp950 untuk 2 minggu");
+    const approve = approvalTypedData(
+      { config: testConfig },
+      "Approve",
+      params,
+    );
+    expect(approve.summary).toBe(
+      "Setujui pinjaman Rp5.000.000 untuk 8 minggu (grade B, rekomendasi Rp6.000.000)",
+    );
+    expect(approve.summary).not.toMatch(/wallet|token|gas|blockchain/i);
     const large = approvalTypedData({ config: testConfig }, "StartReview", {
       ...params,
       application: { amount: 25_000_000, tenorWeeks: 12 },
@@ -97,11 +113,17 @@ describe("approvalTypedData", () => {
 });
 
 describe("actions", () => {
-  it("knows the four actions of this milestone step, and Approve is not one", () => {
-    for (const name of ["StartReview", "Reject", "Reverify", "Cancel"]) {
+  it("knows the five actions of this milestone, and no other", () => {
+    for (const name of [
+      "StartReview",
+      "Approve",
+      "Reject",
+      "Reverify",
+      "Cancel",
+    ]) {
       expect(isApprovalAction(name)).toBe(true);
     }
-    for (const name of ["Approve", "startreview", "", "WriteDown"]) {
+    for (const name of ["approve", "startreview", "", "WriteDown"]) {
       expect(isApprovalAction(name)).toBe(false);
     }
   });

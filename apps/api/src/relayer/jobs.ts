@@ -29,6 +29,7 @@ export const JOB_KINDS = [
   "record",
   "submit",
   "startReview",
+  "approve",
   "reject",
   "reverify",
   "cancel",
