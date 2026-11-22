@@ -34,6 +34,9 @@ beforeEach(async () => {
 const BUSINESS = { lat: -6.175392, lng: 106.827153 };
 const METRES_PER_DEGREE = 111_195;
 const SHA = "ab".repeat(32);
+/** Fresh photo hashes, so that only the tests about reuse reuse one. */
+let photoCounter = 0;
+const freshSha = (): string => (++photoCounter).toString(16).padStart(64, "0");
 const MINUTE_MS = 60_000;
 
 /** A point `metres` due north of `from`. */
@@ -67,10 +70,11 @@ function visit(overrides: Overrides = {}): Record<string, unknown> {
     photo: {
       source: "camera",
       capturedAt: new Date(TEST_NOW_MS - MINUTE_MS).toISOString(),
-      sha256: SHA,
+      sha256: freshSha(),
       ...photo,
     },
     ...BUSINESS,
+    accuracyM: 10,
     ...rest,
   };
 }
@@ -140,10 +144,11 @@ async function body<T>(response: Response): Promise<T> {
 describe("POST /applications/:id/field-visits", () => {
   it("records a visit at the business: 201, no flags, encrypted location, one audit row", async () => {
     const e = await enroll("fv-ok");
-    const response = await record(e.koperasi.officerDid, e.applicationId, {
-      ...visit(),
-      accuracyM: 12,
-    });
+    const response = await record(
+      e.koperasi.officerDid,
+      e.applicationId,
+      visit({ photo: { sha256: SHA }, accuracyM: 12 }),
+    );
     expect(response.status).toBe(201);
     const created = await body<{
       id: string;
@@ -368,6 +373,51 @@ describe("POST /applications/:id/field-visits", () => {
     });
   });
 
+  describe("reused photo", () => {
+    const flagsOf = async (response: Response): Promise<string[]> =>
+      (await body<{ flags: string[] }>(response)).flags;
+
+    it("flags DUPLICATE_PHOTO when an earlier visit of the same application used the photo", async () => {
+      const e = await enroll("fv-dup");
+      const first = await record(
+        e.koperasi.officerDid,
+        e.applicationId,
+        visit({ photo: { sha256: SHA } }),
+      );
+      expect(await flagsOf(first)).toEqual([]);
+      const second = await record(
+        e.koperasi.officerDid,
+        e.applicationId,
+        visit({ photo: { sha256: SHA.toUpperCase() } }),
+      );
+      expect(second.status).toBe(201);
+      expect(await flagsOf(second)).toEqual(["DUPLICATE_PHOTO"]);
+    });
+
+    it("flags it across applications, next to the other flags", async () => {
+      const a = await enroll("fv-dup-a");
+      const b = await enroll("fv-dup-b", false);
+      const photo = { sha256: SHA };
+      await record(a.koperasi.officerDid, a.applicationId, visit({ photo }));
+      const reused = await record(
+        b.koperasi.officerDid,
+        b.applicationId,
+        visit({ photo, accuracyM: 500 }),
+      );
+      expect(await flagsOf(reused)).toEqual([
+        "NO_BUSINESS_LOCATION",
+        "LOW_GPS_ACCURACY",
+        "DUPLICATE_PHOTO",
+      ]);
+      const distinct = await record(
+        b.koperasi.officerDid,
+        b.applicationId,
+        visit(),
+      );
+      expect(await flagsOf(distinct)).toEqual(["NO_BUSINESS_LOCATION"]);
+    });
+  });
+
   describe("status and access", () => {
     it("answers 409 INVALID_STATUS outside under_review, and writes nothing", async () => {
       const e = await enroll("fv-status");
@@ -445,6 +495,7 @@ describe("POST /applications/:id/field-visits", () => {
         ["no photo", without("photo")],
         ["no lat", without("lat")],
         ["no lng", without("lng")],
+        ["no accuracy", without("accuracyM")],
         ["lat out of range", visit({ lat: 90.5 })],
         ["lng out of range", visit({ lng: -180.5 })],
         ["lat as string", visit({ lat: "-6.17" })],

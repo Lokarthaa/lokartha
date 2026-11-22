@@ -35,7 +35,7 @@ const RecordVisit = z.strictObject({
       .transform((hash) => hash.toLowerCase()),
   }),
   ...GeoPointSchema.shape,
-  accuracyM: z.number().min(0).max(MAX_ACCURACY_M).optional(),
+  accuracyM: z.number().min(0).max(MAX_ACCURACY_M),
 });
 
 /** Field visits (F-11): recorded by an officer of the koperasi, read by its staff. */

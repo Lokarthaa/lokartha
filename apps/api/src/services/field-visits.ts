@@ -1,4 +1,4 @@
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import type { ApplicationRow } from "../auth/guards";
 import type { Db } from "../db/client";
 import { applications, borrowers, fieldVisits } from "../db/schema";
@@ -18,7 +18,8 @@ export const PHOTO_MAX_AHEAD_S = 60;
 export type FieldVisitFlag =
   | "FAR_FROM_BUSINESS"
   | "NO_BUSINESS_LOCATION"
-  | "LOW_GPS_ACCURACY";
+  | "LOW_GPS_ACCURACY"
+  | "DUPLICATE_PHOTO";
 
 export interface VisitPhoto {
   source: "camera" | "gallery";
@@ -31,7 +32,7 @@ export interface VisitInput {
   photo: VisitPhoto;
   location: GeoPoint;
   /** The device's own estimate of the fix, in metres. */
-  accuracyM?: number | undefined;
+  accuracyM: number;
 }
 
 export interface RecordedVisit {
@@ -63,14 +64,14 @@ function requireFreshCameraPhoto(photo: VisitPhoto, now: Date): void {
 
 export function flagsFor(
   distanceM: number | null,
-  accuracyM: number | undefined,
+  accuracyM: number,
+  duplicatePhoto: boolean,
 ): FieldVisitFlag[] {
   const flags: FieldVisitFlag[] = [];
   if (distanceM === null) flags.push("NO_BUSINESS_LOCATION");
   else if (distanceM > FAR_FROM_BUSINESS_M) flags.push("FAR_FROM_BUSINESS");
-  if (accuracyM !== undefined && accuracyM > LOW_GPS_ACCURACY_M) {
-    flags.push("LOW_GPS_ACCURACY");
-  }
+  if (accuracyM > LOW_GPS_ACCURACY_M) flags.push("LOW_GPS_ACCURACY");
+  if (duplicatePhoto) flags.push("DUPLICATE_PHOTO");
   return flags;
 }
 
@@ -107,7 +108,13 @@ export async function recordFieldVisit(
           openLocation(columnKey, borrower.location),
         )
       : null;
-    const flags = flagsFor(distanceM, input.accuracyM);
+    // Any earlier visit, of any application, that used the same photo.
+    const [reused] = await tx
+      .select({ id: fieldVisits.id })
+      .from(fieldVisits)
+      .where(sql`${fieldVisits.photoMeta} ->> 'sha256' = ${input.photo.sha256}`)
+      .limit(1);
+    const flags = flagsFor(distanceM, input.accuracyM, reused !== undefined);
 
     const [row] = await tx
       .insert(fieldVisits)

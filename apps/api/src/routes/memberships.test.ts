@@ -2,7 +2,13 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { decryptJson } from "../crypto";
 import { auditLog, borrowers, koperasiMembers } from "../db/schema";
-import { seedKoperasi, type TestApp, testApp, testConfig } from "../test/app";
+import {
+  seedBorrowerMember,
+  seedKoperasi,
+  type TestApp,
+  testApp,
+  testConfig,
+} from "../test/app";
 
 let t: TestApp;
 beforeAll(async () => {
@@ -368,6 +374,25 @@ describe("business location", () => {
         404,
       );
       expect(await locationOf(await t.userId(WARUNG))).toBeNull();
+    });
+
+    it("answers 404 for another borrower of the same koperasi", async () => {
+      const { koperasiId, managerDid } = await seedKoperasi(t, "alpha");
+      const id = await member(koperasiId);
+      const other = "did:privy:warung-two";
+      await seedBorrowerMember(t, koperasiId, managerDid, other);
+      expect((await patch(other, id, LOCATION)).status).toBe(404);
+      expect(await locationOf(await t.userId(WARUNG))).toBeNull();
+      expect(await locationOf(await t.userId(other))).toBeNull();
+    });
+
+    it("answers 429 once the owner changes it too often", async () => {
+      const { koperasiId } = await seedKoperasi(t, "alpha");
+      const id = await member(koperasiId);
+      for (let i = 0; i < 30; i++) {
+        expect((await patch(WARUNG, id, LOCATION)).status).toBe(200);
+      }
+      expect((await patch(WARUNG, id, LOCATION)).status).toBe(429);
     });
 
     it("answers 400 for a bad location and requires a token", async () => {

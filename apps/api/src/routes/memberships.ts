@@ -3,11 +3,12 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../auth/context";
 import { requireKoperasiRole } from "../auth/guards";
+import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
 import { isUniqueViolation } from "../db/errors";
 import { borrowers, koperasi, koperasiMembers } from "../db/schema";
 import { ApiError, NotFound } from "../errors";
-import { limitBody, parseBody } from "../http";
+import { limitBody, parseBody, rateLimit } from "../http";
 import { newRef } from "../refs";
 import { audit } from "../services/audit";
 import { sealLocation } from "../services/business-location";
@@ -29,8 +30,20 @@ const RequestMembership = z.object({
     ),
 });
 
-export function membershipRoutes(deps: { config: ApiConfig }): Hono<AppEnv> {
+const MAX_LOCATION_CHANGES_PER_MINUTE = 30;
+const ONE_MINUTE_MS = 60_000;
+
+export function membershipRoutes(deps: {
+  config: ApiConfig;
+  clock: Clock;
+}): Hono<AppEnv> {
   const { columnKey } = deps.config;
+  const locationLimiter = rateLimit({
+    key: (c) => c.var.user.id,
+    max: MAX_LOCATION_CHANGES_PER_MINUTE,
+    windowMs: ONE_MINUTE_MS,
+    clock: deps.clock,
+  });
   return new Hono<AppEnv>()
     .post("/memberships", limitBody(), async (c) => {
       const { user, db } = c.var;
@@ -130,44 +143,49 @@ export function membershipRoutes(deps: { config: ApiConfig }): Hono<AppEnv> {
       });
       return c.json({ id: target.id, status });
     })
-    .patch("/memberships/:id/business-location", limitBody(), async (c) => {
-      const { user, db } = c.var;
-      const id = z.uuid().safeParse(c.req.param("id"));
-      if (!id.success) throw new NotFound();
-      const point = await parseBody(c, GeoPointSchema);
-      // Only the borrower the membership belongs to sets where the business is.
-      const [membership] = await db
-        .select({ koperasiId: koperasiMembers.koperasiId })
-        .from(koperasiMembers)
-        .where(
-          and(
-            eq(koperasiMembers.id, id.data),
-            eq(koperasiMembers.userId, user.id),
-            eq(koperasiMembers.role, "borrower"),
-          ),
-        );
-      if (!membership) throw new NotFound();
-      await db.transaction(async (tx) => {
-        const [updated] = await tx
-          .update(borrowers)
-          .set({ businessLocationEnc: sealLocation(columnKey, point) })
+    .patch(
+      "/memberships/:id/business-location",
+      limitBody(),
+      locationLimiter,
+      async (c) => {
+        const { user, db } = c.var;
+        const id = z.uuid().safeParse(c.req.param("id"));
+        if (!id.success) throw new NotFound();
+        const point = await parseBody(c, GeoPointSchema);
+        // Only the borrower the membership belongs to sets where the business is.
+        const [membership] = await db
+          .select({ koperasiId: koperasiMembers.koperasiId })
+          .from(koperasiMembers)
           .where(
             and(
-              eq(borrowers.userId, user.id),
-              eq(borrowers.koperasiId, membership.koperasiId),
+              eq(koperasiMembers.id, id.data),
+              eq(koperasiMembers.userId, user.id),
+              eq(koperasiMembers.role, "borrower"),
             ),
-          )
-          .returning({ id: borrowers.id });
-        if (!updated) throw new NotFound();
-        // The coordinates stay out of the audit trail.
-        await audit(tx, {
-          actorUserId: user.id,
-          action: "borrower.business_location_set",
-          objectType: "membership",
-          objectId: id.data,
-          meta: { koperasiId: membership.koperasiId },
+          );
+        if (!membership) throw new NotFound();
+        await db.transaction(async (tx) => {
+          const [updated] = await tx
+            .update(borrowers)
+            .set({ businessLocationEnc: sealLocation(columnKey, point) })
+            .where(
+              and(
+                eq(borrowers.userId, user.id),
+                eq(borrowers.koperasiId, membership.koperasiId),
+              ),
+            )
+            .returning({ id: borrowers.id });
+          if (!updated) throw new NotFound();
+          // The coordinates stay out of the audit trail.
+          await audit(tx, {
+            actorUserId: user.id,
+            action: "borrower.business_location_set",
+            objectType: "membership",
+            objectId: id.data,
+            meta: { koperasiId: membership.koperasiId },
+          });
         });
-      });
-      return c.json({ id: id.data });
-    });
+        return c.json({ id: id.data });
+      },
+    );
 }

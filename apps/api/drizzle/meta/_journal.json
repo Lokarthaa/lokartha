@@ -134,6 +134,13 @@
       "when": 1795330170623,
       "tag": "0018_field_visits",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1795330916886,
+      "tag": "0019_field_visit_photo_index",
+      "breakpoints": true
     }
   ]
 }

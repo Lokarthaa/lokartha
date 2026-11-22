@@ -524,6 +524,10 @@ export const fieldVisits = pgTable(
   },
   (t) => [
     index("field_visits_application_idx").on(t.applicationId, t.createdAt),
+    // Finds an earlier visit that used the same photo.
+    index("field_visits_photo_sha256_idx").on(
+      sql`(${t.photoMeta} ->> 'sha256')`,
+    ),
   ],
 );
 
