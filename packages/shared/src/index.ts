@@ -107,6 +107,7 @@ export {
   scoreIcs,
   toIcsInput,
 } from "./ics";
+export * from "./lending";
 export { fromUnits, isoDate, rupiah, toUnits, UNITS_PER_RUPIAH } from "./money";
 export {
   generatePersona,

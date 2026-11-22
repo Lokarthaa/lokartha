@@ -1,0 +1,111 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1795237041624,
+      "tag": "20261101000000_schema",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795237042257,
+      "tag": "20261101010000_roles_grants_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795237820341,
+      "tag": "20261101020000_business_address",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795240759666,
+      "tag": "20261101030000_kyc_single_row",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795248695925,
+      "tag": "20261101040000_assessment_uniques",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795251452437,
+      "tag": "20261101050000_credit_review_override_reason",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795265811104,
+      "tag": "20261101060000_audit_log_action_index",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795265812028,
+      "tag": "20261101070000_revoke_scored_updates",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795271350561,
+      "tag": "20261101080000_relayer_jobs",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795272583909,
+      "tag": "20261101090000_relayer_signed_tx",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795273513111,
+      "tag": "20261101100000_relayer_superseded_hashes",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1795275296452,
+      "tag": "20261101110000_wallet_and_pool_provisioning",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1795311434676,
+      "tag": "20261101120000_pool_provisioning_hashes",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795312372549,
+      "tag": "20261101130000_chain_commitments_attestations",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1795337066810,
+      "tag": "20261101140000_lending",
+      "breakpoints": true
+    }
+  ]
+}

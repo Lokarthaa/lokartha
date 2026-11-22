@@ -1,0 +1,811 @@
+import { sql } from "drizzle-orm";
+import {
+  bigint,
+  boolean,
+  check,
+  date,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  unique,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+const id = () => uuid("id").primaryKey().defaultRandom();
+const createdAt = () =>
+  timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+
+export const SEGMENTS = ["micro", "small"] as const;
+export const LOAN_STATUSES = [
+  "under_review",
+  "awaiting_funding",
+  "active",
+  "repaid",
+  "defaulted",
+  "rejected",
+] as const;
+export const INSTALLMENT_STATUSES = ["due", "paid", "superseded"] as const;
+export const LOAN_EVENT_KINDS = [
+  "decided",
+  "funded",
+  "disbursed",
+  "payment",
+  "reminder",
+  "field_visit",
+  "reschedule",
+  "recondition",
+  "restructure",
+  "default",
+  "repaid",
+] as const;
+export const CAPITAL_KINDS = [
+  "deposit",
+  "withdraw",
+  "allocate",
+  "return",
+  "cover_loss",
+] as const;
+export const SENIOR_LEDGER_KINDS = [
+  "deposit",
+  "withdraw",
+  "fund",
+  "repay",
+  "loss",
+  "loss_covered",
+] as const;
+export const NEOBANK_KINDS = [
+  "disbursement",
+  "qris_sale",
+  "installment",
+  "topup",
+] as const;
+
+export const KOPERASI_ROLES = [
+  "borrower",
+  "koperasi_officer",
+  "koperasi_manager",
+  "koperasi_supervisor",
+  "member",
+] as const;
+export const MEMBERSHIP_STATUSES = ["pending", "active"] as const;
+export const CONSENT_KINDS = [
+  "cashflow_scoring",
+  "credit_history_review",
+] as const;
+export const APPLICATION_STATUSES = [
+  "draft",
+  "submitted",
+  "under_review",
+  "approved",
+  "rejected",
+  "cancelled",
+  "active",
+] as const;
+export const COMMITMENT_KINDS = [
+  "application",
+  "consent",
+  "feature",
+  "decision",
+  "terms",
+] as const;
+/** The evidence kinds put on chain; iDeb never is. */
+export const ATTESTED_KINDS = ["bank", "qris", "payroll"] as const;
+export const PROOF_KINDS = ["bank", "qris", "payroll", "ideb"] as const;
+export const KYC_STATUSES = ["pending", "verified", "failed"] as const;
+export const RELAYER_SENDERS = [
+  "relayer",
+  "attestor",
+  "scorer",
+  "bridge",
+] as const;
+export const RELAYER_JOB_STATUSES = [
+  "queued",
+  // Signed and stored, not yet known to be broadcast.
+  "sending",
+  "sent",
+  "confirmed",
+  "reverted",
+  "failed",
+  // A call that reverted after an earlier attempt failed to reach the node;
+  // a person must check it before it is requeued.
+  "needs_reconcile",
+] as const;
+
+const inList = (column: string, values: readonly string[]) =>
+  sql.raw(`"${column}" in (${values.map((v) => `'${v}'`).join(", ")})`);
+
+export const users = pgTable(
+  "users",
+  {
+    id: id(),
+    privyDid: text("privy_did").notNull().unique(),
+    isAdmin: boolean("is_admin").notNull().default(false),
+    // EIP-55 checksummed, set once by a signed challenge (never replaced by the user).
+    walletAddress: text("wallet_address"),
+    walletBoundAt: timestamp("wallet_bound_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    // One user per address, whatever the casing it was written in.
+    uniqueIndex("users_wallet_address_lower_key").on(
+      sql`lower(${t.walletAddress})`,
+    ),
+  ],
+);
+
+/** One-time messages a user signs with their wallet to bind it to the account. */
+export const walletChallenges = pgTable(
+  "wallet_challenges",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    nonce: text("nonce").notNull().unique(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("wallet_challenges_user_idx").on(t.userId, t.createdAt)],
+);
+
+export const koperasi = pgTable("koperasi", {
+  id: id(),
+  name: text("name").notNull(),
+  slug: text("slug").notNull().unique(),
+  poolAddress: text("pool_address").unique(),
+  governanceAddress: text("governance_address").unique(),
+  dsrLimitBps: integer("dsr_limit_bps").notNull().default(3500),
+  createdAt: createdAt(),
+});
+
+/**
+ * Salted commitments of a koperasi that go on chain (the withdrawal account
+ * reference). The salt is stored encrypted and never leaves the database.
+ */
+export const koperasiCommitments = pgTable(
+  "koperasi_commitments",
+  {
+    id: id(),
+    koperasiId: uuid("koperasi_id")
+      .notNull()
+      .references(() => koperasi.id),
+    kind: text("kind").notNull(),
+    saltEnc: text("salt_enc").notNull(),
+    commitment: text("commitment").notNull(),
+    preimageHash: text("preimage_hash").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("koperasi_commitments_koperasi_kind_key").on(t.koperasiId, t.kind),
+  ],
+);
+
+/**
+ * The `createPool` transactions prepared for a koperasi. `args_hashes` holds
+ * the keccak256 of each one's calldata: the admin's own transaction is
+ * accepted only if it carries exactly one of these calls. `tx_hash` is set
+ * once that transaction is accepted.
+ */
+export const poolProvisioning = pgTable("pool_provisioning", {
+  id: id(),
+  koperasiId: uuid("koperasi_id")
+    .notNull()
+    .unique()
+    .references(() => koperasi.id),
+  // Every call prepared for this koperasi, as keccak256 of its calldata: the
+  // call the admin sends may be any of them, not only the latest.
+  argsHashes: jsonb("args_hashes").$type<string[]>().notNull().default([]),
+  txHash: text("tx_hash"),
+  createdAt: createdAt(),
+});
+
+export const koperasiMembers = pgTable(
+  "koperasi_members",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    koperasiId: uuid("koperasi_id")
+      .notNull()
+      .references(() => koperasi.id),
+    role: text("role").notNull(),
+    status: text("status").notNull().default("pending"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("koperasi_members_user_koperasi_role_key").on(
+      t.userId,
+      t.koperasiId,
+      t.role,
+    ),
+    check("koperasi_members_role_check", inList("role", KOPERASI_ROLES)),
+    check(
+      "koperasi_members_status_check",
+      inList("status", MEMBERSHIP_STATUSES),
+    ),
+  ],
+);
+
+export const borrowers = pgTable(
+  "borrowers",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    koperasiId: uuid("koperasi_id")
+      .notNull()
+      .references(() => koperasi.id),
+    applicantRef: text("applicant_ref").notNull().unique(),
+    businessName: text("business_name"),
+    businessType: text("business_type"),
+    address: text("address"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("borrowers_user_koperasi_key").on(t.userId, t.koperasiId),
+    check(
+      "borrowers_applicant_ref_check",
+      sql`${t.applicantRef} ~ '^[A-Za-z0-9_-]{8,64}$'`,
+    ),
+  ],
+);
+
+export const kycDocuments = pgTable(
+  "kyc_documents",
+  {
+    id: id(),
+    borrowerId: uuid("borrower_id")
+      .notNull()
+      .references(() => borrowers.id),
+    ekycNameEnc: text("ekyc_name_enc").notNull(),
+    nikEnc: text("nik_enc").notNull(),
+    status: text("status").notNull(),
+    fixtureId: text("fixture_id"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    // One current eKYC result per borrower.
+    unique("kyc_documents_borrower_key").on(t.borrowerId),
+    check("kyc_documents_status_check", inList("status", KYC_STATUSES)),
+  ],
+);
+
+export const consents = pgTable(
+  "consents",
+  {
+    id: id(),
+    borrowerId: uuid("borrower_id")
+      .notNull()
+      .references(() => borrowers.id),
+    kind: text("kind").notNull(),
+    scope: jsonb("scope").notNull(),
+    textVersion: text("text_version").notNull(),
+    grantedAt: timestamp("granted_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  () => [check("consents_kind_check", inList("kind", CONSENT_KINDS))],
+);
+
+export const applications = pgTable(
+  "applications",
+  {
+    id: id(),
+    borrowerId: uuid("borrower_id")
+      .notNull()
+      .references(() => borrowers.id),
+    koperasiId: uuid("koperasi_id")
+      .notNull()
+      .references(() => koperasi.id),
+    applicationRef: text("application_ref").notNull().unique(),
+    amount: bigint("amount", { mode: "number" }).notNull(),
+    tenorWeeks: integer("tenor_weeks").notNull(),
+    /** PRD segment: micro (cash-flow loan) or small (invoice financing). */
+    segment: text("segment").notNull().default("micro"),
+    /** Tenor in days (PRD §2); older rows only carry `tenor_weeks`. */
+    tenorDays: integer("tenor_days"),
+    purpose: text("purpose").notNull(),
+    applicationDate: date("application_date", { mode: "string" }).notNull(),
+    status: text("status").notNull().default("draft"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check(
+      "applications_tenor_weeks_check",
+      sql`${t.tenorWeeks} between 2 and 26`,
+    ),
+    check("applications_segment_check", inList("segment", SEGMENTS)),
+    check(
+      "applications_tenor_days_check",
+      sql`${t.tenorDays} is null or ${t.tenorDays} between 14 and 180`,
+    ),
+    check("applications_amount_check", sql`${t.amount} > 0`),
+    check(
+      "applications_application_ref_check",
+      sql`${t.applicationRef} ~ '^[A-Za-z0-9_-]{8,64}$'`,
+    ),
+    check("applications_status_check", inList("status", APPLICATION_STATUSES)),
+  ],
+);
+
+/**
+ * The salted commitments of an application that go on chain. The salt is kept
+ * encrypted and never leaves the database; `preimage_hash` is the unsalted
+ * hash of what was committed, kept to prove the preimage later.
+ */
+export const chainCommitments = pgTable(
+  "chain_commitments",
+  {
+    id: id(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id),
+    kind: text("kind").notNull(),
+    saltEnc: text("salt_enc").notNull(),
+    commitment: text("commitment").notNull(),
+    preimageHash: text("preimage_hash").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("chain_commitments_application_kind_key").on(
+      t.applicationId,
+      t.kind,
+    ),
+    check("chain_commitments_kind_check", inList("kind", COMMITMENT_KINDS)),
+  ],
+);
+
+export const sourceProofs = pgTable(
+  "source_proofs",
+  {
+    id: id(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id),
+    kind: text("kind").notNull(),
+    month: text("month"),
+    claimIdentifier: text("claim_identifier").notNull().unique(),
+    nullifier: text("nullifier").notNull().unique(),
+    witness: text("witness").notNull(),
+    proofTimestamp: timestamp("proof_timestamp", {
+      withTimezone: true,
+    }).notNull(),
+    createdAt: createdAt(),
+  },
+  () => [check("source_proofs_kind_check", inList("kind", PROOF_KINDS))],
+);
+
+export const sourceData = pgTable("source_data", {
+  id: id(),
+  sourceProofId: uuid("source_proof_id")
+    .notNull()
+    .references(() => sourceProofs.id),
+  payloadEnc: text("payload_enc").notNull(),
+  createdAt: createdAt(),
+});
+
+export const accountFingerprints = pgTable(
+  "account_fingerprints",
+  {
+    id: id(),
+    fingerprintHmac: text("fingerprint_hmac").notNull(),
+    borrowerId: uuid("borrower_id")
+      .notNull()
+      .references(() => borrowers.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("account_fingerprints_hmac_borrower_key").on(
+      t.fingerprintHmac,
+      t.borrowerId,
+    ),
+    index("account_fingerprints_hmac_idx").on(t.fingerprintHmac),
+  ],
+);
+
+export const extractedFeatures = pgTable("extracted_features", {
+  id: id(),
+  // One row per application: re-extraction replaces it.
+  applicationId: uuid("application_id")
+    .notNull()
+    .unique()
+    .references(() => applications.id),
+  modelVersion: text("model_version").notNull(),
+  outputHash: text("output_hash").notNull(),
+  featuresEnc: text("features_enc").notNull(),
+  createdAt: createdAt(),
+});
+
+export const icsInputs = pgTable("ics_inputs", {
+  id: id(),
+  applicationId: uuid("application_id")
+    .notNull()
+    .unique()
+    .references(() => applications.id),
+  input: jsonb("input").notNull(),
+  createdAt: createdAt(),
+});
+
+export const creditScores = pgTable("credit_scores", {
+  id: id(),
+  // One recommendation per application: it is computed once and then reused.
+  applicationId: uuid("application_id")
+    .notNull()
+    .unique()
+    .references(() => applications.id),
+  result: jsonb("result").notNull(),
+  // Canonical hash of the ics_inputs row the result was scored from.
+  inputHash: text("input_hash").notNull(),
+  rulesVersion: text("rules_version").notNull(),
+  rulesHash: text("rules_hash").notNull(),
+  createdAt: createdAt(),
+});
+
+export const creditObservations = pgTable("credit_observations", {
+  id: id(),
+  applicationId: uuid("application_id")
+    .notNull()
+    .unique()
+    .references(() => applications.id),
+  observationsEnc: text("observations_enc").notNull(),
+  createdAt: createdAt(),
+});
+
+export const idebReports = pgTable("ideb_reports", {
+  id: id(),
+  applicationId: uuid("application_id")
+    .notNull()
+    .references(() => applications.id),
+  sourceProofId: uuid("source_proof_id").references(() => sourceProofs.id),
+  verified: boolean("verified").notNull(),
+  reportEnc: text("report_enc").notNull(),
+  createdAt: createdAt(),
+});
+
+export const creditReviews = pgTable("credit_reviews", {
+  id: id(),
+  applicationId: uuid("application_id")
+    .notNull()
+    .references(() => applications.id),
+  officerUserId: uuid("officer_user_id")
+    .notNull()
+    .references(() => users.id),
+  dsrBps: integer("dsr_bps").notNull(),
+  flags: jsonb("flags").notNull(),
+  note: text("note").notNull(),
+  overrideReason: text("override_reason"),
+  signedAt: timestamp("signed_at", { withTimezone: true }).notNull(),
+  signatureHash: text("signature_hash").notNull(),
+});
+
+export const auditLog = pgTable(
+  "audit_log",
+  {
+    id: id(),
+    actorUserId: uuid("actor_user_id").references(() => users.id),
+    action: text("action").notNull(),
+    objectType: text("object_type").notNull(),
+    objectId: text("object_id").notNull(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    meta: jsonb("meta"),
+  },
+  (t) => [index("audit_log_action_object_idx").on(t.action, t.objectId)],
+);
+
+/**
+ * The relayer's queue of contract transactions. `args` holds bigints as
+ * decimal strings (restored with the ABI) and `receipt` a compact summary of
+ * the confirmed transaction. Neither is ever shown to a client.
+ */
+export const relayerJobs = pgTable(
+  "relayer_jobs",
+  {
+    id: id(),
+    kind: text("kind").notNull(),
+    idempotencyKey: text("idempotency_key").notNull().unique(),
+    sender: text("sender").notNull(),
+    toAddress: text("to_address").notNull(),
+    functionName: text("function_name").notNull(),
+    // A symbolic name resolved to an ABI in code, never a raw ABI.
+    abiRef: text("abi_ref").notNull(),
+    args: jsonb("args").notNull(),
+    applicationId: uuid("application_id").references(() => applications.id),
+    koperasiId: uuid("koperasi_id").references(() => koperasi.id),
+    status: text("status").notNull().default("queued"),
+    // The signed transaction, stored before it is broadcast, so a retry sends
+    // the very same bytes (and hash) instead of a second transaction.
+    rawTx: text("raw_tx"),
+    txHash: text("tx_hash"),
+    // Hashes of earlier signed versions of the same call (replaced with
+    // bumped fees), kept so a receipt for any of them is still found.
+    supersededTxHashes: jsonb("superseded_tx_hashes")
+      .$type<string[]>()
+      .notNull()
+      .default([]),
+    nonce: integer("nonce"),
+    attempts: integer("attempts").notNull().default(0),
+    // Null means due now.
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }),
+    lastError: text("last_error"),
+    receipt: jsonb("receipt"),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    check("relayer_jobs_sender_check", inList("sender", RELAYER_SENDERS)),
+    check("relayer_jobs_status_check", inList("status", RELAYER_JOB_STATUSES)),
+    index("relayer_jobs_status_idx").on(t.status, t.createdAt),
+  ],
+);
+
+/**
+ * The on-chain attestation of one kind of assembled evidence (bank, qris or
+ * payroll) of an application, made when its features are extracted. The
+ * `nullifier` is an HMAC over the kind and the sorted claim identifiers used,
+ * as bytes32 hex: the same evidence always gives the same row. It is also the
+ * attestation id on chain; `attestation_id` is filled from the registry's
+ * event once the job is confirmed. The commitment's salt is kept encrypted.
+ */
+export const attestations = pgTable(
+  "attestations",
+  {
+    id: id(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id),
+    kind: text("kind").notNull(),
+    attestationId: text("attestation_id").unique(),
+    commitment: text("commitment").notNull(),
+    saltEnc: text("salt_enc").notNull(),
+    // Epoch seconds at 00:00 UTC of the day after the evidence period.
+    periodEnd: integer("period_end").notNull(),
+    nullifier: text("nullifier").notNull().unique(),
+    relayerJobId: uuid("relayer_job_id").references(() => relayerJobs.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("attestations_application_kind_nullifier_key").on(
+      t.applicationId,
+      t.kind,
+      t.nullifier,
+    ),
+    check("attestations_kind_check", inList("kind", ATTESTED_KINDS)),
+  ],
+);
+
+const money = (name: string) => bigint(name, { mode: "number" });
+const at = (name: string) => timestamp(name, { withTimezone: true });
+
+/**
+ * One financing per application (PRD §4–§7): the decision, the tranche split,
+ * the waterfall counters and the lifecycle. Off-chain ledger until the
+ * contracts carry tranches.
+ */
+export const loans = pgTable(
+  "loans",
+  {
+    id: id(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .unique()
+      .references(() => applications.id),
+    koperasiId: uuid("koperasi_id")
+      .notNull()
+      .references(() => koperasi.id),
+    borrowerId: uuid("borrower_id")
+      .notNull()
+      .references(() => borrowers.id),
+    segment: text("segment").notNull(),
+    status: text("status").notNull(),
+    grade: text("grade").notNull(),
+    decisionMode: text("decision_mode").notNull(),
+    decidedBy: uuid("decided_by").references(() => users.id),
+    decisionNote: text("decision_note"),
+    checks: jsonb("checks").notNull().default({}),
+    requested: money("requested").notNull(),
+    creditLine: money("credit_line").notNull(),
+    principal: money("principal").notNull(),
+    aprBps: integer("apr_bps").notNull(),
+    tenorDays: integer("tenor_days").notNull(),
+    repayment: text("repayment").notNull(),
+    juniorBps: integer("junior_bps").notNull(),
+    juniorAmount: money("junior_amount").notNull(),
+    seniorAmount: money("senior_amount").notNull(),
+    seniorRateBps: integer("senior_rate_bps").notNull(),
+    seniorOwed: money("senior_owed").notNull(),
+    seniorPaid: money("senior_paid").notNull().default(0),
+    juniorPaid: money("junior_paid").notNull().default(0),
+    disbursedAt: at("disbursed_at"),
+    closedAt: at("closed_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check("loans_status_check", inList("status", LOAN_STATUSES)),
+    check("loans_segment_check", inList("segment", SEGMENTS)),
+    index("loans_koperasi_idx").on(t.koperasiId, t.createdAt),
+  ],
+);
+
+export const loanInstallments = pgTable(
+  "loan_installments",
+  {
+    id: id(),
+    loanId: uuid("loan_id")
+      .notNull()
+      .references(() => loans.id),
+    seq: integer("seq").notNull(),
+    dueDate: date("due_date", { mode: "string" }).notNull(),
+    principal: money("principal").notNull(),
+    interest: money("interest").notNull(),
+    paid: money("paid").notNull().default(0),
+    status: text("status").notNull().default("due"),
+    paidAt: at("paid_at"),
+  },
+  (t) => [
+    unique("loan_installments_loan_seq_key").on(t.loanId, t.seq),
+    check(
+      "loan_installments_status_check",
+      inList("status", INSTALLMENT_STATUSES),
+    ),
+  ],
+);
+
+export const loanPayments = pgTable("loan_payments", {
+  id: id(),
+  loanId: uuid("loan_id")
+    .notNull()
+    .references(() => loans.id),
+  amount: money("amount").notNull(),
+  source: text("source").notNull(),
+  seniorPart: money("senior_part").notNull(),
+  juniorPart: money("junior_part").notNull(),
+  createdAt: createdAt(),
+});
+
+export const loanEvents = pgTable(
+  "loan_events",
+  {
+    id: id(),
+    loanId: uuid("loan_id")
+      .notNull()
+      .references(() => loans.id),
+    kind: text("kind").notNull(),
+    note: text("note"),
+    params: jsonb("params").notNull().default({}),
+    actorUserId: uuid("actor_user_id").references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (_t) => [check("loan_events_kind_check", inList("kind", LOAN_EVENT_KINDS))],
+);
+
+/** The koperasi's first-loss (junior) capital, as a signed cash ledger. */
+export const koperasiCapital = pgTable(
+  "koperasi_capital",
+  {
+    id: id(),
+    koperasiId: uuid("koperasi_id")
+      .notNull()
+      .references(() => koperasi.id),
+    kind: text("kind").notNull(),
+    amount: money("amount").notNull(),
+    loanId: uuid("loan_id").references(() => loans.id),
+    actorUserId: uuid("actor_user_id").references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (_t) => [check("koperasi_capital_kind_check", inList("kind", CAPITAL_KINDS))],
+);
+
+/** The Senior Pool: `cash` and `outstanding` deltas per event. */
+export const seniorPoolLedger = pgTable(
+  "senior_pool_ledger",
+  {
+    id: id(),
+    kind: text("kind").notNull(),
+    cash: money("cash").notNull(),
+    outstanding: money("outstanding").notNull().default(0),
+    userId: uuid("user_id").references(() => users.id),
+    loanId: uuid("loan_id").references(() => loans.id),
+    createdAt: createdAt(),
+  },
+  (_t) => [
+    check("senior_pool_ledger_kind_check", inList("kind", SENIOR_LEDGER_KINDS)),
+  ],
+);
+
+export const seniorPositions = pgTable("senior_positions", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id),
+  shares: money("shares").notNull().default(0),
+  deposited: money("deposited").notNull().default(0),
+  withdrawn: money("withdrawn").notNull().default(0),
+});
+
+/** ERC-3525 credit tokens (PRD §3.3), recorded off-chain for now. */
+export const sftTokens = pgTable("sft_tokens", {
+  tokenId: integer("token_id").primaryKey().generatedAlwaysAsIdentity(),
+  loanId: uuid("loan_id")
+    .notNull()
+    .unique()
+    .references(() => loans.id),
+  kind: text("kind").notNull(),
+  slot: text("slot").notNull(),
+  value: money("value").notNull(),
+  status: text("status").notNull().default("active"),
+  allocations: jsonb("allocations").notNull(),
+  createdAt: createdAt(),
+});
+
+/** Mock neobank virtual card (PRD §3.4). */
+export const neobankAccounts = pgTable("neobank_accounts", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id),
+  accountNumber: text("account_number").notNull().unique(),
+  balance: money("balance").notNull().default(0),
+  createdAt: createdAt(),
+});
+
+export const neobankTransactions = pgTable(
+  "neobank_transactions",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    kind: text("kind").notNull(),
+    amount: money("amount").notNull(),
+    loanId: uuid("loan_id").references(() => loans.id),
+    note: text("note"),
+    createdAt: createdAt(),
+  },
+  (_t) => [
+    check("neobank_transactions_kind_check", inList("kind", NEOBANK_KINDS)),
+  ],
+);
+
+/** Small-segment invoice or purchase order behind an application (PRD §6.2). */
+export const invoices = pgTable("invoices", {
+  applicationId: uuid("application_id")
+    .primaryKey()
+    .references(() => applications.id),
+  number: text("number").notNull(),
+  offTaker: text("off_taker").notNull(),
+  amount: money("amount").notNull(),
+  issueDate: date("issue_date", { mode: "string" }).notNull(),
+  dueDays: integer("due_days").notNull(),
+  verifiedAt: at("verified_at"),
+  createdAt: createdAt(),
+});
+
+/** Business legality (NIB, NPWP, documents). Only file hashes are kept (UU PDP). */
+export const businessLegal = pgTable("business_legal", {
+  borrowerId: uuid("borrower_id")
+    .primaryKey()
+    .references(() => borrowers.id),
+  nib: text("nib"),
+  npwp: text("npwp"),
+  memberNumber: text("member_number"),
+  documents: jsonb("documents").notNull().default([]),
+  updatedAt: at("updated_at").notNull().defaultNow(),
+});
+
+/** Borrowers declared in default with bad faith (PRD §7.2 level 4). */
+export const blacklist = pgTable("blacklist", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id),
+  loanId: uuid("loan_id").references(() => loans.id),
+  reason: text("reason").notNull(),
+  reportedAt: at("reported_at").notNull().defaultNow(),
+});

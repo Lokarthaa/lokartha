@@ -1,0 +1,83 @@
+import {
+  buildSchedule,
+  GRADE_APR_BPS,
+  type Installment,
+  type PricedGrade,
+  SEGMENT_PARAMS,
+  type Segment,
+} from "@lokartha/shared";
+
+export type { PricedGrade, Segment };
+export { GRADE_APR_BPS, SEGMENT_PARAMS };
+
+export const SEGMENT_LABEL: Record<Segment, string> = {
+  micro: "Usaha mikro · pinjaman arus kas",
+  small: "Usaha kecil · pembiayaan faktur/PO",
+};
+
+export function validatePrincipal(segment: Segment, rp: number): string | null {
+  const { minPrincipal, maxPrincipal } = SEGMENT_PARAMS[segment];
+  if (!Number.isInteger(rp) || rp <= 0)
+    return "Masukkan jumlah dalam Rupiah penuh.";
+  if (rp < minPrincipal) return `Jumlah minimal ${formatRupiah(minPrincipal)}.`;
+  if (rp > maxPrincipal)
+    return `Jumlah maksimal ${formatRupiah(maxPrincipal)}.`;
+  return null;
+}
+
+export interface Simulation {
+  aprBps: number;
+  schedule: Installment[];
+  totalDue: number;
+  totalInterest: number;
+}
+
+/** The PRD repayment plan for a grade, from today (PRD §4.2, §2). */
+export function simulate(
+  segment: Segment,
+  principal: number,
+  grade: PricedGrade,
+  tenorDays: number,
+): Simulation {
+  const aprBps = GRADE_APR_BPS[grade];
+  const schedule = buildSchedule({
+    principal,
+    aprBps,
+    tenorDays,
+    repayment: SEGMENT_PARAMS[segment].repayment,
+    startDate: new Date().toISOString().slice(0, 10),
+  });
+  const totalDue = schedule.reduce((sum, row) => sum + row.amount, 0);
+  return { aprBps, schedule, totalDue, totalInterest: totalDue - principal };
+}
+
+const rupiahFormat = new Intl.NumberFormat("id-ID", {
+  style: "currency",
+  currency: "IDR",
+  maximumFractionDigits: 0,
+});
+
+export function formatRupiah(rp: number): string {
+  return rupiahFormat.format(rp);
+}
+
+export function formatPercent(fraction: number): string {
+  return `${(fraction * 100).toFixed(1).replace(".", ",")}%`;
+}
+
+export function formatBps(bps: number): string {
+  return formatPercent(bps / 10_000);
+}
+
+export function formatUsdc(amount: number): string {
+  return `${amount.toLocaleString("id-ID", { maximumFractionDigits: 2 })} USDC`;
+}
+
+export function formatDay(iso: string): string {
+  return new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString("id-ID", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}

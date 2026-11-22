@@ -1,0 +1,409 @@
+import type { IcsResult, IdebFacility } from "@lokartha/shared";
+
+/** The API is served by this Next.js app under /api. */
+const API_BASE = "/api";
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super(code);
+    this.name = "ApiError";
+  }
+}
+
+export interface Membership {
+  id: string;
+  koperasiId: string;
+  koperasiSlug: string;
+  role: string;
+  status: string;
+  applicantRef: string | null;
+}
+
+export interface Me {
+  id: string;
+  isAdmin: boolean;
+  walletAddress: string | null;
+  memberships: Membership[];
+}
+
+export interface KoperasiSummary {
+  id: string;
+  name: string;
+  slug: string;
+}
+
+export interface ApplicationView {
+  id: string;
+  applicationRef: string;
+  koperasiId: string;
+  amount: number;
+  tenorWeeks: number;
+  segment: "micro" | "small";
+  tenorDays: number | null;
+  purpose: string;
+  applicationDate: string;
+  status: string;
+}
+
+export interface ConsentView {
+  id: string;
+  koperasiId: string;
+  kind: string;
+  textVersion: string;
+  scope: unknown;
+  grantedAt: string;
+  revokedAt: string | null;
+}
+
+/** One authenticated JSON call. Throws `ApiError` carrying the API's code. */
+export async function api<T>(
+  token: string,
+  path: string,
+  init: { method?: string; body?: unknown; form?: FormData } = {},
+): Promise<T> {
+  const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+  let body: BodyInit | undefined;
+  if (init.form) {
+    body = init.form;
+  } else if (init.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify(init.body);
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      method: init.method ?? (body === undefined ? "GET" : "POST"),
+      headers,
+      body,
+      cache: "no-store",
+    });
+  } catch {
+    throw new ApiError(0, "API_UNREACHABLE");
+  }
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => null)) as {
+      error?: string;
+    } | null;
+    throw new ApiError(response.status, payload?.error ?? "REQUEST_FAILED");
+  }
+  return (await response.json()) as T;
+}
+
+export const API_URL = API_BASE;
+
+/**
+ * Requests a signed proof from the Next server route, which holds the demo
+ * password and binds the proof to the caller's own application. Browser only.
+ */
+export async function demoProof(
+  token: string,
+  body: { applicationId: string; service: string; persona: string },
+): Promise<Record<string, unknown>> {
+  const response = await fetch("/api/demo-proof", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => null)) as {
+      error?: string;
+    } | null;
+    throw new ApiError(response.status, payload?.error ?? "REQUEST_FAILED");
+  }
+  return (await response.json()) as Record<string, unknown>;
+}
+
+export type ScoreView = IcsResult & { stale: boolean };
+
+export const STAFF_ROLES = [
+  "koperasi_officer",
+  "koperasi_manager",
+  "koperasi_supervisor",
+] as const;
+export type StaffRole = (typeof STAFF_ROLES)[number];
+
+export const ROLE_LABEL: Record<string, string> = {
+  borrower: "Anggota peminjam",
+  koperasi_officer: "Petugas",
+  koperasi_manager: "Manajer",
+  koperasi_supervisor: "Pengawas",
+};
+
+/** A borrower membership as koperasi staff see it. */
+export interface MemberView {
+  id: string;
+  userId: string;
+  status: string;
+  createdAt: string;
+  businessName: string | null;
+  businessType: string | null;
+  address: string | null;
+}
+
+export interface CreditReviewView {
+  ideb: Array<{
+    verified: boolean;
+    source: "proof" | "upload";
+    createdAt: string;
+    facilities: IdebFacility[];
+  }>;
+  observations: Array<{
+    date: string;
+    direction: "in" | "out";
+    amount: number;
+    counterpartyName: string;
+    description: string;
+  }>;
+  dsr: {
+    dsrBps: number;
+    limitBps: number;
+    existingMonthly: number;
+    newMonthly: number;
+    incomeMonthly: number;
+  };
+  flags: string[];
+}
+
+export interface PoolTransaction {
+  to: `0x${string}`;
+  data: `0x${string}`;
+  chainId: number;
+  koperasiRef: `0x${string}`;
+  summary: string;
+}
+
+export interface RelayerJobView {
+  id: string;
+  kind: string;
+  status: string;
+  txHash: string | null;
+  lastError: string | null;
+}
+
+/** Plain-Indonesian text for the API's error codes; unknown codes are shown as-is. */
+const MESSAGES: Record<string, string> = {
+  API_UNREACHABLE:
+    "Server tidak bisa dihubungi. Periksa koneksi lalu coba lagi.",
+  API_NOT_CONFIGURED:
+    "API belum dikonfigurasi: periksa variabel .env (DATABASE_URL, PRIVY_*, dll).",
+  UNAUTHENTICATED: "Sesi tidak valid. Masuk ulang.",
+  NOT_FOUND: "Data tidak ditemukan, atau kamu tidak punya akses.",
+  INVALID_REQUEST: "Isian tidak valid. Periksa lagi formulirnya.",
+  ALREADY_MEMBER: "Kamu sudah terdaftar di koperasi ini.",
+  CONSENT_ACTIVE: "Persetujuan ini sudah aktif.",
+  CONSENT_REQUIRED: "Persetujuan pemakaian data belum lengkap.",
+  EKYC_REQUIRED: "Verifikasi identitas belum selesai.",
+  EKYC_FAILED: "Verifikasi identitas gagal. Coba persona lain.",
+  FEATURES_REQUIRED: "Bukti arus kas belum diproses.",
+  FEATURES_CHANGED: "Bukti berubah sejak skor dihitung.",
+  INCOMPLETE_BANK_EVIDENCE: "Bukti rekening bank belum lengkap.",
+  INCOMPLETE_QRIS_EVIDENCE: "Bukti QRIS belum lengkap.",
+  PROOF_REUSED: "Bukti ini sudah pernah dikirim.",
+  SCORE_LOCKED: "Skor sudah dikunci.",
+  SCORE_REQUIRED: "Pengajuan ini belum punya skor kredit.",
+  STALE_DATA: "Data bukti sudah kedaluwarsa.",
+  WRONG_APPLICATION: "Bukti ini untuk pengajuan lain.",
+  OVERRIDE_REASON_REQUIRED:
+    "Ada catatan risiko: isi alasan pengecualian (minimal 20 karakter).",
+  SLUG_TAKEN: "Slug itu sudah dipakai koperasi lain.",
+  POOL_EXISTS: "Pool koperasi ini sudah dibuat.",
+  POOL_NOT_READY: "Pool koperasi belum siap.",
+  SIGNER_WALLET_MISSING:
+    "Ada penanda tangan yang belum menghubungkan wallet ke akunnya.",
+  NO_MATCHING_ONCHAIN_EVENT: "Transaksi belum ditemukan di chain.",
+  WALLET_BOUND: "Akun ini sudah terhubung ke wallet lain.",
+  APPROVAL_SIGNER_MISMATCH: "Tanda tangan tidak cocok dengan wallet.",
+  RATE_LIMITED: "Terlalu banyak permintaan. Tunggu sebentar.",
+  DEMO_NOT_CONFIGURED:
+    "Layanan bukti tiruan belum dikonfigurasi (DEMO_SOURCES_URL).",
+  DEMO_LOGIN_FAILED: "Gagal masuk ke layanan bukti tiruan.",
+  DEMO_PROOF_FAILED: "Layanan bukti tiruan menolak permintaan.",
+  FORBIDDEN: "Kamu belum jadi anggota aktif koperasi ini.",
+};
+
+export function errorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    return MESSAGES[error.code] ?? `Gagal (${error.code}).`;
+  }
+  return error instanceof Error ? error.message : "Terjadi kesalahan.";
+}
+
+// ---------------------------------------------------------------- lending (PRD)
+
+export interface LoanView {
+  id: string;
+  applicationId: string;
+  koperasiId: string;
+  segment: "micro" | "small";
+  status:
+    | "under_review"
+    | "awaiting_funding"
+    | "active"
+    | "repaid"
+    | "defaulted"
+    | "rejected";
+  grade: string;
+  decisionMode: "auto" | "officer" | "pending";
+  decisionNote: string | null;
+  checks: {
+    secondSourceVerified?: boolean;
+    guarantors?: string[];
+    resurvey?: boolean;
+  };
+  requested: number;
+  creditLine: number;
+  principal: number;
+  aprBps: number;
+  tenorDays: number;
+  repayment: "weekly" | "bullet";
+  tranches: {
+    juniorBps: number;
+    junior: number;
+    senior: number;
+    seniorRateBps: number;
+    seniorOwed: number;
+    seniorPaid: number;
+    juniorPaid: number;
+  };
+  outstanding: number;
+  daysPastDue: number;
+  escalationLevel: 0 | 1 | 2 | 3 | 4;
+  disbursedAt: string | null;
+  closedAt: string | null;
+  installments: Array<{
+    seq: number;
+    dueDate: string;
+    principal: number;
+    interest: number;
+    paid: number;
+    status: "due" | "paid" | "superseded";
+  }>;
+  payments: Array<{
+    amount: number;
+    source: string;
+    senior: number;
+    junior: number;
+    createdAt: string;
+  }>;
+  events: Array<{
+    kind: string;
+    note: string | null;
+    params: Record<string, unknown>;
+    createdAt: string;
+  }>;
+  sft: {
+    tokenId: number;
+    kind: "cashflow" | "invoice";
+    slot: string;
+    value: number;
+    status: string;
+    allocations: Array<{ holder: string; value: number }>;
+  } | null;
+  viewerRole?: string;
+}
+
+export interface FinancingView {
+  applicationId: string;
+  segment: "micro" | "small";
+  invoice: {
+    number: string;
+    offTaker: string;
+    amount: number;
+    issueDate: string;
+    dueDays: number;
+    verified: boolean;
+  } | null;
+  loan: LoanView | null;
+}
+
+export interface KoperasiLoanRow {
+  id: string;
+  applicationId: string;
+  applicationRef: string;
+  businessName: string | null;
+  segment: "micro" | "small";
+  status: LoanView["status"];
+  grade: string;
+  decisionMode: string;
+  principal: number;
+  outstanding: number;
+  daysPastDue: number;
+  escalationLevel: number;
+  createdAt: string;
+}
+
+export interface CapitalView {
+  balance: number;
+  deployed: number;
+  totals: Record<string, number>;
+}
+
+export interface NeobankView {
+  accountNumber: string;
+  balance: number;
+  transactions: Array<{
+    id: string;
+    kind: string;
+    amount: number;
+    loanId: string | null;
+    note: string | null;
+    createdAt: string;
+  }>;
+}
+
+export interface SeniorPoolView {
+  seniorRateBps: number;
+  idrPerUsdc: number;
+  cash: number;
+  outstanding: number;
+  nav: number;
+  sharePrice: number;
+  activeLoans: number;
+  koperasiCount: number;
+  portfolio: {
+    total: number;
+    senior: number;
+    junior: number;
+    weightedAprBps: number;
+    firstLossThreshold: number;
+  };
+  closed: Record<string, number>;
+  recoveredFromJunior: number;
+  position: {
+    shares: number;
+    deposited: number;
+    withdrawn: number;
+    value: number;
+  };
+}
+
+export interface LendingParams {
+  demoTools: boolean;
+  idrPerUsdc: number;
+  seniorRateBps: number;
+  qrisInstallmentBps: number;
+  guarantors: { min: number; max: number };
+}
+
+Object.assign(MESSAGES, {
+  ALREADY_DECIDED: "Pengajuan ini sudah diputuskan.",
+  SECOND_SOURCE_REQUIRED:
+    "Grade B: konfirmasi dulu bukti transaksi tambahan sudah dicek.",
+  GROUP_LIABILITY_REQUIRED:
+    "Grade C: isi 3–5 anggota tanggung renteng, atau centang survei ulang.",
+  INSUFFICIENT_BALANCE: "Saldo tidak cukup.",
+  POOL_LIQUIDITY_SHORT:
+    "Kas Senior Pool sedang tidak cukup untuk penarikan ini.",
+  LOAN_NOT_ACTIVE: "Pinjaman ini tidak sedang berjalan.",
+  ESCALATION_LEVEL_TOO_LOW:
+    "Tindakan ini belum boleh: tingkat keterlambatan belum sampai.",
+  INVOICE_REQUIRED: "Isi data faktur dulu.",
+  INVOICE_VERIFIED: "Faktur sudah terverifikasi dan tidak bisa diubah.",
+  WRONG_SEGMENT: "Faktur hanya untuk pengajuan segmen usaha kecil.",
+});
