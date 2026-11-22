@@ -802,8 +802,16 @@ export const loanTerms = pgTable("loan_terms", {
   createdAt: createdAt(),
 });
 
-export const FIAT_ACCOUNT_OWNERS = ["borrower", "koperasi"] as const;
-export const FIAT_LEDGER_KINDS = ["disbursement", "koperasi_deposit"] as const;
+export const FIAT_ACCOUNT_OWNERS = [
+  "borrower",
+  "koperasi",
+  "koperasi_escrow",
+] as const;
+export const FIAT_LEDGER_KINDS = [
+  "disbursement",
+  "disbursement_escrow",
+  "koperasi_deposit",
+] as const;
 export const FIAT_DEPOSIT_STATUSES = [
   "pending",
   "settled",
@@ -811,8 +819,10 @@ export const FIAT_DEPOSIT_STATUSES = [
 ] as const;
 
 /**
- * A play-money Rupiah account of a borrower or of a koperasi's virtual
- * account. `balance` (rupiah) only moves together with a `fiat_ledger` row.
+ * A play-money Rupiah account of a borrower, of a koperasi's virtual account
+ * (`koperasi`) or of its escrow (`koperasi_escrow`, the account the pool's
+ * tokens mirror). `balance` (rupiah) never goes below zero and only moves
+ * together with a `fiat_ledger` row.
  */
 export const fiatAccounts = pgTable(
   "fiat_accounts",
@@ -822,9 +832,7 @@ export const fiatAccounts = pgTable(
     borrowerId: uuid("borrower_id")
       .unique()
       .references(() => borrowers.id),
-    koperasiId: uuid("koperasi_id")
-      .unique()
-      .references(() => koperasi.id),
+    koperasiId: uuid("koperasi_id").references(() => koperasi.id),
     balance: bigint("balance", { mode: "number" }).notNull().default(0),
     createdAt: createdAt(),
   },
@@ -836,15 +844,20 @@ export const fiatAccounts = pgTable(
     check("fiat_accounts_balance_check", sql`${t.balance} >= 0`),
     check(
       "fiat_accounts_one_owner_check",
-      sql`(${t.ownerKind} = 'borrower' and ${t.borrowerId} is not null and ${t.koperasiId} is null) or (${t.ownerKind} = 'koperasi' and ${t.koperasiId} is not null and ${t.borrowerId} is null)`,
+      sql`(${t.ownerKind} = 'borrower' and ${t.borrowerId} is not null and ${t.koperasiId} is null) or (${t.ownerKind} in ('koperasi', 'koperasi_escrow') and ${t.koperasiId} is not null and ${t.borrowerId} is null)`,
     ),
+    // A koperasi has one account of each kind.
+    unique("fiat_accounts_owner_koperasi_unique").on(t.ownerKind, t.koperasiId),
   ],
 );
 
 /**
  * Every change of a Rupiah balance, append-only (a trigger rejects UPDATE and
- * DELETE). Each row cites the confirmed relayer job whose receipt carried the
+ * DELETE). `amount` is signed and never zero: a credit is positive, a debit
+ * negative. Each row cites the confirmed relayer job whose receipt carried the
  * event that justifies it, and an idempotency key that makes it happen once.
+ * The legs of one job sum to zero, except a deposit, whose cash arrives from
+ * outside the ledger (the bank, recorded in `fiat_deposits`).
  */
 export const fiatLedger = pgTable(
   "fiat_ledger",
@@ -866,7 +879,7 @@ export const fiatLedger = pgTable(
   },
   (t) => [
     check("fiat_ledger_kind_check", inList("kind", FIAT_LEDGER_KINDS)),
-    check("fiat_ledger_amount_check", sql`${t.amount} > 0`),
+    check("fiat_ledger_amount_check", sql`${t.amount} <> 0`),
     index("fiat_ledger_account_idx").on(t.accountId, t.createdAt),
   ],
 );

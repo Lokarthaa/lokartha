@@ -6,26 +6,31 @@ import { type FIAT_LEDGER_KINDS, fiatAccounts, fiatLedger } from "../db/schema";
 export type LedgerRow = typeof fiatLedger.$inferSelect;
 export type LedgerKind = (typeof FIAT_LEDGER_KINDS)[number];
 
-/** Whose account a credit goes to. */
+/**
+ * Whose account an entry is posted to. The koperasi's escrow is the account
+ * the pool's tokens mirror (see `MockFiatBridge`): it is credited by a deposit
+ * and debited by a disbursement.
+ */
 export type AccountOwner =
   | { kind: "borrower"; borrowerId: string }
-  | { kind: "koperasi"; koperasiId: string };
+  | { kind: "koperasi"; koperasiId: string }
+  | { kind: "koperasi_escrow"; koperasiId: string };
 
-export interface Credit {
+export interface Entry {
   owner: AccountOwner;
   kind: LedgerKind;
-  /** Rupiah, positive. */
+  /** Rupiah, whole and not zero: positive credits the account, negative debits it. */
   amount: number;
-  /** The confirmed relayer job whose receipt justifies the credit. */
+  /** The confirmed relayer job whose receipt justifies the entry. */
   relayerJobId: string;
   /** A repeated key returns the row it first made and changes nothing. */
   idempotencyKey: string;
 }
 
 /**
- * The account of `owner`, created on first use. Credits to one account are
+ * The account of `owner`, created on first use. Entries to one account are
  * serialized until the end of `tx` (the application role may not lock the row
- * itself: it has no UPDATE on accounts), so two credits never read the same
+ * itself: it has no UPDATE on accounts), so two entries never read the same
  * balance.
  */
 async function lockedAccount(
@@ -45,7 +50,7 @@ async function lockedAccount(
   await tx.execute(
     owner.kind === "borrower"
       ? sql`insert into fiat_accounts (owner_kind, borrower_id) values ('borrower', ${owner.borrowerId}) on conflict do nothing`
-      : sql`insert into fiat_accounts (owner_kind, koperasi_id) values ('koperasi', ${owner.koperasiId}) on conflict do nothing`,
+      : sql`insert into fiat_accounts (owner_kind, koperasi_id) values (${owner.kind}, ${owner.koperasiId}) on conflict do nothing`,
   );
   const [account] = await tx
     .select()
@@ -61,41 +66,42 @@ async function lockedAccount(
  * Appends a ledger row, in the caller's transaction. The only way a balance
  * changes, and the balance moves with the row: a trigger applies it and
  * checks that `balanceAfter` is the old balance plus the amount. Callers (the
- * `FiatBridge`) have already checked the chain. Doing the same credit twice
- * (same `idempotencyKey`) returns the first row and moves nothing; the same
- * key for a different account, amount or job is a bug and throws.
+ * `FiatBridge`) have already checked the chain. A debit that would take the
+ * balance below zero is refused. Posting the same entry twice (same
+ * `idempotencyKey`) returns the first row and moves nothing; the same key for
+ * a different account, amount or job is a bug and throws.
  */
-export async function creditAccount(
-  tx: Db,
-  credit: Credit,
-): Promise<LedgerRow> {
-  if (!Number.isSafeInteger(credit.amount) || credit.amount <= 0) {
-    throw new RangeError("a credit is a positive whole rupiah amount");
+export async function postEntry(tx: Db, entry: Entry): Promise<LedgerRow> {
+  if (!Number.isSafeInteger(entry.amount) || entry.amount === 0) {
+    throw new RangeError("an entry is a non-zero whole rupiah amount");
   }
-  const account = await lockedAccount(tx, credit.owner);
+  const account = await lockedAccount(tx, entry.owner);
   const [existing] = await tx
     .select()
     .from(fiatLedger)
-    .where(eq(fiatLedger.idempotencyKey, credit.idempotencyKey));
+    .where(eq(fiatLedger.idempotencyKey, entry.idempotencyKey));
   if (existing) {
     if (
       existing.accountId !== account.id ||
-      existing.amount !== credit.amount ||
-      existing.relayerJobId !== credit.relayerJobId
+      existing.amount !== entry.amount ||
+      existing.relayerJobId !== entry.relayerJobId
     ) {
-      throw new Error("a ledger key was used for another credit");
+      throw new Error("a ledger key was used for another entry");
     }
     return existing;
+  }
+  if (account.balance + entry.amount < 0) {
+    throw new Error("a fiat account balance cannot go below zero");
   }
   const [row] = await tx
     .insert(fiatLedger)
     .values({
       accountId: account.id,
-      kind: credit.kind,
-      amount: credit.amount,
-      balanceAfter: account.balance + credit.amount,
-      relayerJobId: credit.relayerJobId,
-      idempotencyKey: credit.idempotencyKey,
+      kind: entry.kind,
+      amount: entry.amount,
+      balanceAfter: account.balance + entry.amount,
+      relayerJobId: entry.relayerJobId,
+      idempotencyKey: entry.idempotencyKey,
     })
     .returning();
   if (!row) throw new Error("ledger insert returned no row");
@@ -104,7 +110,11 @@ export async function creditAccount(
 
 /**
  * Throws unless every account's balance is the sum of its ledger and the
- * `balance_after` of its latest row (an account with no rows has balance 0).
+ * `balance_after` of its latest row (an account with no rows has balance 0),
+ * and the legs of every relayer job sum to zero. The one exception is a
+ * deposit (`koperasi_deposit`): its cash comes from the bank, which the ledger
+ * does not hold an account for (the deposit row records the receipt), so it is
+ * a single credit to the escrow.
  * Reconciliation (M7) will start from the same check.
  */
 export async function assertLedgerConsistent(db: Db): Promise<void> {
@@ -131,6 +141,20 @@ export async function assertLedgerConsistent(db: Db): Promise<void> {
   if (bad.length > 0) {
     throw new Error(
       `fiat ledger is inconsistent for accounts ${bad.map((row) => row.id).join(", ")}`,
+    );
+  }
+  const unbalanced = rowsOf<{ job: string }>(
+    await db.execute(sql`
+      select relayer_job_id::text as job
+      from fiat_ledger
+      where kind <> 'koperasi_deposit'
+      group by relayer_job_id
+      having sum(amount) <> 0
+    `),
+  );
+  if (unbalanced.length > 0) {
+    throw new Error(
+      `fiat ledger legs do not sum to zero for jobs ${unbalanced.map((row) => row.job).join(", ")}`,
     );
   }
 }

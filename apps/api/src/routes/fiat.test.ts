@@ -63,7 +63,7 @@ describe.skipIf(skip)("koperasi cash deposits", () => {
   const settle = (id: string, did = ADMIN_DID) =>
     flow.t.call(did, "POST", `/fiat/deposits/${id}/settle`);
 
-  it("records a deposit, settles it as the admin and fills the pool and the VA ledger", async () => {
+  it("records a deposit, settles it as the admin and fills the pool and the escrow ledger", async () => {
     const setup = await flow.provision("dep-ok");
     expect(await flow.idleCash(setup.pool)).toBe(0n);
 
@@ -114,7 +114,7 @@ describe.skipIf(skip)("koperasi cash deposits", () => {
     });
     const [account] = await flow.t.db.select().from(fiatAccounts);
     expect(account).toMatchObject({
-      ownerKind: "koperasi",
+      ownerKind: "koperasi_escrow",
       koperasiId: setup.koperasiId,
       balance: 50_000_000,
     });

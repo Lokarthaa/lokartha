@@ -25,6 +25,7 @@ import { drain } from "../relayer/drain";
 import { createHandlerRegistry } from "../relayer/handlers";
 import { registerJobHandlers } from "../relayer/register";
 import {
+  ADMIN_DID,
   bindTestWallet,
   seedBorrowerMember,
   seedKoperasi,
@@ -134,6 +135,8 @@ export interface LoanFlow {
   clients: ReturnType<typeof chainClients>;
   /** Mint idle cash straight into the pool, as a bank deposit that settled would. */
   fund(pool: Address, rupiah: number, ref: string): Promise<void>;
+  /** A cash deposit through the routes (recorded by the manager, settled by the admin) that is drained: the pool and the escrow ledger are both funded. */
+  deposit(setup: PoolSetup, rupiah: number, ref: string): Promise<void>;
   /** A koperasi with a pool on chain, created by the admin's wallet. */
   provision(slug: string): Promise<PoolSetup>;
   /** A KYC-verified member of the pool's koperasi with a submitted application. */
@@ -230,6 +233,28 @@ export async function createLoanFlow(
       ],
     });
     await live.public.waitForTransactionReceipt({ hash });
+  }
+
+  async function deposit(
+    setup: PoolSetup,
+    rupiah: number,
+    ref: string,
+  ): Promise<void> {
+    const recorded = await t.call(
+      setup.managerDid,
+      "POST",
+      `/fiat/koperasi/${setup.koperasiId}/deposits`,
+      { amount: rupiah, ref },
+    );
+    expect(recorded.status).toBe(201);
+    const { id } = await json<{ id: string }>(recorded);
+    const settled = await t.call(
+      ADMIN_DID,
+      "POST",
+      `/fiat/deposits/${id}/settle`,
+    );
+    expect(settled.status).toBe(202);
+    await drainAll();
   }
 
   async function provision(slug: string): Promise<PoolSetup> {
@@ -481,7 +506,7 @@ export async function createLoanFlow(
     cash = DEFAULT_CASH,
   ): Promise<{ applied: Applied; principal: number }> {
     const setup = await provision(slug);
-    await fund(setup.pool, cash, slug);
+    await deposit(setup, cash, slug);
     const applied = await apply(setup, slug);
     const limit = await scored(applied);
     await reviewed(applied);
@@ -496,6 +521,7 @@ export async function createLoanFlow(
     t,
     clients: live,
     fund,
+    deposit,
     provision,
     apply,
     drainRaw,

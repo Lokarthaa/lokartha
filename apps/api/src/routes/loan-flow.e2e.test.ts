@@ -1,4 +1,4 @@
-import { poolGovernanceAbi, toUnits } from "@lokartha/shared";
+import { fromUnits, poolGovernanceAbi, toUnits } from "@lokartha/shared";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { applications, fiatAccounts, fiatLedger } from "../db/schema";
@@ -111,11 +111,16 @@ describe.skipIf(skip)("loan flow, end to end", () => {
     );
     expect(me.balance).toBe(principal);
     const accounts = await t.db.select().from(fiatAccounts);
+    // The escrow mirrors the pool's idle cash: the principal sits with the borrower.
     expect(accounts.map((row) => [row.ownerKind, row.balance]).sort()).toEqual([
       ["borrower", principal],
-      ["koperasi", DEPOSIT],
+      ["koperasi_escrow", DEPOSIT - principal],
     ]);
-    expect(await t.db.select().from(fiatLedger)).toHaveLength(2);
+    expect(fromUnits(await flow.idleCash(setup.pool))).toBe(
+      DEPOSIT - principal,
+    );
+    // The deposit, then the two legs of the disbursement.
+    expect(await t.db.select().from(fiatLedger)).toHaveLength(3);
     const [application] = await t.db
       .select({ status: applications.status })
       .from(applications)

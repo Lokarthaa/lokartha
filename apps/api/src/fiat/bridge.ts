@@ -18,7 +18,7 @@ import {
 } from "../db/schema";
 import { ApiError } from "../errors";
 import type { JobReceipt, JobRow } from "../relayer/jobs";
-import { creditAccount, type LedgerRow } from "./ledger";
+import { type LedgerRow, postEntry } from "./ledger";
 
 export type { LedgerRow } from "./ledger";
 
@@ -38,9 +38,13 @@ export const depositRefOf = (ref: string): Hex =>
  * about the job it is handling like anyone else.
  */
 export interface FiatBridge {
-  /** Credits a borrower's account for a confirmed off-ramp burn (`burnFrom`). */
+  /**
+   * Pays a borrower for a confirmed off-ramp burn (`burnFrom`): the koperasi's
+   * escrow is debited and the borrower's account credited, both citing the
+   * burn job. Returns the borrower's row.
+   */
   creditOffRamp(tx: Db, jobId: string): Promise<LedgerRow>;
-  /** Credits a koperasi's virtual account for a confirmed deposit mint (`mintToPool`). */
+  /** Credits a koperasi's escrow for a confirmed deposit mint (`mintToPool`). Returns that row. */
   creditDeposit(tx: Db, jobId: string): Promise<LedgerRow>;
 }
 
@@ -72,8 +76,16 @@ function storedReceipt(value: unknown): JobReceipt | undefined {
 
 /**
  * The `MockFiatBridge`: play-money Rupiah accounts in the `fiat_*` tables,
- * credited from the receipts of the relayer's own jobs. `token` is the
+ * moved from the receipts of the relayer's own jobs. `token` is the
  * `MockIDRX` address, the only emitter whose burn and mint events count.
+ *
+ * The ledger is double-entry. A koperasi's escrow account mirrors the pool's
+ * `idleCash`: a settled deposit credits it (the cash itself arrived from the
+ * bank, which the ledger holds no account for: the deposit row is the
+ * receipt, so that credit is the one single-leg entry), and a disbursement
+ * moves the principal out of it into the borrower's account in two legs that
+ * sum to zero. The principal that is lent therefore sits with the borrower
+ * (outstanding principal), and escrow == idle cash holds after every job.
  */
 export class MockFiatBridge implements FiatBridge {
   private readonly token: Address;
@@ -135,6 +147,7 @@ export class MockFiatBridge implements FiatBridge {
     const [row] = await tx
       .select({
         borrowerId: applications.borrowerId,
+        koperasiId: applications.koperasiId,
         applicationRef: applications.applicationRef,
         pool: koperasi.poolAddress,
         principal: loanTerms.principal,
@@ -151,12 +164,21 @@ export class MockFiatBridge implements FiatBridge {
     ) {
       throw noMatch();
     }
-    return creditAccount(tx, {
+    const rupiah = fromUnits(amount);
+    const key = `${getAddress(row.pool)}:${loanIdOf(row.applicationRef)}`;
+    await postEntry(tx, {
+      owner: { kind: "koperasi_escrow", koperasiId: row.koperasiId },
+      kind: "disbursement_escrow",
+      amount: -rupiah,
+      relayerJobId: job.id,
+      idempotencyKey: `disbursement-escrow:${key}`,
+    });
+    return postEntry(tx, {
       owner: { kind: "borrower", borrowerId: row.borrowerId },
       kind: "disbursement",
-      amount: fromUnits(amount),
+      amount: rupiah,
       relayerJobId: job.id,
-      idempotencyKey: `disbursement:${getAddress(row.pool)}:${loanIdOf(row.applicationRef)}`,
+      idempotencyKey: `disbursement:${key}`,
     });
   }
 
@@ -204,8 +226,8 @@ export class MockFiatBridge implements FiatBridge {
     ) {
       throw noMatch();
     }
-    return creditAccount(tx, {
-      owner: { kind: "koperasi", koperasiId: deposit.koperasiId },
+    return postEntry(tx, {
+      owner: { kind: "koperasi_escrow", koperasiId: deposit.koperasiId },
       kind: "koperasi_deposit",
       amount: deposit.amount,
       relayerJobId: job.id,

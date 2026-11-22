@@ -14,9 +14,14 @@ import { fiatAccounts, fiatLedger, koperasi, relayerJobs } from "../db/schema";
 import { ApiError } from "../errors";
 import { type TestChain, testChain } from "../test/chain";
 import { errorChain } from "../test/db";
-import { type Applied, createLoanFlow, type LoanFlow } from "../test/loan-flow";
+import {
+  type Applied,
+  createLoanFlow,
+  DEFAULT_CASH,
+  type LoanFlow,
+} from "../test/loan-flow";
 import { MockFiatBridge } from "./bridge";
-import { assertLedgerConsistent, creditAccount } from "./ledger";
+import { assertLedgerConsistent, postEntry } from "./ledger";
 
 const skip = process.env.LOKARTHA_SKIP_CHAIN === "1";
 
@@ -63,7 +68,10 @@ describe.skipIf(skip)("MockFiatBridge", () => {
       .select()
       .from(relayerJobs)
       .where(eq(relayerJobs.kind, "burnFrom"));
-    const [ledger] = await flow.t.db.select().from(fiatLedger);
+    const [ledger] = await flow.t.db
+      .select()
+      .from(fiatLedger)
+      .where(eq(fiatLedger.kind, "disbursement"));
     if (!burn || !ledger) throw new Error("the loan was not paid out");
     return { applied, principal, burnJobId: burn.id, ledgerId: ledger.id };
   }
@@ -71,8 +79,33 @@ describe.skipIf(skip)("MockFiatBridge", () => {
   const credit = (jobId: string) =>
     flow.t.db.transaction((tx) => bridge.creditOffRamp(tx, jobId));
 
+  /** The borrowers' balances: the escrow's is asserted where it matters. */
   const balances = async (): Promise<number[]> =>
-    (await flow.t.db.select().from(fiatAccounts)).map((row) => row.balance);
+    (
+      await flow.t.db
+        .select()
+        .from(fiatAccounts)
+        .where(eq(fiatAccounts.ownerKind, "borrower"))
+    ).map((row) => row.balance);
+
+  /** Empties the ledger and every balance (the superuser harness: a replica fires none of the guards). */
+  const wipeLedger = (): Promise<void> =>
+    flow.t.admin.transaction(async (tx) => {
+      await tx.execute(sql`set local session_replication_role = replica`);
+      await tx.execute(sql`truncate table fiat_ledger`);
+      await tx.update(fiatAccounts).set({ balance: 0 });
+    });
+
+  const borrowerAccount = async (): Promise<
+    typeof fiatAccounts.$inferSelect
+  > => {
+    const [account] = await flow.t.db
+      .select()
+      .from(fiatAccounts)
+      .where(eq(fiatAccounts.ownerKind, "borrower"));
+    if (!account) throw new Error("no borrower account");
+    return account;
+  };
 
   /** Changes a job as the superuser, runs `check`, and puts the job back. */
   async function withJob(
@@ -99,24 +132,38 @@ describe.skipIf(skip)("MockFiatBridge", () => {
     }
   }
 
-  it("credits the borrower the principal the burn removed, citing the burn job", async () => {
+  it("moves the principal from the escrow to the borrower, both legs citing the burn job", async () => {
     const { principal, burnJobId } = await disbursed("fb-credit");
-    const [row] = await flow.t.db.select().from(fiatLedger);
-    expect(row).toMatchObject({
-      kind: "disbursement",
+    const rows = await flow.t.db.select().from(fiatLedger);
+    expect(rows).toHaveLength(3);
+    const credit = rows.find((row) => row.kind === "disbursement");
+    const debit = rows.find((row) => row.kind === "disbursement_escrow");
+    expect(credit).toMatchObject({
       amount: principal,
       balanceAfter: principal,
       relayerJobId: burnJobId,
     });
-    expect(row?.idempotencyKey).toMatch(/^disbursement:0x[0-9a-fA-F]{40}:0x/);
+    expect(credit?.idempotencyKey).toMatch(
+      /^disbursement:0x[0-9a-fA-F]{40}:0x/,
+    );
+    expect(debit).toMatchObject({
+      amount: -principal,
+      balanceAfter: DEFAULT_CASH - principal,
+      relayerJobId: burnJobId,
+    });
     expect(await balances()).toEqual([principal]);
+    const [escrow] = await flow.t.db
+      .select()
+      .from(fiatAccounts)
+      .where(eq(fiatAccounts.ownerKind, "koperasi_escrow"));
+    expect(escrow?.balance).toBe(DEFAULT_CASH - principal);
   });
 
   it("does not credit twice: the second call returns the first row", async () => {
     const { principal, burnJobId, ledgerId } = await disbursed("fb-twice");
     const again = await credit(burnJobId);
     expect(again.id).toBe(ledgerId);
-    expect(await flow.t.db.select().from(fiatLedger)).toHaveLength(1);
+    expect(await flow.t.db.select().from(fiatLedger)).toHaveLength(3);
     expect(await balances()).toEqual([principal]);
   });
 
@@ -129,10 +176,25 @@ describe.skipIf(skip)("MockFiatBridge", () => {
       await tx.execute(sql`truncate table fiat_ledger`);
       await tx.update(fiatAccounts).set({ balance: 0 });
     });
+    // The deposit that funded the escrow stays in the ledger.
+    const [mint] = await flow.t.db
+      .select()
+      .from(relayerJobs)
+      .where(eq(relayerJobs.kind, "mintToPool"));
+    const [kop] = await flow.t.db.select({ id: koperasi.id }).from(koperasi);
+    await flow.t.db.transaction((tx) =>
+      postEntry(tx, {
+        owner: { kind: "koperasi_escrow", koperasiId: kop?.id ?? "" },
+        kind: "koperasi_deposit",
+        amount: DEFAULT_CASH,
+        relayerJobId: mint?.id ?? "",
+        idempotencyKey: "restored-deposit",
+      }),
+    );
     const row = await credit(burnJobId);
     expect(row).toMatchObject({ amount: principal, balanceAfter: principal });
     await credit(burnJobId);
-    expect(await flow.t.db.select().from(fiatLedger)).toHaveLength(1);
+    expect(await flow.t.db.select().from(fiatLedger)).toHaveLength(3);
     expect(await balances()).toEqual([principal]);
   });
 
@@ -274,13 +336,12 @@ describe.skipIf(skip)("MockFiatBridge", () => {
           (error: unknown) => errorChain(error),
         );
       expect(message).toContain("fiat_ledger is append-only");
-      expect(await flow.t.db.select().from(fiatLedger)).toHaveLength(1);
+      expect(await flow.t.db.select().from(fiatLedger)).toHaveLength(3);
     });
 
     it("moves a balance only with a row that follows it", async () => {
       const { burnJobId } = await disbursed("fb-balance");
-      const [account] = await flow.t.db.select().from(fiatAccounts);
-      if (!account) throw new Error("no account");
+      const account = await borrowerAccount();
       const row = (amount: number, balanceAfter: number, key: string) =>
         flow.t.db.insert(fiatLedger).values({
           accountId: account.id,
@@ -304,12 +365,12 @@ describe.skipIf(skip)("MockFiatBridge", () => {
       // One that follows is applied by the trigger.
       await row(5, account.balance + 5, "good");
       expect(await balances()).toEqual([account.balance + 5]);
+      await wipeLedger();
     });
 
     it("applies to the real accounts even when the caller shadows them with a temp table", async () => {
       const { burnJobId } = await disbursed("fb-shadow");
-      const [account] = await flow.t.db.select().from(fiatAccounts);
-      if (!account) throw new Error("no account");
+      const account = await borrowerAccount();
       await flow.t.db.transaction(async (tx) => {
         // The application role may create temp tables, and a temp table is
         // searched before the schema: the trigger must not look there.
@@ -329,8 +390,8 @@ describe.skipIf(skip)("MockFiatBridge", () => {
         );
         expect(Number(shadow?.balance)).toBe(account.balance);
       });
-      const [real] = await flow.t.db.select().from(fiatAccounts);
-      expect(real?.balance).toBe(account.balance + 5);
+      expect((await borrowerAccount()).balance).toBe(account.balance + 5);
+      await wipeLedger();
     });
 
     it("starts every account at zero", async () => {
@@ -358,7 +419,7 @@ describe.skipIf(skip)("MockFiatBridge", () => {
           (error: unknown) => errorChain(error),
         );
       expect(owner).toContain("a fiat account starts with a zero balance");
-      expect(await flow.t.db.select().from(fiatAccounts)).toHaveLength(1);
+      expect(await flow.t.db.select().from(fiatAccounts)).toHaveLength(2);
     });
 
     it("cannot have an account's balance set by the application", async () => {
@@ -376,14 +437,72 @@ describe.skipIf(skip)("MockFiatBridge", () => {
       }
     });
 
-    it("answers a key used for another credit with an error, never a silent return", async () => {
+    it("refuses a debit below zero, in the service and in the database", async () => {
+      const { burnJobId } = await disbursed("fb-below");
+      const account = await borrowerAccount();
+      await expect(
+        flow.t.db.transaction((tx) =>
+          postEntry(tx, {
+            owner: { kind: "borrower", borrowerId: account.borrowerId ?? "" },
+            kind: "disbursement",
+            amount: -(account.balance + 1),
+            relayerJobId: burnJobId,
+            idempotencyKey: "overdraw",
+          }),
+        ),
+      ).rejects.toThrow("a fiat account balance cannot go below zero");
+      // The trigger refuses it as well, whoever writes the row.
+      const message = await flow.t.db
+        .insert(fiatLedger)
+        .values({
+          accountId: account.id,
+          kind: "disbursement",
+          amount: -(account.balance + 1),
+          balanceAfter: -1,
+          relayerJobId: burnJobId,
+          idempotencyKey: "overdraw-raw",
+        })
+        .then(() => "accepted")
+        .catch((error: unknown) => errorChain(error));
+      expect(message).toContain("cannot go below zero");
+      expect(await balances()).toEqual([account.balance]);
+    });
+
+    it("balances the legs of every job to zero", async () => {
+      const { burnJobId } = await disbursed("fb-legs");
+      const legs = await flow.t.db
+        .select()
+        .from(fiatLedger)
+        .where(eq(fiatLedger.relayerJobId, burnJobId));
+      expect(legs).toHaveLength(2);
+      expect(legs.reduce((sum, leg) => sum + leg.amount, 0)).toBe(0);
+      // A lone leg of a job is caught by the consistency check.
+      const account = await borrowerAccount();
+      await flow.t.db.insert(fiatLedger).values({
+        accountId: account.id,
+        kind: "disbursement",
+        amount: 5,
+        balanceAfter: account.balance + 5,
+        relayerJobId: burnJobId,
+        idempotencyKey: "lone-leg",
+      });
+      await expect(assertLedgerConsistent(flow.t.db)).rejects.toThrow(
+        `do not sum to zero for jobs ${burnJobId}`,
+      );
+      await wipeLedger();
+    });
+
+    it("answers a key used for another entry with an error, never a silent return", async () => {
       const { principal, burnJobId } = await disbursed("fb-key");
-      const [account] = await flow.t.db.select().from(fiatAccounts);
-      const [ledger] = await flow.t.db.select().from(fiatLedger);
-      if (!account?.borrowerId || !ledger) throw new Error("not paid out");
+      const account = await borrowerAccount();
+      const [ledger] = await flow.t.db
+        .select()
+        .from(fiatLedger)
+        .where(eq(fiatLedger.kind, "disbursement"));
+      if (!account.borrowerId || !ledger) throw new Error("not paid out");
       const again = (amount: number, relayerJobId = burnJobId) =>
         flow.t.db.transaction((tx) =>
-          creditAccount(tx, {
+          postEntry(tx, {
             owner: { kind: "borrower", borrowerId: account.borrowerId ?? "" },
             kind: "disbursement",
             amount,
@@ -393,14 +512,14 @@ describe.skipIf(skip)("MockFiatBridge", () => {
         );
       expect((await again(principal)).id).toBe(ledger.id);
       await expect(again(principal + 1)).rejects.toThrow(
-        "a ledger key was used for another credit",
+        "a ledger key was used for another entry",
       );
       const [other] = await flow.t.db
         .select()
         .from(relayerJobs)
         .where(eq(relayerJobs.kind, "disburse"));
       await expect(again(principal, other?.id)).rejects.toThrow(
-        "a ledger key was used for another credit",
+        "a ledger key was used for another entry",
       );
       expect(await balances()).toEqual([principal]);
     });

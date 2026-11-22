@@ -176,6 +176,13 @@
       "when": 1795335456114,
       "tag": "0024_fiat_ledger_hardening",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1795348349123,
+      "tag": "0025_fiat_double_entry",
+      "breakpoints": true
     }
   ]
 }
