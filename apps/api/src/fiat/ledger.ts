@@ -112,9 +112,10 @@ export async function postEntry(tx: Db, entry: Entry): Promise<LedgerRow> {
  * Throws unless every account's balance is the sum of its ledger and the
  * `balance_after` of its latest row (an account with no rows has balance 0),
  * and the legs of every relayer job sum to zero. The one exception is a
- * deposit (`koperasi_deposit`): its cash comes from the bank, which the ledger
- * does not hold an account for (the deposit row records the receipt), so it is
- * a single credit to the escrow.
+ * deposit (`koperasi_deposit`) and a QRIS split (`repayment_qris`): their cash
+ * comes from outside (the bank, the shop's sales), which the ledger does not
+ * hold an account for (their own rows record the receipt), so each is a single
+ * credit to the escrow.
  * Reconciliation (M7) will start from the same check.
  */
 export async function assertLedgerConsistent(db: Db): Promise<void> {
@@ -147,7 +148,7 @@ export async function assertLedgerConsistent(db: Db): Promise<void> {
     await db.execute(sql`
       select relayer_job_id::text as job
       from fiat_ledger
-      where kind <> 'koperasi_deposit'
+      where kind not in ('koperasi_deposit', 'repayment_qris')
       group by relayer_job_id
       having sum(amount) <> 0
     `),

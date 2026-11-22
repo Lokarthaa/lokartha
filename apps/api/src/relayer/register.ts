@@ -10,7 +10,12 @@ import {
   disburseConfirmed,
   termsConfirmed,
 } from "../services/disbursement";
-import { type HandlerRegistry, registerHandler } from "./handlers";
+import { repaymentConfirmed } from "../services/repayments";
+import {
+  type HandlerRegistry,
+  type JobHandler,
+  registerHandler,
+} from "./handlers";
 
 /**
  * Registers what runs when a job of each kind is confirmed. Every app instance
@@ -39,5 +44,20 @@ export function registerJobHandlers(
     disburseConfirmed(deployments.mockIdrx),
   );
   registerHandler(registry, "burnFrom", burnConfirmed(bridge));
-  registerHandler(registry, "mintToPool", depositConfirmed(bridge));
+  registerHandler(
+    registry,
+    "mintToPool",
+    mintConfirmed(depositConfirmed(bridge), repaymentConfirmed(bridge)),
+  );
 }
+
+/** `MintKind.Repayment`: the bridge mints for deposits (0) and for repayments (1). */
+const REPAYMENT_KIND = 1;
+
+/** A mint is a repayment or a deposit by the kind it was called with; the bridge checks the rest. */
+const mintConfirmed =
+  (deposit: JobHandler, repayment: JobHandler): JobHandler =>
+  (tx, job, receipt) => {
+    const kind = Array.isArray(job.args) ? Number(job.args[2]) : Number.NaN;
+    return (kind === REPAYMENT_KIND ? repayment : deposit)(tx, job, receipt);
+  };

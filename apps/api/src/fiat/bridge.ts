@@ -15,6 +15,7 @@ import {
   koperasi,
   loanTerms,
   relayerJobs,
+  repayments,
 } from "../db/schema";
 import { ApiError } from "../errors";
 import type { JobReceipt, JobRow } from "../relayer/jobs";
@@ -25,6 +26,20 @@ export type { LedgerRow } from "./ledger";
 /** The `depositRef` the pool's token mints under: `keccak256(utf8("deposit:" + ref))`. */
 export const depositRefOf = (ref: string): Hex =>
   keccak256(stringToBytes(`deposit:${ref}`));
+
+/** The `paymentRef` a repayment's mint carries: `keccak256(utf8("repay:" + repaymentId))`. */
+export const repaymentRefOf = (repaymentId: string): Hex =>
+  keccak256(stringToBytes(`repay:${repaymentId}`));
+
+/** What a confirmed repayment mint settled. */
+export interface RepaymentCredit {
+  repaymentId: string;
+  applicationId: string;
+  /** The ledger rows of the repayment: the borrower's debit (manual only), then the escrow credit. */
+  ledger: LedgerRow[];
+  /** The pool's `LoanFullyRepaid` for this loan is in the same receipt. */
+  fullyRepaid: boolean;
+}
 
 /**
  * The Rupiah side of the bridge. A balance changes only for a relayer job the
@@ -46,7 +61,17 @@ export interface FiatBridge {
   creditOffRamp(tx: Db, jobId: string): Promise<LedgerRow>;
   /** Credits a koperasi's escrow for a confirmed deposit mint (`mintToPool`). Returns that row. */
   creditDeposit(tx: Db, jobId: string): Promise<LedgerRow>;
+  /**
+   * Settles a confirmed repayment mint (`mintToPool(Repayment)`): a manual
+   * payment moves the Rupiah from the borrower's account to the escrow in two
+   * legs, a QRIS split credits the escrow alone (the sales were collected
+   * outside the ledger, like a deposit).
+   */
+  creditRepayment(tx: Db, jobId: string): Promise<RepaymentCredit>;
 }
+
+/** `MintKind.Repayment` of the token. */
+const REPAYMENT_KIND = 1;
 
 const noMatch = (): ApiError => new ApiError(422, "NO_MATCHING_ONCHAIN_EVENT");
 
@@ -257,5 +282,115 @@ export class MockFiatBridge implements FiatBridge {
       relayerJobId: job.id,
       idempotencyKey: `deposit:${deposit.id}`,
     });
+  }
+  async creditRepayment(tx: Db, jobId: string): Promise<RepaymentCredit> {
+    const { job, receipt, args } = await this.proven(
+      tx,
+      jobId,
+      "mintToPool",
+      "mintToPool",
+    );
+    const [pool, amountArg, kindArg, ref, loanArg] = args;
+    const amount = amountOf(amountArg);
+    if (amount === undefined || Number(kindArg) !== REPAYMENT_KIND) {
+      throw noMatch();
+    }
+
+    const [row] = await tx
+      .select({
+        id: repayments.id,
+        applicationId: repayments.applicationId,
+        source: repayments.source,
+        amount: repayments.amount,
+        paymentRef: repayments.paymentRef,
+        status: repayments.status,
+        borrowerId: applications.borrowerId,
+        koperasiId: applications.koperasiId,
+        applicationRef: applications.applicationRef,
+        pool: koperasi.poolAddress,
+      })
+      .from(repayments)
+      .innerJoin(applications, eq(applications.id, repayments.applicationId))
+      .innerJoin(koperasi, eq(koperasi.id, applications.koperasiId))
+      .where(eq(repayments.relayerJobId, job.id));
+    const loanId = row ? loanIdOf(row.applicationRef) : undefined;
+    // The mint must be of this repayment: its pool, loan, amount and reference.
+    if (
+      !row?.pool ||
+      !loanId ||
+      (row.status !== "minting" && row.status !== "settled") ||
+      lower(row.pool) !== lower(pool) ||
+      lower(loanId) !== lower(loanArg) ||
+      amount !== toUnits(row.amount) ||
+      lower(ref) !== lower(row.paymentRef) ||
+      lower(ref) !== lower(repaymentRefOf(row.id))
+    ) {
+      throw noMatch();
+    }
+    // The token minted it, and the pool booked it as a payment of this loan.
+    const minted = receipt.logs.some(
+      (log) =>
+        lower(log.address) === lower(this.token) &&
+        log.eventName === "PoolMint" &&
+        isRecord(log.args) &&
+        lower(log.args.pool) === lower(pool) &&
+        amountOf(log.args.amount) === amount &&
+        lower(log.args.ref) === lower(ref) &&
+        lower(log.args.loanId) === lower(loanId) &&
+        Number(log.args.kind) === REPAYMENT_KIND,
+    );
+    const booked = receipt.logs.some(
+      (log) =>
+        lower(log.address) === lower(row.pool) &&
+        log.eventName === "LoanRepaid" &&
+        isRecord(log.args) &&
+        lower(log.args.loanId) === lower(loanId) &&
+        amountOf(log.args.amount) === amount &&
+        lower(log.args.paymentRef) === lower(ref),
+    );
+    if (!minted || !booked) throw noMatch();
+    const fullyRepaid = receipt.logs.some(
+      (log) =>
+        lower(log.address) === lower(row.pool) &&
+        log.eventName === "LoanFullyRepaid" &&
+        isRecord(log.args) &&
+        lower(log.args.loanId) === lower(loanId),
+    );
+
+    const ledger: LedgerRow[] = [];
+    if (row.source === "va_manual") {
+      ledger.push(
+        await postEntry(tx, {
+          owner: { kind: "borrower", borrowerId: row.borrowerId },
+          kind: "repayment_va",
+          amount: -row.amount,
+          relayerJobId: job.id,
+          idempotencyKey: `repayment:${row.id}`,
+        }),
+        await postEntry(tx, {
+          owner: { kind: "koperasi_escrow", koperasiId: row.koperasiId },
+          kind: "repayment_va",
+          amount: row.amount,
+          relayerJobId: job.id,
+          idempotencyKey: `repayment-escrow:${row.id}`,
+        }),
+      );
+    } else {
+      ledger.push(
+        await postEntry(tx, {
+          owner: { kind: "koperasi_escrow", koperasiId: row.koperasiId },
+          kind: "repayment_qris",
+          amount: row.amount,
+          relayerJobId: job.id,
+          idempotencyKey: `repayment:${row.id}`,
+        }),
+      );
+    }
+    return {
+      repaymentId: row.id,
+      applicationId: row.applicationId,
+      ledger,
+      fullyRepaid,
+    };
   }
 }

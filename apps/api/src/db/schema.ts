@@ -40,6 +40,10 @@ export const APPLICATION_STATUSES = [
   "rejected",
   "cancelled",
   "active",
+  "repaid",
+  "restructured",
+  "defaulted",
+  "written_off",
 ] as const;
 /** The koperasi approvals an officer signs (the contract's `Action` names). */
 export const APPROVAL_ACTIONS = [
@@ -125,15 +129,26 @@ export const walletChallenges = pgTable(
   (t) => [index("wallet_challenges_user_idx").on(t.userId, t.createdAt)],
 );
 
-export const koperasi = pgTable("koperasi", {
-  id: id(),
-  name: text("name").notNull(),
-  slug: text("slug").notNull().unique(),
-  poolAddress: text("pool_address").unique(),
-  governanceAddress: text("governance_address").unique(),
-  dsrLimitBps: integer("dsr_limit_bps").notNull().default(3500),
-  createdAt: createdAt(),
-});
+export const koperasi = pgTable(
+  "koperasi",
+  {
+    id: id(),
+    name: text("name").notNull(),
+    slug: text("slug").notNull().unique(),
+    poolAddress: text("pool_address").unique(),
+    governanceAddress: text("governance_address").unique(),
+    dsrLimitBps: integer("dsr_limit_bps").notNull().default(3500),
+    /** The share of a day's QRIS sales the pool collects towards the loan, in basis points. */
+    qrisSplitBps: integer("qris_split_bps").notNull().default(1000),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check(
+      "koperasi_qris_split_bps_check",
+      sql`${t.qrisSplitBps} between 0 and 10000`,
+    ),
+  ],
+);
 
 /**
  * Salted commitments of a koperasi that go on chain (the withdrawal account
@@ -819,6 +834,15 @@ export const FIAT_LEDGER_KINDS = [
   "disbursement",
   "disbursement_escrow",
   "koperasi_deposit",
+  "repayment_va",
+  "repayment_qris",
+] as const;
+export const REPAYMENT_SOURCES = ["va_manual", "qris_split"] as const;
+export const REPAYMENT_STATUSES = [
+  "pending",
+  "minting",
+  "settled",
+  "rejected",
 ] as const;
 export const FIAT_DEPOSIT_STATUSES = [
   "pending",
@@ -942,5 +966,43 @@ export const simClock = pgTable(
   (t) => [
     check("sim_clock_single_row_check", sql`${t.id} = 1`),
     check("sim_clock_offset_check", sql`${t.offsetMs} >= 0`),
+  ],
+);
+
+/**
+ * A payment towards a loan. `va_manual` is the borrower paying from their
+ * Rupiah account; `qris_split` is the share of a simulated day's QRIS sales
+ * (at most one per loan and simulated day). Either one is minted to the pool
+ * under `payment_ref` = `keccak256(utf8("repay:" + id))`, and the ledger moves
+ * only when that job is confirmed: a `minting` payment holds nothing yet, but
+ * a manual one counts against the borrower's available balance.
+ */
+export const repayments = pgTable(
+  "repayments",
+  {
+    id: id(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id),
+    source: text("source").notNull(),
+    amount: bigint("amount", { mode: "number" }).notNull(),
+    paymentRef: text("payment_ref").notNull().unique(),
+    status: text("status").notNull().default("pending"),
+    relayerJobId: uuid("relayer_job_id").references(() => relayerJobs.id),
+    simDay: integer("sim_day"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check("repayments_source_check", inList("source", REPAYMENT_SOURCES)),
+    check("repayments_status_check", inList("status", REPAYMENT_STATUSES)),
+    check("repayments_amount_check", sql`${t.amount} > 0`),
+    check(
+      "repayments_sim_day_check",
+      sql`(${t.source} = 'qris_split') = (${t.simDay} is not null)`,
+    ),
+    uniqueIndex("repayments_qris_day_key")
+      .on(t.applicationId, t.source, t.simDay)
+      .where(sql`${t.source} = 'qris_split'`),
+    index("repayments_application_idx").on(t.applicationId, t.status),
   ],
 );

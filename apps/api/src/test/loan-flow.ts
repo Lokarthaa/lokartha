@@ -124,6 +124,7 @@ export interface LoanView {
   termWeeks: number;
   weeklyInstallment: bigint;
   totalDue: bigint;
+  paid: bigint;
   termsCommitment: Hex;
   approvedAt: bigint;
 }

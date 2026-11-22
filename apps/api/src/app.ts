@@ -20,6 +20,7 @@ import { fiatRoutes } from "./routes/fiat";
 import { fieldVisitRoutes } from "./routes/field-visits";
 import { koperasiRoutes } from "./routes/koperasi";
 import { kycRoutes } from "./routes/kyc";
+import { loanRoutes } from "./routes/loans";
 import { meRoutes } from "./routes/me";
 import { membershipRoutes } from "./routes/memberships";
 import { proofRoutes } from "./routes/proofs";
@@ -102,6 +103,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", approvalRoutes({ ...deps, client: publicClient }));
   app.route("/", decisionRoutes({ ...deps, client: publicClient }));
   app.route("/", termsRoutes({ ...deps, client: publicClient }));
+  app.route("/", loanRoutes({ ...deps, client: publicClient }));
   app.route("/", fiatRoutes(deps));
   app.route("/", adminRoutes({ ...deps, client: publicClient }));
   if (deps.simClock) {
