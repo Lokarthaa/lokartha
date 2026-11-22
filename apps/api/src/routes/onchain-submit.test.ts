@@ -291,7 +291,10 @@ describe.skipIf(skip)("applications and attestations on chain", () => {
 
       const rows = await t.db.select().from(attestations);
       expect(rows.map((row) => row.kind).sort()).toEqual(["bank", "qris"]);
-      expect(await jobsOf("record")).toHaveLength(2);
+      const records = await jobsOf("record");
+      expect(records).toHaveLength(2);
+      // The attestor's own account sends them, apart from the relayer's nonces.
+      expect(records.every((job) => job.sender === "attestor")).toBe(true);
       expect(rows.every((row) => row.attestationId === null)).toBe(true);
       expect(rows.every((row) => row.saltEnc.startsWith("v1:"))).toBe(true);
 

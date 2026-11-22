@@ -183,6 +183,13 @@
       "when": 1795348349123,
       "tag": "0025_fiat_double_entry",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1795348985981,
+      "tag": "0026_relayer_handler_failed",
+      "breakpoints": true
     }
   ]
 }

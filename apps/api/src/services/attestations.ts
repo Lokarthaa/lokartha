@@ -143,8 +143,9 @@ async function queueRecord(
   return enqueue(tx, {
     kind: "record",
     idempotencyKey: record.idempotencyKey,
-    // The signature carries the authority; any sender may submit it.
-    sender: "relayer",
+    // The signature carries the authority; the attestor's own account sends it,
+    // so a stuck relayer nonce never holds attestations back (and the reverse).
+    sender: "attestor",
     address: registry,
     abi: "attestationRegistry",
     functionName: "record",

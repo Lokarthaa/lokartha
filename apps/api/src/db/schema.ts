@@ -78,6 +78,10 @@ export const RELAYER_JOB_STATUSES = [
   "confirmed",
   "reverted",
   "failed",
+  // The transaction was mined and is ours, but the handler of its kind kept
+  // throwing: nothing is held back (the nonce is spent), and a requeue runs
+  // the handler again.
+  "handler_failed",
   // A call that reverted after an earlier attempt failed to reach the node;
   // a person must check it before it is requeued.
   "needs_reconcile",

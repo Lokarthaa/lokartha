@@ -266,10 +266,11 @@ export async function enqueue(tx: Db, job: NewJob): Promise<JobRow> {
 export const NONCE_CONSUMED = "NonceConsumed";
 
 /**
- * Puts a `failed` or `needs_reconcile` job back in the queue with its attempts
- * reset: the only way out of those states, for an admin who has looked at it.
- * A job that already holds a signed transaction keeps it, so the retry
- * broadcasts the same bytes.
+ * Puts a `failed`, `needs_reconcile` or `handler_failed` job back in the queue
+ * with its attempts reset: the only way out of those states, for an admin who
+ * has looked at it. A job that already holds a signed transaction keeps it, so
+ * the retry broadcasts the same bytes; one whose transaction is mined (a
+ * `handler_failed` job) finds its receipt and runs only the handler again.
  *
  * With `resign`, the job is requeued as a new call: its signed transaction,
  * hash and nonce are dropped, so it is signed again with a fresh nonce. That
@@ -301,7 +302,11 @@ export async function requeueJob(
       .where(
         and(
           eq(relayerJobs.id, id),
-          inArray(relayerJobs.status, ["failed", "needs_reconcile"]),
+          inArray(relayerJobs.status, [
+            "failed",
+            "needs_reconcile",
+            "handler_failed",
+          ]),
         ),
       )
       .returning();

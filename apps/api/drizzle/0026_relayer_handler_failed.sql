@@ -1,0 +1,2 @@
+ALTER TABLE "relayer_jobs" DROP CONSTRAINT "relayer_jobs_status_check";--> statement-breakpoint
+ALTER TABLE "relayer_jobs" ADD CONSTRAINT "relayer_jobs_status_check" CHECK ("status" in ('queued', 'sending', 'sent', 'confirmed', 'reverted', 'failed', 'handler_failed', 'needs_reconcile'));

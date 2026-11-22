@@ -43,7 +43,7 @@ import {
   NONCE_CONSUMED,
 } from "./jobs";
 
-/** Attempts after which a job is marked `failed`. It is retried only by `requeueJob`. */
+/** Attempts after which a job is marked `failed` (or `handler_failed`). It is retried only by `requeueJob`. */
 export const MAX_ATTEMPTS = 5;
 const DEFAULT_RECEIPT_TIMEOUT_MS = 30_000;
 const DEFAULT_RECEIPT_POLL_MS = 500;
@@ -92,6 +92,14 @@ class LostJob extends Error {
   constructor() {
     super("relayer job changed concurrently");
     this.name = "LostJob";
+  }
+}
+
+/** The handler of a mined job threw: the transaction itself is settled. */
+class HandlerFailed extends Error {
+  constructor(readonly original: unknown) {
+    super("job handler failed");
+    this.name = "HandlerFailed";
   }
 }
 
@@ -162,8 +170,11 @@ function describeError(error: unknown): string {
 }
 
 const ACTIVE = ["queued", "sending", "sent"] as const;
-/** Only these free a sender: any other state may still hold a nonce. */
-const FINAL = ["confirmed", "reverted"] as const;
+/**
+ * Only these free a sender: any other state may still hold a nonce. A
+ * `handler_failed` job's transaction is mined, so its nonce is spent.
+ */
+const FINAL = ["confirmed", "reverted", "handler_failed"] as const;
 
 /**
  * The next job to work on: due, active, and with no earlier job of its sender
@@ -483,7 +494,12 @@ async function confirm(
     });
     const handler = deps.handlers.get(job.kind as JobKind);
     // A handler that throws undoes the status change with its own writes.
-    if (handler) await handler(tx, confirmed, compact);
+    if (!handler) return;
+    try {
+      await handler(tx, confirmed, compact);
+    } catch (error) {
+      throw new HandlerFailed(error);
+    }
   });
 }
 
@@ -500,17 +516,29 @@ async function recordFailure(
 ): Promise<Outcome> {
   const attempts = job.attempts + 1;
   const failed = attempts >= MAX_ATTEMPTS;
+  // A handler that keeps throwing is not the transaction's fault: it is mined
+  // and owned, so it ends `handler_failed`, which holds no sender back.
+  const handlerFailed = failure instanceof HandlerFailed;
+  const cause = handlerFailed ? failure.original : failure;
   logger.error("relayer_job_attempt_failed", {
     jobId: job.id,
     kind: job.kind,
     attempts,
-    errorName: failure instanceof Error ? failure.name : "unknown",
+    errorName: cause instanceof Error ? cause.name : "unknown",
   });
+  if (failed && handlerFailed) {
+    logger.error("relayer_handler_failed", {
+      jobId: job.id,
+      kind: job.kind,
+      errorName: cause instanceof Error ? cause.name : "unknown",
+    });
+  }
+  const terminal = handlerFailed ? "handler_failed" : "failed";
   await transition(deps.db, job, {
-    status: failed ? "failed" : job.status,
+    status: failed ? terminal : job.status,
     attempts,
     nextAttemptAt: new Date(deps.clock.nowMs() + 2 ** attempts * 1000),
-    lastError: describeError(failure),
+    lastError: describeError(cause),
   });
   return failed ? "failed" : "retried";
 }
@@ -536,16 +564,16 @@ async function attempt(
     if (current.txHash === null) {
       const signing = await sign(deps, current);
       if (signing.kind === "reverted") {
-        // A call that reverts after an earlier attempt failed may have been
-        // sent by that attempt: it needs a person, not a terminal verdict.
-        const needsReconcile = current.attempts > 0;
+        // No transaction of this job was ever signed (the signed bytes are
+        // stored before anything is broadcast), so none can be on chain: the
+        // revert is the verdict, however many attempts failed before it.
         await transition(deps.db, current, {
-          status: needsReconcile ? "needs_reconcile" : "reverted",
+          status: "reverted",
           lastError: signing.errorName,
           attempts: current.attempts + 1,
           nextAttemptAt: null,
         });
-        return needsReconcile ? "needsReconcile" : "reverted";
+        return "reverted";
       }
       current = signing.job;
     }

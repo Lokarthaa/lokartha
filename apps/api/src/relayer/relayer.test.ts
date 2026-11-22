@@ -422,7 +422,7 @@ describe.skipIf(skip)("relayer", () => {
       expect(handler).toHaveBeenCalledTimes(1);
     }, 60_000);
 
-    it("requeues only a failed or needs_reconcile job", async () => {
+    it("requeues only a failed, needs_reconcile or handler_failed job", async () => {
       const job = await enqueue(t.db, await validJob("requeue-guard"));
       expect(await requeueJob(t.db, job.id)).toBeUndefined();
       await drain(depsWith());
@@ -510,6 +510,88 @@ describe.skipIf(skip)("relayer", () => {
       expect(await t.db.select().from(auditLog)).toHaveLength(1);
       // Sent once: the retry read the receipt and did not send again.
       expect(await sentByRelayer()).toBe(before + 1);
+    });
+  });
+
+  describe("a handler that keeps throwing", () => {
+    /** Fails `MAX_ATTEMPTS` drains of a mined job whose handler throws. */
+    async function failHandler(
+      job: JobRow,
+      handlers: ReturnType<typeof createHandlerRegistry>,
+    ): Promise<void> {
+      for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+        nowMs += HOUR_MS;
+        await drain(depsWith({ handlers }));
+      }
+      expect((await jobRow(job.id)).attempts).toBe(MAX_ATTEMPTS);
+    }
+
+    it("ends handler_failed, holds no sender back, and a requeue runs only the handler", async () => {
+      const before = await sentByRelayer();
+      let broken = true;
+      const handled: string[] = [];
+      const handlers = createHandlerRegistry();
+      registerHandler(handlers, "record", async (_tx, job) => {
+        handled.push(job.id);
+        if (broken) throw new Error("handler broke");
+      });
+      const stuck = await enqueue(t.db, await validJob("hf-first"));
+      await failHandler(stuck, handlers);
+
+      let row = await jobRow(stuck.id);
+      expect(row.status).toBe("handler_failed");
+      expect(row.lastError).toBe("HANDLER_ERROR: Error");
+      expect(row.receipt).toBeNull();
+      const hash = row.txHash;
+      expect(hash).toMatch(/^0x/);
+      const logged = errorLog.mock.calls.map((call) => String(call[0]));
+      expect(
+        logged.some(
+          (line) =>
+            line.includes("relayer_handler_failed") && line.includes(stuck.id),
+        ),
+      ).toBe(true);
+
+      // The sender is free: a later job runs, and nothing is sent twice.
+      const later = await enqueue(t.db, await validJob("hf-later"));
+      nowMs += HOUR_MS;
+      broken = false;
+      expect(
+        await drain(depsWith({ handlers: createHandlerRegistry() })),
+      ).toMatchObject({ confirmed: 1 });
+      expect((await jobRow(later.id)).status).toBe("confirmed");
+      expect((await jobRow(stuck.id)).status).toBe("handler_failed");
+      expect(await sentByRelayer()).toBe(before + 2);
+
+      // A requeue runs the handler again, on the receipt: no new transaction.
+      expect(await requeueJob(t.db, stuck.id)).toMatchObject({
+        status: "queued",
+        attempts: 0,
+        lastError: null,
+      });
+      expect(await drain(depsWith({ handlers }))).toMatchObject({
+        confirmed: 1,
+      });
+      row = await jobRow(stuck.id);
+      expect(row.status).toBe("confirmed");
+      expect(row.txHash).toBe(hash);
+      expect(row.receipt).toMatchObject({ status: "success" });
+      expect(handled.at(-1)).toBe(stuck.id);
+      expect(await sentByRelayer()).toBe(before + 2);
+    });
+
+    it("is not a handler failure when the receipt cannot be read", async () => {
+      const job = await enqueue(t.db, await validJob("hf-rpc"));
+      await drain(depsWith());
+      await t.admin
+        .update(relayerJobs)
+        .set({ status: "sent", receipt: null })
+        .where(eq(relayerJobs.id, job.id));
+      for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+        nowMs += HOUR_MS;
+        await drain(depsWith({ clients: deadClients }));
+      }
+      expect((await jobRow(job.id)).status).toBe("failed");
     });
   });
 
@@ -740,45 +822,31 @@ describe.skipIf(skip)("relayer", () => {
   });
 
   describe("a call that reverts after an earlier attempt failed", () => {
-    it("needs a person to look at it, and can be requeued", async () => {
+    it("is reverted, not held for a person: no transaction of it was ever signed", async () => {
       const before = await sentByRelayer();
       const job = await enqueue(
         t.db,
-        await recordJob(chain.keys.spare[0] as Hex, "reconcile"),
+        await recordJob(chain.keys.spare[0] as Hex, "revert-after-failure"),
       );
       await drain(depsWith({ clients: deadClients }));
       expect((await jobRow(job.id)).attempts).toBe(1);
 
       nowMs += HOUR_MS;
       expect(await drain(depsWith())).toMatchObject({
-        needsReconcile: 1,
-        reverted: 0,
+        needsReconcile: 0,
+        reverted: 1,
       });
-      let row = await jobRow(job.id);
-      expect(row.status).toBe("needs_reconcile");
+      const row = await jobRow(job.id);
+      expect(row.status).toBe("reverted");
       expect(row.lastError).toBe("InvalidSigner");
       expect(row.attempts).toBe(2);
+      expect(row.txHash).toBeNull();
       expect(await sentByRelayer()).toBe(before);
 
-      nowMs += HOUR_MS;
-      expect(await drain(depsWith())).toMatchObject({ reverted: 0 });
-      expect((await jobRow(job.id)).status).toBe("needs_reconcile");
-
-      // Signing again is for a nonce the chain proved taken, not for this.
-      expect(
-        await requeueJob(t.db, job.id, {
-          resign: true,
-          client: clients.public,
-        }),
-      ).toBeUndefined();
-      expect(await requeueJob(t.db, job.id)).toMatchObject({
-        status: "queued",
-        attempts: 0,
-      });
-      expect(await drain(depsWith())).toMatchObject({ reverted: 1 });
-      row = await jobRow(job.id);
-      expect(row.status).toBe("reverted");
-      expect(row.attempts).toBe(1);
+      // Nothing holds the sender: its next job goes through.
+      const next = await enqueue(t.db, await validJob("after-revert"));
+      expect(await drain(depsWith())).toMatchObject({ confirmed: 1 });
+      expect((await jobRow(next.id)).status).toBe("confirmed");
     });
   });
 
