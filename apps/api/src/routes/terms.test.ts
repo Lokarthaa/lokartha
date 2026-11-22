@@ -9,6 +9,7 @@ import {
   applications,
   auditLog,
   chainCommitments,
+  koperasi,
   loanTerms,
   relayerJobs,
 } from "../db/schema";
@@ -302,6 +303,14 @@ describe.skipIf(skip)("terms", () => {
         ),
       ).resolves.toHaveProperty("jobId");
     });
+  });
+
+  it("says the pool is not ready when the koperasi has none", async () => {
+    const { applied } = await flow.approvedLoan("terms-nopool");
+    await flow.t.admin.update(koperasi).set({ poolAddress: null });
+    const read = await flow.t.call(applied.did, "GET", termsPath(applied));
+    expect(read.status).toBe(409);
+    expect(await json(read)).toEqual({ error: "POOL_NOT_READY" });
   });
 
   it("does not take a second confirmation", async () => {

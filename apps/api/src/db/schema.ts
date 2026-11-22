@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   bigint,
+  bigserial,
   boolean,
   check,
   date,
@@ -849,6 +850,8 @@ export const fiatLedger = pgTable(
   "fiat_ledger",
   {
     id: id(),
+    // The order the rows were appended in (created_at ties inside a transaction).
+    seq: bigserial("seq", { mode: "number" }).notNull(),
     accountId: uuid("account_id")
       .notNull()
       .references(() => fiatAccounts.id),

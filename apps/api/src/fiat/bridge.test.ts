@@ -9,7 +9,8 @@ import {
   expect,
   it,
 } from "vitest";
-import { fiatAccounts, fiatLedger, relayerJobs } from "../db/schema";
+import { rowsOf } from "../db/rows";
+import { fiatAccounts, fiatLedger, koperasi, relayerJobs } from "../db/schema";
 import { ApiError } from "../errors";
 import { type TestChain, testChain } from "../test/chain";
 import { errorChain } from "../test/db";
@@ -303,6 +304,61 @@ describe.skipIf(skip)("MockFiatBridge", () => {
       // One that follows is applied by the trigger.
       await row(5, account.balance + 5, "good");
       expect(await balances()).toEqual([account.balance + 5]);
+    });
+
+    it("applies to the real accounts even when the caller shadows them with a temp table", async () => {
+      const { burnJobId } = await disbursed("fb-shadow");
+      const [account] = await flow.t.db.select().from(fiatAccounts);
+      if (!account) throw new Error("no account");
+      await flow.t.db.transaction(async (tx) => {
+        // The application role may create temp tables, and a temp table is
+        // searched before the schema: the trigger must not look there.
+        await tx.execute(
+          sql`create temp table fiat_accounts (id uuid, balance bigint) on commit drop`,
+        );
+        await tx.execute(
+          sql`insert into pg_temp.fiat_accounts values (${account.id}, ${account.balance})`,
+        );
+        await tx.execute(sql`
+          insert into public.fiat_ledger
+            (account_id, kind, amount, balance_after, relayer_job_id, idempotency_key)
+          values (${account.id}, 'disbursement', 5, ${account.balance + 5}, ${burnJobId}, 'shadow')
+        `);
+        const [shadow] = rowsOf<{ balance: string | number }>(
+          await tx.execute(sql`select balance from pg_temp.fiat_accounts`),
+        );
+        expect(Number(shadow?.balance)).toBe(account.balance);
+      });
+      const [real] = await flow.t.db.select().from(fiatAccounts);
+      expect(real?.balance).toBe(account.balance + 5);
+    });
+
+    it("starts every account at zero", async () => {
+      await disbursed("fb-empty");
+      const [kop] = await flow.t.db.select({ id: koperasi.id }).from(koperasi);
+      const values = {
+        ownerKind: "koperasi",
+        koperasiId: kop?.id ?? "",
+        balance: 100,
+      };
+      const app = await flow.t.db
+        .insert(fiatAccounts)
+        .values(values)
+        .then(
+          () => "accepted",
+          (error: unknown) => errorChain(error),
+        );
+      expect(app).toMatch(/permission denied/);
+      // Not even the superuser, who is not stopped by grants.
+      const owner = await flow.t.admin
+        .insert(fiatAccounts)
+        .values(values)
+        .then(
+          () => "accepted",
+          (error: unknown) => errorChain(error),
+        );
+      expect(owner).toContain("a fiat account starts with a zero balance");
+      expect(await flow.t.db.select().from(fiatAccounts)).toHaveLength(1);
     });
 
     it("cannot have an account's balance set by the application", async () => {

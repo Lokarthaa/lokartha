@@ -39,14 +39,14 @@ async function lockedAccount(
   await tx.execute(
     sql`select pg_advisory_xact_lock(hashtext(${`fiat:${owner.kind}:${ownerId}`}))`,
   );
-  await tx
-    .insert(fiatAccounts)
-    .values(
-      owner.kind === "borrower"
-        ? { ownerKind: "borrower", borrowerId: owner.borrowerId }
-        : { ownerKind: "koperasi", koperasiId: owner.koperasiId },
-    )
-    .onConflictDoNothing();
+  // Raw, because the application role may insert only the owner columns: a
+  // query builder names every column (the balance as DEFAULT), which Postgres
+  // refuses without the privilege on all of them.
+  await tx.execute(
+    owner.kind === "borrower"
+      ? sql`insert into fiat_accounts (owner_kind, borrower_id) values ('borrower', ${owner.borrowerId}) on conflict do nothing`
+      : sql`insert into fiat_accounts (owner_kind, koperasi_id) values ('koperasi', ${owner.koperasiId}) on conflict do nothing`,
+  );
   const [account] = await tx
     .select()
     .from(fiatAccounts)
@@ -113,7 +113,7 @@ export async function assertLedgerConsistent(db: Db): Promise<void> {
            a.balance::text as balance,
            coalesce(sum(l.amount), 0)::text as total,
            coalesce(
-             (array_agg(l.balance_after order by l.created_at desc, l.balance_after desc))[1],
+             (array_agg(l.balance_after order by l.seq desc))[1],
              0
            )::text as latest
     from fiat_accounts a

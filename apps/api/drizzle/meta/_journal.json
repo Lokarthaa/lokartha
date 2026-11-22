@@ -169,6 +169,13 @@
       "when": 1795334569139,
       "tag": "0023_fiat_balance_integrity",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1795335456114,
+      "tag": "0024_fiat_ledger_hardening",
+      "breakpoints": true
     }
   ]
 }

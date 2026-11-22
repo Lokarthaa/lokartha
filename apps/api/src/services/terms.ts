@@ -165,7 +165,8 @@ async function quote(
     )
     .orderBy(desc(decisions.createdAt))
     .limit(1);
-  if (!row?.pool) throw new Error("an approved application has no decision");
+  if (!row) throw new Error("an approved application has no decision");
+  if (!row.pool) throw new ApiError(409, "POOL_NOT_READY");
   const decision = await loadDecision(ctx.db, row.id);
   const pool = getAddress(row.pool);
   const loan = await ctx.client.readContract({
