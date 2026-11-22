@@ -6,9 +6,11 @@ import {
   QrisSettlements,
   RuleBasedExtractor,
   toIcsInput,
+  type VerifiedSource,
 } from "@lokartha/shared";
-import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { ApplicationRow } from "../auth/guards";
+import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
 import { decryptJson, encryptJson, hmacHex } from "../crypto";
 import type { Db } from "../db/client";
@@ -23,6 +25,12 @@ import {
   sourceProofs,
 } from "../db/schema";
 import { ApiError } from "../errors";
+import {
+  type AttestedKind,
+  attestationFresh,
+  attestationPeriodEnd,
+  enqueueAttestation,
+} from "./attestations";
 import { audit } from "./audit";
 import { requireAllConsents } from "./consents";
 import {
@@ -35,7 +43,11 @@ import {
 
 export interface FeaturesDeps {
   db: Db;
-  config: Pick<ApiConfig, "columnKey" | "fingerprintKey">;
+  config: Pick<
+    ApiConfig,
+    "columnKey" | "fingerprintKey" | "nullifierKey" | "chain"
+  >;
+  clock: Clock;
 }
 
 export interface FeaturesResult {
@@ -72,6 +84,7 @@ async function loadEvidence(
   const rows = await tx
     .select({
       kind: sourceProofs.kind,
+      claimIdentifier: sourceProofs.claimIdentifier,
       month: sourceProofs.month,
       proofTimestamp: sourceProofs.proofTimestamp,
       payloadEnc: sourceData.payloadEnc,
@@ -93,6 +106,7 @@ async function loadEvidence(
   };
   for (const row of rows) {
     const common = {
+      claimIdentifier: row.claimIdentifier,
       month: row.month,
       timestampS: Math.floor(row.proofTimestamp.getTime() / 1000),
     };
@@ -125,20 +139,28 @@ async function loadEvidence(
  */
 export async function extractFeatures(
   deps: FeaturesDeps,
-  application: Pick<ApplicationRow, "id" | "borrowerId" | "applicationDate">,
+  application: Pick<
+    ApplicationRow,
+    "id" | "applicationRef" | "borrowerId" | "applicationDate"
+  >,
   actorUserId: string,
 ): Promise<FeaturesResult> {
-  const { db, config } = deps;
+  const { db, config, clock } = deps;
   return db.transaction(async (tx) => {
     await requireAllConsents(tx, application.borrowerId);
 
     // The score is computed once; changing its inputs afterwards would leave
-    // a score that no longer matches the features. Re-verification is a status
-    // transition of its own.
+    // a score that no longer matches the features. A reverification request
+    // supersedes the score, and that is what opens the features again.
     const [scored] = await tx
       .select({ id: creditScores.id })
       .from(creditScores)
-      .where(eq(creditScores.applicationId, application.id));
+      .where(
+        and(
+          eq(creditScores.applicationId, application.id),
+          isNull(creditScores.supersededAt),
+        ),
+      );
     if (scored) throw new ApiError(409, "SCORE_LOCKED");
 
     const [kyc] = await tx
@@ -152,15 +174,61 @@ export async function extractFeatures(
 
     const evidence = await loadEvidence(tx, config, application.id);
     const { applicationDate } = application;
-    const statement = assembleBankStatement(evidence.bank, applicationDate);
-    if (statement === INCOMPLETE) {
+    const assembledBank = assembleBankStatement(evidence.bank, applicationDate);
+    if (assembledBank === INCOMPLETE) {
       throw new ApiError(422, "INCOMPLETE_BANK_EVIDENCE");
     }
-    const qris = assembleQris(evidence.qris, applicationDate);
-    if (qris === INCOMPLETE) {
+    const assembledQris = assembleQris(evidence.qris, applicationDate);
+    if (assembledQris === INCOMPLETE) {
       throw new ApiError(422, "INCOMPLETE_QRIS_EVIDENCE");
     }
-    const payroll = newestPayroll(evidence.payroll);
+    const assembledPayroll = newestPayroll(evidence.payroll);
+    const statement = assembledBank.data;
+    const qris = assembledQris?.data;
+    const payroll = assembledPayroll?.data;
+
+    // Each kind of evidence the assembly used is attested on chain, once. The
+    // registry only takes a recent period, so stale evidence is refused here,
+    // before anything is written.
+    const nowS = Math.floor(clock.nowMs() / 1000);
+    const attested: {
+      kind: AttestedKind;
+      source: VerifiedSource;
+      used: Evidence<unknown>[];
+    }[] = [
+      {
+        kind: "bank",
+        source: { kind: "bank", data: statement },
+        used: assembledBank.used,
+      },
+      ...(assembledQris
+        ? [
+            {
+              kind: "qris" as const,
+              source: { kind: "qris" as const, data: assembledQris.data },
+              used: assembledQris.used,
+            },
+          ]
+        : []),
+      ...(assembledPayroll
+        ? [
+            {
+              kind: "payroll" as const,
+              source: { kind: "payroll" as const, data: assembledPayroll.data },
+              used: assembledPayroll.used,
+            },
+          ]
+        : []),
+    ];
+    const periods = attested.map((item) => ({
+      ...item,
+      periodEnd: attestationPeriodEnd(item.source),
+    }));
+    for (const { periodEnd } of periods) {
+      if (periodEnd === null || !attestationFresh(periodEnd, nowS)) {
+        throw new ApiError(422, "STALE_DATA");
+      }
+    }
 
     const [elsewhere] = await tx
       .select({ id: accountFingerprints.id })
@@ -221,6 +289,16 @@ export async function extractFeatures(
         target: icsInputs.applicationId,
         set: aggregates,
       });
+
+    for (const { kind, used, periodEnd } of periods) {
+      await enqueueAttestation(tx, config, {
+        application,
+        kind,
+        claimIdentifiers: used.map((p) => p.claimIdentifier),
+        periodEnd: periodEnd as number,
+        nowS,
+      });
+    }
 
     await audit(tx, {
       actorUserId,

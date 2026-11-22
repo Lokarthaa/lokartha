@@ -57,6 +57,146 @@
       "when": 1795265812028,
       "tag": "0007_revoke_scored_updates",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795271350561,
+      "tag": "0008_relayer_jobs",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795272583909,
+      "tag": "0009_relayer_signed_tx",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795273513111,
+      "tag": "0010_relayer_superseded_hashes",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1795275296452,
+      "tag": "0011_wallet_and_pool_provisioning",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1795311434676,
+      "tag": "0012_pool_provisioning_hashes",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795312372549,
+      "tag": "0013_chain_commitments_attestations",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1795317151524,
+      "tag": "0014_signed_scores",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1795317961258,
+      "tag": "0015_chain_commitment_versions",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1795318239206,
+      "tag": "0016_koperasi_approvals",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1795329443473,
+      "tag": "0017_prepared_approval_reason",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1795330170623,
+      "tag": "0018_field_visits",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1795330916886,
+      "tag": "0019_field_visit_photo_index",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1795331183425,
+      "tag": "0020_decisions",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1795332609812,
+      "tag": "0021_late_signers",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1795333390115,
+      "tag": "0022_fiat_bridge_terms",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1795334569139,
+      "tag": "0023_fiat_balance_integrity",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1795335456114,
+      "tag": "0024_fiat_ledger_hardening",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1795348349123,
+      "tag": "0025_fiat_double_entry",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1795348985981,
+      "tag": "0026_relayer_handler_failed",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1795349982961,
+      "tag": "0027_hardening_reasons_ledger_grants",
+      "breakpoints": true
     }
   ]
 }

@@ -1,0 +1,1 @@
+CREATE INDEX "field_visits_photo_sha256_idx" ON "field_visits" USING btree (("photo_meta" ->> 'sha256'));

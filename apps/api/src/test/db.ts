@@ -22,6 +22,11 @@ export interface TestDb {
   db: Db;
   /** The connecting superuser, for migration, trigger and role tests and fixtures. */
   admin: Db;
+  /**
+   * A second connection pool on the same database, as `app_login`, like another
+   * API process would have. Needs `TEST_DATABASE_URL`: PGlite has one connection.
+   */
+  pool(): Db;
   /** Empty every table (the migration journal is kept). */
   reset(): Promise<void>;
   close(): Promise<void>;
@@ -42,7 +47,9 @@ export function errorChain(error: unknown): string {
 
 async function truncateAll(admin: Db): Promise<void> {
   // TRUNCATE fires no row triggers, so audit_log's append-only trigger does
-  // not block it; it is a harness-only operation run by the superuser.
+  // not block it; fiat_ledger's statement trigger does, so the superuser
+  // harness reset runs as a replica (which fires no triggers) for this one
+  // transaction. It is a harness-only operation.
   const db = admin;
   const result = await db.execute(
     sql`select tablename from pg_tables where schemaname = 'public'`,
@@ -51,9 +58,12 @@ async function truncateAll(admin: Db): Promise<void> {
     (r) => `"${r.tablename}"`,
   );
   if (tables.length === 0) return;
-  await db.execute(
-    sql.raw(`truncate table ${tables.join(", ")} restart identity cascade`),
-  );
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`set local session_replication_role = replica`);
+    await tx.execute(
+      sql.raw(`truncate table ${tables.join(", ")} restart identity cascade`),
+    );
+  });
 }
 
 /** Advisory lock key (in the server's maintenance database) for creating `APP_LOGIN`. */
@@ -113,6 +123,9 @@ async function pgliteTestDb(): Promise<TestDb> {
   return {
     db: drizzlePglite(client, { schema }),
     admin,
+    pool: () => {
+      throw new Error("a second pool needs TEST_DATABASE_URL");
+    },
     reset: () => truncateAll(admin),
     close: () => client.close(),
   };
@@ -133,7 +146,9 @@ async function postgresTestDb(serverUrl: string): Promise<TestDb> {
     connection: { role: APP_LOGIN },
   });
   const admin = drizzlePostgres(superClient, { schema });
+  const extraClients: postgres.Sql[] = [];
   async function close(): Promise<void> {
+    await Promise.all(extraClients.map((client) => client.end()));
     await appClient.end();
     await superClient.end();
     await server.unsafe(`drop database ${name} with (force)`);
@@ -154,6 +169,15 @@ async function postgresTestDb(serverUrl: string): Promise<TestDb> {
   return {
     db: drizzlePostgres(appClient, { schema }),
     admin,
+    pool: () => {
+      const client = postgres(url.toString(), {
+        max: 4,
+        onnotice: () => {},
+        connection: { role: APP_LOGIN },
+      });
+      extraClients.push(client);
+      return drizzlePostgres(client, { schema });
+    },
     reset: () => truncateAll(admin),
     close,
   };

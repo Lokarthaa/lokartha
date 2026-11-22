@@ -4,19 +4,28 @@ import type { Ekyc } from "./adapters/ekyc";
 import type { AppEnv } from "./auth/context";
 import { requireAuth } from "./auth/middleware";
 import type { AuthVerifier } from "./auth/verifier";
+import { chainClients } from "./chain/clients";
 import type { Clock } from "./clock";
 import type { ApiConfig } from "./config";
 import type { Db } from "./db/client";
 import { handleError } from "./http";
+import { adminRoutes } from "./routes/admin";
 import { applicationRoutes } from "./routes/applications";
+import { approvalRoutes } from "./routes/approvals";
 import { assessmentRoutes } from "./routes/assessment";
 import { consentRoutes } from "./routes/consents";
 import { creditReviewRoutes } from "./routes/credit-review";
+import { decisionRoutes } from "./routes/decisions";
+import { fiatRoutes } from "./routes/fiat";
+import { fieldVisitRoutes } from "./routes/field-visits";
 import { koperasiRoutes } from "./routes/koperasi";
 import { kycRoutes } from "./routes/kyc";
 import { meRoutes } from "./routes/me";
 import { membershipRoutes } from "./routes/memberships";
 import { proofRoutes } from "./routes/proofs";
+import { relayerJobRoutes } from "./routes/relayer-jobs";
+import { termsRoutes } from "./routes/terms";
+import { walletRoutes } from "./routes/wallet";
 
 export interface AppDeps {
   config: ApiConfig;
@@ -64,14 +73,30 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.use(requireAuth(deps));
 
   app.route("/", meRoutes);
-  app.route("/", koperasiRoutes);
-  app.route("/", membershipRoutes);
+  app.route("/", walletRoutes(deps));
+  const publicClient = chainClients(deps.config.chain).public;
+  app.route(
+    "/",
+    koperasiRoutes({
+      config: deps.config,
+      clock: deps.clock,
+      client: publicClient,
+    }),
+  );
+  app.route("/", membershipRoutes(deps));
   app.route("/", consentRoutes);
   app.route("/", kycRoutes(deps));
   app.route("/", applicationRoutes(deps));
   app.route("/", proofRoutes(deps));
   app.route("/", assessmentRoutes(deps));
   app.route("/", creditReviewRoutes(deps));
+  app.route("/", fieldVisitRoutes(deps));
+  app.route("/", relayerJobRoutes);
+  app.route("/", approvalRoutes({ ...deps, client: publicClient }));
+  app.route("/", decisionRoutes({ ...deps, client: publicClient }));
+  app.route("/", termsRoutes({ ...deps, client: publicClient }));
+  app.route("/", fiatRoutes(deps));
+  app.route("/", adminRoutes({ ...deps, client: publicClient }));
 
   app.notFound((c) => c.json({ error: "NOT_FOUND" }, 404));
   app.onError(handleError);

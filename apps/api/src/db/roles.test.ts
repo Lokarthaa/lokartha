@@ -74,6 +74,17 @@ describe("lokartha_ics role", () => {
     expect(await t.admin.select().from(creditScores)).toHaveLength(1);
   });
 
+  it("cannot set the superseded mark of a score", async () => {
+    for (const table of ["credit_scores", "signed_scores"]) {
+      const result = await t.admin.execute(
+        sql`select has_column_privilege('lokartha_ics', ${table}, 'superseded_at', 'UPDATE') as allowed`,
+      );
+      expect(rowsOf<{ allowed: boolean }>(result)[0]?.allowed, table).toBe(
+        false,
+      );
+    }
+  });
+
   it("cannot insert into ics_inputs", async () => {
     const { applicationId } = await seedApplication(t.admin);
     const message = await denied(
@@ -157,6 +168,53 @@ describe("lokartha_app role", () => {
       expect(await privilege(table, "DELETE")).toBe(false);
     },
   );
+
+  it("sets only the superseded mark of a score, and can read and insert the approvals", async () => {
+    const columnPrivilege = async (
+      table: string,
+      column: string,
+    ): Promise<boolean> => {
+      const result = await t.admin.execute(
+        sql`select has_column_privilege('lokartha_app', ${table}, ${column}, 'UPDATE') as allowed`,
+      );
+      return rowsOf<{ allowed: boolean }>(result)[0]?.allowed ?? false;
+    };
+    for (const table of ["credit_scores", "signed_scores"]) {
+      expect(await columnPrivilege(table, "superseded_at"), table).toBe(true);
+      expect(await columnPrivilege(table, "created_at"), table).toBe(false);
+    }
+    expect(await privilege("signed_approvals", "SELECT")).toBe(true);
+    expect(await privilege("signed_approvals", "INSERT")).toBe(true);
+    expect(await privilege("signed_approvals", "UPDATE")).toBe(false);
+    expect(await privilege("field_visits", "SELECT")).toBe(true);
+    expect(await privilege("field_visits", "INSERT")).toBe(true);
+    expect(await privilege("field_visits", "UPDATE")).toBe(false);
+  });
+
+  it("only marks a challenge or a prepared approval used, and never updates a commitment", async () => {
+    const columnPrivilege = async (
+      table: string,
+      column: string,
+    ): Promise<boolean> => {
+      const result = await t.admin.execute(
+        sql`select has_column_privilege('lokartha_app', ${table}, ${column}, 'UPDATE') as allowed`,
+      );
+      return rowsOf<{ allowed: boolean }>(result)[0]?.allowed ?? false;
+    };
+    for (const table of ["wallet_challenges", "prepared_approvals"]) {
+      expect(await privilege(table, "SELECT"), table).toBe(true);
+      expect(await privilege(table, "INSERT"), table).toBe(true);
+      expect(await privilege(table, "UPDATE"), table).toBe(false);
+      expect(await columnPrivilege(table, "used_at"), table).toBe(true);
+      expect(await columnPrivilege(table, "nonce"), table).toBe(false);
+    }
+    expect(await privilege("koperasi_commitments", "SELECT")).toBe(true);
+    expect(await privilege("koperasi_commitments", "INSERT")).toBe(true);
+    expect(await privilege("koperasi_commitments", "UPDATE")).toBe(false);
+    expect(await columnPrivilege("koperasi_commitments", "commitment")).toBe(
+      false,
+    );
+  });
 
   it("still updates the tables the app rewrites", async () => {
     for (const table of ["consents", "kyc_documents", "ics_inputs", "users"]) {

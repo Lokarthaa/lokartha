@@ -4,6 +4,8 @@ export default defineConfig({
   test: {
     // PGlite migrations per test file are slow under parallel load.
     testTimeout: 30_000,
+    // Deploys the contracts once for the API chain tests; set LOKARTHA_SKIP_CHAIN=1 to skip it.
+    globalSetup: ["apps/api/test/global-setup.ts"],
     include: [
       "packages/*/src/**/*.test.ts",
       "apps/*/src/**/*.test.ts",

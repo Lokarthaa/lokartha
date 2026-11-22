@@ -136,3 +136,44 @@ export function requireOfficerOf(
 ): Promise<ApplicationRow> {
   return requireStaffOf(c, applicationId, ["koperasi_officer"]);
 }
+
+/**
+ * The application, for an officer of its koperasi who is not its borrower:
+ * an officer cannot act on their own application (404, like any other
+ * authorization failure).
+ */
+export async function requireReviewerOf(
+  c: Context<AppEnv>,
+  applicationId: string,
+): Promise<ApplicationRow> {
+  return rejectApplicant(c, await requireOfficerOf(c, applicationId));
+}
+
+/**
+ * Like `requireReviewerOf`, for the signers of an approve: an officer or a
+ * manager of the koperasi, never the applicant.
+ */
+export async function requireApproverOf(
+  c: Context<AppEnv>,
+  applicationId: string,
+): Promise<ApplicationRow> {
+  return rejectApplicant(
+    c,
+    await requireStaffOf(c, applicationId, [
+      "koperasi_officer",
+      "koperasi_manager",
+    ]),
+  );
+}
+
+async function rejectApplicant(
+  c: Context<AppEnv>,
+  application: ApplicationRow,
+): Promise<ApplicationRow> {
+  const [borrower] = await c.var.db
+    .select({ userId: borrowers.userId })
+    .from(borrowers)
+    .where(eq(borrowers.id, application.borrowerId));
+  if (borrower?.userId === c.var.user.id) throw new NotFound();
+  return application;
+}

@@ -112,6 +112,12 @@ contract AttestationRegistryTest is Test {
         assertEq(recordedAt, uint64(block.timestamp));
     }
 
+    function test_periodAgeLimitsArePinned() public pure {
+        // The API mirrors this bound (less a day); changing it is a decision for both sides.
+        assertEq(Limits.MAX_PERIOD_AGE, 45 days);
+        assertEq(Limits.ATTESTATION_TTL, 30 days);
+    }
+
     function test_record_allowsPeriodEndEqualToNow() public {
         AttestationInput memory a = _input();
         a.periodEnd = uint64(block.timestamp);

@@ -28,6 +28,7 @@ import {
   type SeededKoperasi,
   seedBorrowerMember,
   seedKoperasi,
+  seedPool,
   type TestApp,
   testApp,
   testConfig,
@@ -624,11 +625,28 @@ describe("POST /applications/:id/proofs, freshness", () => {
     expect(await response.json()).toEqual({ error: "STALE_DATA" });
   });
 
-  it("accepts payroll whose last slip is two months before the application month", async () => {
+  it("answers 422 STALE_DATA for payroll whose last slip is two months before the application month", async () => {
     const enrolled = await warung();
     const slips = {
       employerName: "CV KARYA BANGUN TIRUAN",
       slips: ["2026-07", "2026-08", "2026-09"].map((month) => ({
+        month,
+        netSalary: 5_000_000,
+      })),
+    };
+    const response = await submit(
+      enrolled,
+      await makeProof(bergaji, "payroll", enrolled, { payload: slips }),
+    );
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({ error: "STALE_DATA" });
+  });
+
+  it("accepts payroll whose last slip is the month right before the application month", async () => {
+    const enrolled = await warung();
+    const slips = {
+      employerName: "CV KARYA BANGUN TIRUAN",
+      slips: ["2026-08", "2026-09", "2026-10"].map((month) => ({
         month,
         netSalary: 5_000_000,
       })),
@@ -898,6 +916,7 @@ describe("proof intake after creating the application over HTTP", () => {
     const e = await testApp({ devWitnesses: DEV_WITNESSES }, NOW_MS);
     try {
       const koperasi = await seedKoperasi(e, "alpha");
+      await seedPool(e, koperasi.koperasiId);
       await seedBorrowerMember(
         e,
         koperasi.koperasiId,

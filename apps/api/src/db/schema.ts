@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   bigint,
+  bigserial,
   boolean,
   check,
   date,
@@ -11,6 +12,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -30,26 +32,147 @@ export const CONSENT_KINDS = [
   "cashflow_scoring",
   "credit_history_review",
 ] as const;
-export const APPLICATION_STATUSES = ["draft", "submitted"] as const;
+export const APPLICATION_STATUSES = [
+  "draft",
+  "submitted",
+  "under_review",
+  "approved",
+  "rejected",
+  "cancelled",
+  "active",
+] as const;
+/** The koperasi approvals an officer signs (the contract's `Action` names). */
+export const APPROVAL_ACTIONS = [
+  "StartReview",
+  "Approve",
+  "Reject",
+  "Reverify",
+  "Cancel",
+] as const;
+/** Who signs an approval: the pool governance's `Officer` and `Manager` roles. */
+export const SIGNER_KINDS = ["officer", "manager"] as const;
+export const DECISION_KINDS = ["approve"] as const;
+export const DECISION_STATUSES = ["open", "submitted", "superseded"] as const;
+export const COMMITMENT_KINDS = [
+  "application",
+  "consent",
+  "feature",
+  "decision",
+  "terms",
+] as const;
+/** The evidence kinds put on chain; iDeb never is. */
+export const ATTESTED_KINDS = ["bank", "qris", "payroll"] as const;
 export const PROOF_KINDS = ["bank", "qris", "payroll", "ideb"] as const;
 export const KYC_STATUSES = ["pending", "verified", "failed"] as const;
+export const RELAYER_SENDERS = [
+  "relayer",
+  "attestor",
+  "scorer",
+  "bridge",
+] as const;
+export const RELAYER_JOB_STATUSES = [
+  "queued",
+  // Signed and stored, not yet known to be broadcast.
+  "sending",
+  "sent",
+  "confirmed",
+  "reverted",
+  "failed",
+  // The transaction was mined and is ours, but the handler of its kind kept
+  // throwing: nothing is held back (the nonce is spent), and a requeue runs
+  // the handler again.
+  "handler_failed",
+  // A call that reverted after an earlier attempt failed to reach the node;
+  // a person must check it before it is requeued.
+  "needs_reconcile",
+] as const;
 
 const inList = (column: string, values: readonly string[]) =>
   sql.raw(`"${column}" in (${values.map((v) => `'${v}'`).join(", ")})`);
 
-export const users = pgTable("users", {
-  id: id(),
-  privyDid: text("privy_did").notNull().unique(),
-  isAdmin: boolean("is_admin").notNull().default(false),
-  createdAt: createdAt(),
-});
+export const users = pgTable(
+  "users",
+  {
+    id: id(),
+    privyDid: text("privy_did").notNull().unique(),
+    isAdmin: boolean("is_admin").notNull().default(false),
+    // EIP-55 checksummed, set once by a signed challenge (never replaced by the user).
+    walletAddress: text("wallet_address"),
+    walletBoundAt: timestamp("wallet_bound_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    // One user per address, whatever the casing it was written in.
+    uniqueIndex("users_wallet_address_lower_key").on(
+      sql`lower(${t.walletAddress})`,
+    ),
+  ],
+);
+
+/** One-time messages a user signs with their wallet to bind it to the account. */
+export const walletChallenges = pgTable(
+  "wallet_challenges",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    nonce: text("nonce").notNull().unique(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("wallet_challenges_user_idx").on(t.userId, t.createdAt)],
+);
 
 export const koperasi = pgTable("koperasi", {
   id: id(),
   name: text("name").notNull(),
   slug: text("slug").notNull().unique(),
-  poolAddress: text("pool_address"),
+  poolAddress: text("pool_address").unique(),
+  governanceAddress: text("governance_address").unique(),
   dsrLimitBps: integer("dsr_limit_bps").notNull().default(3500),
+  createdAt: createdAt(),
+});
+
+/**
+ * Salted commitments of a koperasi that go on chain (the withdrawal account
+ * reference). The salt is stored encrypted and never leaves the database.
+ */
+export const koperasiCommitments = pgTable(
+  "koperasi_commitments",
+  {
+    id: id(),
+    koperasiId: uuid("koperasi_id")
+      .notNull()
+      .references(() => koperasi.id),
+    kind: text("kind").notNull(),
+    saltEnc: text("salt_enc").notNull(),
+    commitment: text("commitment").notNull(),
+    preimageHash: text("preimage_hash").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("koperasi_commitments_koperasi_kind_key").on(t.koperasiId, t.kind),
+  ],
+);
+
+/**
+ * The `createPool` transactions prepared for a koperasi. `args_hashes` holds
+ * the keccak256 of each one's calldata: the admin's own transaction is
+ * accepted only if it carries exactly one of these calls. `tx_hash` is set
+ * once that transaction is accepted.
+ */
+export const poolProvisioning = pgTable("pool_provisioning", {
+  id: id(),
+  koperasiId: uuid("koperasi_id")
+    .notNull()
+    .unique()
+    .references(() => koperasi.id),
+  // Every call prepared for this koperasi, as keccak256 of its calldata: the
+  // call the admin sends may be any of them, not only the latest.
+  argsHashes: jsonb("args_hashes").$type<string[]>().notNull().default([]),
+  txHash: text("tx_hash"),
   createdAt: createdAt(),
 });
 
@@ -95,6 +218,8 @@ export const borrowers = pgTable(
     businessName: text("business_name"),
     businessType: text("business_type"),
     address: text("address"),
+    /** Encrypted `{ lat, lng }` of the business: location data is personal data. */
+    businessLocationEnc: text("business_location_enc"),
     createdAt: createdAt(),
   },
   (t) => [
@@ -176,6 +301,44 @@ export const applications = pgTable(
   ],
 );
 
+/**
+ * The salted commitments of an application that go on chain. The salt is kept
+ * encrypted and never leaves the database; `preimage_hash` is the unsalted
+ * hash of what was committed, kept to prove the preimage later. The kinds
+ * `feature` and `decision` can be committed again for another preimage, as a
+ * new `version`; the highest version is the current one. The other kinds are
+ * written once.
+ */
+export const chainCommitments = pgTable(
+  "chain_commitments",
+  {
+    id: id(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id),
+    kind: text("kind").notNull(),
+    saltEnc: text("salt_enc").notNull(),
+    // 1 for a write-once kind; `feature` and `decision` count up when their preimage changes.
+    version: integer("version").notNull().default(1),
+    commitment: text("commitment").notNull(),
+    preimageHash: text("preimage_hash").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("chain_commitments_application_kind_version_key").on(
+      t.applicationId,
+      t.kind,
+      t.version,
+    ),
+    check("chain_commitments_kind_check", inList("kind", COMMITMENT_KINDS)),
+    // Only these kinds can be committed again.
+    check(
+      "chain_commitments_version_check",
+      sql`${t.version} = 1 or ${t.kind} in ('feature', 'decision')`,
+    ),
+  ],
+);
+
 export const sourceProofs = pgTable(
   "source_proofs",
   {
@@ -247,20 +410,65 @@ export const icsInputs = pgTable("ics_inputs", {
   createdAt: createdAt(),
 });
 
-export const creditScores = pgTable("credit_scores", {
-  id: id(),
-  // One recommendation per application: it is computed once and then reused.
-  applicationId: uuid("application_id")
-    .notNull()
-    .unique()
-    .references(() => applications.id),
-  result: jsonb("result").notNull(),
-  // Canonical hash of the ics_inputs row the result was scored from.
-  inputHash: text("input_hash").notNull(),
-  rulesVersion: text("rules_version").notNull(),
-  rulesHash: text("rules_hash").notNull(),
-  createdAt: createdAt(),
-});
+/**
+ * The ICS score of an application. Only one is live at a time (the partial
+ * unique index); a reverification request marks it `superseded_at`, which
+ * makes the scoring service treat it as absent, so the application is scored
+ * again from the evidence that follows. A superseded row stays as history.
+ */
+export const creditScores = pgTable(
+  "credit_scores",
+  {
+    id: id(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id),
+    result: jsonb("result").notNull(),
+    // Canonical hash of the ics_inputs row the result was scored from.
+    inputHash: text("input_hash").notNull(),
+    rulesVersion: text("rules_version").notNull(),
+    rulesHash: text("rules_hash").notNull(),
+    supersededAt: timestamp("superseded_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("credit_scores_live_application_key")
+      .on(t.applicationId)
+      .where(sql`${t.supersededAt} is null`),
+  ],
+);
+
+/**
+ * The ICS scores the SCORER key signed for the pool, one row per signature,
+ * never changed. An application gets a new row when the latest one nears its
+ * deadline or no longer matches its evidence; the latest row is the current
+ * one. `score` holds the EIP-712 `Score` message with its bigints as decimal
+ * strings, `attestation_ids` the ordered ids behind its `attestationsHash`,
+ * `digest` what the factory computes from it and `nonce` the random uint256
+ * the factory burns when the pool consumes the score. A superseded row is
+ * never the current one.
+ */
+export const signedScores = pgTable(
+  "signed_scores",
+  {
+    id: id(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id),
+    score: jsonb("score").notNull(),
+    attestationIds: jsonb("attestation_ids").$type<string[]>().notNull(),
+    signature: text("signature").notNull(),
+    digest: text("digest").notNull(),
+    nonce: text("nonce").notNull(),
+    deadline: timestamp("deadline", { withTimezone: true }).notNull(),
+    // Set when a reverification request replaced the score it was signed for.
+    supersededAt: timestamp("superseded_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("signed_scores_application_idx").on(t.applicationId, t.createdAt),
+  ],
+);
 
 export const creditObservations = pgTable("credit_observations", {
   id: id(),
@@ -297,7 +505,43 @@ export const creditReviews = pgTable("credit_reviews", {
   overrideReason: text("override_reason"),
   signedAt: timestamp("signed_at", { withTimezone: true }).notNull(),
   signatureHash: text("signature_hash").notNull(),
+  // The database's own clock, comparable with the time a score was stored.
+  createdAt: createdAt(),
 });
+
+/**
+ * An officer's field visit: the 5C form, the photo's metadata (the picture is
+ * not stored here), and where the officer was, encrypted. Only the distance to
+ * the business and the flags are read back out; a visit is never changed.
+ */
+export const fieldVisits = pgTable(
+  "field_visits",
+  {
+    id: id(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id),
+    officerUserId: uuid("officer_user_id")
+      .notNull()
+      .references(() => users.id),
+    form: jsonb("form").notNull(),
+    photoMeta: jsonb("photo_meta").notNull(),
+    /** Encrypted `{ lat, lng }` of the visit. */
+    locationEnc: text("location_enc").notNull(),
+    /** Metres from the business; null when the business has no location. */
+    distanceM: integer("distance_m"),
+    flags: jsonb("flags").$type<string[]>().notNull(),
+    capturedAt: timestamp("captured_at", { withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("field_visits_application_idx").on(t.applicationId, t.createdAt),
+    // Finds an earlier visit that used the same photo.
+    index("field_visits_photo_sha256_idx").on(
+      sql`(${t.photoMeta} ->> 'sha256')`,
+    ),
+  ],
+);
 
 export const auditLog = pgTable(
   "audit_log",
@@ -311,4 +555,372 @@ export const auditLog = pgTable(
     meta: jsonb("meta"),
   },
   (t) => [index("audit_log_action_object_idx").on(t.action, t.objectId)],
+);
+
+/**
+ * The relayer's queue of contract transactions. `args` holds bigints as
+ * decimal strings (restored with the ABI) and `receipt` a compact summary of
+ * the confirmed transaction. Neither is ever shown to a client.
+ */
+export const relayerJobs = pgTable(
+  "relayer_jobs",
+  {
+    id: id(),
+    kind: text("kind").notNull(),
+    idempotencyKey: text("idempotency_key").notNull().unique(),
+    sender: text("sender").notNull(),
+    toAddress: text("to_address").notNull(),
+    functionName: text("function_name").notNull(),
+    // A symbolic name resolved to an ABI in code, never a raw ABI.
+    abiRef: text("abi_ref").notNull(),
+    args: jsonb("args").notNull(),
+    applicationId: uuid("application_id").references(() => applications.id),
+    koperasiId: uuid("koperasi_id").references(() => koperasi.id),
+    status: text("status").notNull().default("queued"),
+    // The signed transaction, stored before it is broadcast, so a retry sends
+    // the very same bytes (and hash) instead of a second transaction.
+    rawTx: text("raw_tx"),
+    txHash: text("tx_hash"),
+    // Hashes of earlier signed versions of the same call (replaced with
+    // bumped fees), kept so a receipt for any of them is still found.
+    supersededTxHashes: jsonb("superseded_tx_hashes")
+      .$type<string[]>()
+      .notNull()
+      .default([]),
+    nonce: integer("nonce"),
+    attempts: integer("attempts").notNull().default(0),
+    // Null means due now.
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }),
+    lastError: text("last_error"),
+    receipt: jsonb("receipt"),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    check("relayer_jobs_sender_check", inList("sender", RELAYER_SENDERS)),
+    check("relayer_jobs_status_check", inList("status", RELAYER_JOB_STATUSES)),
+    index("relayer_jobs_status_idx").on(t.status, t.createdAt),
+  ],
+);
+
+/**
+ * The on-chain attestation of one kind of assembled evidence (bank, qris or
+ * payroll) of an application, made when its features are extracted. The
+ * `nullifier` is an HMAC over the kind and the sorted claim identifiers used,
+ * as bytes32 hex: the same evidence always gives the same row. It is also the
+ * attestation id on chain; `attestation_id` is filled from the registry's
+ * event once the job is confirmed. The commitment's salt is kept encrypted.
+ */
+export const attestations = pgTable(
+  "attestations",
+  {
+    id: id(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id),
+    kind: text("kind").notNull(),
+    attestationId: text("attestation_id").unique(),
+    commitment: text("commitment").notNull(),
+    saltEnc: text("salt_enc").notNull(),
+    // Epoch seconds at 00:00 UTC of the day after the evidence period.
+    periodEnd: integer("period_end").notNull(),
+    nullifier: text("nullifier").notNull().unique(),
+    relayerJobId: uuid("relayer_job_id").references(() => relayerJobs.id),
+    // The block time of the confirmed `record`: the registry's own recordedAt.
+    recordedAt: timestamp("recorded_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("attestations_application_kind_nullifier_key").on(
+      t.applicationId,
+      t.kind,
+      t.nullifier,
+    ),
+    check("attestations_kind_check", inList("kind", ATTESTED_KINDS)),
+  ],
+);
+
+/**
+ * An approval the API prepared for an officer to sign: the exact values the
+ * typed data holds. The signature is accepted only for a prepared row that is
+ * unused and unexpired, once. `commitment` is the salted commitment that
+ * `params_hash` covers (reject and reverify), null for the other actions.
+ */
+export const preparedApprovals = pgTable(
+  "prepared_approvals",
+  {
+    id: id(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    action: text("action").notNull(),
+    // The random uint256 of the typed data, as a decimal string.
+    nonce: text("nonce").notNull(),
+    paramsHash: text("params_hash").notNull(),
+    commitment: text("commitment"),
+    // Hash of the written reason, to hand the same unused preparation out again.
+    reasonHash: text("reason_hash"),
+    // The written reason of a reject or reverify, encrypted next to its hash.
+    reasonEnc: text("reason_enc"),
+    // The role the signer signs as; an approval is verified against it.
+    signerRole: text("signer_role").notNull().default("officer"),
+    // The decision an Approve is prepared for; its params hash covers it.
+    decisionId: uuid("decision_id").references(() => decisions.id),
+    deadline: timestamp("deadline", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("prepared_approvals_user_nonce_key").on(t.userId, t.nonce),
+    check(
+      "prepared_approvals_action_check",
+      inList("action", APPROVAL_ACTIONS),
+    ),
+    check(
+      "prepared_approvals_signer_role_check",
+      inList("signer_role", SIGNER_KINDS),
+    ),
+  ],
+);
+
+/**
+ * A koperasi approval whose signature the server verified against the
+ * signer's bound wallet and their role on chain, kept as it was sent to the
+ * pool. A signer's nonce is used once, here as on chain.
+ */
+export const signedApprovals = pgTable(
+  "signed_approvals",
+  {
+    id: id(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id),
+    action: text("action").notNull(),
+    signerUserId: uuid("signer_user_id")
+      .notNull()
+      .references(() => users.id),
+    // EIP-55 checksummed.
+    signerAddress: text("signer_address").notNull(),
+    paramsHash: text("params_hash").notNull(),
+    nonce: text("nonce").notNull(),
+    deadline: timestamp("deadline", { withTimezone: true }).notNull(),
+    signature: text("signature").notNull(),
+    // Null while an Approve waits for the other signer.
+    consumedByJobId: uuid("consumed_by_job_id").references(
+      () => relayerJobs.id,
+    ),
+    signerRole: text("signer_role").notNull().default("officer"),
+    decisionId: uuid("decision_id").references(() => decisions.id),
+    // Set when the signer signed again because this signature ran out before the
+    // decision was complete; the row stays as history.
+    supersededAt: timestamp("superseded_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("signed_approvals_signer_nonce_key").on(t.signerAddress, t.nonce),
+    check("signed_approvals_action_check", inList("action", APPROVAL_ACTIONS)),
+    check(
+      "signed_approvals_signer_role_check",
+      inList("signer_role", SIGNER_KINDS),
+    ),
+    // One live signature per role for a decision.
+    uniqueIndex("signed_approvals_decision_role_key")
+      .on(t.decisionId, t.signerRole)
+      .where(sql`${t.decisionId} is not null and ${t.supersededAt} is null`),
+  ],
+);
+
+/**
+ * An officer's decision on an application. Only one is open at a time: a new
+ * decision, a new signed score or a reverification supersedes the open one,
+ * and an approval signed for a superseded decision is never sent. `principal`
+ * is in rupiah. `commitment_id` and `signed_score_id` name the exact rows the
+ * decision's on-chain commitment and score digest come from, and
+ * `manager_required` is whether the principal was above the pool's single
+ * approval limit when it was decided.
+ */
+export const decisions = pgTable(
+  "decisions",
+  {
+    id: id(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id),
+    kind: text("kind").notNull(),
+    principal: integer("principal").notNull(),
+    termWeeks: integer("term_weeks").notNull(),
+    reasonHash: text("reason_hash").notNull(),
+    // The written reason, encrypted next to its hash (null for older rows).
+    reasonEnc: text("reason_enc"),
+    overrideReason: text("override_reason"),
+    decidedBy: uuid("decided_by")
+      .notNull()
+      .references(() => users.id),
+    commitmentId: uuid("commitment_id")
+      .notNull()
+      .references(() => chainCommitments.id),
+    signedScoreId: uuid("signed_score_id")
+      .notNull()
+      .references(() => signedScores.id),
+    managerRequired: boolean("manager_required").notNull(),
+    status: text("status").notNull().default("open"),
+    relayerJobId: uuid("relayer_job_id").references(() => relayerJobs.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check("decisions_kind_check", inList("kind", DECISION_KINDS)),
+    check("decisions_status_check", inList("status", DECISION_STATUSES)),
+    uniqueIndex("decisions_open_application_key")
+      .on(t.applicationId, t.kind)
+      .where(sql`${t.status} = 'open'`),
+    index("decisions_application_idx").on(t.applicationId, t.createdAt),
+  ],
+);
+
+/**
+ * The terms a borrower confirmed for an approved loan. Written once: the
+ * schedule is what the borrower saw, `terms_commitment_id` names the salted
+ * commitment that went on chain, and `off_ramp_ref` is the salted commitment of
+ * the borrower's disbursement account (its salt kept encrypted) that
+ * `disburse` carries. Amounts are rupiah.
+ */
+export const loanTerms = pgTable("loan_terms", {
+  id: id(),
+  applicationId: uuid("application_id")
+    .notNull()
+    .unique()
+    .references(() => applications.id),
+  principal: integer("principal").notNull(),
+  termWeeks: integer("term_weeks").notNull(),
+  weeklyInstallment: integer("weekly_installment").notNull(),
+  totalDue: integer("total_due").notNull(),
+  schedule: jsonb("schedule").notNull(),
+  askedForOtherFees: boolean("asked_for_other_fees").notNull(),
+  confirmedAt: timestamp("confirmed_at", { withTimezone: true }).notNull(),
+  termsCommitmentId: uuid("terms_commitment_id")
+    .notNull()
+    .references(() => chainCommitments.id),
+  offRampRef: text("off_ramp_ref").notNull(),
+  offRampSaltEnc: text("off_ramp_salt_enc").notNull(),
+  createdAt: createdAt(),
+});
+
+export const FIAT_ACCOUNT_OWNERS = [
+  "borrower",
+  "koperasi",
+  "koperasi_escrow",
+] as const;
+export const FIAT_LEDGER_KINDS = [
+  "disbursement",
+  "disbursement_escrow",
+  "koperasi_deposit",
+] as const;
+export const FIAT_DEPOSIT_STATUSES = [
+  "pending",
+  "settled",
+  "rejected",
+] as const;
+
+/**
+ * A play-money Rupiah account of a borrower, of a koperasi's virtual account
+ * (`koperasi`) or of its escrow (`koperasi_escrow`, the account the pool's
+ * tokens mirror). `balance` (rupiah) never goes below zero and only moves
+ * together with a `fiat_ledger` row.
+ */
+export const fiatAccounts = pgTable(
+  "fiat_accounts",
+  {
+    id: id(),
+    ownerKind: text("owner_kind").notNull(),
+    borrowerId: uuid("borrower_id")
+      .unique()
+      .references(() => borrowers.id),
+    koperasiId: uuid("koperasi_id").references(() => koperasi.id),
+    balance: bigint("balance", { mode: "number" }).notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check(
+      "fiat_accounts_owner_check",
+      inList("owner_kind", FIAT_ACCOUNT_OWNERS),
+    ),
+    check("fiat_accounts_balance_check", sql`${t.balance} >= 0`),
+    check(
+      "fiat_accounts_one_owner_check",
+      sql`(${t.ownerKind} = 'borrower' and ${t.borrowerId} is not null and ${t.koperasiId} is null) or (${t.ownerKind} in ('koperasi', 'koperasi_escrow') and ${t.koperasiId} is not null and ${t.borrowerId} is null)`,
+    ),
+    // A koperasi has one account of each kind.
+    unique("fiat_accounts_owner_koperasi_unique").on(t.ownerKind, t.koperasiId),
+  ],
+);
+
+/**
+ * Every change of a Rupiah balance, append-only (a trigger rejects UPDATE and
+ * DELETE). `amount` is signed and never zero: a credit is positive, a debit
+ * negative. Each row cites the confirmed relayer job whose receipt carried the
+ * event that justifies it, and an idempotency key that makes it happen once.
+ * The legs of one job sum to zero, except a deposit, whose cash arrives from
+ * outside the ledger (the bank, recorded in `fiat_deposits`).
+ */
+export const fiatLedger = pgTable(
+  "fiat_ledger",
+  {
+    id: id(),
+    // The order the rows were appended in (created_at ties inside a transaction).
+    seq: bigserial("seq", { mode: "number" }).notNull(),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => fiatAccounts.id),
+    kind: text("kind").notNull(),
+    amount: bigint("amount", { mode: "number" }).notNull(),
+    balanceAfter: bigint("balance_after", { mode: "number" }).notNull(),
+    relayerJobId: uuid("relayer_job_id")
+      .notNull()
+      .references(() => relayerJobs.id),
+    idempotencyKey: text("idempotency_key").notNull().unique(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check("fiat_ledger_kind_check", inList("kind", FIAT_LEDGER_KINDS)),
+    check("fiat_ledger_amount_check", sql`${t.amount} <> 0`),
+    // One leg per account for a job: a job moves each account once.
+    unique("fiat_ledger_job_account_key").on(t.relayerJobId, t.accountId),
+    index("fiat_ledger_account_idx").on(t.accountId, t.createdAt),
+  ],
+);
+
+/**
+ * A cash deposit to a koperasi's virtual account, recorded by its manager and
+ * settled by an admin, who has it minted to the pool. `ref` is the bank's
+ * reference and is never recorded twice.
+ */
+export const fiatDeposits = pgTable(
+  "fiat_deposits",
+  {
+    id: id(),
+    koperasiId: uuid("koperasi_id")
+      .notNull()
+      .references(() => koperasi.id),
+    amount: bigint("amount", { mode: "number" }).notNull(),
+    ref: text("ref").notNull().unique(),
+    status: text("status").notNull().default("pending"),
+    recordedBy: uuid("recorded_by")
+      .notNull()
+      .references(() => users.id),
+    settleJobId: uuid("settle_job_id").references(() => relayerJobs.id),
+    settledAt: timestamp("settled_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check(
+      "fiat_deposits_status_check",
+      inList("status", FIAT_DEPOSIT_STATUSES),
+    ),
+    check("fiat_deposits_amount_check", sql`${t.amount} > 0`),
+  ],
 );

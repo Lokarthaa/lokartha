@@ -1,0 +1,1 @@
+ALTER TABLE "prepared_approvals" ADD COLUMN "reason_hash" text;

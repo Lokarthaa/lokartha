@@ -62,7 +62,13 @@ describe("migrations", () => {
       return rowsOf<{ n: number }>(result)[0]?.n ?? -1;
     };
     const before = await count();
-    expect(before).toBe(8);
+    const journal = JSON.parse(
+      readFileSync(
+        new URL("../../drizzle/meta/_journal.json", import.meta.url),
+        "utf8",
+      ),
+    ) as { entries: unknown[] };
+    expect(before).toBe(journal.entries.length);
     await migrate(t.admin);
     expect(await count()).toBe(before);
   });

@@ -29,8 +29,12 @@ const SECONDS_PER_DAY = 86_400;
 const DEFAULT_MAX_AGE_S = SECONDS_PER_DAY;
 /** Bank and QRIS data must reach back to this many days before the application. */
 const CASHFLOW_FRESH_DAYS = 30;
-/** How many months before the application month a payroll slip may be the last. */
-const PAYROLL_FRESH_MONTHS = 2;
+/**
+ * The last payroll slip must be the month right before the application month:
+ * its attestation period ends the day after, and the registry's window is
+ * measured from there.
+ */
+const PAYROLL_FRESH_MONTHS = 1;
 const IDEB_FRESH_S = 30 * SECONDS_PER_DAY;
 /** The unique constraints that make a proof single-use. */
 const PROOF_UNIQUE_CONSTRAINTS = [

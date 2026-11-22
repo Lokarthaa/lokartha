@@ -20,6 +20,7 @@ import { decryptJson } from "../crypto";
 import { createIcsStore } from "../db/ics-store";
 import {
   applications,
+  attestations,
   auditLog,
   borrowers,
   consents,
@@ -28,6 +29,7 @@ import {
   extractedFeatures,
   icsInputs,
   koperasi as koperasiTable,
+  relayerJobs,
   users,
 } from "../db/schema";
 import {
@@ -241,7 +243,12 @@ async function scored(
   expect((await features(enrolled)).status).toBe(201);
   const response = await score(enrolled);
   expect(response.status).toBe(201);
-  return (await response.json()) as IcsResult;
+  // No pool is confirmed on chain here, so the score is not signed yet.
+  const { signed, ...result } = (await response.json()) as IcsResult & {
+    signed: boolean;
+  };
+  expect(signed).toBe(false);
+  return result;
 }
 
 const lancar = generatePersona("warung_qris_lancar");
@@ -454,12 +461,26 @@ describe("POST /applications/:id/features", () => {
       "2025-11-01",
       120,
     );
+    // The application is dated 2026-03-10, so the clock is too: evidence that
+    // ended in February is fresh for the registry only on a clock near it.
+    const MARCH_10_MS = Date.UTC(2026, 2, 10);
+    let outer: TestApp;
+    beforeAll(async () => {
+      outer = t;
+      t = await testApp({ devWitnesses: DEV_WITNESSES }, MARCH_10_MS);
+    });
+    afterAll(async () => {
+      await t.close();
+      t = outer;
+    });
+
     async function proveMonths(
       enrolled: Enrolled,
       months: string[],
     ): Promise<void> {
       for (const month of months) {
         await prove(enrolled, lancar, "bank", {
+          timestampS: MARCH_10_MS / 1000 - 60,
           month,
           payload: statementOfMonth(winter, month),
         });
@@ -581,6 +602,40 @@ describe("POST /applications/:id/features", () => {
   });
 });
 
+describe("POST /applications/:id/features, attestation freshness", () => {
+  it("answers 422 STALE_DATA and writes nothing when the evidence is too old for the registry", async () => {
+    const enrolled = await enroll(await koperasi(), WARUNG);
+    // Ends on the oldest day the intake takes (application date less 30 days);
+    // the test clock runs 20 days past the application date, so the period
+    // ended 49 days ago, past the registry's 45 days less a day.
+    const oldest = addDays(PERSONA_APPLICATION_DATE, -30);
+    const statement = {
+      ...lancar.statement,
+      periodEnd: oldest,
+      transactions: lancar.statement.transactions.filter(
+        (tx) => tx.date <= oldest,
+      ),
+    };
+    await prove(enrolled, lancar, "bank", { payload: statement });
+    const response = await features(enrolled);
+    expect(response.status).toBe(422);
+    expect(await errorOf(response)).toBe("STALE_DATA");
+    expect(await t.db.select().from(extractedFeatures)).toHaveLength(0);
+    expect(await t.db.select().from(attestations)).toHaveLength(0);
+    expect(await t.db.select().from(relayerJobs)).toHaveLength(0);
+  });
+
+  it("accepts a full-period bank statement and payroll of the month before", async () => {
+    const bergaji = generatePersona("pekerja_informal_bergaji");
+    const enrolled = await enroll(await koperasi(), WARUNG);
+    await prove(enrolled, bergaji, "bank");
+    await prove(enrolled, bergaji, "payroll");
+    expect((await features(enrolled)).status).toBe(201);
+    const rows = await t.db.select().from(attestations);
+    expect(rows.map((row) => row.kind).sort()).toEqual(["bank", "payroll"]);
+  });
+});
+
 describe("POST /applications/:id/scores", () => {
   it("scores warung_qris_lancar as grade A, equal to the shared package", async () => {
     const enrolled = await enroll(await koperasi(), WARUNG);
@@ -614,7 +669,7 @@ describe("POST /applications/:id/scores", () => {
     const first = await scored(enrolled, lancar);
     const again = await score(enrolled);
     expect(again.status).toBe(200);
-    expect(await again.json()).toEqual(first);
+    expect(await again.json()).toEqual({ ...first, signed: false });
     expect(await t.db.select().from(creditScores)).toHaveLength(1);
     expect(
       await t.db
@@ -643,7 +698,7 @@ describe("POST /applications/:id/scores", () => {
     // The stored score is untouched and still replays.
     const again = await score(enrolled);
     expect(again.status).toBe(200);
-    expect(await again.json()).toEqual(first);
+    expect(await again.json()).toEqual({ ...first, signed: false });
   });
 
   it("answers 409 FEATURES_CHANGED when the inputs differ from the scored ones", async () => {
@@ -666,7 +721,11 @@ describe("POST /applications/:id/scores", () => {
     expect(await errorOf(response)).toBe("FEATURES_CHANGED");
     // The stored score is untouched and still readable, flagged stale.
     const stored = await getScore(enrolled);
-    expect(await stored.json()).toEqual({ ...first, stale: true });
+    expect(await stored.json()).toEqual({
+      ...first,
+      stale: true,
+      signed: false,
+    });
   });
 
   it("scores warung_kol3_arus_kas_bagus as A: ICS ignores iDeb", async () => {
@@ -816,7 +875,11 @@ describe("GET /applications/:id/scores", () => {
     for (const did of [enrolled.did, seeded.officerDid]) {
       const response = await getScore(enrolled, did);
       expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ ...result, stale: false });
+      expect(await response.json()).toEqual({
+        ...result,
+        stale: false,
+        signed: false,
+      });
     }
     expect((await getScore(enrolled, STRANGER)).status).toBe(404);
     expect((await getScore(enrolled, null)).status).toBe(401);

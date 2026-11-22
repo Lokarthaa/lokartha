@@ -1,0 +1,1 @@
+ALTER TABLE "relayer_jobs" ADD COLUMN "superseded_tx_hashes" jsonb DEFAULT '[]'::jsonb NOT NULL;

@@ -1,17 +1,25 @@
 import { and, eq } from "drizzle-orm";
+import { keccak256, stringToBytes } from "viem";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { loanIdOf } from "../chain/ids";
+import { decryptJson, sha256Hex } from "../crypto";
 import {
   applications,
   auditLog,
+  chainCommitments,
   consents,
+  koperasi,
   koperasiMembers,
+  relayerJobs,
 } from "../db/schema";
 import {
   type SeededKoperasi,
   seedBorrowerMember,
   seedKoperasi,
+  seedPool,
   type TestApp,
   testApp,
+  testConfig,
 } from "../test/app";
 
 let t: TestApp;
@@ -83,6 +91,7 @@ async function grantBoth(did: string, koperasiId: string): Promise<void> {
 /** A koperasi whose member `did` is ready to apply. */
 async function ready(did = WARUNG, slug = "alpha"): Promise<SeededKoperasi> {
   const seeded = await seedKoperasi(t, slug);
+  await seedPool(t, seeded.koperasiId);
   await seedBorrowerMember(t, seeded.koperasiId, seeded.managerDid, did);
   await verifyKyc(did, seeded.koperasiId);
   await grantBoth(did, seeded.koperasiId);
@@ -132,6 +141,106 @@ describe("POST /applications", () => {
     expect(entries).toHaveLength(1);
     expect(entries[0]?.objectId).toBe(body.id);
     expect(entries[0]?.meta).toEqual({ applicationId: body.id, koperasiId });
+  });
+
+  it("is 409 POOL_NOT_READY while the koperasi has no pool, and writes nothing", async () => {
+    const seeded = await seedKoperasi(t, "alpha");
+    await seedBorrowerMember(t, seeded.koperasiId, seeded.managerDid, WARUNG);
+    await verifyKyc(WARUNG, seeded.koperasiId);
+    await grantBoth(WARUNG, seeded.koperasiId);
+    const response = await apply(WARUNG, seeded.koperasiId);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "POOL_NOT_READY" });
+    expect(await t.db.select().from(applications)).toHaveLength(0);
+    expect(await t.db.select().from(chainCommitments)).toHaveLength(0);
+    expect(await t.db.select().from(relayerJobs)).toHaveLength(0);
+  });
+
+  it("stores two salted commitments and queues the pool's submit call with them", async () => {
+    const { koperasiId } = await ready();
+    const response = await apply(WARUNG, koperasiId);
+    const created = (await response.json()) as {
+      id: string;
+      applicationRef: string;
+    };
+
+    const commitments = await t.db
+      .select()
+      .from(chainCommitments)
+      .where(eq(chainCommitments.applicationId, created.id));
+    expect(commitments.map((c) => c.kind).sort()).toEqual([
+      "application",
+      "consent",
+    ]);
+    const byKind = Object.fromEntries(commitments.map((c) => [c.kind, c]));
+    for (const row of commitments) {
+      expect(row.commitment).toMatch(/^0x[0-9a-f]{64}$/);
+      expect(row.saltEnc).toMatch(/^v1:/);
+      // Salted: the commitment is not the plain hash of what it covers.
+      expect(row.commitment).not.toBe(row.preimageHash);
+      expect(decryptJson<string>(testConfig.columnKey, row.saltEnc)).toMatch(
+        /^0x[0-9a-f]{64}$/,
+      );
+    }
+    expect(byKind.application?.preimageHash).toBe(
+      keccak256(
+        stringToBytes(
+          JSON.stringify({
+            amount: 2_000_000,
+            applicationId: created.id,
+            purposeHash: sha256Hex("stok barang"),
+            tenorWeeks: 8,
+          }),
+        ),
+      ),
+    );
+
+    // The consent commitment covers both consents, by kind order.
+    const granted = await t.db.select().from(consents);
+    const idOf = (kind: string): string =>
+      granted.find((consent) => consent.kind === kind)?.id ?? "";
+    expect(byKind.consent?.preimageHash).toBe(
+      keccak256(
+        stringToBytes(
+          JSON.stringify({
+            consents: [
+              {
+                id: idOf("cashflow_scoring"),
+                kind: "cashflow_scoring",
+                textVersion: "2026-11-v1",
+              },
+              {
+                id: idOf("credit_history_review"),
+                kind: "credit_history_review",
+                textVersion: "2026-11-v1",
+              },
+            ],
+          }),
+        ),
+      ),
+    );
+
+    const [job] = await t.db
+      .select()
+      .from(relayerJobs)
+      .where(eq(relayerJobs.applicationId, created.id));
+    expect(job).toMatchObject({
+      kind: "submit",
+      idempotencyKey: `submit:${created.id}`,
+      sender: "relayer",
+      abiRef: "koperasiPool",
+      functionName: "submit",
+      status: "queued",
+      args: [
+        loanIdOf(created.applicationRef),
+        byKind.application?.commitment,
+        byKind.consent?.commitment,
+      ],
+    });
+    const [koperasiRow] = await t.db.select().from(koperasi);
+    expect(job?.toAddress.toLowerCase()).toBe(
+      koperasiRow?.poolAddress?.toLowerCase(),
+    );
   });
 
   it("gives each application a different ref", async () => {
@@ -253,6 +362,7 @@ describe("POST /applications", () => {
     const { koperasiId } = await ready();
     for (let i = 0; i < 31; i++) await apply(WARUNG, koperasiId);
     const second = await seedKoperasi(t, "beta");
+    await seedPool(t, second.koperasiId);
     await seedBorrowerMember(t, second.koperasiId, second.managerDid, OTHER);
     await verifyKyc(OTHER, second.koperasiId);
     await grantBoth(OTHER, second.koperasiId);

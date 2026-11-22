@@ -1,9 +1,43 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
 import { loadConfig } from "./config";
 
 const hex = (byte: string): string => byte.repeat(64);
+const addr = (n: number): string => `0x${n.toString(16).padStart(40, "0")}`;
+
+const deploymentsDir = mkdtempSync(join(tmpdir(), "config-test-"));
+const DEPLOYMENTS_FILE = join(deploymentsDir, "31337.json");
+const deploymentsFor = (chainId: number): string =>
+  JSON.stringify({
+    chainId,
+    mockIdrx: addr(1),
+    attestationRegistry: addr(2),
+    koperasiPoolImplementation: addr(3),
+    poolGovernanceImplementation: addr(4),
+    koperasiPoolFactory: addr(5),
+    deployer: addr(6),
+    relayer: addr(7),
+    attestor: addr(8),
+    scorer: addr(9),
+    bridge: addr(10),
+    roleAdmin: addr(11),
+  });
+writeFileSync(DEPLOYMENTS_FILE, deploymentsFor(31337));
+const SEPOLIA_DEPLOYMENTS_FILE = join(deploymentsDir, "84532.json");
+writeFileSync(SEPOLIA_DEPLOYMENTS_FILE, deploymentsFor(84532));
+afterAll(() => rmSync(deploymentsDir, { recursive: true, force: true }));
 
 const VALID_ENV = {
+  CHAIN_RPC_URL: "http://127.0.0.1:8545",
+  CHAIN_ID: "31337",
+  DEPLOYMENTS_FILE,
+  FEE_RECIPIENT_ADDRESS: "0x5555555555555555555555555555555555555555",
+  RELAYER_PRIVATE_KEY: `0x${hex("a")}`,
+  ATTESTOR_PRIVATE_KEY: `0x${hex("b")}`,
+  SCORER_PRIVATE_KEY: `0x${hex("c")}`,
+  BRIDGE_PRIVATE_KEY: `0x${hex("d")}`,
   DATABASE_URL: "postgres://lokartha:pw@127.0.0.1:54320/lokartha",
   PRIVY_APP_ID: "app-id",
   PRIVY_VERIFICATION_KEY: "key",
@@ -31,6 +65,14 @@ describe("loadConfig", () => {
           "DEV_WITNESS_QRIS_ADDRESS",
           "DEV_WITNESS_HR_ADDRESS",
           "DEV_WITNESS_IDEB_ADDRESS",
+          "CHAIN_RPC_URL",
+          "CHAIN_ID",
+          "DEPLOYMENTS_FILE",
+          "FEE_RECIPIENT_ADDRESS",
+          "RELAYER_PRIVATE_KEY",
+          "ATTESTOR_PRIVATE_KEY",
+          "SCORER_PRIVATE_KEY",
+          "BRIDGE_PRIVATE_KEY",
         ].join("[\\s\\S]*"),
       ),
     );
@@ -181,5 +223,112 @@ describe("loadConfig", () => {
     expect(config.privyVerificationKey).toBe(
       "-----BEGIN-----\nabc\n-----END-----",
     );
+  });
+
+  describe("chain", () => {
+    it("builds the chain config with the default relayer poll interval", () => {
+      const config = loadConfig(VALID_ENV);
+      expect(config.chain.rpcUrl).toBe("http://127.0.0.1:8545");
+      expect(config.chain.chainId).toBe(31337);
+      expect(config.chain.feeRecipient).toBe(VALID_ENV.FEE_RECIPIENT_ADDRESS);
+      expect(config.chain.keys.relayer).toBe(VALID_ENV.RELAYER_PRIVATE_KEY);
+      expect(config.chain.deployments.factory).toBe(addr(5));
+      expect(config.relayerPollMs).toBe(2000);
+    });
+
+    it("reads RELAYER_POLL_MS", () => {
+      expect(
+        loadConfig({ ...VALID_ENV, RELAYER_POLL_MS: "500" }).relayerPollMs,
+      ).toBe(500);
+      expect(() => loadConfig({ ...VALID_ENV, RELAYER_POLL_MS: "0" })).toThrow(
+        /RELAYER_POLL_MS/,
+      );
+    });
+
+    it("waits for one confirmation on the local chain and three elsewhere", () => {
+      expect(loadConfig(VALID_ENV).chainConfirmations).toBe(1);
+      const sepolia = {
+        ...VALID_ENV,
+        CHAIN_ID: "84532",
+        DEPLOYMENTS_FILE: SEPOLIA_DEPLOYMENTS_FILE,
+      };
+      expect(loadConfig(sepolia).chainConfirmations).toBe(3);
+      expect(
+        loadConfig({ ...sepolia, CHAIN_CONFIRMATIONS: "5" }).chainConfirmations,
+      ).toBe(5);
+      expect(
+        loadConfig({ ...VALID_ENV, CHAIN_CONFIRMATIONS: "2" })
+          .chainConfirmations,
+      ).toBe(2);
+    });
+
+    it("rejects CHAIN_CONFIRMATIONS that is not a positive integer", () => {
+      for (const bad of ["0", "-1", "1.5", "many"]) {
+        expect(() =>
+          loadConfig({ ...VALID_ENV, CHAIN_CONFIRMATIONS: bad }),
+        ).toThrow(/CHAIN_CONFIRMATIONS/);
+      }
+    });
+
+    it("rejects two equal role keys", () => {
+      expect(() =>
+        loadConfig({
+          ...VALID_ENV,
+          SCORER_PRIVATE_KEY: VALID_ENV.RELAYER_PRIVATE_KEY,
+        }),
+      ).toThrow(/distinct/);
+      expect(() =>
+        loadConfig({
+          ...VALID_ENV,
+          BRIDGE_PRIVATE_KEY: `0x${hex("b").toUpperCase()}`,
+        }),
+      ).toThrow(/distinct/);
+    });
+
+    it("rejects well-known anvil keys outside chain 31337", () => {
+      const anvilRelayer =
+        "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
+      expect(() =>
+        loadConfig({
+          ...VALID_ENV,
+          CHAIN_ID: "84532",
+          RELAYER_PRIVATE_KEY: anvilRelayer,
+        }),
+      ).toThrow(/RELAYER_PRIVATE_KEY[\s\S]*anvil/);
+      expect(
+        loadConfig({ ...VALID_ENV, RELAYER_PRIVATE_KEY: anvilRelayer }).chain
+          .keys.relayer,
+      ).toBe(anvilRelayer);
+    });
+
+    it("rejects a malformed private key without echoing it", () => {
+      const secret = "0xnot-a-key";
+      let message = "";
+      try {
+        loadConfig({ ...VALID_ENV, RELAYER_PRIVATE_KEY: secret });
+      } catch (error) {
+        message = error instanceof Error ? error.message : String(error);
+      }
+      expect(message).toContain("RELAYER_PRIVATE_KEY");
+      expect(message).not.toContain(secret);
+    });
+
+    it("rejects a fee recipient that is not an address", () => {
+      expect(() =>
+        loadConfig({ ...VALID_ENV, FEE_RECIPIENT_ADDRESS: "0x123" }),
+      ).toThrow(/FEE_RECIPIENT_ADDRESS/);
+    });
+
+    it("rejects a deployments file for another chain", () => {
+      expect(() => loadConfig({ ...VALID_ENV, CHAIN_ID: "84532" })).toThrow(
+        /CHAIN_ID/,
+      );
+    });
+
+    it("names an unreadable deployments file", () => {
+      expect(() =>
+        loadConfig({ ...VALID_ENV, DEPLOYMENTS_FILE: "/nonexistent/x.json" }),
+      ).toThrow(/DEPLOYMENTS_FILE/);
+    });
   });
 });
