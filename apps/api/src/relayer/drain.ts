@@ -62,6 +62,12 @@ export interface RelayerDeps {
   /** How long to wait for a receipt before the attempt counts as failed. */
   receiptTimeoutMs?: number;
   receiptPollMs?: number;
+  /**
+   * Blocks a transaction must have on top of it (its own included) before the
+   * job is confirmed or marked reverted: a job whose receipt is younger stays
+   * `sent` and is looked at again by the next drain. Defaults to 1.
+   */
+  confirmations?: number;
 }
 
 export interface DrainResult {
@@ -78,6 +84,8 @@ export interface DrainResult {
 }
 
 type Outcome = keyof DrainResult;
+/** A mined job that does not have its confirmations yet: nothing changed, look again later. */
+type Waiting = "waiting";
 
 /** The row changed under this drain: another process (or a requeue) owns it now. */
 class LostJob extends Error {
@@ -507,7 +515,22 @@ async function recordFailure(
   return failed ? "failed" : "retried";
 }
 
-async function attempt(deps: RelayerDeps, job: JobRow): Promise<Outcome> {
+/** True once the block of `receipt` has `deps.confirmations` blocks on top of it (itself included). */
+async function isDeepEnough(
+  deps: RelayerDeps,
+  receipt: TransactionReceipt,
+): Promise<boolean> {
+  const needed = BigInt(deps.confirmations ?? 1);
+  if (needed <= 1n) return true;
+  // Never a cached height: the client keeps one for a polling interval.
+  const latest = await deps.clients.public.getBlockNumber({ cacheTime: 0 });
+  return latest - receipt.blockNumber + 1n >= needed;
+}
+
+async function attempt(
+  deps: RelayerDeps,
+  job: JobRow,
+): Promise<Outcome | Waiting> {
   let current = job;
   try {
     if (current.txHash === null) {
@@ -553,6 +576,13 @@ async function attempt(deps: RelayerDeps, job: JobRow): Promise<Outcome> {
       });
       return "needsReconcile";
     }
+    if (!(await isDeepEnough(deps, receipt))) {
+      // Not final yet: it stays `sent`, and the next drain asks again.
+      if (current.status === "sending") {
+        await transition(deps.db, current, { status: "sent" });
+      }
+      return "waiting";
+    }
     if (receipt.status === "reverted") {
       await transition(deps.db, current, {
         status: "reverted",
@@ -584,7 +614,7 @@ async function attempt(deps: RelayerDeps, job: JobRow): Promise<Outcome> {
 async function processJob(
   deps: RelayerDeps,
   job: JobRow,
-): Promise<Outcome | "lost"> {
+): Promise<Outcome | Waiting | "lost"> {
   try {
     return await attempt(deps, job);
   } catch (error) {
@@ -712,7 +742,8 @@ export async function drain(deps: RelayerDeps): Promise<DrainResult> {
         const job = await nextDueJob(deps, lost);
         if (!job) break;
         const outcome = await processJob(deps, job);
-        if (outcome === "lost") lost.push(job.id);
+        // Neither is looked at again in this drain.
+        if (outcome === "lost" || outcome === "waiting") lost.push(job.id);
         else result[outcome] += 1;
       }
       await logBlockedSenders(deps);

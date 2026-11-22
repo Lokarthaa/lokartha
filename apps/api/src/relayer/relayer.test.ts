@@ -266,6 +266,72 @@ describe.skipIf(skip)("relayer", () => {
     });
   });
 
+  describe("confirmations", () => {
+    const mine = async (blocks: number): Promise<void> => {
+      for (let i = 0; i < blocks; i++) {
+        const response = await fetch(chain.rpcUrl, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "evm_mine",
+            params: [],
+          }),
+        });
+        expect(response.ok).toBe(true);
+      }
+    };
+
+    it("keeps a mined job `sent` until it has its confirmations, and runs the handler only then", async () => {
+      const handler = vi.fn(async () => {});
+      const handlers = createHandlerRegistry();
+      registerHandler(handlers, "record", handler);
+      const job = await enqueue(t.db, await validJob("deep"));
+      const deps = depsWith({ handlers, confirmations: 3 });
+
+      // The transaction is in block N: it has one confirmation.
+      expect(await drain(deps)).toMatchObject({ confirmed: 0, retried: 0 });
+      expect((await jobRow(job.id)).status).toBe("sent");
+      expect(handler).not.toHaveBeenCalled();
+
+      // Two confirmations: still not final.
+      await mine(1);
+      expect(await drain(deps)).toMatchObject({ confirmed: 0, retried: 0 });
+      expect((await jobRow(job.id)).status).toBe("sent");
+      expect(handler).not.toHaveBeenCalled();
+
+      // The third block on top (the transaction's own counts as the first).
+      await mine(1);
+      expect(await drain(deps)).toMatchObject({ confirmed: 1 });
+      const row = await jobRow(job.id);
+      expect(row.status).toBe("confirmed");
+      expect(row.receipt).toMatchObject({ status: "success" });
+      expect(handler).toHaveBeenCalledTimes(1);
+    });
+
+    it("holds a sender's later jobs behind a job that is not deep enough", async () => {
+      const first = await enqueue(t.db, await validJob("deep-first"));
+      const second = await enqueue(t.db, await validJob("deep-second"));
+      const deps = depsWith({ confirmations: 2 });
+
+      await drain(deps);
+      expect((await jobRow(first.id)).status).toBe("sent");
+      expect((await jobRow(second.id)).status).toBe("queued");
+
+      await mine(1);
+      await drain(deps);
+      expect((await jobRow(first.id)).status).toBe("confirmed");
+      expect((await jobRow(second.id)).status).toBe("sent");
+    });
+
+    it("confirms at once with the default of one confirmation", async () => {
+      const job = await enqueue(t.db, await validJob("deep-default"));
+      expect(await drain(depsWith())).toMatchObject({ confirmed: 1 });
+      expect((await jobRow(job.id)).status).toBe("confirmed");
+    });
+  });
+
   describe("a reverting job", () => {
     it("ends reverted with the contract error, is not retried, and sends nothing", async () => {
       const before = await sentByRelayer();

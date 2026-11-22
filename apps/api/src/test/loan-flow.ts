@@ -142,6 +142,10 @@ export interface LoanFlow {
   /** A KYC-verified member of the pool's koperasi with a submitted application. */
   apply(setup: PoolSetup, slug: string): Promise<Applied>;
   drainRaw(): ReturnType<typeof drain>;
+  /** Blocks a transaction needs on top of it before the relayer confirms its job (1 at first). */
+  setConfirmations(blocks: number): void;
+  /** Mine empty blocks on the test chain. */
+  mine(blocks: number): Promise<void>;
   /** Drain the relayer; nothing may revert, fail or be retried. */
   drainAll(): Promise<void>;
   loanOf(applied: Applied): Promise<LoanView>;
@@ -280,6 +284,17 @@ export async function createLoanFlow(
     };
   }
 
+  let confirmations = 1;
+
+  async function mine(blocks: number): Promise<void> {
+    for (let i = 0; i < blocks; i++) {
+      await live.public.request({
+        method: "evm_mine" as never,
+        params: [] as never,
+      });
+    }
+  }
+
   function drainRaw(): ReturnType<typeof drain> {
     const handlers = createHandlerRegistry();
     registerJobHandlers(handlers, chain.deployments);
@@ -289,6 +304,7 @@ export async function createLoanFlow(
       clock: fixedClock(FLOW_NOW_MS),
       handlers,
       receiptPollMs: 50,
+      confirmations,
     });
   }
 
@@ -525,6 +541,10 @@ export async function createLoanFlow(
     provision,
     apply,
     drainRaw,
+    setConfirmations: (blocks) => {
+      confirmations = blocks;
+    },
+    mine,
     drainAll,
     loanOf: (applied) =>
       live.public.readContract({

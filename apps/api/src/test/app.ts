@@ -80,6 +80,7 @@ export const testConfig: ApiConfig = {
     },
   },
   relayerPollMs: 2000,
+  chainConfirmations: 1,
 };
 
 export interface TestApp {

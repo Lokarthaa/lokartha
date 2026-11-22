@@ -9,10 +9,9 @@ const addr = (n: number): string => `0x${n.toString(16).padStart(40, "0")}`;
 
 const deploymentsDir = mkdtempSync(join(tmpdir(), "config-test-"));
 const DEPLOYMENTS_FILE = join(deploymentsDir, "31337.json");
-writeFileSync(
-  DEPLOYMENTS_FILE,
+const deploymentsFor = (chainId: number): string =>
   JSON.stringify({
-    chainId: 31337,
+    chainId,
     mockIdrx: addr(1),
     attestationRegistry: addr(2),
     koperasiPoolImplementation: addr(3),
@@ -24,8 +23,10 @@ writeFileSync(
     scorer: addr(9),
     bridge: addr(10),
     roleAdmin: addr(11),
-  }),
-);
+  });
+writeFileSync(DEPLOYMENTS_FILE, deploymentsFor(31337));
+const SEPOLIA_DEPLOYMENTS_FILE = join(deploymentsDir, "84532.json");
+writeFileSync(SEPOLIA_DEPLOYMENTS_FILE, deploymentsFor(84532));
 afterAll(() => rmSync(deploymentsDir, { recursive: true, force: true }));
 
 const VALID_ENV = {
@@ -242,6 +243,31 @@ describe("loadConfig", () => {
       expect(() => loadConfig({ ...VALID_ENV, RELAYER_POLL_MS: "0" })).toThrow(
         /RELAYER_POLL_MS/,
       );
+    });
+
+    it("waits for one confirmation on the local chain and three elsewhere", () => {
+      expect(loadConfig(VALID_ENV).chainConfirmations).toBe(1);
+      const sepolia = {
+        ...VALID_ENV,
+        CHAIN_ID: "84532",
+        DEPLOYMENTS_FILE: SEPOLIA_DEPLOYMENTS_FILE,
+      };
+      expect(loadConfig(sepolia).chainConfirmations).toBe(3);
+      expect(
+        loadConfig({ ...sepolia, CHAIN_CONFIRMATIONS: "5" }).chainConfirmations,
+      ).toBe(5);
+      expect(
+        loadConfig({ ...VALID_ENV, CHAIN_CONFIRMATIONS: "2" })
+          .chainConfirmations,
+      ).toBe(2);
+    });
+
+    it("rejects CHAIN_CONFIRMATIONS that is not a positive integer", () => {
+      for (const bad of ["0", "-1", "1.5", "many"]) {
+        expect(() =>
+          loadConfig({ ...VALID_ENV, CHAIN_CONFIRMATIONS: bad }),
+        ).toThrow(/CHAIN_CONFIRMATIONS/);
+      }
     });
 
     it("rejects two equal role keys", () => {

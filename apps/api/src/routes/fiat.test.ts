@@ -123,6 +123,37 @@ describe.skipIf(skip)("koperasi cash deposits", () => {
     expect(settled?.settledAt).toBeInstanceOf(Date);
   });
 
+  it("moves no Rupiah until the mint has its confirmations", async () => {
+    flow.setConfirmations(3);
+    try {
+      const setup = await flow.provision("dep-deep");
+      const { id } = await json<Recorded>(
+        await record(setup, { amount: 4_000_000, ref: "DEEP-1" }),
+      );
+      expect((await settle(id)).status).toBe(202);
+
+      // Mined, with one confirmation: the pool has the tokens, the ledger nothing.
+      await flow.drainRaw();
+      expect(await flow.idleCash(setup.pool)).toBe(toUnits(4_000_000));
+      expect(await flow.t.db.select().from(fiatLedger)).toHaveLength(0);
+      await flow.mine(1);
+      await flow.drainRaw();
+      expect(await flow.t.db.select().from(fiatLedger)).toHaveLength(0);
+
+      await flow.mine(1);
+      await flow.drainAll();
+      const [row] = await flow.t.db.select().from(fiatLedger);
+      expect(row).toMatchObject({
+        kind: "koperasi_deposit",
+        amount: 4_000_000,
+      });
+      const [deposit] = await flow.t.db.select().from(fiatDeposits);
+      expect(deposit?.status).toBe("settled");
+    } finally {
+      flow.setConfirmations(1);
+    }
+  });
+
   it("adds up the deposits of one koperasi in its ledger", async () => {
     const setup = await flow.provision("dep-sum");
     for (const [ref, amount] of [

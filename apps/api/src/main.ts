@@ -68,6 +68,7 @@ async function start(): Promise<void> {
       clients: chainClients(config.chain),
       clock: systemClock,
       handlers,
+      confirmations: config.chainConfirmations,
     },
     config.relayerPollMs,
   );
