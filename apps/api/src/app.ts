@@ -75,7 +75,14 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", meRoutes);
   app.route("/", walletRoutes(deps));
   const publicClient = chainClients(deps.config.chain).public;
-  app.route("/", koperasiRoutes({ config: deps.config, client: publicClient }));
+  app.route(
+    "/",
+    koperasiRoutes({
+      config: deps.config,
+      clock: deps.clock,
+      client: publicClient,
+    }),
+  );
   app.route("/", membershipRoutes(deps));
   app.route("/", consentRoutes);
   app.route("/", kycRoutes(deps));

@@ -15,7 +15,7 @@ import {
 import { loanIdOf } from "../chain/ids";
 import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
-import { sha256Hex } from "../crypto";
+import { encryptJson, sha256Hex } from "../crypto";
 import type { Db } from "../db/client";
 import { isUniqueViolation } from "../db/errors";
 import {
@@ -38,6 +38,7 @@ import {
   enqueueApproveIfComplete,
   loadDecision,
   loadOpenDecision,
+  MIN_DEADLINE_LEFT_S,
   requiredSignersOf,
   type SignerKind,
 } from "./approve-job";
@@ -45,6 +46,7 @@ import { audit } from "./audit";
 import { commit } from "./commitments";
 import { requireAllConsents } from "./consents";
 import { supersedeOpenDecisions } from "./decision-state";
+import { latestVisitFlags } from "./field-visits";
 
 export type ApprovalAction = (typeof APPROVAL_ACTIONS)[number];
 export type SignedApprovalRow = typeof signedApprovals.$inferSelect;
@@ -185,12 +187,27 @@ export interface ApprovalTypedData {
 const rupiah = (amount: number): string =>
   `Rp${amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
 
+/** What each field-visit flag tells a signer, in plain Indonesian. */
+const VISIT_FLAG_TEXT: Record<string, string> = {
+  FAR_FROM_BUSINESS: "kunjungan tercatat jauh dari lokasi usaha",
+  NO_BUSINESS_LOCATION: "lokasi usaha belum tercatat",
+  LOW_GPS_ACCURACY: "akurasi GPS kunjungan rendah",
+  DUPLICATE_PHOTO: "foto kunjungan pernah dipakai",
+};
+
+/** The visit's flags as a trailing note, empty when there are none. */
+const visitNote = (flags: readonly string[]): string =>
+  flags.length === 0
+    ? ""
+    : `. Catatan kunjungan: ${flags.map((flag) => VISIT_FLAG_TEXT[flag] ?? flag).join(", ")}`;
+
 /** One plain-Indonesian sentence of what the signer is about to approve. */
 function summaryOf(
   action: ApprovalAction,
   application: { amount: number; tenorWeeks: number },
   reason: string | undefined,
   decision: ApprovedTerms | undefined,
+  visitFlags: readonly string[],
 ): string {
   const loan = `pengajuan ${rupiah(application.amount)} untuk ${application.tenorWeeks} minggu`;
   switch (action) {
@@ -198,7 +215,7 @@ function summaryOf(
       return `Mulai meninjau ${loan}`;
     case "Approve":
       if (!decision) throw new Error("an approve summary needs its decision");
-      return `Setujui pinjaman ${rupiah(decision.principal)} untuk ${decision.termWeeks} minggu (grade ${decision.grade}, rekomendasi ${rupiah(decision.recommendedLimit)})`;
+      return `Setujui pinjaman ${rupiah(decision.principal)} untuk ${decision.termWeeks} minggu (grade ${decision.grade}, rekomendasi ${rupiah(decision.recommendedLimit)})${visitNote(visitFlags)}`;
     case "Reject":
       return `Tolak ${loan}, alasan: ${reason}`;
     case "Reverify":
@@ -237,6 +254,8 @@ export interface ApprovalParams {
   reason?: string;
   /** The terms of an approve. */
   decision?: ApprovedTerms;
+  /** The flags of the latest field visit, shown with an approve. */
+  fieldVisitFlags?: readonly string[];
 }
 
 /**
@@ -271,6 +290,7 @@ export function approvalTypedData(
       params.application,
       params.reason,
       params.decision,
+      params.fieldVisitFlags ?? [],
     ),
   };
 }
@@ -514,6 +534,10 @@ export async function prepareApproval(
               : ZERO_HASH,
           commitment,
           reasonHash,
+          reasonEnc:
+            input.reason === undefined
+              ? null
+              : encryptJson(ctx.config.columnKey, input.reason),
           signerRole,
           decisionId: decision?.id ?? null,
           deadline: new Date((nowS + APPROVAL_TTL_S) * 1000),
@@ -538,7 +562,12 @@ export async function prepareApproval(
       deadline,
       application: facts,
       ...(input.reason === undefined ? {} : { reason: input.reason }),
-      ...(decision ? { decision: termsOf(decision) } : {}),
+      ...(decision
+        ? {
+            decision: termsOf(decision),
+            fieldVisitFlags: await latestVisitFlags(tx, facts.id),
+          }
+        : {}),
     });
     return {
       typedData: serializable(typedData),
@@ -631,7 +660,11 @@ export async function verifyApproval(
   // Never prepared for this officer, action and application: nothing to find.
   if (!prepared) throw new NotFound();
   if (prepared.usedAt !== null) throw new ApiError(409, "APPROVAL_USED");
-  if (prepared.deadline <= now) throw new ApiError(409, "APPROVAL_EXPIRED");
+  // One that is about to run out would not last until the pool mines it.
+  const lastUsable = new Date(now.getTime() + MIN_DEADLINE_LEFT_S * 1000);
+  if (prepared.deadline <= lastUsable) {
+    throw new ApiError(409, "APPROVAL_EXPIRED");
+  }
   const facts = await factsOf(ctx.db, input.applicationId);
   requireStatus(action, facts.status);
 

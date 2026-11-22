@@ -71,6 +71,8 @@ export function decisionRoutes(deps: {
         "koperasi_manager",
         "koperasi_supervisor",
       ]);
-      return c.json(await viewDecision(c.var.db, clock, application.id));
+      return c.json(
+        await viewDecision(c.var.db, clock, config.columnKey, application.id),
+      );
     });
 }

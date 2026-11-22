@@ -8,7 +8,7 @@ import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { type Address, getAddress, type PublicClient } from "viem";
 import type { ApplicationRow } from "../auth/guards";
 import type { Clock } from "../clock";
-import { sha256Hex } from "../crypto";
+import { decryptJson, encryptJson, sha256Hex } from "../crypto";
 import type { Db } from "../db/client";
 import {
   applications,
@@ -26,11 +26,16 @@ import {
   type PreparedApproval,
   prepareApproval,
 } from "./approvals";
-import { requiredSignersOf, type SignerKind } from "./approve-job";
+import {
+  MIN_DEADLINE_LEFT_S,
+  requiredSignersOf,
+  type SignerKind,
+} from "./approve-job";
 import { audit } from "./audit";
 import { commitWithId } from "./commitments";
 import { requireAllConsents } from "./consents";
 import { supersedeOpenDecisions } from "./decision-state";
+import { latestVisitFlags } from "./field-visits";
 import { currentSignedScoreOf } from "./signed-score";
 
 /** The principal of an approved loan, in rupiah. */
@@ -235,6 +240,7 @@ export async function createDecision(
         principal,
         termWeeks,
         reasonHash,
+        reasonEnc: encryptJson(ctx.config.columnKey, input.reason),
         overrideReason: override ? (overrideReason ?? null) : null,
         decidedBy: officerUserId,
         commitmentId: commitment.id,
@@ -286,6 +292,8 @@ export interface DecisionView {
     principal: number;
     termWeeks: number;
     status: string;
+    /** The officer's written reason, decrypted (null for a decision made before it was kept). */
+    reason: string | null;
     overrideReason: string | null;
     /** The `approve` job, once every signature is in. */
     jobId: string | null;
@@ -298,12 +306,15 @@ export interface DecisionView {
    */
   signatures: Record<SignerKind, { signed: boolean; expiresAt: string | null }>;
   requiredSigners: SignerKind[];
+  /** The flags of the latest field visit (such as `FAR_FROM_BUSINESS`), for the signers to weigh. */
+  fieldVisitFlags: string[];
 }
 
 /** The latest decision of an application and who has signed it; 404 when there is none. */
 export async function viewDecision(
   db: Db,
   clock: Clock,
+  columnKey: Uint8Array,
   applicationId: string,
 ): Promise<DecisionView> {
   const [row] = await db
@@ -335,7 +346,8 @@ export async function viewDecision(
     return {
       signed:
         held !== undefined &&
-        (held.consumedByJobId !== null || held.deadline.getTime() > now),
+        (held.consumedByJobId !== null ||
+          held.deadline.getTime() > now + MIN_DEADLINE_LEFT_S * 1000),
       expiresAt: held?.deadline.toISOString() ?? null,
     };
   };
@@ -346,6 +358,9 @@ export async function viewDecision(
       principal: row.principal,
       termWeeks: row.termWeeks,
       status: row.status,
+      reason: row.reasonEnc
+        ? decryptJson<string>(columnKey, row.reasonEnc)
+        : null,
       overrideReason: row.overrideReason,
       jobId: row.relayerJobId,
       createdAt: row.createdAt.toISOString(),
@@ -355,5 +370,6 @@ export async function viewDecision(
       manager: signatureOf("manager"),
     },
     requiredSigners: requiredSignersOf(row.managerRequired),
+    fieldVisitFlags: await latestVisitFlags(db, applicationId),
   };
 }

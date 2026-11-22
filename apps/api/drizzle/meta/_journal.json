@@ -190,6 +190,13 @@
       "when": 1795348985981,
       "tag": "0026_relayer_handler_failed",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1795349982961,
+      "tag": "0027_hardening_reasons_ledger_grants",
+      "breakpoints": true
     }
   ]
 }

@@ -1,5 +1,5 @@
 import { fromUnits, toUnits } from "@lokartha/shared";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import {
   type Address,
   getAddress,
@@ -164,8 +164,32 @@ export class MockFiatBridge implements FiatBridge {
     ) {
       throw noMatch();
     }
+    // The burn only follows a disbursement the chain confirmed: the pool's own
+    // `LoanDisbursed` of this loan and principal, in a confirmed `disburse` job.
+    const loanId = loanIdOf(row.applicationRef);
+    const lent = await tx
+      .select({ receipt: relayerJobs.receipt })
+      .from(relayerJobs)
+      .where(
+        and(
+          eq(relayerJobs.applicationId, job.applicationId),
+          eq(relayerJobs.kind, "disburse"),
+          eq(relayerJobs.status, "confirmed"),
+        ),
+      );
+    const disbursed = lent.some(({ receipt: stored }) =>
+      storedReceipt(stored)?.logs.some(
+        (log) =>
+          lower(log.address) === lower(pool) &&
+          log.eventName === "LoanDisbursed" &&
+          isRecord(log.args) &&
+          lower(log.args.loanId) === lower(loanId) &&
+          amountOf(log.args.principal) === amount,
+      ),
+    );
+    if (!disbursed) throw noMatch();
     const rupiah = fromUnits(amount);
-    const key = `${getAddress(row.pool)}:${loanIdOf(row.applicationRef)}`;
+    const key = `${getAddress(row.pool)}:${loanId}`;
     await postEntry(tx, {
       owner: { kind: "koperasi_escrow", koperasiId: row.koperasiId },
       kind: "disbursement_escrow",

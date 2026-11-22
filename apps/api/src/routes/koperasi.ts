@@ -3,11 +3,12 @@ import { Hono } from "hono";
 import { type Hex, isHex, type PublicClient } from "viem";
 import { z } from "zod";
 import type { AppEnv } from "../auth/context";
+import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
 import { isUniqueViolation } from "../db/errors";
 import { koperasi, koperasiMembers, users } from "../db/schema";
 import { ApiError, InvalidRequest, NotFound } from "../errors";
-import { limitBody, parseBody } from "../http";
+import { limitBody, parseBody, rateLimit } from "../http";
 import { audit } from "../services/audit";
 import {
   confirmPoolTransaction,
@@ -53,17 +54,28 @@ async function adminTarget(
   return row;
 }
 
+const POOL_CONFIRMATIONS_PER_MINUTE = 30;
+const MINUTE_MS = 60_000;
+
 export interface KoperasiRouteDeps {
   config: ApiConfig;
+  clock: Clock;
   /** Reads the admin's `createPool` transaction back from the chain. */
   client: PublicClient;
 }
 
 export const koperasiRoutes = ({
   config,
+  clock,
   client,
-}: KoperasiRouteDeps): Hono<AppEnv> =>
-  new Hono<AppEnv>()
+}: KoperasiRouteDeps): Hono<AppEnv> => {
+  const poolLimiter = rateLimit({
+    key: (c) => c.var.user.id,
+    max: POOL_CONFIRMATIONS_PER_MINUTE,
+    windowMs: MINUTE_MS,
+    clock,
+  });
+  return new Hono<AppEnv>()
     .get("/koperasi", limitBody(), async (c) => {
       const rows = await c.var.db
         .select({ id: koperasi.id, name: koperasi.name, slug: koperasi.slug })
@@ -140,13 +152,21 @@ export const koperasiRoutes = ({
         throw error;
       }
     })
-    .get("/koperasi/:id/pool/transaction", async (c) => {
-      const { db } = c.var;
+    .get("/koperasi/:id/pool/transaction", limitBody(), async (c) => {
+      const { user, db } = c.var;
       const target = await adminTarget(c.var, c.req.param("id"));
       if (target.poolAddress) throw new ApiError(409, "POOL_EXISTS");
-      return c.json(await preparePoolTransaction(db, config, target));
+      const prepared = await preparePoolTransaction(db, config, target);
+      // The admin sends this from the factory's ADMIN key: leave a trace of who asked.
+      await audit(db, {
+        actorUserId: user.id,
+        action: "pool.transaction_prepared",
+        objectType: "koperasi",
+        objectId: target.id,
+      });
+      return c.json(prepared);
     })
-    .post("/koperasi/:id/pool", limitBody(), async (c) => {
+    .post("/koperasi/:id/pool", limitBody(), poolLimiter, async (c) => {
       const { user, db } = c.var;
       const target = await adminTarget(c.var, c.req.param("id"));
       const { txHash } = await parseBody(c, ConfirmPool);
@@ -159,3 +179,4 @@ export const koperasiRoutes = ({
         ),
       );
     });
+};

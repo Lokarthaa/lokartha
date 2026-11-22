@@ -2,6 +2,7 @@ import { FixtureEkyc } from "./adapters/ekyc";
 import { createApp } from "./app";
 import { PrivyAuthVerifier } from "./auth/verifier";
 import { chainClients } from "./chain/clients";
+import { verifyChainSetup } from "./chain/startup";
 import { systemClock } from "./clock";
 import { type ApiConfig, loadConfig } from "./config";
 import { createDb, type Db } from "./db/client";
@@ -15,6 +16,13 @@ async function start(): Promise<void> {
   let config: ApiConfig;
   try {
     config = loadConfig(process.env);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
+    process.exit(1);
+  }
+  const clients = chainClients(config.chain);
+  try {
+    await verifyChainSetup(config.chain, clients.public);
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
     process.exit(1);
@@ -65,7 +73,7 @@ async function start(): Promise<void> {
   const worker = startRelayerWorker(
     {
       db,
-      clients: chainClients(config.chain),
+      clients,
       clock: systemClock,
       handlers,
       confirmations: config.chainConfirmations,

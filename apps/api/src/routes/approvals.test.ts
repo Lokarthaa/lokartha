@@ -699,6 +699,29 @@ describe.skipIf(skip)("koperasi approvals", () => {
       expect(await jobsOf("startReview")).toHaveLength(0);
     });
 
+    it("refuses a prepared approval with under five minutes left, which the pool could find expired", async () => {
+      const applied = await enroll("approve-nearly-expired");
+      const ready = await prepared(applied, "StartReview");
+      const signature = await signWith(applied.officerKey, ready);
+      const send301 = async (secondsLeft: number): Promise<Response> => {
+        await t.admin
+          .update(preparedApprovals)
+          .set({ deadline: new Date(NOW_MS + secondsLeft * 1000) });
+        return send(applied, "StartReview", ready.nonce, signature);
+      };
+      const nearly = await send301(299);
+      expect(nearly.status).toBe(409);
+      expect(await nearly.json()).toEqual({ error: "APPROVAL_EXPIRED" });
+      // Five minutes and a second is past the gate (the stored deadline no
+      // longer matches what was signed, so the signature is what fails now).
+      const enough = await send301(301);
+      expect(enough.status).toBe(422);
+      expect(await enough.json()).toEqual({
+        error: "APPROVAL_SIGNER_MISMATCH",
+      });
+      expect(await jobsOf("startReview")).toHaveLength(0);
+    });
+
     it("refuses a prepared approval past its deadline", async () => {
       const applied = await enroll("approve-expired");
       const ready = await prepared(applied, "StartReview");
@@ -1011,6 +1034,36 @@ describe.skipIf(skip)("koperasi approvals", () => {
       expect((await prepare(applied, "approve", {})).status).toBe(404);
       expect((await prepare(applied, "nonsense", {})).status).toBe(404);
     });
+  });
+
+  describe("the written reason", () => {
+    it.each(["Reject", "Reverify"] as const)(
+      "is kept encrypted next to its hash for a %s",
+      async (action) => {
+        const applied = await enroll(`reason-enc-${action.toLowerCase()}`);
+        // Both may start from a review in progress.
+        await t.admin
+          .update(applications)
+          .set({ status: "under_review" })
+          .where(eq(applications.id, applied.applicationId));
+        await prepared(applied, action, { reason: REASON });
+        const [row] = await t.db
+          .select()
+          .from(preparedApprovals)
+          .where(eq(preparedApprovals.action, action));
+        expect(row?.reasonHash).toBe(sha256Hex(REASON));
+        expect(row?.reasonEnc).toMatch(/^v1:/);
+        expect(row?.reasonEnc).not.toContain(REASON);
+        // Asking again hands out the same preparation: no second copy.
+        await prepared(applied, action, { reason: REASON });
+        expect(
+          await t.db
+            .select()
+            .from(preparedApprovals)
+            .where(eq(preparedApprovals.action, action)),
+        ).toHaveLength(1);
+      },
+    );
   });
 
   describe("Reject", () => {

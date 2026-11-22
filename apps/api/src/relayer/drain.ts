@@ -427,11 +427,24 @@ type Pending =
   /** The nonce is gone and no transaction of the job is mined: a person decides. */
   | { kind: "stuck" };
 
-/** Settles a nonce the chain has used: either our transaction was mined, or it never will be. */
+/**
+ * Settles a nonce the chain has used: either our transaction was mined, or it
+ * never will be. A node can count the nonce before it serves the receipt (or
+ * answer from a replica that is a block behind), and "stuck" is a verdict that
+ * lets an admin sign the call again: so the receipt is asked for twice, a poll
+ * apart, before it is given.
+ */
 async function settle(deps: RelayerDeps, job: JobRow): Promise<Pending> {
-  const receipt = await findReceipt(deps, job);
+  let receipt = await findReceipt(deps, job);
+  if (!receipt) {
+    await sleep(deps.receiptPollMs ?? DEFAULT_RECEIPT_POLL_MS);
+    receipt = await findReceipt(deps, job);
+  }
   return receipt ? { kind: "mined", receipt } : { kind: "stuck" };
 }
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * Makes sure the job's signed transaction is on its way. While the account's

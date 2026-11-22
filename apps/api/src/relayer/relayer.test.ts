@@ -11,6 +11,7 @@ import {
   numberToHex,
   parseGwei,
   parseTransaction,
+  TransactionReceiptNotFoundError,
   toHex,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -996,6 +997,39 @@ describe.skipIf(skip)("relayer", () => {
       });
       return stored;
     }
+
+    it("asks for the receipt once more before it calls a nonce taken", async () => {
+      const { handlers, handler } = countingHandlers();
+      const job = await enqueue(t.db, await validJob("receipt-lag"));
+      await drain(depsWith({ clients: broadcastLost(), handlers }));
+      const stored = await jobRow(job.id);
+      expect(stored.status).toBe("sending");
+      // The transaction reaches the chain by another road: the nonce is spent.
+      await clients.public.sendRawTransaction({
+        serializedTransaction: stored.rawTx as Hex,
+      });
+      // The node serves no receipt for the first two asks (the drain's own
+      // look, then the settlement's), and the real one for the third.
+      let asks = 0;
+      const lagging = proxied({
+        getTransactionReceipt: async (
+          ...args: Parameters<Public["getTransactionReceipt"]>
+        ) => {
+          asks += 1;
+          if (asks <= 2) {
+            throw new TransactionReceiptNotFoundError({ hash: args[0].hash });
+          }
+          return clients.public.getTransactionReceipt(...args);
+        },
+      });
+      nowMs += HOUR_MS;
+      expect(
+        await drain(depsWith({ clients: lagging, handlers })),
+      ).toMatchObject({ confirmed: 1, needsReconcile: 0 });
+      expect((await jobRow(job.id)).status).toBe("confirmed");
+      expect(handler).toHaveBeenCalledTimes(1);
+      expect(asks).toBeGreaterThanOrEqual(3);
+    });
 
     it("is not mistaken for success when it was taken by another transaction, and can be signed again", async () => {
       const before = await sentByRelayer();

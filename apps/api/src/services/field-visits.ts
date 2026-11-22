@@ -50,6 +50,20 @@ export interface VisitView {
   createdAt: string;
 }
 
+/** The flags of the application's latest visit (none without a visit), for whoever signs a decision. */
+export async function latestVisitFlags(
+  db: Db,
+  applicationId: string,
+): Promise<string[]> {
+  const [visit] = await db
+    .select({ flags: fieldVisits.flags })
+    .from(fieldVisits)
+    .where(eq(fieldVisits.applicationId, applicationId))
+    .orderBy(desc(fieldVisits.createdAt), desc(fieldVisits.id))
+    .limit(1);
+  return visit?.flags ?? [];
+}
+
 /** 422 `PHOTO_NOT_CAMERA` unless the photo came from the camera just now. */
 function requireFreshCameraPhoto(photo: VisitPhoto, now: Date): void {
   const ageS = (now.getTime() - Date.parse(photo.capturedAt)) / 1000;

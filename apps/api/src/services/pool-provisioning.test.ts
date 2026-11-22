@@ -180,6 +180,16 @@ describe.skipIf(skip)("pool provisioning", () => {
         keccak256(stringToBytes(`koperasi:${koperasiId}`)),
       );
       expect(tx.summary).toMatch(/Koperasi tx-prepare/);
+      // Asking for the admin's transaction leaves a trace of who asked.
+      const [asked] = await t.db
+        .select()
+        .from(auditLog)
+        .where(eq(auditLog.action, "pool.transaction_prepared"));
+      expect(asked).toMatchObject({
+        objectType: "koperasi",
+        objectId: koperasiId,
+        actorUserId: await t.userId(ADMIN_DID),
+      });
 
       const decoded = decodeFunctionData({
         abi: koperasiPoolFactoryAbi,

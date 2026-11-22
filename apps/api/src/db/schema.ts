@@ -665,6 +665,8 @@ export const preparedApprovals = pgTable(
     commitment: text("commitment"),
     // Hash of the written reason, to hand the same unused preparation out again.
     reasonHash: text("reason_hash"),
+    // The written reason of a reject or reverify, encrypted next to its hash.
+    reasonEnc: text("reason_enc"),
     // The role the signer signs as; an approval is verified against it.
     signerRole: text("signer_role").notNull().default("officer"),
     // The decision an Approve is prepared for; its params hash covers it.
@@ -753,6 +755,8 @@ export const decisions = pgTable(
     principal: integer("principal").notNull(),
     termWeeks: integer("term_weeks").notNull(),
     reasonHash: text("reason_hash").notNull(),
+    // The written reason, encrypted next to its hash (null for older rows).
+    reasonEnc: text("reason_enc"),
     overrideReason: text("override_reason"),
     decidedBy: uuid("decided_by")
       .notNull()
@@ -884,6 +888,8 @@ export const fiatLedger = pgTable(
   (t) => [
     check("fiat_ledger_kind_check", inList("kind", FIAT_LEDGER_KINDS)),
     check("fiat_ledger_amount_check", sql`${t.amount} <> 0`),
+    // One leg per account for a job: a job moves each account once.
+    unique("fiat_ledger_job_account_key").on(t.relayerJobId, t.accountId),
     index("fiat_ledger_account_idx").on(t.accountId, t.createdAt),
   ],
 );

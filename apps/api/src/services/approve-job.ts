@@ -29,6 +29,13 @@ import { reviveScore, type ScoreMessage } from "./signed-score";
 
 export type SignerKind = (typeof SIGNER_KINDS)[number];
 
+/**
+ * Seconds a signature's deadline must still have to be sent. The relayer may
+ * take a while (confirmations, a backlog), and the pool refuses an approval
+ * that has run out by the time it is mined.
+ */
+export const MIN_DEADLINE_LEFT_S = 300;
+
 /** The `Officer` is always needed; the `Manager` too above the single-approval limit. */
 export const requiredSignersOf = (managerRequired: boolean): SignerKind[] =>
   managerRequired ? ["officer", "manager"] : ["officer"];
@@ -144,8 +151,8 @@ export interface ApproveOutcome {
  * Until then it says who is missing (or must sign again). Call it with the
  * transaction that stored the latest signature.
  *
- * A signature that has run out no longer counts: its signer is `pending`
- * again, and the signatures of the others are kept.
+ * A signature with less than `MIN_DEADLINE_LEFT_S` seconds left no longer
+ * counts: its signer is `pending` again, and the signatures of the others are kept.
  *
  * 409 `INVALID_STATUS` unless the decision is open and has no job yet, its
  * application is under review and its score is still the live one.
@@ -164,9 +171,9 @@ export async function enqueueApproveIfComplete(
     throw new ApiError(409, "INVALID_STATUS");
   }
 
-  // Only a live signature that has not run out counts; the signer of one that
-  // has is asked again, and the others keep theirs.
-  const now = new Date(clock.nowMs());
+  // Only a live signature with time left counts; the signer of one that has
+  // (almost) run out is asked again, and the others keep theirs.
+  const now = new Date(clock.nowMs() + MIN_DEADLINE_LEFT_S * 1000);
   const signatures = await tx
     .select()
     .from(signedApprovals)

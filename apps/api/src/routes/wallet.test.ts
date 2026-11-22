@@ -245,3 +245,29 @@ describe("POST /me/wallet", () => {
     }
   });
 });
+
+describe("rate limit on POST /me/wallet", () => {
+  it("allows 10 bindings a minute per user and answers the 11th with 429", async () => {
+    const account = privateKeyToAccount(generatePrivateKey());
+    for (let i = 0; i < 10; i++) {
+      // A wrong signature still counts: that is what is being limited.
+      const response = await t.call(WARUNG, "POST", "/me/wallet", {
+        address: account.address,
+        signature: `0x${"00".repeat(65)}`,
+      });
+      expect(response.status).toBe(422);
+    }
+    const limited = await t.call(WARUNG, "POST", "/me/wallet", {
+      address: account.address,
+      signature: `0x${"00".repeat(65)}`,
+    });
+    expect(limited.status).toBe(429);
+    expect(await body(limited)).toEqual({ error: "RATE_LIMITED" });
+    // Another user has their own allowance.
+    const other = await t.call(OTHER, "POST", "/me/wallet", {
+      address: account.address,
+      signature: `0x${"00".repeat(65)}`,
+    });
+    expect(other.status).toBe(422);
+  });
+});

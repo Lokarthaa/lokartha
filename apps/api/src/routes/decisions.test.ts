@@ -142,9 +142,11 @@ interface DecisionView {
     principal: number;
     termWeeks: number;
     status: string;
+    reason: string | null;
     overrideReason: string | null;
     jobId: string | null;
   };
+  fieldVisitFlags: string[];
   signatures: Record<
     "officer" | "manager",
     { signed: boolean; expiresAt: string | null }
@@ -543,7 +545,7 @@ describe.skipIf(skip)("decisions", () => {
       const created = await json<DecidedBody>(response);
       expect(created.requiredSigners).toEqual(["officer"]);
       expect(created.summary).toBe(
-        `Setujui pinjaman Rp${principal.toLocaleString("id-ID")} untuk 8 minggu (grade A, rekomendasi Rp${limit.toLocaleString("id-ID")})`,
+        `Setujui pinjaman Rp${principal.toLocaleString("id-ID")} untuk 8 minggu (grade A, rekomendasi Rp${limit.toLocaleString("id-ID")}). Catatan kunjungan: lokasi usaha belum tercatat`,
       );
       expect(created.summary).not.toMatch(/wallet|token|gas|blockchain/i);
       expect(Number(created.deadline)).toBe(NOW_S + 15 * 60);
@@ -569,6 +571,9 @@ describe.skipIf(skip)("decisions", () => {
         status: "open",
         relayerJobId: null,
       });
+      // The reason is kept encrypted next to its hash, and staff read it back.
+      expect(row?.reasonEnc).toMatch(/^v1:/);
+      expect(row?.reasonEnc).not.toContain(REASON);
       expect(commitment).toMatchObject({ kind: "decision" });
       expect(commitment?.preimageHash).toBe(
         keccak256(
@@ -607,6 +612,9 @@ describe.skipIf(skip)("decisions", () => {
 
       expect(await approveJobs()).toHaveLength(0);
       const read = await json<DecisionView>(await readDecision(applied));
+      expect(read.decision.reason).toBe(REASON);
+      // The field visit of the flow had no business location to measure against.
+      expect(read.fieldVisitFlags).toEqual(["NO_BUSINESS_LOCATION"]);
       expect(read.signatures).toEqual({
         officer: { signed: false, expiresAt: null },
         manager: { signed: false, expiresAt: null },
@@ -814,6 +822,53 @@ describe.skipIf(skip)("decisions", () => {
       expect(again.status).toBe(409);
       expect(await json(again)).toEqual({ error: "APPROVAL_USED" });
     });
+
+    it.each([
+      [299, true],
+      [301, false],
+    ] as const)(
+      "counts an officer signature with %i seconds left as run out: %s",
+      async (secondsLeft, runOut) => {
+        const { applied } = await ready(`dec-margin-${secondsLeft}`);
+        const created = await decided(
+          applied,
+          SINGLE_APPROVAL_LIMIT + 1_000_000,
+        );
+        expect(
+          (
+            await sendSignature(
+              applied,
+              applied.officerDid,
+              applied.officerKey,
+              created,
+            )
+          ).status,
+        ).toBe(202);
+        await t.admin
+          .update(signedApprovals)
+          .set({ deadline: new Date(NOW_MS + secondsLeft * 1000) })
+          .where(eq(signedApprovals.action, "Approve"));
+        const view = await json<DecisionView>(await readDecision(applied));
+        expect(view.signatures.officer.signed).toBe(!runOut);
+
+        const late = await sendSignature(
+          applied,
+          applied.managerDid,
+          applied.managerKey,
+          await managerPrepares(applied),
+        );
+        expect(late.status).toBe(202);
+        const body = await json<{ jobId?: string; pending?: string[] }>(late);
+        if (runOut) {
+          // The officer is asked again; nothing is queued with a signature that may expire in flight.
+          expect(body).toEqual({ pending: ["officer"] });
+          expect(await approveJobs()).toHaveLength(0);
+        } else {
+          expect(body.jobId).toBeTypeOf("string");
+          expect(await approveJobs()).toHaveLength(1);
+        }
+      },
+    );
 
     it("keeps a late signer's signature, and asks the one that ran out to sign again", async () => {
       const { applied } = await ready("dec-late");

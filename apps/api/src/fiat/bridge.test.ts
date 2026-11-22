@@ -53,6 +53,8 @@ describe.skipIf(skip)("MockFiatBridge", () => {
     applied: Applied;
     principal: number;
     burnJobId: string;
+    /** A confirmed job no ledger row cites yet: the tests' hand-written rows cite it. */
+    otherJobId: string;
     ledgerId: string;
   }> {
     const { applied, principal } = await flow.approvedLoan(slug);
@@ -72,8 +74,20 @@ describe.skipIf(skip)("MockFiatBridge", () => {
       .select()
       .from(fiatLedger)
       .where(eq(fiatLedger.kind, "disbursement"));
-    if (!burn || !ledger) throw new Error("the loan was not paid out");
-    return { applied, principal, burnJobId: burn.id, ledgerId: ledger.id };
+    const [other] = await flow.t.db
+      .select()
+      .from(relayerJobs)
+      .where(eq(relayerJobs.kind, "disburse"));
+    if (!burn || !ledger || !other) {
+      throw new Error("the loan was not paid out");
+    }
+    return {
+      applied,
+      principal,
+      burnJobId: burn.id,
+      otherJobId: other.id,
+      ledgerId: ledger.id,
+    };
   }
 
   const credit = (jobId: string) =>
@@ -291,6 +305,66 @@ describe.skipIf(skip)("MockFiatBridge", () => {
     }
   });
 
+  it("credits the burn only after the pool's own disbursement is confirmed", async () => {
+    const { principal, burnJobId } = await disbursed("fb-disbursed");
+    // As if the handler had never credited it.
+    await flow.t.admin.transaction(async (tx) => {
+      await tx.execute(sql`set local session_replication_role = replica`);
+      await tx.execute(sql`truncate table fiat_ledger`);
+      await tx.update(fiatAccounts).set({ balance: 0 });
+    });
+    const [mint] = await flow.t.db
+      .select()
+      .from(relayerJobs)
+      .where(eq(relayerJobs.kind, "mintToPool"));
+    const [kop] = await flow.t.db.select({ id: koperasi.id }).from(koperasi);
+    await flow.t.db.transaction((tx) =>
+      postEntry(tx, {
+        owner: { kind: "koperasi_escrow", koperasiId: kop?.id ?? "" },
+        kind: "koperasi_deposit",
+        amount: DEFAULT_CASH,
+        relayerJobId: mint?.id ?? "",
+        idempotencyKey: "restored-deposit",
+      }),
+    );
+    const [disburse] = await flow.t.db
+      .select()
+      .from(relayerJobs)
+      .where(eq(relayerJobs.kind, "disburse"));
+    if (!disburse) throw new Error("no disburse job");
+    const receipt = disburse.receipt as {
+      logs: { address: string; eventName: string }[];
+    };
+    const cases: Record<string, Partial<typeof relayerJobs.$inferInsert>> = {
+      "not confirmed": { status: "sent" },
+      "reverted receipt": { receipt: { ...receipt, status: "reverted" } },
+      "no event": {
+        receipt: {
+          ...receipt,
+          logs: receipt.logs.filter((log) => log.eventName !== "LoanDisbursed"),
+        },
+      },
+      "event of another emitter": {
+        receipt: {
+          ...receipt,
+          logs: receipt.logs.map((log) => ({
+            ...log,
+            address: "0x00000000000000000000000000000000000000aa",
+          })),
+        },
+      },
+    };
+    for (const [name, change] of Object.entries(cases)) {
+      await withJob(disburse.id, change, async () => {
+        await expect(credit(burnJobId), name).rejects.toMatchObject(NO_MATCH);
+      });
+    }
+    expect(await flow.t.db.select().from(fiatLedger)).toHaveLength(1);
+    await expect(credit(burnJobId)).resolves.toMatchObject({
+      amount: principal,
+    });
+  });
+
   it("answers with an ApiError the routes can show", async () => {
     await disbursed("fb-error");
     await expect(
@@ -340,7 +414,7 @@ describe.skipIf(skip)("MockFiatBridge", () => {
     });
 
     it("moves a balance only with a row that follows it", async () => {
-      const { burnJobId } = await disbursed("fb-balance");
+      const { otherJobId: burnJobId } = await disbursed("fb-balance");
       const account = await borrowerAccount();
       const row = (amount: number, balanceAfter: number, key: string) =>
         flow.t.db.insert(fiatLedger).values({
@@ -369,7 +443,7 @@ describe.skipIf(skip)("MockFiatBridge", () => {
     });
 
     it("applies to the real accounts even when the caller shadows them with a temp table", async () => {
-      const { burnJobId } = await disbursed("fb-shadow");
+      const { otherJobId: burnJobId } = await disbursed("fb-shadow");
       const account = await borrowerAccount();
       await flow.t.db.transaction(async (tx) => {
         // The application role may create temp tables, and a temp table is
@@ -438,7 +512,7 @@ describe.skipIf(skip)("MockFiatBridge", () => {
     });
 
     it("refuses a debit below zero, in the service and in the database", async () => {
-      const { burnJobId } = await disbursed("fb-below");
+      const { otherJobId: burnJobId } = await disbursed("fb-below");
       const account = await borrowerAccount();
       await expect(
         flow.t.db.transaction((tx) =>
@@ -468,8 +542,42 @@ describe.skipIf(skip)("MockFiatBridge", () => {
       expect(await balances()).toEqual([account.balance]);
     });
 
+    it("takes entries only for a confirmed job, one per account", async () => {
+      const { burnJobId, otherJobId } = await disbursed("fb-confirmed");
+      const account = await borrowerAccount();
+      const entry = (relayerJobId: string, key: string) =>
+        flow.t.db
+          .insert(fiatLedger)
+          .values({
+            accountId: account.id,
+            kind: "disbursement",
+            amount: 5,
+            balanceAfter: account.balance + 5,
+            relayerJobId,
+            idempotencyKey: key,
+          })
+          .then(() => "accepted")
+          .catch((error: unknown) => errorChain(error));
+      // The same job moves an account once.
+      expect(await entry(burnJobId, "twice")).toContain(
+        "fiat_ledger_job_account_key",
+      );
+      // A job the chain has not confirmed justifies nothing.
+      for (const status of ["queued", "sent", "reverted", "failed"]) {
+        await withJob(otherJobId, { status }, async () => {
+          expect(await entry(otherJobId, `status:${status}`)).toContain(
+            "must cite a confirmed relayer job",
+          );
+        });
+      }
+      expect(
+        await entry("00000000-0000-4000-8000-000000000000", "none"),
+      ).toMatch(/confirmed relayer job|foreign key/);
+      expect(await balances()).toEqual([account.balance]);
+    });
+
     it("balances the legs of every job to zero", async () => {
-      const { burnJobId } = await disbursed("fb-legs");
+      const { burnJobId, otherJobId } = await disbursed("fb-legs");
       const legs = await flow.t.db
         .select()
         .from(fiatLedger)
@@ -483,11 +591,11 @@ describe.skipIf(skip)("MockFiatBridge", () => {
         kind: "disbursement",
         amount: 5,
         balanceAfter: account.balance + 5,
-        relayerJobId: burnJobId,
+        relayerJobId: otherJobId,
         idempotencyKey: "lone-leg",
       });
       await expect(assertLedgerConsistent(flow.t.db)).rejects.toThrow(
-        `do not sum to zero for jobs ${burnJobId}`,
+        `do not sum to zero for jobs ${otherJobId}`,
       );
       await wipeLedger();
     });

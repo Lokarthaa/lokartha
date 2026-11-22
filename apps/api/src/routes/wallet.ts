@@ -21,6 +21,7 @@ import { audit } from "../services/audit";
 export const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const NONCE_BYTES = 16;
 const CHALLENGES_PER_MINUTE = 10;
+const BINDS_PER_MINUTE = 10;
 const MINUTE_MS = 60 * 1000;
 const WALLET_UNIQUE_INDEX = "users_wallet_address_lower_key";
 
@@ -40,8 +41,14 @@ const InvalidChallenge = (): ApiError => new ApiError(422, "INVALID_REQUEST");
  * Binds a wallet to the account. The frontend signs the challenge with the
  * user's Privy wallet (EIP-191); the server only checks who signed.
  */
-export const walletRoutes = (deps: { clock: Clock }): Hono<AppEnv> =>
-  new Hono<AppEnv>()
+export const walletRoutes = (deps: { clock: Clock }): Hono<AppEnv> => {
+  const bindLimiter = rateLimit({
+    key: (c) => c.var.user.id,
+    max: BINDS_PER_MINUTE,
+    windowMs: MINUTE_MS,
+    clock: deps.clock,
+  });
+  return new Hono<AppEnv>()
     .post(
       "/me/wallet/challenge",
       limitBody(),
@@ -64,7 +71,7 @@ export const walletRoutes = (deps: { clock: Clock }): Hono<AppEnv> =>
         });
       },
     )
-    .post("/me/wallet", limitBody(), async (c) => {
+    .post("/me/wallet", limitBody(), bindLimiter, async (c) => {
       const { user, db } = c.var;
       const body = await parseBody(c, BindWallet);
       const address = getAddress(body.address);
@@ -142,3 +149,4 @@ export const walletRoutes = (deps: { clock: Clock }): Hono<AppEnv> =>
       }
       return c.json({ address });
     });
+};

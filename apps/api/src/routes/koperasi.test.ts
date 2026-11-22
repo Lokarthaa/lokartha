@@ -205,3 +205,23 @@ describe("GET /koperasi", () => {
     expect(Object.keys(list[0] ?? {}).sort()).toEqual(["id", "name", "slug"]);
   });
 });
+
+describe("rate limit on POST /koperasi/:id/pool", () => {
+  it("allows 30 a minute per user and answers the 31st with 429", async () => {
+    const own = await testApp();
+    try {
+      const path = "/koperasi/6b0d2c57-1d68-4b8e-9f0f-0f0e1c0a9a11/pool";
+      const txHash = `0x${"ab".repeat(32)}`;
+      for (let i = 0; i < 30; i++) {
+        expect(
+          (await own.call(ADMIN_DID, "POST", path, { txHash })).status,
+        ).toBe(404);
+      }
+      const limited = await own.call(ADMIN_DID, "POST", path, { txHash });
+      expect(limited.status).toBe(429);
+      expect(await body(limited)).toEqual({ error: "RATE_LIMITED" });
+    } finally {
+      await own.close();
+    }
+  });
+});
