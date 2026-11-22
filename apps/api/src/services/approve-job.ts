@@ -23,6 +23,7 @@ import { ApiError } from "../errors";
 import type { JobHandler } from "../relayer/handlers";
 import { enqueue } from "../relayer/jobs";
 import { audit } from "./audit";
+import { requireAllConsents } from "./consents";
 import { supersedeOpenDecisions } from "./decision-state";
 import { reviveScore, type ScoreMessage } from "./signed-score";
 
@@ -186,6 +187,7 @@ export async function enqueueApproveIfComplete(
     .select({
       applicationRef: applications.applicationRef,
       status: applications.status,
+      borrowerId: applications.borrowerId,
       pool: koperasi.poolAddress,
     })
     .from(applications)
@@ -195,6 +197,8 @@ export async function enqueueApproveIfComplete(
   if (application.status !== "under_review") {
     throw new ApiError(409, "INVALID_STATUS");
   }
+  // The consents the score rested on must still be given when the approval goes out.
+  await requireAllConsents(tx, application.borrowerId);
   // A newer score replaces the decision (it is superseded), but check anyway.
   const [live] = await tx
     .select({ id: signedScores.id })

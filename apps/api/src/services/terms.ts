@@ -15,12 +15,20 @@ import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
 import { encryptJson } from "../crypto";
 import type { Db } from "../db/client";
-import { applications, decisions, koperasi, loanTerms } from "../db/schema";
-import { ApiError } from "../errors";
+import {
+  applications,
+  borrowers,
+  decisions,
+  koperasi,
+  koperasiMembers,
+  loanTerms,
+} from "../db/schema";
+import { ApiError, NotFound } from "../errors";
 import { enqueue } from "../relayer/jobs";
 import { loadDecision } from "./approve-job";
 import { audit } from "./audit";
 import { commitWithId } from "./commitments";
+import { requireAllConsents } from "./consents";
 
 /** The payment clause the borrower agrees to, word for word. */
 export const TERMS_CLAUSE =
@@ -272,6 +280,36 @@ export async function assertCanDisburse(
   }
 }
 
+/**
+ * The borrower is still an active member of the koperasi (404 when not: the
+ * membership is what makes the loan theirs to confirm), and holds the row
+ * with a shared lock until the transaction ends.
+ */
+async function requireActiveMembership(
+  tx: Db,
+  borrowerId: string,
+): Promise<void> {
+  const rows = await tx
+    .select({ id: koperasiMembers.id })
+    .from(borrowers)
+    .innerJoin(
+      koperasiMembers,
+      and(
+        eq(koperasiMembers.userId, borrowers.userId),
+        eq(koperasiMembers.koperasiId, borrowers.koperasiId),
+      ),
+    )
+    .where(
+      and(
+        eq(borrowers.id, borrowerId),
+        eq(koperasiMembers.role, "borrower"),
+        eq(koperasiMembers.status, "active"),
+      ),
+    )
+    .for("share", { of: koperasiMembers });
+  if (rows.length === 0) throw new NotFound();
+}
+
 export interface ConfirmInput {
   application: ApplicationRow;
   userId: string;
@@ -286,7 +324,8 @@ export interface ConfirmInput {
  * Rupiah credit) follows from the confirmed jobs.
  *
  * 409 `INVALID_STATUS` unless the application is `approved` and has not
- * confirmed its terms yet; 409 for what the pool would refuse at disbursement
+ * confirmed its terms yet; 404 unless the borrower is an active member; 409
+ * `CONSENT_REQUIRED` once a consent was revoked; 409 for what the pool would refuse at disbursement
  * (see `assertCanDisburse`).
  */
 export async function confirmTerms(
@@ -319,6 +358,10 @@ export async function confirmTerms(
     if (current?.status !== "approved" || done) {
       throw new ApiError(409, "INVALID_STATUS");
     }
+    // Still the borrower's loan to confirm: they are a member, and the consents
+    // the score rested on are still given.
+    await requireActiveMembership(tx, application.borrowerId);
+    await requireAllConsents(tx, application.borrowerId);
     const commitment = await commitWithId(
       tx,
       ctx.config,

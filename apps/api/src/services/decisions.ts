@@ -29,6 +29,7 @@ import {
 import { requiredSignersOf, type SignerKind } from "./approve-job";
 import { audit } from "./audit";
 import { commitWithId } from "./commitments";
+import { requireAllConsents } from "./consents";
 import { supersedeOpenDecisions } from "./decision-state";
 import { currentSignedScoreOf } from "./signed-score";
 
@@ -130,6 +131,8 @@ export async function createDecision(
     if (current?.status !== "under_review") {
       throw new ApiError(409, "INVALID_STATUS");
     }
+    // A consent revoked since the score was computed ends the decision here.
+    await requireAllConsents(tx, application.borrowerId);
 
     const [score] = await tx
       .select({

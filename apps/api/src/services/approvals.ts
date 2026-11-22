@@ -43,6 +43,7 @@ import {
 } from "./approve-job";
 import { audit } from "./audit";
 import { commit } from "./commitments";
+import { requireAllConsents } from "./consents";
 import { supersedeOpenDecisions } from "./decision-state";
 
 export type ApprovalAction = (typeof APPROVAL_ACTIONS)[number];
@@ -290,6 +291,7 @@ export interface PreparedApproval {
 
 interface ApplicationFacts {
   id: string;
+  borrowerId: string;
   koperasiId: string;
   applicationRef: string;
   amount: number;
@@ -307,6 +309,7 @@ async function factsOf(
   const [row] = await tx
     .select({
       id: applications.id,
+      borrowerId: applications.borrowerId,
       koperasiId: applications.koperasiId,
       applicationRef: applications.applicationRef,
       amount: applications.amount,
@@ -679,6 +682,9 @@ export async function verifyApproval(
   if (Number(role) !== SIGNER_ROLE[signerRole]) throw mismatch();
 
   return ctx.db.transaction(async (tx) => {
+    // An approve rests on the borrower's consents: a revoked one stops it,
+    // and the signature is not consumed.
+    if (decision) await requireAllConsents(tx, facts.borrowerId);
     // Once: the first request to mark it used wins.
     const [consumed] = await tx
       .update(preparedApprovals)

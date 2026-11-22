@@ -95,7 +95,7 @@ export interface Applied extends PoolSetup {
   did: string;
 }
 
-interface PreparedBody {
+export interface PreparedBody {
   typedData: {
     domain: {
       name: string;
@@ -157,6 +157,14 @@ export interface LoanFlow {
   scored(applied: Applied): Promise<number>;
   /** Start review, a credit review and a field visit. */
   reviewed(applied: Applied): Promise<void>;
+  /** The officer decides: the decision and the typed data to sign, not yet signed. */
+  decide(
+    applied: Applied,
+    principal: number,
+    termWeeks?: number,
+  ): Promise<PreparedBody>;
+  /** The officer signs the prepared decision and sends the signature. */
+  signApprove(applied: Applied, prepared: PreparedBody): Promise<Response>;
   /** The officer decides, signs and the pool approves. */
   approve(
     applied: Applied,
@@ -482,11 +490,11 @@ export async function createLoanFlow(
     expect(visit.status).toBe(201);
   }
 
-  async function approve(
+  async function decide(
     applied: Applied,
     principal: number,
     termWeeks = 8,
-  ): Promise<void> {
+  ): Promise<PreparedBody> {
     const decided = await t.call(
       applied.officerDid,
       "POST",
@@ -494,8 +502,14 @@ export async function createLoanFlow(
       { kind: "approve", principal, termWeeks, reason: REASON },
     );
     expect(decided.status).toBe(201);
-    const prepared = await json<PreparedBody>(decided);
-    const sent = await t.call(
+    return json<PreparedBody>(decided);
+  }
+
+  async function signApprove(
+    applied: Applied,
+    prepared: PreparedBody,
+  ): Promise<Response> {
+    return t.call(
       applied.officerDid,
       "POST",
       appPath(applied, "/approvals/Approve"),
@@ -504,6 +518,15 @@ export async function createLoanFlow(
         signature: await signWith(applied.officerKey, prepared),
       },
     );
+  }
+
+  async function approve(
+    applied: Applied,
+    principal: number,
+    termWeeks = 8,
+  ): Promise<void> {
+    const prepared = await decide(applied, principal, termWeeks);
+    const sent = await signApprove(applied, prepared);
     expect(sent.status).toBe(202);
     await drainAll();
     expect(await dbStatus(applied)).toBe("approved");
@@ -570,6 +593,8 @@ export async function createLoanFlow(
     appPath,
     scored,
     reviewed,
+    decide,
+    signApprove,
     approve,
     approvedLoan,
   };
