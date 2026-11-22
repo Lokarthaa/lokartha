@@ -449,7 +449,11 @@ async function ensureBroadcast(
   return { kind: "waiting", job: current };
 }
 
-/** Runs the kind's handler and marks the job confirmed, in one DB transaction. */
+/**
+ * Marks the job confirmed, with its receipt, and then runs the kind's handler,
+ * in one DB transaction. The handler therefore sees the job as the chain left
+ * it (`confirmed`, receipt stored), exactly as anyone reading it later does.
+ */
 async function confirm(
   deps: RelayerDeps,
   job: JobRow,
@@ -461,16 +465,17 @@ async function confirm(
   });
   const compact = compactReceipt(receipt, Number(block.timestamp));
   await deps.db.transaction(async (tx) => {
-    const handler = deps.handlers.get(job.kind as JobKind);
-    if (handler) await handler(tx, job, compact);
-    // Throws `LostJob` when the row moved on, which undoes the handler too.
-    await transition(tx, job, {
+    // Throws `LostJob` when the row moved on, which stops the handler too.
+    const confirmed = await transition(tx, job, {
       status: "confirmed",
       txHash: receipt.transactionHash,
       receipt: compact,
       lastError: null,
       nextAttemptAt: null,
     });
+    const handler = deps.handlers.get(job.kind as JobKind);
+    // A handler that throws undoes the status change with its own writes.
+    if (handler) await handler(tx, confirmed, compact);
   });
 }
 

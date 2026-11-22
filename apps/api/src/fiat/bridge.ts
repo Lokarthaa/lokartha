@@ -33,30 +33,18 @@ export const depositRefOf = (ref: string): Hex =>
  * are idempotent: crediting the same thing again returns its ledger row and
  * moves no money. Call them with the transaction that needs the credit.
  *
- * A job is only marked `confirmed` after its handler ran, in the same
- * transaction. The handler therefore passes the receipt it was given as
- * `confirming`: the job must then still be in flight, and the receipt takes
- * the place of the stored one. Everyone else passes nothing, and the job must
- * be `confirmed` with its stored receipt.
+ * The job must be `confirmed`, with its stored receipt: the relayer stores both
+ * before it runs a job's handler, in the same transaction, so a handler asks
+ * about the job it is handling like anyone else.
  */
 export interface FiatBridge {
   /** Credits a borrower's account for a confirmed off-ramp burn (`burnFrom`). */
-  creditOffRamp(
-    tx: Db,
-    jobId: string,
-    confirming?: JobReceipt,
-  ): Promise<LedgerRow>;
+  creditOffRamp(tx: Db, jobId: string): Promise<LedgerRow>;
   /** Credits a koperasi's virtual account for a confirmed deposit mint (`mintToPool`). */
-  creditDeposit(
-    tx: Db,
-    jobId: string,
-    confirming?: JobReceipt,
-  ): Promise<LedgerRow>;
+  creditDeposit(tx: Db, jobId: string): Promise<LedgerRow>;
 }
 
 const noMatch = (): ApiError => new ApiError(422, "NO_MATCHING_ONCHAIN_EVENT");
-
-const IN_FLIGHT = ["sending", "sent"] as const;
 
 type Args = Record<string, unknown>;
 
@@ -100,19 +88,15 @@ export class MockFiatBridge implements FiatBridge {
     jobId: string,
     kind: string,
     functionName: string,
-    confirming: JobReceipt | undefined,
   ): Promise<{ job: JobRow; receipt: JobReceipt; args: unknown[] }> {
     const [job] = await tx
       .select()
       .from(relayerJobs)
       .where(eq(relayerJobs.id, jobId));
     if (!job) throw noMatch();
-    const receipt = confirming ?? storedReceipt(job.receipt);
-    const statusOk = confirming
-      ? (IN_FLIGHT as readonly string[]).includes(job.status)
-      : job.status === "confirmed";
+    const receipt = storedReceipt(job.receipt);
     if (
-      !statusOk ||
+      job.status !== "confirmed" ||
       !receipt ||
       receipt.status !== "success" ||
       job.kind !== kind ||
@@ -126,17 +110,12 @@ export class MockFiatBridge implements FiatBridge {
     return { job, receipt, args: job.args as unknown[] };
   }
 
-  async creditOffRamp(
-    tx: Db,
-    jobId: string,
-    confirming?: JobReceipt,
-  ): Promise<LedgerRow> {
+  async creditOffRamp(tx: Db, jobId: string): Promise<LedgerRow> {
     const { job, receipt, args } = await this.proven(
       tx,
       jobId,
       "burnFrom",
       "burnFrom",
-      confirming,
     );
     const [pool, holder, amountArg, ref] = args;
     const amount = amountOf(amountArg);
@@ -181,17 +160,12 @@ export class MockFiatBridge implements FiatBridge {
     });
   }
 
-  async creditDeposit(
-    tx: Db,
-    jobId: string,
-    confirming?: JobReceipt,
-  ): Promise<LedgerRow> {
+  async creditDeposit(tx: Db, jobId: string): Promise<LedgerRow> {
     const { job, receipt, args } = await this.proven(
       tx,
       jobId,
       "mintToPool",
       "mintToPool",
-      confirming,
     );
     const [pool, amountArg, kindArg, ref] = args;
     const amount = amountOf(amountArg);

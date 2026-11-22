@@ -6,7 +6,7 @@ import { requireActiveBorrower, requireKoperasiRole } from "../auth/guards";
 import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
 import { fiatAccounts, fiatLedger } from "../db/schema";
-import { NotFound } from "../errors";
+import { InvalidRequest, NotFound } from "../errors";
 import { limitBody, parseBody, rateLimit } from "../http";
 import {
   MAX_DEPOSIT,
@@ -22,7 +22,13 @@ const LEDGER_PAGE = 100;
 
 const Deposit = z.strictObject({
   amount: z.number().int().min(MIN_DEPOSIT).max(MAX_DEPOSIT),
-  ref: z.string().min(1).max(64),
+  // The bank's reference, normalised: the same reference in another case or
+  // with spaces around it is the same deposit.
+  ref: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z0-9-]{1,64}$/),
 });
 const Uuid = z.uuid();
 const MeQuery = z.object({ koperasiId: z.uuid().optional() });
@@ -48,10 +54,8 @@ export function fiatRoutes(deps: {
   return new Hono<AppEnv>()
     .get("/fiat/me", limitBody(), limiter, async (c) => {
       const query = MeQuery.safeParse(c.req.query());
-      const borrower = await requireActiveBorrower(
-        c,
-        query.success ? query.data.koperasiId : undefined,
-      );
+      if (!query.success) throw new InvalidRequest();
+      const borrower = await requireActiveBorrower(c, query.data.koperasiId);
       const [account] = await c.var.db
         .select()
         .from(fiatAccounts)

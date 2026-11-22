@@ -162,6 +162,13 @@
       "when": 1795333390115,
       "tag": "0022_fiat_bridge_terms",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1795334569139,
+      "tag": "0023_fiat_balance_integrity",
+      "breakpoints": true
     }
   ]
 }

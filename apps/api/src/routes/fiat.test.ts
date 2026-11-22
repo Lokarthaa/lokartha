@@ -1,12 +1,21 @@
 import { toUnits } from "@lokartha/shared";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 import {
   fiatAccounts,
   fiatDeposits,
   fiatLedger,
   relayerJobs,
 } from "../db/schema";
+import { assertLedgerConsistent } from "../fiat/ledger";
 import { ADMIN_DID, seedBorrowerMember, seedKoperasi } from "../test/app";
 import { type TestChain, testChain } from "../test/chain";
 import {
@@ -39,6 +48,9 @@ describe.skipIf(skip)("koperasi cash deposits", () => {
   });
   beforeEach(async () => {
     await flow.t.reset();
+  });
+  afterEach(async () => {
+    await assertLedgerConsistent(flow.t.db);
   });
 
   const record = (setup: PoolSetup, body: unknown, did = setup.managerDid) =>
@@ -142,6 +154,18 @@ describe.skipIf(skip)("koperasi cash deposits", () => {
     expect(await flow.t.db.select().from(fiatDeposits)).toHaveLength(1);
   });
 
+  it("keeps the reference as the bank writes it, trimmed and in capitals", async () => {
+    const setup = await flow.provision("dep-norm");
+    const first = await record(setup, { amount: 1_000_000, ref: " bank-a1 " });
+    expect(first.status).toBe(201);
+    expect((await json<Recorded>(first)).ref).toBe("BANK-A1");
+    for (const ref of ["BANK-A1", "bank-a1", "Bank-A1  "]) {
+      const again = await record(setup, { amount: 1_000_000, ref });
+      expect(again.status, ref).toBe(409);
+      expect(await json(again)).toEqual({ error: "DEPOSIT_DUPLICATE" });
+    }
+  });
+
   it("does not settle the same deposit twice", async () => {
     const setup = await flow.provision("dep-twice");
     const { id } = await json<Recorded>(
@@ -159,7 +183,7 @@ describe.skipIf(skip)("koperasi cash deposits", () => {
     expect(await flow.t.db.select().from(fiatLedger)).toHaveLength(1);
   });
 
-  it("leaves a deposit pending when the token rejects its reference", async () => {
+  it("rejects a deposit whose mint the token reverted, and settles it no more", async () => {
     const setup = await flow.provision("dep-onchain");
     // The reference was minted under already, outside the API.
     await flow.fund(setup.pool, 1_000, "TAKEN");
@@ -169,8 +193,18 @@ describe.skipIf(skip)("koperasi cash deposits", () => {
     expect((await settle(id)).status).toBe(202);
     expect(await flow.drainRaw()).toMatchObject({ reverted: 1 });
     expect(await flow.t.db.select().from(fiatLedger)).toHaveLength(0);
-    const [row] = await flow.t.db.select().from(fiatDeposits);
-    expect(row?.status).toBe("pending");
+    // The reverted job is not a settlement: the deposit is still pending...
+    const [pending] = await flow.t.db.select().from(fiatDeposits);
+    expect(pending?.status).toBe("pending");
+    // ...until the next settlement finds out, and refuses from then on.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const again = await settle(id);
+      expect(again.status).toBe(409);
+      expect(await json(again)).toEqual({ error: "INVALID_STATUS" });
+      const [row] = await flow.t.db.select().from(fiatDeposits);
+      expect(row?.status).toBe("rejected");
+    }
+    expect(await flow.t.db.select().from(fiatLedger)).toHaveLength(0);
   });
 
   it("is for the manager to record and the admin to settle", async () => {
@@ -213,6 +247,9 @@ describe.skipIf(skip)("koperasi cash deposits", () => {
       { amount: 1_000_000_000_001, ref: "X" },
       { amount: "100", ref: "X" },
       { amount: 100, ref: "" },
+      { amount: 100, ref: "   " },
+      { amount: 100, ref: "has space" },
+      { amount: 100, ref: "under_score" },
       { amount: 100, ref: "x".repeat(65) },
       { amount: 100 },
       { ref: "X" },
@@ -261,6 +298,29 @@ describe.skipIf(skip)("koperasi cash deposits", () => {
       );
       expect(response.status).toBe(200);
       expect(await json(response)).toEqual({ balance: 0, ledger: [] });
+    });
+
+    it("refuses a malformed koperasi filter", async () => {
+      const setup = await flow.provision("me-filter");
+      await seedBorrowerMember(
+        flow.t,
+        setup.koperasiId,
+        setup.managerDid,
+        "did:privy:me-filter-borrower",
+      );
+      const did = "did:privy:me-filter-borrower";
+      expect(
+        (await flow.t.call(did, "GET", "/fiat/me?koperasiId=nope")).status,
+      ).toBe(400);
+      expect(
+        (
+          await flow.t.call(
+            did,
+            "GET",
+            `/fiat/me?koperasiId=${setup.koperasiId}`,
+          )
+        ).status,
+      ).toBe(200);
     });
 
     it("shows the balance and the ledger of a paid borrower, to that borrower only", async () => {

@@ -1,12 +1,21 @@
 import { toUnits } from "@lokartha/shared";
 import { eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 import { fiatAccounts, fiatLedger, relayerJobs } from "../db/schema";
 import { ApiError } from "../errors";
 import { type TestChain, testChain } from "../test/chain";
 import { errorChain } from "../test/db";
 import { type Applied, createLoanFlow, type LoanFlow } from "../test/loan-flow";
 import { MockFiatBridge } from "./bridge";
+import { assertLedgerConsistent, creditAccount } from "./ledger";
 
 const skip = process.env.LOKARTHA_SKIP_CHAIN === "1";
 
@@ -27,6 +36,10 @@ describe.skipIf(skip)("MockFiatBridge", () => {
   });
   beforeEach(async () => {
     await flow.t.reset();
+  });
+  // Whatever a test did, every balance is still the sum of its ledger.
+  afterEach(async () => {
+    await assertLedgerConsistent(flow.t.db);
   });
 
   /** A loan paid out end to end: the jobs are real, confirmed and credited. */
@@ -108,9 +121,13 @@ describe.skipIf(skip)("MockFiatBridge", () => {
 
   it("credits a confirmed job from its stored receipt, once", async () => {
     const { principal, burnJobId } = await disbursed("fb-stored");
-    // As if the handler had never credited it.
-    await flow.t.admin.execute(sql`truncate table fiat_ledger`);
-    await flow.t.admin.update(fiatAccounts).set({ balance: 0 });
+    // As if the handler had never credited it (the superuser harness reset:
+    // a replica fires none of the ledger's guards).
+    await flow.t.admin.transaction(async (tx) => {
+      await tx.execute(sql`set local session_replication_role = replica`);
+      await tx.execute(sql`truncate table fiat_ledger`);
+      await tx.update(fiatAccounts).set({ balance: 0 });
+    });
     const row = await credit(burnJobId);
     expect(row).toMatchObject({ amount: principal, balanceAfter: principal });
     await credit(burnJobId);
@@ -247,21 +264,89 @@ describe.skipIf(skip)("MockFiatBridge", () => {
       expect(row?.amount).toBeGreaterThan(1);
     });
 
-    it("lets the application change a balance and nothing else of an account", async () => {
-      await disbursed("fb-account");
-      const denied = await flow.t.db
-        .update(fiatAccounts)
-        .set({ ownerKind: "koperasi" })
+    it("cannot be truncated", async () => {
+      await disbursed("fb-truncate");
+      const message = await flow.t.admin
+        .execute(sql`truncate table fiat_ledger`)
         .then(
           () => "accepted",
           (error: unknown) => errorChain(error),
         );
-      expect(denied).toMatch(/permission denied/);
-      const deleted = await flow.t.db.delete(fiatAccounts).then(
-        () => "accepted",
-        (error: unknown) => errorChain(error),
+      expect(message).toContain("fiat_ledger is append-only");
+      expect(await flow.t.db.select().from(fiatLedger)).toHaveLength(1);
+    });
+
+    it("moves a balance only with a row that follows it", async () => {
+      const { burnJobId } = await disbursed("fb-balance");
+      const [account] = await flow.t.db.select().from(fiatAccounts);
+      if (!account) throw new Error("no account");
+      const row = (amount: number, balanceAfter: number, key: string) =>
+        flow.t.db.insert(fiatLedger).values({
+          accountId: account.id,
+          kind: "disbursement",
+          amount,
+          balanceAfter,
+          relayerJobId: burnJobId,
+          idempotencyKey: key,
+        });
+      for (const [amount, balanceAfter] of [
+        [5, account.balance + 6],
+        [5, account.balance + 4],
+        [5, 5],
+      ] as const) {
+        const message = await row(amount, balanceAfter, `bad:${balanceAfter}`)
+          .then(() => "accepted")
+          .catch((error: unknown) => errorChain(error));
+        expect(message).toContain("does not follow the account balance");
+      }
+      expect(await balances()).toEqual([account.balance]);
+      // One that follows is applied by the trigger.
+      await row(5, account.balance + 5, "good");
+      expect(await balances()).toEqual([account.balance + 5]);
+    });
+
+    it("cannot have an account's balance set by the application", async () => {
+      await disbursed("fb-account");
+      for (const attempt of [
+        flow.t.db.update(fiatAccounts).set({ balance: 1 }),
+        flow.t.db.update(fiatAccounts).set({ ownerKind: "koperasi" }),
+        flow.t.db.delete(fiatAccounts),
+      ]) {
+        const message = await attempt.then(
+          () => "accepted",
+          (error: unknown) => errorChain(error),
+        );
+        expect(message).toMatch(/permission denied/);
+      }
+    });
+
+    it("answers a key used for another credit with an error, never a silent return", async () => {
+      const { principal, burnJobId } = await disbursed("fb-key");
+      const [account] = await flow.t.db.select().from(fiatAccounts);
+      const [ledger] = await flow.t.db.select().from(fiatLedger);
+      if (!account?.borrowerId || !ledger) throw new Error("not paid out");
+      const again = (amount: number, relayerJobId = burnJobId) =>
+        flow.t.db.transaction((tx) =>
+          creditAccount(tx, {
+            owner: { kind: "borrower", borrowerId: account.borrowerId ?? "" },
+            kind: "disbursement",
+            amount,
+            relayerJobId,
+            idempotencyKey: ledger.idempotencyKey,
+          }),
+        );
+      expect((await again(principal)).id).toBe(ledger.id);
+      await expect(again(principal + 1)).rejects.toThrow(
+        "a ledger key was used for another credit",
       );
-      expect(deleted).toMatch(/permission denied/);
+      const [other] = await flow.t.db
+        .select()
+        .from(relayerJobs)
+        .where(eq(relayerJobs.kind, "disburse"));
+      await expect(again(principal, other?.id)).rejects.toThrow(
+        "a ledger key was used for another credit",
+      );
+      expect(await balances()).toEqual([principal]);
     });
   });
 });

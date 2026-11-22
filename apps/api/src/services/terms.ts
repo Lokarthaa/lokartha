@@ -2,12 +2,12 @@ import {
   effectiveAnnualRate,
   fromUnits,
   installmentSchedule,
+  koperasiPoolAbi,
   loanTotals,
-  poolGovernanceAbi,
   toUnits,
 } from "@lokartha/shared";
 import { and, desc, eq, sql } from "drizzle-orm";
-import { getAddress, type PublicClient } from "viem";
+import { type Address, getAddress, type PublicClient } from "viem";
 import type { ApplicationRow } from "../auth/guards";
 import { loanIdOf, newSalt, saltedCommitment } from "../chain/ids";
 import type { Clock } from "../clock";
@@ -57,23 +57,102 @@ export interface TermsContext {
 const isoDate = (unix: number): string =>
   new Date(unix * 1000).toISOString().slice(0, 10);
 
+/** `LoanStatus.Approved` of the pool contract. */
+const CHAIN_APPROVED = 3;
+const SECONDS_PER_DAY = 86_400;
+const SECONDS_PER_HOUR = 3_600;
+/** The pool's `Limits.APPROVAL_TTL`: an approval older than this cannot be disbursed. */
+const APPROVAL_TTL_SECONDS = 14 * SECONDS_PER_DAY;
+/** Margin kept before the approval runs out, so the job still lands in time. */
+const APPROVAL_MARGIN_SECONDS = SECONDS_PER_HOUR;
+
+const termsFor = (
+  principalUnits: bigint,
+  aprBps: number,
+  termWeeks: number,
+  startUnix: number,
+): Terms => {
+  const { installment, totalDue, totalInterest } = loanTotals(
+    principalUnits,
+    aprBps,
+    termWeeks,
+  );
+  const schedule = installmentSchedule(
+    principalUnits,
+    aprBps,
+    termWeeks,
+    startUnix,
+  ).map((item) => ({
+    week: item.week,
+    dueDate: isoDate(item.dueUnix),
+    installment: fromUnits(item.installment),
+  }));
+  return {
+    principal: fromUnits(principalUnits),
+    weeklyInstallment: fromUnits(installment),
+    termWeeks,
+    totalDue: fromUnits(totalDue),
+    totalInterest: fromUnits(totalInterest),
+    effectiveAprBps: effectiveBps(principalUnits, installment, termWeeks),
+    schedule,
+    clause: TERMS_CLAUSE,
+  };
+};
+
+const effectiveBps = (
+  principalUnits: bigint,
+  installment: bigint,
+  termWeeks: number,
+): number =>
+  Math.round(
+    effectiveAnnualRate({ principal: principalUnits, installment, termWeeks }) *
+      BPS,
+  );
+
+/** The terms the borrower confirmed, as they were shown (the schedule is the stored one). */
+function storedTerms(row: typeof loanTerms.$inferSelect): Terms {
+  const principalUnits = toUnits(row.principal);
+  return {
+    principal: row.principal,
+    weeklyInstallment: row.weeklyInstallment,
+    termWeeks: row.termWeeks,
+    totalDue: row.totalDue,
+    totalInterest: row.totalDue - row.principal,
+    effectiveAprBps: effectiveBps(
+      principalUnits,
+      toUnits(row.weeklyInstallment),
+      row.termWeeks,
+    ),
+    schedule: row.schedule as ScheduleItem[],
+    clause: TERMS_CLAUSE,
+  };
+}
+
+interface Quote {
+  terms: Terms;
+  pool: Address;
+  /** `approvedAt` of the loan on chain, epoch seconds. */
+  approvedAt: number;
+}
+
 /**
- * The terms of an approved application, from the approved decision's
- * principal and term and the APR the pool's own parameters give its grade: the
- * same arithmetic the pool does at disbursement. The weekly due dates count
- * from today, the day the borrower agrees.
+ * The terms of an approved application, from the loan the pool itself holds
+ * (its principal, term and the APR it fixed at approval, which must be the
+ * ones of the approved decision): the very arithmetic the pool repeats at
+ * disbursement. The weekly due dates count from today, the day the borrower
+ * agrees.
  *
- * 409 `INVALID_STATUS` unless the application is `approved`.
+ * 409 `INVALID_STATUS` unless the application is `approved`, here and on chain.
  */
-export async function termsOf(
+async function quote(
   ctx: TermsContext,
   application: ApplicationRow,
-): Promise<Terms> {
+): Promise<Quote> {
   if (application.status !== "approved") {
     throw new ApiError(409, "INVALID_STATUS");
   }
   const [row] = await ctx.db
-    .select({ id: decisions.id, governance: koperasi.governanceAddress })
+    .select({ id: decisions.id, pool: koperasi.poolAddress })
     .from(decisions)
     .innerJoin(applications, eq(applications.id, decisions.applicationId))
     .innerJoin(koperasi, eq(koperasi.id, applications.koperasiId))
@@ -86,50 +165,45 @@ export async function termsOf(
     )
     .orderBy(desc(decisions.createdAt))
     .limit(1);
-  if (!row?.governance)
-    throw new Error("an approved application has no decision");
+  if (!row?.pool) throw new Error("an approved application has no decision");
   const decision = await loadDecision(ctx.db, row.id);
-  const params = await ctx.client.readContract({
-    address: getAddress(row.governance),
-    abi: poolGovernanceAbi,
-    functionName: "getParams",
+  const pool = getAddress(row.pool);
+  const loan = await ctx.client.readContract({
+    address: pool,
+    abi: koperasiPoolAbi,
+    functionName: "getLoan",
+    args: [loanIdOf(application.applicationRef)],
   });
-  const aprBps = params.aprBps[decision.score.grade];
-  if (aprBps === undefined) throw new Error("the approved grade has no APR");
-
-  const principalUnits = toUnits(decision.principal);
-  const { installment, totalDue, totalInterest } = loanTotals(
-    principalUnits,
-    aprBps,
-    decision.termWeeks,
-  );
+  if (loan.status !== CHAIN_APPROVED) throw new ApiError(409, "INVALID_STATUS");
+  if (
+    loan.principal !== toUnits(decision.principal) ||
+    loan.termWeeks !== decision.termWeeks
+  ) {
+    throw new Error("the loan on chain is not the approved decision");
+  }
   const startUnix = Math.floor(ctx.clock.nowMs() / 1000);
-  const schedule = installmentSchedule(
-    principalUnits,
-    aprBps,
-    decision.termWeeks,
-    startUnix,
-  ).map((item) => ({
-    week: item.week,
-    dueDate: isoDate(item.dueUnix),
-    installment: fromUnits(item.installment),
-  }));
   return {
-    principal: decision.principal,
-    weeklyInstallment: fromUnits(installment),
-    termWeeks: decision.termWeeks,
-    totalDue: fromUnits(totalDue),
-    totalInterest: fromUnits(totalInterest),
-    effectiveAprBps: Math.round(
-      effectiveAnnualRate({
-        principal: principalUnits,
-        installment,
-        termWeeks: decision.termWeeks,
-      }) * BPS,
-    ),
-    schedule,
-    clause: TERMS_CLAUSE,
+    terms: termsFor(loan.principal, loan.aprBps, loan.termWeeks, startUnix),
+    pool,
+    approvedAt: Number(loan.approvedAt),
   };
+}
+
+/**
+ * What the borrower sees (F-13). Once they confirmed, it is the confirmed
+ * terms, as stored, whatever the loan's status. Before that, the quote for an
+ * `approved` application (409 `INVALID_STATUS` otherwise).
+ */
+export async function termsOf(
+  ctx: TermsContext,
+  application: ApplicationRow,
+): Promise<Terms> {
+  const [stored] = await ctx.db
+    .select()
+    .from(loanTerms)
+    .where(eq(loanTerms.applicationId, application.id));
+  if (stored) return storedTerms(stored);
+  return (await quote(ctx, application)).terms;
 }
 
 export interface ConfirmInput {
@@ -153,7 +227,27 @@ export async function confirmTerms(
   input: ConfirmInput,
 ): Promise<{ jobId: string }> {
   const { application } = input;
-  const terms = await termsOf(ctx, application);
+  const { terms, pool, approvedAt } = await quote(ctx, application);
+  // The pool refuses a disbursement it cannot make (an approval older than its
+  // TTL, less idle cash than the principal): say so now, not after the
+  // borrower's agreement is on its way. The chain's own clock decides.
+  const [block, idleCash] = await Promise.all([
+    ctx.client.getBlock(),
+    ctx.client.readContract({
+      address: pool,
+      abi: koperasiPoolAbi,
+      functionName: "idleCash",
+    }),
+  ]);
+  if (
+    approvedAt + APPROVAL_TTL_SECONDS - APPROVAL_MARGIN_SECONDS <=
+    Number(block.timestamp)
+  ) {
+    throw new ApiError(409, "APPROVAL_TOO_OLD");
+  }
+  if (idleCash < toUnits(terms.principal)) {
+    throw new ApiError(409, "POOL_CASH_INSUFFICIENT");
+  }
   const confirmedAt = new Date(ctx.clock.nowMs());
   return ctx.db.transaction(async (tx) => {
     await tx.execute(
@@ -170,12 +264,6 @@ export async function confirmTerms(
     if (current?.status !== "approved" || done) {
       throw new ApiError(409, "INVALID_STATUS");
     }
-    const [target] = await tx
-      .select({ pool: koperasi.poolAddress })
-      .from(koperasi)
-      .where(eq(koperasi.id, application.koperasiId));
-    if (!target?.pool) throw new ApiError(409, "POOL_NOT_READY");
-
     const commitment = await commitWithId(
       tx,
       ctx.config,
@@ -214,7 +302,7 @@ export async function confirmTerms(
       kind: "confirmTerms",
       idempotencyKey: `confirmTerms:${application.id}`,
       sender: "relayer",
-      address: getAddress(target.pool),
+      address: pool,
       abi: "koperasiPool",
       functionName: "confirmTerms",
       args: [loanIdOf(application.applicationRef), commitment.commitment],

@@ -3,8 +3,9 @@ import type { JobKind, JobReceipt, JobRow } from "./jobs";
 
 /**
  * Runs when a job of its kind is confirmed, in the DB transaction that marks
- * it confirmed: if it throws, neither the handler's writes nor the status
- * change are kept.
+ * it confirmed (status and receipt are already stored when it runs, and the
+ * job it is given is that row): if it throws, neither the handler's writes nor
+ * the status change are kept.
  */
 export type JobHandler = (
   tx: DbTransaction,

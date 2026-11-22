@@ -202,6 +202,25 @@ describe.skipIf(skip)("relayer", () => {
       expect(stored[4]).toBeGreaterThan(0n);
     });
 
+    it("shows its handler the job already confirmed, with its receipt stored", async () => {
+      const seen: { status: string; receipt: unknown }[] = [];
+      const handlers = createHandlerRegistry();
+      registerHandler(handlers, "record", async (tx, job) => {
+        const [row] = await tx
+          .select()
+          .from(relayerJobs)
+          .where(eq(relayerJobs.id, job.id));
+        if (row) seen.push({ status: row.status, receipt: row.receipt });
+      });
+      await enqueue(t.db, await validJob("sees-confirmed"));
+
+      await drain(depsWith({ handlers }));
+
+      expect(seen).toHaveLength(1);
+      expect(seen[0]?.status).toBe("confirmed");
+      expect(seen[0]?.receipt).toMatchObject({ status: "success" });
+    });
+
     it("needs no handler for its kind", async () => {
       const job = await enqueue(t.db, await validJob("no-handler"));
       await drain(depsWith());

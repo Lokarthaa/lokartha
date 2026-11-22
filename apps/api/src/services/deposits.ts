@@ -3,7 +3,7 @@ import { eq, sql } from "drizzle-orm";
 import { type Address, getAddress, zeroHash } from "viem";
 import type { Db } from "../db/client";
 import { isUniqueViolation } from "../db/errors";
-import { fiatDeposits, koperasi } from "../db/schema";
+import { fiatDeposits, koperasi, relayerJobs } from "../db/schema";
 import { ApiError, NotFound } from "../errors";
 import { depositRefOf, type FiatBridge } from "../fiat/bridge";
 import type { JobHandler } from "../relayer/handlers";
@@ -71,13 +71,16 @@ export async function recordDeposit(
  * again while that job is on its way returns the same job.
  *
  * 404 for an unknown deposit, 409 `POOL_NOT_READY` for a koperasi without a
- * pool, 409 `INVALID_STATUS` for a deposit that is settled already.
+ * pool, 409 `INVALID_STATUS` for a deposit that is settled or rejected
+ * already. A deposit whose mint reverted on chain (its reference was used
+ * there already, say) is marked `rejected` by the settlement that finds out,
+ * and answers 409 from then on.
  */
 export async function settleDeposit(
   db: Db,
   input: { depositId: string; adminUserId: string; token: Address },
 ): Promise<{ jobId: string }> {
-  return db.transaction(async (tx) => {
+  const outcome = await db.transaction(async (tx) => {
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtext(${`deposit:${input.depositId}`}))`,
     );
@@ -88,13 +91,29 @@ export async function settleDeposit(
         amount: fiatDeposits.amount,
         ref: fiatDeposits.ref,
         status: fiatDeposits.status,
+        jobStatus: relayerJobs.status,
         pool: koperasi.poolAddress,
       })
       .from(fiatDeposits)
       .innerJoin(koperasi, eq(koperasi.id, fiatDeposits.koperasiId))
+      .leftJoin(relayerJobs, eq(relayerJobs.id, fiatDeposits.settleJobId))
       .where(eq(fiatDeposits.id, input.depositId));
     if (!deposit) throw new NotFound();
     if (deposit.status !== "pending") throw new ApiError(409, "INVALID_STATUS");
+    if (deposit.jobStatus === "reverted") {
+      await tx
+        .update(fiatDeposits)
+        .set({ status: "rejected" })
+        .where(eq(fiatDeposits.id, deposit.id));
+      await audit(tx, {
+        actorUserId: input.adminUserId,
+        action: "deposit.rejected",
+        objectType: "deposit",
+        objectId: deposit.id,
+        meta: { koperasiId: deposit.koperasiId },
+      });
+      return "rejected" as const;
+    }
     if (!deposit.pool) throw new ApiError(409, "POOL_NOT_READY");
 
     const pool: Address = getAddress(deposit.pool);
@@ -127,6 +146,9 @@ export async function settleDeposit(
     });
     return { jobId: job.id };
   });
+  // Outside the transaction, which must keep the rejection it just recorded.
+  if (outcome === "rejected") throw new ApiError(409, "INVALID_STATUS");
+  return outcome;
 }
 
 /**
@@ -136,8 +158,8 @@ export async function settleDeposit(
  */
 export const depositConfirmed =
   (bridge: FiatBridge): JobHandler =>
-  async (tx, job, receipt) => {
-    const row = await bridge.creditDeposit(tx, job.id, receipt);
+  async (tx, job) => {
+    const row = await bridge.creditDeposit(tx, job.id);
     const [settled] = await tx
       .update(fiatDeposits)
       .set({ status: "settled", settledAt: sql`now()` })

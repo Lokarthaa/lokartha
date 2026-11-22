@@ -47,7 +47,9 @@ export function errorChain(error: unknown): string {
 
 async function truncateAll(admin: Db): Promise<void> {
   // TRUNCATE fires no row triggers, so audit_log's append-only trigger does
-  // not block it; it is a harness-only operation run by the superuser.
+  // not block it; fiat_ledger's statement trigger does, so the superuser
+  // harness reset runs as a replica (which fires no triggers) for this one
+  // transaction. It is a harness-only operation.
   const db = admin;
   const result = await db.execute(
     sql`select tablename from pg_tables where schemaname = 'public'`,
@@ -56,9 +58,12 @@ async function truncateAll(admin: Db): Promise<void> {
     (r) => `"${r.tablename}"`,
   );
   if (tables.length === 0) return;
-  await db.execute(
-    sql.raw(`truncate table ${tables.join(", ")} restart identity cascade`),
-  );
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`set local session_replication_role = replica`);
+    await tx.execute(
+      sql.raw(`truncate table ${tables.join(", ")} restart identity cascade`),
+    );
+  });
 }
 
 /** Advisory lock key (in the server's maintenance database) for creating `APP_LOGIN`. */

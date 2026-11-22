@@ -803,7 +803,11 @@ export const loanTerms = pgTable("loan_terms", {
 
 export const FIAT_ACCOUNT_OWNERS = ["borrower", "koperasi"] as const;
 export const FIAT_LEDGER_KINDS = ["disbursement", "koperasi_deposit"] as const;
-export const FIAT_DEPOSIT_STATUSES = ["pending", "settled"] as const;
+export const FIAT_DEPOSIT_STATUSES = [
+  "pending",
+  "settled",
+  "rejected",
+] as const;
 
 /**
  * A play-money Rupiah account of a borrower or of a koperasi's virtual

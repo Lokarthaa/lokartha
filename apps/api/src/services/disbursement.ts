@@ -123,7 +123,8 @@ export const disburseConfirmed =
       "LoanDisbursed",
       (args) =>
         lower(args.loanId) === facts.loanId &&
-        String(args.principal) === principalUnits.toString(),
+        String(args.principal) === principalUnits.toString() &&
+        lower(args.offRampRef) === lower(facts.offRampRef),
     );
     if (!event) throw new Error("no matching LoanDisbursed event");
     const payout = receipt.logs.find(
@@ -183,8 +184,8 @@ export const disburseConfirmed =
  */
 export const burnConfirmed =
   (bridge: FiatBridge): JobHandler =>
-  async (tx, job, receipt) => {
-    const row = await bridge.creditOffRamp(tx, job.id, receipt);
+  async (tx, job) => {
+    const row = await bridge.creditOffRamp(tx, job.id);
     await audit(tx, {
       actorUserId: null,
       action: "fiat.credited",

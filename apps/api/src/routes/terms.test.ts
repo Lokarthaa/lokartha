@@ -1,8 +1,10 @@
 import { fromUnits, toUnits } from "@lokartha/shared";
 import { eq } from "drizzle-orm";
+import type { PublicClient } from "viem";
 import { keccak256, stringToBytes } from "viem";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loanIdOf } from "../chain/ids";
+import { fixedClock } from "../clock";
 import {
   applications,
   auditLog,
@@ -10,7 +12,8 @@ import {
   loanTerms,
   relayerJobs,
 } from "../db/schema";
-import { seedBorrowerMember } from "../test/app";
+import { confirmTerms } from "../services/terms";
+import { seedBorrowerMember, testConfig } from "../test/app";
 import { type TestChain, testChain } from "../test/chain";
 import {
   type Applied,
@@ -162,6 +165,10 @@ describe.skipIf(skip)("terms", () => {
     expect(loan.termsCommitment).toBe(commitment?.commitment);
     expect(loan.status).toBe(CHAIN_STATUS.Active);
     expect(await flow.dbStatus(applied)).toBe("active");
+    // Once confirmed, the borrower keeps seeing the terms they confirmed.
+    const after = await flow.t.call(applied.did, "GET", termsPath(applied));
+    expect(after.status).toBe(200);
+    expect(await json(after)).toEqual(shown);
 
     const jobs = await flow.t.db.select().from(relayerJobs);
     const keyed = Object.fromEntries(
@@ -196,6 +203,105 @@ describe.skipIf(skip)("terms", () => {
         "fiat.credited",
       ]),
     );
+  });
+
+  describe("before the pool could refuse the disbursement", () => {
+    /** The real chain, except for the reads `override` answers. */
+    const withChain = (
+      override: (name: string) => unknown | undefined,
+    ): PublicClient =>
+      new Proxy(flow.clients.public, {
+        get(target, property, receiver) {
+          if (property === "readContract") {
+            return (args: { functionName: string }) =>
+              override(args.functionName) ?? target.readContract(args as never);
+          }
+          if (property === "getBlock") {
+            return async () => ({
+              timestamp:
+                override("blockTimestamp") ??
+                (await target.getBlock()).timestamp,
+            });
+          }
+          return Reflect.get(target, property, receiver);
+        },
+      });
+
+    const attempt = async (applied: Applied, client: PublicClient) => {
+      const [application] = await flow.t.db
+        .select()
+        .from(applications)
+        .where(eq(applications.id, applied.applicationId));
+      if (!application) throw new Error("no application");
+      return confirmTerms(
+        {
+          db: flow.t.db,
+          config: testConfig,
+          clock: fixedClock(Date.UTC(2026, 10, 1)),
+          client,
+        },
+        {
+          application,
+          userId: await flow.t.userId(applied.did),
+          askedForOtherFees: false,
+        },
+      );
+    };
+
+    it("refuses an approval that is about to run out (APPROVAL_TOO_OLD)", async () => {
+      const { applied } = await flow.approvedLoan("terms-old");
+      const { approvedAt } = await flow.loanOf(applied);
+      const day = 86_400n;
+      // An hour short of the pool's 14 days is too late; a bit earlier is not.
+      await expect(
+        attempt(
+          applied,
+          withChain((name) =>
+            name === "blockTimestamp"
+              ? approvedAt + 14n * day - 3_600n
+              : undefined,
+          ),
+        ),
+      ).rejects.toMatchObject({ status: 409, code: "APPROVAL_TOO_OLD" });
+      expect(await flow.t.db.select().from(loanTerms)).toHaveLength(0);
+      expect(
+        await flow.t.db
+          .select()
+          .from(relayerJobs)
+          .where(eq(relayerJobs.kind, "confirmTerms")),
+      ).toHaveLength(0);
+      await expect(
+        attempt(
+          applied,
+          withChain((name) =>
+            name === "blockTimestamp"
+              ? approvedAt + 14n * day - 3_601n
+              : undefined,
+          ),
+        ),
+      ).resolves.toHaveProperty("jobId");
+    });
+
+    it("refuses when the pool has less idle cash than the principal (POOL_CASH_INSUFFICIENT)", async () => {
+      const { applied, principal } = await flow.approvedLoan("terms-cash");
+      await expect(
+        attempt(
+          applied,
+          withChain((name) =>
+            name === "idleCash" ? toUnits(principal) - 1n : undefined,
+          ),
+        ),
+      ).rejects.toMatchObject({ status: 409, code: "POOL_CASH_INSUFFICIENT" });
+      expect(await flow.t.db.select().from(loanTerms)).toHaveLength(0);
+      await expect(
+        attempt(
+          applied,
+          withChain((name) =>
+            name === "idleCash" ? toUnits(principal) : undefined,
+          ),
+        ),
+      ).resolves.toHaveProperty("jobId");
+    });
   });
 
   it("does not take a second confirmation", async () => {

@@ -2,6 +2,7 @@ import { poolGovernanceAbi, toUnits } from "@lokartha/shared";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { applications, fiatAccounts, fiatLedger } from "../db/schema";
+import { assertLedgerConsistent } from "../fiat/ledger";
 import { ADMIN_DID } from "../test/app";
 import { type TestChain, testChain } from "../test/chain";
 import {
@@ -122,6 +123,9 @@ describe.skipIf(skip)("loan flow, end to end", () => {
     expect(application?.status).toBe("active");
     // The shop's weekly installment is what the pool now expects.
     expect(loan.weeklyInstallment).toBe(toUnits(terms.weeklyInstallment));
+
+    // Every balance is the sum of its ledger.
+    await assertLedgerConsistent(t.db);
 
     // Nothing is left to do.
     expect(await flow.drainRaw()).toMatchObject({
