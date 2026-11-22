@@ -2,6 +2,7 @@ import { FixtureEkyc } from "./adapters/ekyc";
 import { createApp } from "./app";
 import { PrivyAuthVerifier } from "./auth/verifier";
 import { chainClients } from "./chain/clients";
+import { LOCAL_CHAIN_ID } from "./chain/dev-keys";
 import { verifyChainSetup } from "./chain/startup";
 import { systemClock } from "./clock";
 import { type ApiConfig, loadConfig } from "./config";
@@ -11,7 +12,8 @@ import { logger } from "./logger";
 import { createHandlerRegistry } from "./relayer/handlers";
 import { registerJobHandlers } from "./relayer/register";
 import { startRelayerWorker } from "./relayer/worker";
-import { createSimClock } from "./services/sim-clock";
+import { reconcileSimChain } from "./services/sim-chain";
+import { createApiClock } from "./services/sim-clock";
 
 async function start(): Promise<void> {
   let config: ApiConfig;
@@ -55,14 +57,28 @@ async function start(): Promise<void> {
     });
     if (!config.allowUnsafeDbLogin) process.exit(1);
   }
-  // The API's clock for the loan cycle: the system time plus the simulated
-  // offset, which stays 0 unless an admin advances it. Token checks keep the
+  // The API's clock for the loan cycle: the system time, plus the simulated
+  // offset only when ALLOW_SIM_CLOCK allows it. Token checks always keep the
   // system clock, because tokens are issued in real time.
-  const clock = await createSimClock(db, systemClock);
+  const { clock, simClock } = await createApiClock(db, {
+    enabled: config.allowSimClock,
+    base: systemClock,
+    warn: (event, fields) => logger.warn(event, fields),
+  });
+  if (simClock && config.chain.chainId === LOCAL_CHAIN_ID) {
+    // The local chain may have been restarted or advanced on its own.
+    try {
+      await reconcileSimChain({ db, clock: simClock, client: clients.public });
+    } catch (error) {
+      logger.warn("sim_chain_reconcile_failed", {
+        reason: error instanceof Error ? error.name : "unknown",
+      });
+    }
+  }
   const app = createApp({
     config,
     clock,
-    simClock: clock,
+    ...(simClock ? { simClock } : {}),
     db,
     ...(icsDb ? { icsDb } : {}),
     auth,

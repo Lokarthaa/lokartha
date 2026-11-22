@@ -1,8 +1,11 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { eq } from "drizzle-orm";
-import { createPublicClient, http } from "viem";
+import { createPublicClient, http, type PublicClient } from "viem";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { auditLog } from "../db/schema";
-import { createSimClock } from "../services/sim-clock";
+import { systemClock } from "../clock";
+import { auditLog, simClock } from "../db/schema";
+import { createSimClock, readSimOffset } from "../services/sim-clock";
 import { ADMIN_DID, type TestApp, testApp, testConfig } from "../test/app";
 import { TEST_NOW_MS } from "../test/auth";
 import { type TestChain, testChain } from "../test/chain";
@@ -84,6 +87,17 @@ describe("POST /admin/sim/advance", () => {
     expect(t.clock.nowMs()).toBe(TEST_NOW_MS);
   });
 
+  it("adds up two advances sent at the same time", async () => {
+    const responses = await Promise.all([
+      advance(ADMIN_DID, { days: 1 }),
+      advance(ADMIN_DID, { hours: 5 }),
+    ]);
+    expect(responses.map((r) => r.status)).toEqual([200, 200]);
+    const stored = await readSimOffset(t.db);
+    expect(stored).toBe(DAY_MS + 5 * HOUR_MS);
+    expect(t.clock.nowMs()).toBe(TEST_NOW_MS + stored);
+  });
+
   it("writes an audit row with the advance in milliseconds", async () => {
     await advance(ADMIN_DID, { days: 1, hours: 1 });
     const rows = await t.db
@@ -129,34 +143,167 @@ describe("POST /admin/sim/advance when the simulated clock is off", () => {
 });
 
 const skip = process.env.LOKARTHA_SKIP_CHAIN === "1";
+const TOLERANCE_MS = 2_500;
+
+/** Forwards JSON-RPC to `target`; while `failing` holds a method, answers it with an HTTP 500. */
+async function rpcProxy(initialTarget: string): Promise<{
+  url: string;
+  target: string;
+  failing: Set<string>;
+  close(): Promise<void>;
+}> {
+  const failing = new Set<string>();
+  const state = { target: initialTarget };
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      void (async () => {
+        const body = Buffer.concat(chunks).toString("utf8");
+        const { method } = JSON.parse(body) as { method: string };
+        if (failing.has(method)) {
+          res.statusCode = 500;
+          res.end("down");
+          return;
+        }
+        const upstream = await fetch(state.target, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body,
+        });
+        res.setHeader("content-type", "application/json");
+        res.end(await upstream.text());
+      })();
+    });
+  });
+  await new Promise<void>((resolve) =>
+    server.listen(0, "127.0.0.1", () => resolve()),
+  );
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}`,
+    get target() {
+      return state.target;
+    },
+    set target(value: string) {
+      state.target = value;
+    },
+    failing,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+      }),
+  };
+}
 
 describe.skipIf(skip)("POST /admin/sim/advance on the local chain", () => {
-  let chain: TestChain;
+  // Each test gets a fresh chain: the block time only ever moves forward.
+  let chain: TestChain | undefined;
+  let proxy: Awaited<ReturnType<typeof rpcProxy>>;
   let t: TestApp;
+  let client: PublicClient;
   beforeAll(async () => {
-    chain = await testChain();
-    t = await testApp({
-      allowSimClock: true,
-      chain: {
-        ...testConfig.chain,
-        rpcUrl: chain.rpcUrl,
-        deployments: chain.deployments,
+    proxy = await rpcProxy("http://127.0.0.1:1");
+    // Real time as the base: anvil's block time follows the wall clock.
+    t = await testApp(
+      {
+        allowSimClock: true,
+        chain: { ...testConfig.chain, rpcUrl: proxy.url },
       },
-    });
+      systemClock,
+    );
   });
   afterAll(async () => {
-    await Promise.all([chain.stop(), t.close()]);
+    await Promise.all([chain?.stop(), proxy.close(), t.close()]);
+  });
+  beforeEach(async () => {
+    await chain?.stop();
+    chain = await testChain();
+    proxy.target = chain.rpcUrl;
+    proxy.failing.clear();
+    client = createPublicClient({ transport: http(chain.rpcUrl) });
+    // The saved chain state resumes at the time it was dumped; put the block
+    // time back on the wall clock so each test starts in step.
+    await rpc("evm_setTime", [Date.now()]);
+    expect(Math.abs(await chainOffsetMs())).toBeLessThan(TOLERANCE_MS);
+    await t.reset();
   });
 
+  const advance = (body: unknown) =>
+    t.call(ADMIN_DID, "POST", "/admin/sim/advance", body);
+
+  /** How far ahead of the wall clock the chain's next block would be. */
+  const chainOffsetMs = async (): Promise<number> => {
+    const pending = await client.getBlock({ blockTag: "pending" });
+    return Number(pending.timestamp) * 1000 - Date.now();
+  };
+  const rpc = (method: string, params: unknown[]): Promise<unknown> =>
+    (
+      client.request as (a: {
+        method: string;
+        params: unknown[];
+      }) => Promise<unknown>
+    )({ method, params });
+
   it("moves the block time by the advance", async () => {
-    const client = createPublicClient({ transport: http(chain.rpcUrl) });
     const before = await client.getBlock();
-    const response = await t.call(ADMIN_DID, "POST", "/admin/sim/advance", {
-      days: 2,
-    });
+    const response = await advance({ days: 2 });
     expect(response.status).toBe(200);
     const after = await client.getBlock();
     expect(after.timestamp - before.timestamp).toBeGreaterThanOrEqual(172_800n);
     expect(after.number).toBeGreaterThan(before.number);
+  });
+
+  it("brings a chain that is behind the stored offset up to it first", async () => {
+    await t.admin.update(simClock).set({ offsetMs: 3 * DAY_MS });
+    await t.clock.refresh();
+    const before = await chainOffsetMs();
+    expect(before).toBeLessThan(TOLERANCE_MS);
+    const response = await advance({ hours: 1 });
+    expect(response.status).toBe(200);
+    const target = 3 * DAY_MS + HOUR_MS;
+    expect(((await response.json()) as Advanced).offsetMs).toBe(target);
+    expect(Math.abs((await chainOffsetMs()) - target)).toBeLessThan(
+      TOLERANCE_MS,
+    );
+  });
+
+  it("raises the stored offset to a chain that is ahead of it", async () => {
+    await rpc("evm_increaseTime", [5 * 86_400]);
+    await rpc("evm_mine", []);
+    const response = await advance({ hours: 1 });
+    expect(response.status).toBe(200);
+    const { offsetMs } = (await response.json()) as Advanced;
+    const target = 5 * DAY_MS + HOUR_MS;
+    expect(Math.abs(offsetMs - target)).toBeLessThan(TOLERANCE_MS);
+    expect(Math.abs((await chainOffsetMs()) - offsetMs)).toBeLessThan(
+      TOLERANCE_MS,
+    );
+    expect(await readSimOffset(t.db)).toBe(offsetMs);
+  });
+
+  it("answers 502 when the chain call fails after the advance, and the next advance converges", async () => {
+    proxy.failing.add("evm_increaseTime");
+    const failed = await advance({ days: 2 });
+    expect(failed.status).toBe(502);
+    expect(await failed.json()).toEqual({ error: "SIM_CHAIN_OUT_OF_SYNC" });
+    expect(await readSimOffset(t.db)).toBe(2 * DAY_MS);
+    expect(await chainOffsetMs()).toBeLessThan(TOLERANCE_MS);
+
+    proxy.failing.clear();
+    const next = await advance({ hours: 1 });
+    expect(next.status).toBe(200);
+    const target = 2 * DAY_MS + HOUR_MS;
+    expect(((await next.json()) as Advanced).offsetMs).toBe(target);
+    expect(Math.abs((await chainOffsetMs()) - target)).toBeLessThan(
+      TOLERANCE_MS,
+    );
+  });
+
+  it("answers 502 and changes nothing when the chain cannot be read before the advance", async () => {
+    proxy.failing.add("eth_getBlockByNumber");
+    const failed = await advance({ days: 1 });
+    expect(failed.status).toBe(502);
+    expect(await readSimOffset(t.db)).toBe(0);
   });
 });

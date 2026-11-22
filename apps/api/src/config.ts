@@ -267,6 +267,13 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
       );
     }
   }
+  // Days past due are read on chain, so moving only the API's clock on a real
+  // chain cannot age a loan; it would only put the two out of step.
+  if (values.ALLOW_SIM_CLOCK === "true" && values.CHAIN_ID !== LOCAL_CHAIN_ID) {
+    throw new Error(
+      `Invalid environment variables: ALLOW_SIM_CLOCK is only allowed on chain ${LOCAL_CHAIN_ID}`,
+    );
+  }
   let deployments: ChainConfig["deployments"];
   try {
     deployments = readDeployments(values.DEPLOYMENTS_FILE);

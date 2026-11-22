@@ -15,7 +15,7 @@ import { FixtureEkyc } from "../adapters/ekyc";
 import { createApp } from "../app";
 import type { AppEnv } from "../auth/context";
 import { PrivyAuthVerifier } from "../auth/verifier";
-import { fixedClock } from "../clock";
+import { type Clock, fixedClock } from "../clock";
 import type { ApiConfig } from "../config";
 import type { Db } from "../db/client";
 import { koperasi, koperasiMembers, users } from "../db/schema";
@@ -117,18 +117,19 @@ export interface TestApp {
 /**
  * The app wired to a fresh test database and a test-key Privy verifier.
  * `overrides` replace fields of `testConfig`, for example `devWitnesses`.
- * The clock is frozen at `nowMs`, and the tokens the helpers sign match it.
+ * The clock is frozen at `now` (a time, or a clock to follow), and the tokens
+ * the helpers sign match it.
  * `icsDb`, when given, is the connection the ICS store uses.
  */
 export async function testApp(
   overrides: Partial<ApiConfig> = {},
-  nowMs: number = TEST_NOW_MS,
+  now: number | Clock = TEST_NOW_MS,
   icsDb?: Db,
 ): Promise<TestApp> {
   const t: TestDb = await testDb();
-  const frozen = fixedClock(nowMs);
+  const frozen = typeof now === "number" ? fixedClock(now) : now;
   const clock = await createSimClock(t.db, frozen);
-  const nowS = Math.floor(nowMs / 1000);
+  const nowSeconds = (): number => Math.floor(frozen.nowMs() / 1000);
   const app = createApp({
     config: { ...testConfig, ...overrides },
     clock,
@@ -148,7 +149,7 @@ export async function testApp(
   ): Promise<Response> {
     const headers: Record<string, string> = {};
     if (did)
-      headers.Authorization = `Bearer ${await signTestToken(did, { nowS })}`;
+      headers.Authorization = `Bearer ${await signTestToken(did, { nowS: nowSeconds() })}`;
     if (body !== undefined) headers["Content-Type"] = "application/json";
     return app.request(path, {
       method,
@@ -166,7 +167,7 @@ export async function testApp(
     // No Content-Type: the runtime adds the multipart boundary itself.
     const headers: Record<string, string> = {};
     if (did)
-      headers.Authorization = `Bearer ${await signTestToken(did, { nowS })}`;
+      headers.Authorization = `Bearer ${await signTestToken(did, { nowS: nowSeconds() })}`;
     return app.request(path, { method, headers, body: form });
   }
 
@@ -177,7 +178,7 @@ export async function testApp(
     clock,
     async reset() {
       await t.reset();
-      await clock.refresh();
+      clock.resetForTests();
     },
     close: t.close,
     call,

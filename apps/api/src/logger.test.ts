@@ -26,6 +26,19 @@ describe("logger.info", () => {
   });
 });
 
+describe("logger.warn", () => {
+  it("writes one JSON line to stderr", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    logger.warn("thing_odd", { reason: "x" });
+    const line = JSON.parse(String(log.mock.calls[0]?.[0]));
+    expect(line).toMatchObject({
+      level: "warn",
+      event: "thing_odd",
+      reason: "x",
+    });
+  });
+});
+
 describe("logger.error", () => {
   it("writes one JSON line to stderr", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
