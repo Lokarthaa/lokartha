@@ -11,6 +11,7 @@ import { logger } from "./logger";
 import { createHandlerRegistry } from "./relayer/handlers";
 import { registerJobHandlers } from "./relayer/register";
 import { startRelayerWorker } from "./relayer/worker";
+import { createSimClock } from "./services/sim-clock";
 
 async function start(): Promise<void> {
   let config: ApiConfig;
@@ -54,9 +55,14 @@ async function start(): Promise<void> {
     });
     if (!config.allowUnsafeDbLogin) process.exit(1);
   }
+  // The API's clock for the loan cycle: the system time plus the simulated
+  // offset, which stays 0 unless an admin advances it. Token checks keep the
+  // system clock, because tokens are issued in real time.
+  const clock = await createSimClock(db, systemClock);
   const app = createApp({
     config,
-    clock: systemClock,
+    clock,
+    simClock: clock,
     db,
     ...(icsDb ? { icsDb } : {}),
     auth,
@@ -74,7 +80,7 @@ async function start(): Promise<void> {
     {
       db,
       clients,
-      clock: systemClock,
+      clock,
       handlers,
       confirmations: config.chainConfirmations,
     },

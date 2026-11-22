@@ -924,3 +924,23 @@ export const fiatDeposits = pgTable(
     check("fiat_deposits_amount_check", sql`${t.amount} > 0`),
   ],
 );
+
+/**
+ * The simulated clock: one row whose offset is added to the system time. It
+ * only moves forward (a trigger rejects a smaller offset), and only through
+ * the admin route.
+ */
+export const simClock = pgTable(
+  "sim_clock",
+  {
+    id: integer("id").primaryKey().default(1),
+    offsetMs: bigint("offset_ms", { mode: "number" }).notNull().default(0),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    check("sim_clock_single_row_check", sql`${t.id} = 1`),
+    check("sim_clock_offset_check", sql`${t.offsetMs} >= 0`),
+  ],
+);

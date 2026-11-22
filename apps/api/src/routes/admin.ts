@@ -25,7 +25,7 @@ const ListQuery = z.strictObject({
 const Requeue = z.strictObject({ resign: z.boolean().optional() });
 
 /** Admin only; anyone else sees what an unknown route shows. */
-function requireAdmin(c: Context<AppEnv>): void {
+export function requireAdmin(c: Context<AppEnv>): void {
   if (!c.var.user.isAdmin) throw new NotFound();
 }
 

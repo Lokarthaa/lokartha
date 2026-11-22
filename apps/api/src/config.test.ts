@@ -124,6 +124,19 @@ describe("loadConfig", () => {
     ).toBe(expected);
   });
 
+  it.each([
+    [undefined, false],
+    ["", false],
+    ["true", true],
+    ["false", false],
+    ["1", false],
+    ["TRUE", false],
+  ])("reads ALLOW_SIM_CLOCK=%s as %s", (value, expected) => {
+    expect(
+      loadConfig({ ...VALID_ENV, ALLOW_SIM_CLOCK: value }).allowSimClock,
+    ).toBe(expected);
+  });
+
   it("decodes 32-byte keys from base64 as well as hex", () => {
     const base64 = Buffer.alloc(32, 7).toString("base64");
     const config = loadConfig({ ...VALID_ENV, COLUMN_ENCRYPTION_KEY: base64 });

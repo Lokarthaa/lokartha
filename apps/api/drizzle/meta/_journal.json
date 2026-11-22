@@ -197,6 +197,13 @@
       "when": 1795349982961,
       "tag": "0027_hardening_reasons_ledger_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1795353459982,
+      "tag": "0028_sim_clock",
+      "breakpoints": true
     }
   ]
 }

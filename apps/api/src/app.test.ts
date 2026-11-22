@@ -62,12 +62,23 @@ describe("CORS", () => {
     expect(response.status).toBe(204);
     expect(response.headers.get("Access-Control-Allow-Origin")).toBe(ALLOWED);
     expect(response.headers.get("Access-Control-Allow-Methods")).toBe(
-      "GET,POST,DELETE",
+      "GET,POST,PATCH,DELETE",
     );
     expect(response.headers.get("Access-Control-Allow-Headers")).toBe(
       "Authorization,Content-Type",
     );
     expect(response.headers.get("Access-Control-Allow-Credentials")).toBeNull();
+  });
+
+  it("lists PATCH in the preflight of a listed origin", async () => {
+    const response = await cors.app.request("/applications", {
+      method: "OPTIONS",
+      headers: { Origin: ALLOWED, "Access-Control-Request-Method": "PATCH" },
+    });
+    expect(response.status).toBe(204);
+    expect(response.headers.get("Access-Control-Allow-Methods")).toContain(
+      "PATCH",
+    );
   });
 
   it("gives the preflight of another origin no allow-origin header", async () => {
