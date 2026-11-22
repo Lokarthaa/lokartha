@@ -803,6 +803,22 @@ describe.skipIf(skip)("koperasi approvals", () => {
       const reject = await prepared(applied, "Reject", { reason: REASON });
       expect(reject.nonce).toBe(first.nonce);
     });
+
+    it("issues a new nonce when the open preparation has under five minutes left", async () => {
+      const applied = await enroll("approve-reuse-margin");
+      const first = await prepared(applied, "StartReview");
+      const fourMinutes = new Date(NOW_MS + 4 * 60 * 1000);
+      await t.admin.update(preparedApprovals).set({ deadline: fourMinutes });
+      const again = await prepared(applied, "StartReview");
+      expect(again.nonce).not.toBe(first.nonce);
+      expect(Number(again.deadline)).toBe(NOW_S + 15 * 60);
+      // Past the margin, the preparation is still handed out.
+      await t.admin
+        .update(preparedApprovals)
+        .set({ deadline: new Date(NOW_MS + 6 * 60 * 1000) })
+        .where(eq(preparedApprovals.nonce, again.nonce));
+      expect((await prepared(applied, "StartReview")).nonce).toBe(again.nonce);
+    });
   });
 
   describe("reverts the pool reports by name", () => {

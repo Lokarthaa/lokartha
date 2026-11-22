@@ -39,6 +39,8 @@ export type SignedApprovalRow = typeof signedApprovals.$inferSelect;
 
 /** How long an officer has to sign what the API prepared, and the pool to take it. */
 export const APPROVAL_TTL_S = 15 * 60;
+/** A preparation with less time left than this is not handed out again: the officer could not sign it in time. */
+export const APPROVAL_REUSE_MARGIN_S = 5 * 60;
 export const MIN_REASON_LENGTH = 10;
 export const MAX_REASON_LENGTH = 500;
 const NONCE_BYTES = 32;
@@ -310,6 +312,9 @@ export async function prepareApproval(
     throw new ApiError(400, "INVALID_REQUEST");
   }
   const now = new Date(ctx.clock.nowMs());
+  const reusableUntil = new Date(
+    now.getTime() + APPROVAL_REUSE_MARGIN_S * 1000,
+  );
   const reasonHash =
     input.reason === undefined ? null : sha256Hex(input.reason);
 
@@ -322,7 +327,7 @@ export async function prepareApproval(
     requireStatus(action, facts.status);
 
     // Asking again for the same thing gives the same typed data, until it is
-    // used or expires: no new nonce, no new commitment version.
+    // used or nearly expired: no new nonce, no new commitment version.
     const [open] = await tx
       .select()
       .from(preparedApprovals)
@@ -335,7 +340,7 @@ export async function prepareApproval(
             ? isNull(preparedApprovals.reasonHash)
             : eq(preparedApprovals.reasonHash, reasonHash),
           isNull(preparedApprovals.usedAt),
-          gt(preparedApprovals.deadline, now),
+          gt(preparedApprovals.deadline, reusableUntil),
         ),
       )
       .orderBy(desc(preparedApprovals.createdAt))
