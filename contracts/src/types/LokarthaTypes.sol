@@ -149,7 +149,9 @@ library Limits {
     uint8 internal constant MAX_RESTRUCTURES = 2;
     uint256 internal constant ATTESTATION_TTL = 30 days;
     /// @dev How long ago an attested evidence period may have ended: wide enough for the API's 30-day freshness of a
-    ///      full period, or a merged monthly set that ends the month before, plus processing time.
+    ///      full period, or a merged monthly set that ends the month before, plus processing time. On chain the age of
+    ///      evidence at approval is only bounded by MAX_PERIOD_AGE + ATTESTATION_TTL; the API's freshness rules are the
+    ///      real gate.
     uint256 internal constant MAX_PERIOD_AGE = 45 days;
     /// @dev How long an approved loan can wait for disbursement before it must be approved again.
     uint256 internal constant APPROVAL_TTL = 14 days;
