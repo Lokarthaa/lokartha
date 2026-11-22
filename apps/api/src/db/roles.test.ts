@@ -187,6 +187,9 @@ describe("lokartha_app role", () => {
     expect(await privilege("signed_approvals", "INSERT")).toBe(true);
     expect(await privilege("signed_approvals", "UPDATE")).toBe(false);
     expect(await privilege("prepared_approvals", "UPDATE")).toBe(true);
+    expect(await privilege("field_visits", "SELECT")).toBe(true);
+    expect(await privilege("field_visits", "INSERT")).toBe(true);
+    expect(await privilege("field_visits", "UPDATE")).toBe(false);
   });
 
   it("still updates the tables the app rewrites", async () => {

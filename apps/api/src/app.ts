@@ -14,6 +14,7 @@ import { approvalRoutes } from "./routes/approvals";
 import { assessmentRoutes } from "./routes/assessment";
 import { consentRoutes } from "./routes/consents";
 import { creditReviewRoutes } from "./routes/credit-review";
+import { fieldVisitRoutes } from "./routes/field-visits";
 import { koperasiRoutes } from "./routes/koperasi";
 import { kycRoutes } from "./routes/kyc";
 import { meRoutes } from "./routes/me";
@@ -71,13 +72,14 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", walletRoutes(deps));
   const publicClient = chainClients(deps.config.chain).public;
   app.route("/", koperasiRoutes({ config: deps.config, client: publicClient }));
-  app.route("/", membershipRoutes);
+  app.route("/", membershipRoutes(deps));
   app.route("/", consentRoutes);
   app.route("/", kycRoutes(deps));
   app.route("/", applicationRoutes(deps));
   app.route("/", proofRoutes(deps));
   app.route("/", assessmentRoutes(deps));
   app.route("/", creditReviewRoutes(deps));
+  app.route("/", fieldVisitRoutes(deps));
   app.route("/", relayerJobRoutes);
   app.route("/", approvalRoutes({ ...deps, client: publicClient }));
 

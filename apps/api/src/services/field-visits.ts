@@ -1,0 +1,164 @@
+import { desc, eq } from "drizzle-orm";
+import type { ApplicationRow } from "../auth/guards";
+import type { Db } from "../db/client";
+import { applications, borrowers, fieldVisits } from "../db/schema";
+import { ApiError } from "../errors";
+import { audit } from "./audit";
+import { openLocation, sealLocation } from "./business-location";
+import { type GeoPoint, haversineMeters } from "./geo";
+
+/** A visit farther than this from the business is flagged. */
+export const FAR_FROM_BUSINESS_M = 500;
+/** A GPS fix less precise than this is flagged. */
+export const LOW_GPS_ACCURACY_M = 100;
+/** How old a photo may be, and how far ahead of the server clock it may claim to be. */
+export const PHOTO_MAX_AGE_S = 600;
+export const PHOTO_MAX_AHEAD_S = 60;
+
+export type FieldVisitFlag =
+  | "FAR_FROM_BUSINESS"
+  | "NO_BUSINESS_LOCATION"
+  | "LOW_GPS_ACCURACY";
+
+export interface VisitPhoto {
+  source: "camera" | "gallery";
+  capturedAt: string;
+  sha256: string;
+}
+
+export interface VisitInput {
+  form: Record<string, { rating: number; note: string }>;
+  photo: VisitPhoto;
+  location: GeoPoint;
+  /** The device's own estimate of the fix, in metres. */
+  accuracyM?: number | undefined;
+}
+
+export interface RecordedVisit {
+  id: string;
+  distanceM: number | null;
+  flags: FieldVisitFlag[];
+}
+
+export interface VisitView {
+  id: string;
+  form: unknown;
+  flags: string[];
+  distanceM: number | null;
+  capturedAt: string;
+  createdAt: string;
+}
+
+/** 422 `PHOTO_NOT_CAMERA` unless the photo came from the camera just now. */
+function requireFreshCameraPhoto(photo: VisitPhoto, now: Date): void {
+  const ageS = (now.getTime() - Date.parse(photo.capturedAt)) / 1000;
+  if (
+    photo.source !== "camera" ||
+    ageS > PHOTO_MAX_AGE_S ||
+    ageS < -PHOTO_MAX_AHEAD_S
+  ) {
+    throw new ApiError(422, "PHOTO_NOT_CAMERA");
+  }
+}
+
+export function flagsFor(
+  distanceM: number | null,
+  accuracyM: number | undefined,
+): FieldVisitFlag[] {
+  const flags: FieldVisitFlag[] = [];
+  if (distanceM === null) flags.push("NO_BUSINESS_LOCATION");
+  else if (distanceM > FAR_FROM_BUSINESS_M) flags.push("FAR_FROM_BUSINESS");
+  if (accuracyM !== undefined && accuracyM > LOW_GPS_ACCURACY_M) {
+    flags.push("LOW_GPS_ACCURACY");
+  }
+  return flags;
+}
+
+/**
+ * Records a field visit of `application`, which must be under review. The
+ * photo must be a fresh camera shot (422 `PHOTO_NOT_CAMERA`); 409
+ * `INVALID_STATUS` otherwise. The visit's location is stored encrypted and is
+ * only measured against the business, never returned or audited.
+ */
+export async function recordFieldVisit(
+  db: Db,
+  columnKey: Uint8Array,
+  now: Date,
+  application: ApplicationRow,
+  officerUserId: string,
+  input: VisitInput,
+): Promise<RecordedVisit> {
+  requireFreshCameraPhoto(input.photo, now);
+  return db.transaction(async (tx) => {
+    const [current] = await tx
+      .select({ status: applications.status })
+      .from(applications)
+      .where(eq(applications.id, application.id));
+    if (current?.status !== "under_review") {
+      throw new ApiError(409, "INVALID_STATUS");
+    }
+    const [borrower] = await tx
+      .select({ location: borrowers.businessLocationEnc })
+      .from(borrowers)
+      .where(eq(borrowers.id, application.borrowerId));
+    const distanceM = borrower?.location
+      ? haversineMeters(
+          input.location,
+          openLocation(columnKey, borrower.location),
+        )
+      : null;
+    const flags = flagsFor(distanceM, input.accuracyM);
+
+    const [row] = await tx
+      .insert(fieldVisits)
+      .values({
+        applicationId: application.id,
+        officerUserId,
+        form: input.form,
+        photoMeta: {
+          source: input.photo.source,
+          capturedAt: input.photo.capturedAt,
+          sha256: input.photo.sha256,
+        },
+        locationEnc: sealLocation(columnKey, input.location),
+        distanceM,
+        flags,
+        capturedAt: new Date(input.photo.capturedAt),
+      })
+      .returning({ id: fieldVisits.id });
+    if (!row) throw new Error("field visit insert returned no row");
+    // Ids and flags only: where the officer stood is not audit material.
+    await audit(tx, {
+      actorUserId: officerUserId,
+      action: "field_visit.recorded",
+      objectType: "field_visit",
+      objectId: row.id,
+      meta: { applicationId: application.id, flags },
+    });
+    return { id: row.id, distanceM, flags };
+  });
+}
+
+/** The visits of an application, newest first, without any coordinates. */
+export async function listFieldVisits(
+  db: Db,
+  applicationId: string,
+): Promise<VisitView[]> {
+  const rows = await db
+    .select({
+      id: fieldVisits.id,
+      form: fieldVisits.form,
+      flags: fieldVisits.flags,
+      distanceM: fieldVisits.distanceM,
+      capturedAt: fieldVisits.capturedAt,
+      createdAt: fieldVisits.createdAt,
+    })
+    .from(fieldVisits)
+    .where(eq(fieldVisits.applicationId, applicationId))
+    .orderBy(desc(fieldVisits.createdAt));
+  return rows.map((row) => ({
+    ...row,
+    capturedAt: row.capturedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+  }));
+}

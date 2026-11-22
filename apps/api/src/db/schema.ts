@@ -208,6 +208,8 @@ export const borrowers = pgTable(
     businessName: text("business_name"),
     businessType: text("business_type"),
     address: text("address"),
+    /** Encrypted `{ lat, lng }` of the business: location data is personal data. */
+    businessLocationEnc: text("business_location_enc"),
     createdAt: createdAt(),
   },
   (t) => [
@@ -494,6 +496,36 @@ export const creditReviews = pgTable("credit_reviews", {
   signedAt: timestamp("signed_at", { withTimezone: true }).notNull(),
   signatureHash: text("signature_hash").notNull(),
 });
+
+/**
+ * An officer's field visit: the 5C form, the photo's metadata (the picture is
+ * not stored here), and where the officer was, encrypted. Only the distance to
+ * the business and the flags are read back out; a visit is never changed.
+ */
+export const fieldVisits = pgTable(
+  "field_visits",
+  {
+    id: id(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id),
+    officerUserId: uuid("officer_user_id")
+      .notNull()
+      .references(() => users.id),
+    form: jsonb("form").notNull(),
+    photoMeta: jsonb("photo_meta").notNull(),
+    /** Encrypted `{ lat, lng }` of the visit. */
+    locationEnc: text("location_enc").notNull(),
+    /** Metres from the business; null when the business has no location. */
+    distanceM: integer("distance_m"),
+    flags: jsonb("flags").$type<string[]>().notNull(),
+    capturedAt: timestamp("captured_at", { withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("field_visits_application_idx").on(t.applicationId, t.createdAt),
+  ],
+);
 
 export const auditLog = pgTable(
   "audit_log",
