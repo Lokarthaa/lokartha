@@ -277,7 +277,11 @@ export function recordConfirmed(registry: Address): JobHandler {
     }
     await tx
       .update(attestations)
-      .set({ attestationId: lower(recorded.args.id) })
+      .set({
+        attestationId: lower(recorded.args.id),
+        // The registry counts its validity from this block's time.
+        recordedAt: new Date(receipt.blockTimestamp * 1000),
+      })
       .where(eq(attestations.id, row.id));
     await audit(tx, {
       actorUserId: null,

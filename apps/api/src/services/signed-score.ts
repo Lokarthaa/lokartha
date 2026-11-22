@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { toUnits } from "@lokartha/shared";
-import { asc, eq } from "drizzle-orm";
+import { asc, desc, eq, sql } from "drizzle-orm";
 import {
   encodePacked,
   type Hex,
@@ -24,13 +24,17 @@ import {
 } from "../db/schema";
 import { ApiError } from "../errors";
 import { audit } from "./audit";
-import { commit } from "./commitments";
+import { commit, commitmentOf } from "./commitments";
 import type { IcsService } from "./ics";
 
 const SECONDS_PER_DAY = 86_400;
 /** How long the pool may take to consume a signed score. */
 export const SCORE_TTL_S = 14 * SECONDS_PER_DAY;
 const NONCE_BYTES = 32;
+/** The registry's `Limits.ATTESTATION_TTL`: an attestation counts for this long after it was recorded. */
+export const REGISTRY_ATTESTATION_TTL_S = 30 * SECONDS_PER_DAY;
+/** A score is signed, or kept, only while the pool still has this long to consume it. */
+export const MIN_SCORE_LIFE_S = 3_600;
 
 /** The EIP-712 domain name and version of the factory, as the contract defines them. */
 const DOMAIN = { name: "Lokartha Pool Factory", version: "1" } as const;
@@ -66,6 +70,8 @@ export interface ScoreMessage {
 
 export interface SignedScore {
   score: ScoreMessage;
+  /** The ordered attestation ids whose packed hash is `score.attestationsHash`. */
+  attestationIds: Hex[];
   signature: Hex;
   digest: Hex;
 }
@@ -77,44 +83,74 @@ export interface SignScoreDeps {
   ics: IcsService;
 }
 
-/** What the pool still waits for before the score can be signed. */
-type Readiness = { ready: true; attestationIds: Hex[] } | { ready: false };
+/** What the signature depends on, as the chain and the database hold it now. */
+interface Evidence {
+  /** The newest attestation id of each kind, in the order bank, qris, payroll. */
+  attestationIds: Hex[];
+  /** Epoch seconds of the earliest `record` among them. */
+  earliestRecordedS: number;
+}
 
 /**
- * Whether the application is on chain and every attestation recorded for it
- * is confirmed, and the ids of those attestations for `attestationsHash`:
- * the newest row of each kind, in the fixed order bank, qris, payroll. The
- * bank attestation is required; a kind with no row is skipped.
+ * The attestations the score would be signed over: the newest row of each
+ * kind (older rows are superseded evidence), in the fixed order bank, qris,
+ * payroll. Each must be confirmed with its id and block time, and the bank
+ * one must exist. Null when the application is not yet confirmed on chain
+ * (its `submit` job) or an attestation is still pending.
  */
-async function readiness(tx: Db, applicationId: string): Promise<Readiness> {
+async function currentEvidence(
+  tx: Db,
+  applicationId: string,
+): Promise<Evidence | null> {
   const [submit] = await tx
     .select({ status: relayerJobs.status })
     .from(relayerJobs)
     .where(eq(relayerJobs.idempotencyKey, `submit:${applicationId}`));
-  if (submit?.status !== "confirmed") return { ready: false };
+  if (submit?.status !== "confirmed") return null;
 
   const rows = await tx
     .select({
       kind: attestations.kind,
       attestationId: attestations.attestationId,
+      recordedAt: attestations.recordedAt,
       jobStatus: relayerJobs.status,
     })
     .from(attestations)
     .leftJoin(relayerJobs, eq(relayerJobs.id, attestations.relayerJobId))
     .where(eq(attestations.applicationId, applicationId))
-    .orderBy(asc(attestations.createdAt));
-  if (rows.some((r) => r.jobStatus !== "confirmed" || !r.attestationId)) {
-    return { ready: false };
-  }
+    .orderBy(asc(attestations.createdAt), asc(attestations.id));
 
   const attestationIds: Hex[] = [];
+  let earliestRecordedS = Number.POSITIVE_INFINITY;
   for (const kind of ATTESTED_KINDS) {
-    const newest = rows.findLast((r) => r.kind === kind);
-    if (newest?.attestationId) attestationIds.push(newest.attestationId as Hex);
+    const newest = rows.findLast((row) => row.kind === kind);
+    if (!newest) {
+      if (kind === "bank") return null;
+      continue;
+    }
+    if (
+      newest.jobStatus !== "confirmed" ||
+      !newest.attestationId ||
+      !newest.recordedAt
+    ) {
+      return null;
+    }
+    attestationIds.push(newest.attestationId as Hex);
+    earliestRecordedS = Math.min(
+      earliestRecordedS,
+      Math.floor(newest.recordedAt.getTime() / 1000),
+    );
   }
-  const hasBank = rows.some((r) => r.kind === "bank");
-  return hasBank ? { ready: true, attestationIds } : { ready: false };
+  return { attestationIds, earliestRecordedS };
 }
+
+const attestationsHashOf = (ids: Hex[]): Hex =>
+  keccak256(
+    encodePacked(
+      ids.map(() => "bytes32" as const),
+      ids,
+    ),
+  );
 
 const reviveScore = (
   stored: Record<string, string | number>,
@@ -130,7 +166,7 @@ const reviveScore = (
   deadline: BigInt(stored.deadline as string),
 });
 
-/** The signed score kept for an application, if there is one. */
+/** The latest signature kept for an application: the one that counts. */
 export async function storedSignedScore(
   db: Db,
   applicationId: string,
@@ -138,42 +174,101 @@ export async function storedSignedScore(
   const [row] = await db
     .select()
     .from(signedScores)
-    .where(eq(signedScores.applicationId, applicationId));
+    .where(eq(signedScores.applicationId, applicationId))
+    .orderBy(desc(signedScores.createdAt), desc(signedScores.id))
+    .limit(1);
   if (!row) return null;
   return {
     score: reviveScore(row.score as Record<string, string | number>),
+    attestationIds: row.attestationIds as Hex[],
     signature: row.signature as Hex,
     digest: row.digest as Hex,
   };
 }
 
 /**
+ * The stored signature when it can still be used: the pool has more than an
+ * hour left to consume it, and it covers the feature commitment and the
+ * attestations as they stand now.
+ */
+async function currentSignedScore(
+  tx: Db,
+  applicationId: string,
+  nowS: number,
+  evidence: Evidence,
+): Promise<SignedScore | null> {
+  const signed = await storedSignedScore(tx, applicationId);
+  if (!signed) return null;
+  if (Number(signed.score.deadline) <= nowS + MIN_SCORE_LIFE_S) return null;
+  if (
+    signed.score.attestationsHash !==
+    attestationsHashOf(evidence.attestationIds)
+  ) {
+    return null;
+  }
+  const feature = await commitmentOf(tx, applicationId, "feature");
+  return feature === signed.score.featureCommitment ? signed : null;
+}
+
+/** Whether a signed score is current: what `GET /scores` reports as `signed`. */
+export async function hasCurrentSignedScore(
+  db: Db,
+  clock: Clock,
+  applicationId: string,
+): Promise<boolean> {
+  const evidence = await currentEvidence(db, applicationId);
+  if (!evidence) return false;
+  const nowS = Math.floor(clock.nowMs() / 1000);
+  return (await currentSignedScore(db, applicationId, nowS, evidence)) !== null;
+}
+
+/**
  * Signs the ICS score of an application with the SCORER key, under the
  * factory's EIP-712 domain, for the pool's `approve` to verify on chain.
  *
- * Signed once: a second call returns the stored signature. `"GRADE_D"` means
- * the score is a rejection, which is never signed. `"PENDING"` means the
- * application is not yet on chain or one of its attestations is not yet
- * confirmed; ask again after the relayer has drained. Throws 409
- * `SCORE_REQUIRED` when no score was computed.
+ * A signature is reused while it is current. One that is near its deadline
+ * (an hour or less), or no longer matches the feature commitment or the
+ * attestations, is replaced by a new signature with a new nonce; the old row
+ * stays. The deadline is 14 days out, cut short so it never outlives the
+ * earliest attestation's registry validity less an hour.
+ *
+ * `"GRADE_D"`: a rejection, never signed. `"NOT_SIGNABLE"`: grade A to C
+ * with a zero limit or tenor. `"PENDING"`: the application is not yet on
+ * chain, an attestation is not yet confirmed, or the attestations leave
+ * too little time to sign. Throws 409 `SCORE_REQUIRED` when no score was
+ * computed and 409 `FEATURES_CHANGED` when it is stale.
  */
 export async function signScore(
   deps: SignScoreDeps,
   applicationId: string,
-): Promise<SignedScore | "PENDING" | "GRADE_D"> {
+): Promise<SignedScore | "PENDING" | "GRADE_D" | "NOT_SIGNABLE"> {
   const { db, config, clock } = deps;
-  const existing = await storedSignedScore(db, applicationId);
-  if (existing) return existing;
-
   const stored = await deps.ics.get(applicationId);
   if (stored === null) throw new ApiError(409, "SCORE_REQUIRED");
+  if (stored.stale) throw new ApiError(409, "FEATURES_CHANGED");
   const { result } = stored;
   if (result.grade === "D") return "GRADE_D";
+  if (result.limit <= 0 || result.termWeeks <= 0) return "NOT_SIGNABLE";
   const grade = GRADE_CODE[result.grade];
 
   return db.transaction(async (tx) => {
-    const ready = await readiness(tx, applicationId);
-    if (!ready.ready) return "PENDING";
+    // One signature at a time per application.
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${applicationId}))`,
+    );
+    const evidence = await currentEvidence(tx, applicationId);
+    if (!evidence) return "PENDING";
+    const nowS = Math.floor(clock.nowMs() / 1000);
+    const current = await currentSignedScore(tx, applicationId, nowS, evidence);
+    if (current) return current;
+
+    const deadlineS = Math.min(
+      nowS + SCORE_TTL_S,
+      evidence.earliestRecordedS +
+        REGISTRY_ATTESTATION_TTL_S -
+        MIN_SCORE_LIFE_S,
+    );
+    if (deadlineS <= nowS + MIN_SCORE_LIFE_S) return "PENDING";
 
     const [application] = await tx
       .select({ applicationRef: applications.applicationRef })
@@ -194,22 +289,16 @@ export async function signScore(
       "feature",
       { outputHash: features.outputHash },
     );
-    const nowS = Math.floor(clock.nowMs() / 1000);
     const score: ScoreMessage = {
       applicationRef: loanIdOf(application.applicationRef),
       grade,
       recommendedLimit: toUnits(result.limit),
       recommendedWeeks: result.termWeeks,
       featureCommitment,
-      attestationsHash: keccak256(
-        encodePacked(
-          ready.attestationIds.map(() => "bytes32" as const),
-          ready.attestationIds,
-        ),
-      ),
+      attestationsHash: attestationsHashOf(evidence.attestationIds),
       rulesVersion: keccak256(stringToBytes(result.rulesVersion)),
       nonce: BigInt(toHex(randomBytes(NONCE_BYTES))),
-      deadline: BigInt(nowS + SCORE_TTL_S),
+      deadline: BigInt(deadlineS),
     };
     const typed = {
       domain: {
@@ -226,26 +315,17 @@ export async function signScore(
     ).signTypedData(typed);
     const digest = hashTypedData(typed);
 
-    const [created] = await tx
-      .insert(signedScores)
-      .values({
-        applicationId,
-        score: Object.fromEntries(
-          Object.entries(score).map(([key, value]) => [key, String(value)]),
-        ),
-        signature,
-        digest,
-        nonce: score.nonce.toString(),
-        deadline: new Date(Number(score.deadline) * 1000),
-      })
-      .onConflictDoNothing()
-      .returning({ id: signedScores.id });
-    if (!created) {
-      // A concurrent call signed first: answer with its signature.
-      const winner = await storedSignedScore(tx, applicationId);
-      if (!winner) throw new Error("signed score vanished after a conflict");
-      return winner;
-    }
+    await tx.insert(signedScores).values({
+      applicationId,
+      score: Object.fromEntries(
+        Object.entries(score).map(([key, value]) => [key, String(value)]),
+      ),
+      attestationIds: evidence.attestationIds,
+      signature,
+      digest,
+      nonce: score.nonce.toString(),
+      deadline: new Date(deadlineS * 1000),
+    });
     await audit(tx, {
       actorUserId: null,
       action: "score.signed",
@@ -253,6 +333,11 @@ export async function signScore(
       objectId: applicationId,
       meta: { applicationId, digest },
     });
-    return { score, signature, digest };
+    return {
+      score,
+      attestationIds: evidence.attestationIds,
+      signature,
+      digest,
+    };
   });
 }

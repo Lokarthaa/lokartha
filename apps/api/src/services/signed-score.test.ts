@@ -6,8 +6,9 @@ import {
   type SourceKind,
   toUnits,
 } from "@lokartha/shared";
-import { asc, eq } from "drizzle-orm";
+import { asc, desc, eq } from "drizzle-orm";
 import {
+  encodePacked,
   type Hex,
   keccak256,
   recoverTypedDataAddress,
@@ -18,12 +19,15 @@ import { chainClients } from "../chain/clients";
 import { loanIdOf } from "../chain/ids";
 import { fixedClock } from "../clock";
 import type { ApiConfig } from "../config";
+import { createIcsStore } from "../db/ics-store";
 import {
   attestations,
   auditLog,
   borrowers,
   chainCommitments,
+  creditScores,
   extractedFeatures,
+  icsInputs,
   relayerJobs,
   signedScores,
 } from "../db/schema";
@@ -36,10 +40,19 @@ import {
   seedPool,
   type TestApp,
   testApp,
+  testConfig,
 } from "../test/app";
 import { type TestChain, testChain } from "../test/chain";
 import { DEV_WITNESSES, signProof } from "../test/proofs";
-import { SCORE_TTL_S } from "./signed-score";
+import { IcsService } from "./ics";
+import {
+  hasCurrentSignedScore,
+  MIN_SCORE_LIFE_S,
+  REGISTRY_ATTESTATION_TTL_S,
+  SCORE_TTL_S,
+  signScore,
+  storedSignedScore,
+} from "./signed-score";
 
 const skip = process.env.LOKARTHA_SKIP_CHAIN === "1";
 
@@ -246,26 +259,43 @@ describe.skipIf(skip)("signed score", () => {
   const read = (applied: Applied): Promise<Response> =>
     t.call(applied.did, "GET", `/applications/${applied.applicationId}/scores`);
 
-  /** The ids of the application's attestations, in the order of `kinds`. */
-  async function attestationIds(kinds: string[]): Promise<Hex[]> {
+  /**
+   * The ids the score covers: the newest attestation row of each kind in the
+   * order bank, qris, payroll, as the service picks them.
+   */
+  async function attestationIds(): Promise<Hex[]> {
     const rows = await t.db
       .select()
       .from(attestations)
-      .orderBy(asc(attestations.createdAt));
-    return kinds.map((kind) => {
-      const row = rows.find((r) => r.kind === kind);
-      if (!row?.attestationId) throw new Error(`no confirmed ${kind} row`);
-      return row.attestationId as Hex;
-    });
+      .orderBy(asc(attestations.createdAt), asc(attestations.id));
+    const ids: Hex[] = [];
+    for (const kind of ["bank", "qris", "payroll"]) {
+      const newest = rows.findLast((row) => row.kind === kind);
+      if (newest?.attestationId) ids.push(newest.attestationId as Hex);
+    }
+    return ids;
   }
 
-  /** The score signed for the application, checked against the chain and the SCORER address. */
+  const latestRow = async () => {
+    const [row] = await t.db
+      .select()
+      .from(signedScores)
+      .orderBy(desc(signedScores.createdAt), desc(signedScores.id))
+      .limit(1);
+    if (!row) throw new Error("no signed score");
+    return row;
+  };
+
+  /**
+   * The latest signed score of the application, checked against the chain and
+   * the SCORER address. `limit` is the Rupiah limit the scores response gave.
+   */
   async function expectSignedOnChain(
     applied: Applied,
     kinds: string[],
+    limit: number,
   ): Promise<void> {
-    const [row] = await t.db.select().from(signedScores);
-    if (!row) throw new Error("no signed score");
+    const row = await latestRow();
     const stored = row.score as Record<string, string | number>;
     const score = {
       applicationRef: stored.applicationRef as Hex,
@@ -304,15 +334,26 @@ describe.skipIf(skip)("signed score", () => {
       }),
     ).toBe(chain.deployments.roles.scorer);
 
-    const ids = await attestationIds(kinds);
+    // The ids kept with the score are the confirmed ones, in order, and hash to the signed value.
+    const ids = await attestationIds();
     expect(ids.length).toBe(kinds.length);
-    expect(score.attestationsHash).toBe(
-      keccak256(`0x${ids.map((id) => id.slice(2)).join("")}`),
-    );
+    expect(row.attestationIds).toEqual(ids);
+    expect(
+      keccak256(
+        encodePacked(
+          ids.map(() => "bytes32" as const),
+          ids,
+        ),
+      ),
+    ).toBe(score.attestationsHash);
+    const kept = await storedSignedScore(t.db, applied.applicationId);
+    expect(kept?.attestationIds).toEqual(ids);
+    expect(kept?.signature).toBe(row.signature);
+
     expect(score.applicationRef).toBe(loanIdOf(applied.applicationRef));
     expect(score.rulesVersion).toBe(keccak256(stringToBytes("ics-1.1.0")));
-    expect(score.recommendedLimit % toUnits(1)).toBe(0n);
-    expect(score.deadline).toBe(BigInt(NOW_S + SCORE_TTL_S));
+    expect(score.recommendedLimit).toBe(toUnits(limit));
+    expect(score.recommendedWeeks).toBeGreaterThan(0);
     expect(row.nonce).toBe(score.nonce.toString());
     expect(row.deadline.getTime()).toBe(Number(score.deadline) * 1000);
 
@@ -330,13 +371,37 @@ describe.skipIf(skip)("signed score", () => {
     );
   }
 
+  /** What the scores endpoint answers: the limit in Rupiah and whether it is signed. */
+  async function readScore(
+    applied: Applied,
+  ): Promise<{ limit: number; signed: boolean; grade: string }> {
+    return (await (await read(applied)).json()) as {
+      limit: number;
+      signed: boolean;
+      grade: string;
+    };
+  }
+
+  const direct = (
+    clock = fixedClock(NOW_MS),
+  ): Parameters<typeof signScore>[0] => ({
+    db: t.db,
+    config: { columnKey: testConfig.columnKey, chain: chainConfig },
+    clock,
+    ics: new IcsService(createIcsStore(t.db)),
+  });
+
   it("waits for the chain: signed false, 409 on the sign route, until the drain", async () => {
     const applied = await enroll("sign-wait", LANCAR);
     await extracted(applied, LANCAR, ["bank", "qris"]);
 
     const first = await scores(applied);
     expect(first.status).toBe(201);
-    expect(((await first.json()) as { signed: boolean }).signed).toBe(false);
+    const pendingBody = (await first.json()) as {
+      signed: boolean;
+      limit: number;
+    };
+    expect(pendingBody.signed).toBe(false);
     expect(await t.db.select().from(signedScores)).toHaveLength(0);
     const pending = await sign(applied);
     expect(pending.status).toBe(409);
@@ -354,10 +419,8 @@ describe.skipIf(skip)("signed score", () => {
       signed: true,
       deadline: new Date((NOW_S + SCORE_TTL_S) * 1000).toISOString(),
     });
-    await expectSignedOnChain(applied, ["bank", "qris"]);
-    expect(
-      ((await (await read(applied)).json()) as { signed: boolean }).signed,
-    ).toBe(true);
+    await expectSignedOnChain(applied, ["bank", "qris"], pendingBody.limit);
+    expect((await readScore(applied)).signed).toBe(true);
   });
 
   it("signs on the first score when the chain is ready, once, and replays it", async () => {
@@ -367,9 +430,10 @@ describe.skipIf(skip)("signed score", () => {
 
     const first = await scores(applied);
     expect(first.status).toBe(201);
-    expect(((await first.json()) as { signed: boolean }).signed).toBe(true);
+    const body = (await first.json()) as { signed: boolean; limit: number };
+    expect(body.signed).toBe(true);
     const [stored] = await t.db.select().from(signedScores);
-    await expectSignedOnChain(applied, ["bank", "payroll"]);
+    await expectSignedOnChain(applied, ["bank", "payroll"], body.limit);
 
     const again = await scores(applied);
     expect(again.status).toBe(200);
@@ -393,7 +457,11 @@ describe.skipIf(skip)("signed score", () => {
 
     expect((await sign(applied, "did:privy:stranger")).status).toBe(404);
     expect((await sign(applied, applied.officerDid)).status).toBe(200);
-    await expectSignedOnChain(applied, ["bank", "qris"]);
+    await expectSignedOnChain(
+      applied,
+      ["bank", "qris"],
+      (await readScore(applied)).limit,
+    );
   });
 
   it("is pending while the application is not yet confirmed on chain", async () => {
@@ -431,6 +499,147 @@ describe.skipIf(skip)("signed score", () => {
       .where(eq(attestations.id, qris?.id ?? ""));
 
     expect((await scores(applied)).status).toBe(201);
+    expect((await sign(applied)).status).toBe(409);
+    expect(await t.db.select().from(signedScores)).toHaveLength(0);
+  });
+
+  it("ignores an older attestation row of a kind once a newer one is confirmed", async () => {
+    const applied = await enroll("sign-newest", LANCAR);
+    await extracted(applied, LANCAR, ["bank", "qris"]);
+    await drainAll();
+    // Superseded evidence: an older bank row whose job never confirmed.
+    await t.admin.insert(attestations).values({
+      applicationId: applied.applicationId,
+      kind: "bank",
+      commitment: `0x${"11".repeat(32)}`,
+      saltEnc: "v1:x",
+      periodEnd: 1,
+      nullifier: `0x${"22".repeat(32)}`,
+      createdAt: new Date(NOW_MS - 86_400_000),
+    });
+
+    const response = await scores(applied);
+    expect(response.status).toBe(201);
+    const body = (await response.json()) as { signed: boolean; limit: number };
+    expect(body.signed).toBe(true);
+    await expectSignedOnChain(applied, ["bank", "qris"], body.limit);
+  });
+
+  it("answers 409 FEATURES_CHANGED on the sign route once the score is stale", async () => {
+    const applied = await enroll("sign-stale", LANCAR);
+    await extracted(applied, LANCAR, ["bank", "qris"]);
+    expect((await scores(applied)).status).toBe(201);
+    await drainAll();
+    const [inputs] = await t.admin.select().from(icsInputs);
+    await t.admin.update(icsInputs).set({
+      input: {
+        ...(inputs?.input as Record<string, unknown>),
+        accountAgeMonths: 1,
+      },
+    });
+
+    const response = await sign(applied);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "FEATURES_CHANGED" });
+    expect(await t.db.select().from(signedScores)).toHaveLength(0);
+  });
+
+  it("signs a grade A to C score with no limit or no tenor never: 422 SCORE_NOT_SIGNABLE", async () => {
+    for (const patch of [{ limit: 0 }, { termWeeks: 0 }]) {
+      await t.reset();
+      const applied = await enroll("sign-zero", LANCAR);
+      await extracted(applied, LANCAR, ["bank", "qris"]);
+      expect((await scores(applied)).status).toBe(201);
+      await drainAll();
+      const [row] = await t.admin.select().from(creditScores);
+      await t.admin
+        .update(creditScores)
+        .set({ result: { ...(row?.result as object), ...patch } });
+
+      const response = await sign(applied);
+      expect(response.status).toBe(422);
+      expect(await response.json()).toEqual({ error: "SCORE_NOT_SIGNABLE" });
+      expect(await t.db.select().from(signedScores)).toHaveLength(0);
+    }
+  });
+
+  it("signs again with a new nonce once the signature nears its deadline", async () => {
+    const applied = await enroll("sign-again", LANCAR);
+    await extracted(applied, LANCAR, ["bank", "qris"]);
+    await drainAll();
+    const first = await scores(applied);
+    const body = (await first.json()) as { signed: boolean; limit: number };
+    expect(body.signed).toBe(true);
+    const old = await latestRow();
+
+    // Still current an hour and a bit before its deadline, not within the hour.
+    const later = fixedClock(
+      NOW_MS + SCORE_TTL_S * 1000 - 2 * MIN_SCORE_LIFE_S * 1000,
+    );
+    expect(await signScore(direct(later), applied.applicationId)).toMatchObject(
+      { digest: old.digest },
+    );
+    const nearExpiry = fixedClock(NOW_MS + (SCORE_TTL_S + 1) * 1000);
+    expect(
+      await hasCurrentSignedScore(t.db, nearExpiry, applied.applicationId),
+    ).toBe(false);
+    const fresh = await signScore(direct(nearExpiry), applied.applicationId);
+    if (typeof fresh === "string") throw new Error(fresh);
+
+    expect(fresh.score.nonce.toString()).not.toBe(old.nonce);
+    expect(fresh.signature).not.toBe(old.signature);
+    expect(await t.db.select().from(signedScores)).toHaveLength(2);
+    expect((await storedSignedScore(t.db, applied.applicationId))?.digest).toBe(
+      fresh.digest,
+    );
+    expect(
+      await hasCurrentSignedScore(t.db, nearExpiry, applied.applicationId),
+    ).toBe(true);
+    // The very same call again changes nothing.
+    expect(
+      await signScore(direct(nearExpiry), applied.applicationId),
+    ).toMatchObject({ digest: fresh.digest });
+    expect(await t.db.select().from(signedScores)).toHaveLength(2);
+    // The factory accepts the new digest and the old signature differs from it.
+    await expectSignedOnChain(applied, ["bank", "qris"], body.limit);
+    expect((await readScore(applied)).signed).toBe(true);
+  });
+
+  it("ends the deadline an hour before the earliest attestation expires on chain", async () => {
+    const applied = await enroll("sign-cap", LANCAR);
+    await extracted(applied, LANCAR, ["bank", "qris"]);
+    await drainAll();
+    const rows = await t.db.select().from(attestations);
+    const recorded = (kind: string): Date => {
+      const hours = kind === "bank" ? 5 : 9;
+      return new Date(
+        (NOW_S - REGISTRY_ATTESTATION_TTL_S + hours * 3600) * 1000,
+      );
+    };
+    for (const row of rows) {
+      await t.admin
+        .update(attestations)
+        .set({ recordedAt: recorded(row.kind) })
+        .where(eq(attestations.id, row.id));
+    }
+
+    const response = await scores(applied);
+    expect(((await response.json()) as { signed: boolean }).signed).toBe(true);
+    expect((await latestRow()).deadline.getTime()).toBe(
+      (NOW_S + 4 * 3600) * 1000,
+    );
+  });
+
+  it("does not sign when the attestations leave less than an hour", async () => {
+    const applied = await enroll("sign-late", LANCAR);
+    await extracted(applied, LANCAR, ["bank", "qris"]);
+    await drainAll();
+    await t.admin.update(attestations).set({
+      recordedAt: new Date((NOW_S - REGISTRY_ATTESTATION_TTL_S + 7_200) * 1000),
+    });
+
+    const response = await scores(applied);
+    expect(((await response.json()) as { signed: boolean }).signed).toBe(false);
     expect((await sign(applied)).status).toBe(409);
     expect(await t.db.select().from(signedScores)).toHaveLength(0);
   });

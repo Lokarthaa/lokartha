@@ -23,12 +23,19 @@ beforeEach(async () => {
 const POOL = getAddress("0x00000000000000000000000000000000000000a1");
 const REGISTRY = getAddress("0x00000000000000000000000000000000000000b1");
 const FORGER = getAddress("0x00000000000000000000000000000000000000c1");
+/** The block time of every receipt in these tests (epoch seconds). */
+const BLOCK_TIME_S = 1_790_000_000;
 const word = (label: string): Hex =>
   keccak256(`0x${Buffer.from(label).toString("hex")}`);
 
 const receiptOf = (
   logs: { address: Address; eventName: string; args: Record<string, string> }[],
-): JobReceipt => ({ blockNumber: 1, status: "success", logs });
+): JobReceipt => ({
+  blockNumber: 1,
+  blockTimestamp: BLOCK_TIME_S,
+  status: "success",
+  logs,
+});
 
 async function refOf(applicationId: string): Promise<string> {
   const [row] = await t.db
@@ -142,6 +149,7 @@ describe("recordConfirmed", () => {
     );
     const [row] = await t.db.select().from(attestations);
     expect(row?.attestationId).toBe(nullifier);
+    expect(row?.recordedAt?.getTime()).toBe(BLOCK_TIME_S * 1000);
   });
 
   it("throws for a forged emitter, another nullifier or another loan", async () => {

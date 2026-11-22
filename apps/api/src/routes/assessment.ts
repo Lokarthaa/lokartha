@@ -15,7 +15,7 @@ import { requireAllConsents } from "../services/consents";
 import { extractFeatures } from "../services/features";
 import { IcsService } from "../services/ics";
 import { auditScoreComputed } from "../services/score-audit";
-import { signScore, storedSignedScore } from "../services/signed-score";
+import { hasCurrentSignedScore, signScore } from "../services/signed-score";
 
 const MAX_PER_MINUTE = 30;
 const ONE_MINUTE_MS = 60_000;
@@ -104,6 +104,9 @@ export function assessmentRoutes(deps: {
         application.id,
       );
       if (signed === "GRADE_D") throw new ApiError(422, "GRADE_D");
+      if (signed === "NOT_SIGNABLE") {
+        throw new ApiError(422, "SCORE_NOT_SIGNABLE");
+      }
       if (signed === "PENDING") throw new ApiError(409, "ATTESTATIONS_PENDING");
       return c.json({
         signed: true,
@@ -115,8 +118,11 @@ export function assessmentRoutes(deps: {
       await requireConsents(c.var.db, application.borrowerId);
       const stored = await ics.get(application.id);
       if (stored === null) throw new NotFound();
-      const signed =
-        (await storedSignedScore(c.var.db, application.id)) !== null;
+      const signed = await hasCurrentSignedScore(
+        c.var.db,
+        clock,
+        application.id,
+      );
       return c.json({ ...stored.result, stale: stored.stale, signed });
     });
 }

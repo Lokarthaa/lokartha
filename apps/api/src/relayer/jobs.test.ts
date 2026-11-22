@@ -126,8 +126,9 @@ describe("compactReceipt", () => {
       ],
     } as unknown as TransactionReceipt;
 
-    expect(compactReceipt(receipt)).toEqual({
+    expect(compactReceipt(receipt, 1_700_000_000)).toEqual({
       blockNumber: 12,
+      blockTimestamp: 1_700_000_000,
       status: "success",
       logs: [
         {
@@ -150,6 +151,6 @@ describe("compactReceipt", () => {
       status: "success",
       logs: [{ address: ALICE, topics: [`0x${"99".repeat(32)}`], data: "0x" }],
     } as unknown as TransactionReceipt;
-    expect(compactReceipt(receipt).logs).toEqual([]);
+    expect(compactReceipt(receipt, 1).logs).toEqual([]);
   });
 });

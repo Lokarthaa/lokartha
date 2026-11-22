@@ -452,7 +452,10 @@ async function confirm(
   job: JobRow,
   receipt: TransactionReceipt,
 ): Promise<void> {
-  const compact = compactReceipt(receipt);
+  const block = await deps.clients.public.getBlock({
+    blockNumber: receipt.blockNumber,
+  });
+  const compact = compactReceipt(receipt, Number(block.timestamp));
   await deps.db.transaction(async (tx) => {
     const handler = deps.handlers.get(job.kind as JobKind);
     if (handler) await handler(tx, job, compact);

@@ -128,6 +128,8 @@ export function decodeArgs(
 /** The compact receipt kept on a confirmed job. Bigints are decimal strings. */
 export interface JobReceipt {
   blockNumber: number;
+  /** Timestamp of the block (epoch seconds), the chain's own clock. */
+  blockTimestamp: number;
   status: "success" | "reverted";
   /**
    * Every log that matches an event of any ABI in `ABI_REFS`, decoded. A
@@ -151,7 +153,10 @@ const ALL_EVENTS: Abi = (() => {
   return [...bySignature.values()];
 })();
 
-export function compactReceipt(receipt: TransactionReceipt): JobReceipt {
+export function compactReceipt(
+  receipt: TransactionReceipt,
+  blockTimestamp: number,
+): JobReceipt {
   const logs = parseEventLogs({ abi: ALL_EVENTS, logs: receipt.logs }).map(
     (log) => ({
       address: getAddress(log.address),
@@ -161,6 +166,7 @@ export function compactReceipt(receipt: TransactionReceipt): JobReceipt {
   );
   return {
     blockNumber: Number(receipt.blockNumber),
+    blockTimestamp,
     status: receipt.status,
     logs,
   };

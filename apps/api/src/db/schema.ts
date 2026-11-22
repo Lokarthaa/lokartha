@@ -396,24 +396,33 @@ export const creditScores = pgTable("credit_scores", {
 });
 
 /**
- * The ICS score the SCORER key signed for the pool, once per application. The
- * `score` holds the EIP-712 `Score` message with its bigints as decimal
- * strings; `digest` is what the factory computes from it, `nonce` the random
- * uint256 the factory burns when the pool consumes the score.
+ * The ICS scores the SCORER key signed for the pool, one row per signature,
+ * never changed. An application gets a new row when the latest one nears its
+ * deadline or no longer matches its evidence; the latest row is the current
+ * one. `score` holds the EIP-712 `Score` message with its bigints as decimal
+ * strings, `attestation_ids` the ordered ids behind its `attestationsHash`,
+ * `digest` what the factory computes from it and `nonce` the random uint256
+ * the factory burns when the pool consumes the score.
  */
-export const signedScores = pgTable("signed_scores", {
-  id: id(),
-  applicationId: uuid("application_id")
-    .notNull()
-    .unique()
-    .references(() => applications.id),
-  score: jsonb("score").notNull(),
-  signature: text("signature").notNull(),
-  digest: text("digest").notNull(),
-  nonce: text("nonce").notNull(),
-  deadline: timestamp("deadline", { withTimezone: true }).notNull(),
-  createdAt: createdAt(),
-});
+export const signedScores = pgTable(
+  "signed_scores",
+  {
+    id: id(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id),
+    score: jsonb("score").notNull(),
+    attestationIds: jsonb("attestation_ids").$type<string[]>().notNull(),
+    signature: text("signature").notNull(),
+    digest: text("digest").notNull(),
+    nonce: text("nonce").notNull(),
+    deadline: timestamp("deadline", { withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("signed_scores_application_idx").on(t.applicationId, t.createdAt),
+  ],
+);
 
 export const creditObservations = pgTable("credit_observations", {
   id: id(),
@@ -537,6 +546,8 @@ export const attestations = pgTable(
     periodEnd: integer("period_end").notNull(),
     nullifier: text("nullifier").notNull().unique(),
     relayerJobId: uuid("relayer_job_id").references(() => relayerJobs.id),
+    // The block time of the confirmed `record`: the registry's own recordedAt.
+    recordedAt: timestamp("recorded_at", { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [
