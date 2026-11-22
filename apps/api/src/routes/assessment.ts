@@ -9,12 +9,13 @@ import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
 import type { Db } from "../db/client";
 import { createIcsStore } from "../db/ics-store";
-import { NotFound } from "../errors";
+import { ApiError, NotFound } from "../errors";
 import { limitBody, rateLimit } from "../http";
 import { requireAllConsents } from "../services/consents";
 import { extractFeatures } from "../services/features";
 import { IcsService } from "../services/ics";
 import { auditScoreComputed } from "../services/score-audit";
+import { signScore, storedSignedScore } from "../services/signed-score";
 
 const MAX_PER_MINUTE = 30;
 const ONE_MINUTE_MS = 60_000;
@@ -83,13 +84,39 @@ export function assessmentRoutes(deps: {
         rulesVersion: result.rulesVersion,
         onlyIfMissing: !created,
       });
-      return c.json(result, created ? 201 : 200);
+      // The score is signed as soon as the pool can verify it; until then
+      // `signed` is false and the sign route can be asked again.
+      const signed = await signScore(
+        { db, config, clock, ics },
+        application.id,
+      );
+      return c.json(
+        { ...result, signed: typeof signed === "object" },
+        created ? 201 : 200,
+      );
+    })
+    .post("/applications/:id/scores/sign", limitBody(), limiter, async (c) => {
+      const { db } = c.var;
+      const application = await requireOwnerOrOfficer(c, c.req.param("id"));
+      await requireConsents(db, application.borrowerId);
+      const signed = await signScore(
+        { db, config, clock, ics },
+        application.id,
+      );
+      if (signed === "GRADE_D") throw new ApiError(422, "GRADE_D");
+      if (signed === "PENDING") throw new ApiError(409, "ATTESTATIONS_PENDING");
+      return c.json({
+        signed: true,
+        deadline: new Date(Number(signed.score.deadline) * 1000).toISOString(),
+      });
     })
     .get("/applications/:id/scores", limitBody(), async (c) => {
       const application = await requireOwnerOrOfficer(c, c.req.param("id"));
       await requireConsents(c.var.db, application.borrowerId);
       const stored = await ics.get(application.id);
       if (stored === null) throw new NotFound();
-      return c.json({ ...stored.result, stale: stored.stale });
+      const signed =
+        (await storedSignedScore(c.var.db, application.id)) !== null;
+      return c.json({ ...stored.result, stale: stored.stale, signed });
     });
 }

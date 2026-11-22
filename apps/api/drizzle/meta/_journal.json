@@ -99,6 +99,13 @@
       "when": 1795312372549,
       "tag": "0013_chain_commitments_attestations",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1795316224449,
+      "tag": "0014_signed_scores",
+      "breakpoints": true
     }
   ]
 }

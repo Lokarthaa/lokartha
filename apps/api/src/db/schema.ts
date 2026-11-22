@@ -395,6 +395,26 @@ export const creditScores = pgTable("credit_scores", {
   createdAt: createdAt(),
 });
 
+/**
+ * The ICS score the SCORER key signed for the pool, once per application. The
+ * `score` holds the EIP-712 `Score` message with its bigints as decimal
+ * strings; `digest` is what the factory computes from it, `nonce` the random
+ * uint256 the factory burns when the pool consumes the score.
+ */
+export const signedScores = pgTable("signed_scores", {
+  id: id(),
+  applicationId: uuid("application_id")
+    .notNull()
+    .unique()
+    .references(() => applications.id),
+  score: jsonb("score").notNull(),
+  signature: text("signature").notNull(),
+  digest: text("digest").notNull(),
+  nonce: text("nonce").notNull(),
+  deadline: timestamp("deadline", { withTimezone: true }).notNull(),
+  createdAt: createdAt(),
+});
+
 export const creditObservations = pgTable("credit_observations", {
   id: id(),
   applicationId: uuid("application_id")
