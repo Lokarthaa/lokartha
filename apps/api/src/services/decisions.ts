@@ -7,6 +7,7 @@ import {
 import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { type Address, getAddress, type PublicClient } from "viem";
 import type { ApplicationRow } from "../auth/guards";
+import type { Clock } from "../clock";
 import { sha256Hex } from "../crypto";
 import type { Db } from "../db/client";
 import {
@@ -25,11 +26,7 @@ import {
   type PreparedApproval,
   prepareApproval,
 } from "./approvals";
-import {
-  enqueueApproveIfComplete,
-  requiredSignersOf,
-  type SignerKind,
-} from "./approve-job";
+import { requiredSignersOf, type SignerKind } from "./approve-job";
 import { audit } from "./audit";
 import { commitWithId } from "./commitments";
 import { supersedeOpenDecisions } from "./decision-state";
@@ -210,12 +207,21 @@ export async function createDecision(
     }
 
     const reasonHash = sha256Hex(input.reason);
+    // The override reason is committed too, when there is one.
     const commitment = await commitWithId(
       tx,
       ctx.config,
       application.id,
       "decision",
-      { kind: "approve", principal, termWeeks, reasonHash },
+      {
+        kind: "approve",
+        principal,
+        termWeeks,
+        reasonHash,
+        ...(override && overrideReason
+          ? { overrideReasonHash: sha256Hex(overrideReason) }
+          : {}),
+      },
     );
     await supersedeOpenDecisions(tx, application.id);
     const [row] = await tx
@@ -230,6 +236,9 @@ export async function createDecision(
         decidedBy: officerUserId,
         commitmentId: commitment.id,
         signedScoreId: signed.id,
+        // Frozen here, from the limit as it stands now. Should the pool's
+        // parameters change before the approve is mined, the pool reverts it
+        // (whichever way the limit moved), and deciding again recomputes this.
         managerRequired: principalUnits > params.singleApprovalLimit,
         status: "open",
       })
@@ -279,14 +288,19 @@ export interface DecisionView {
     jobId: string | null;
     createdAt: string;
   };
-  /** Which signatures the decision holds. */
-  signatures: Record<SignerKind, boolean>;
+  /**
+   * Which signatures the decision holds: `signed` while one is live and still
+   * valid (or already sent), with the time the signature runs out. A signer
+   * whose signature ran out signs again.
+   */
+  signatures: Record<SignerKind, { signed: boolean; expiresAt: string | null }>;
   requiredSigners: SignerKind[];
 }
 
 /** The latest decision of an application and who has signed it; 404 when there is none. */
 export async function viewDecision(
   db: Db,
+  clock: Clock,
   applicationId: string,
 ): Promise<DecisionView> {
   const [row] = await db
@@ -301,12 +315,27 @@ export async function viewDecision(
     .orderBy(desc(decisions.createdAt), desc(decisions.id))
     .limit(1);
   if (!row) throw new NotFound();
-  const signed = await db
-    .select({ role: signedApprovals.signerRole })
+  const live = await db
+    .select()
     .from(signedApprovals)
-    .where(eq(signedApprovals.decisionId, row.id));
-  const has = (role: SignerKind): boolean =>
-    signed.some((signature) => signature.role === role);
+    .where(
+      and(
+        eq(signedApprovals.decisionId, row.id),
+        isNull(signedApprovals.supersededAt),
+      ),
+    );
+  const now = clock.nowMs();
+  const signatureOf = (
+    role: SignerKind,
+  ): { signed: boolean; expiresAt: string | null } => {
+    const held = live.find((signature) => signature.signerRole === role);
+    return {
+      signed:
+        held !== undefined &&
+        (held.consumedByJobId !== null || held.deadline.getTime() > now),
+      expiresAt: held?.deadline.toISOString() ?? null,
+    };
+  };
   return {
     decision: {
       id: row.id,
@@ -318,34 +347,10 @@ export async function viewDecision(
       jobId: row.relayerJobId,
       createdAt: row.createdAt.toISOString(),
     },
-    signatures: { officer: has("officer"), manager: has("manager") },
+    signatures: {
+      officer: signatureOf("officer"),
+      manager: signatureOf("manager"),
+    },
     requiredSigners: requiredSignersOf(row.managerRequired),
   };
-}
-
-/**
- * Queues the approval of the open decision, for a retry: the last signature
- * normally does it. 409 `INVALID_STATUS` without an open decision, and 409
- * `APPROVALS_INCOMPLETE` while a signature is missing.
- */
-export async function submitDecision(
-  ctx: ApprovalContext,
-  applicationId: string,
-): Promise<{ jobId: string }> {
-  return ctx.db.transaction(async (tx) => {
-    const [open] = await tx
-      .select({ id: decisions.id })
-      .from(decisions)
-      .where(
-        and(
-          eq(decisions.applicationId, applicationId),
-          eq(decisions.kind, "approve"),
-          eq(decisions.status, "open"),
-        ),
-      );
-    if (!open) throw new ApiError(409, "INVALID_STATUS");
-    const { jobId } = await enqueueApproveIfComplete(tx, ctx.clock, open.id);
-    if (jobId === null) throw new ApiError(409, "APPROVALS_INCOMPLETE");
-    return { jobId };
-  });
 }

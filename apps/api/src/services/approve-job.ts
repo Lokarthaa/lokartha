@@ -1,5 +1,5 @@
 import { toUnits } from "@lokartha/shared";
-import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import {
   type Address,
   encodeAbiParameters,
@@ -140,12 +140,14 @@ export interface ApproveOutcome {
 /**
  * Queues the pool's `approve` once the decision holds every signature it
  * needs, in the order the governance checks them (officer, then manager).
- * Until then it says who is missing. Call it with the transaction that stored
- * the latest signature.
+ * Until then it says who is missing (or must sign again). Call it with the
+ * transaction that stored the latest signature.
  *
- * 409 `INVALID_STATUS` unless the decision is open, its application is under
- * review and its score is still the live one; 409 `APPROVAL_EXPIRED` when a
- * held signature has run out, so the decision has to be made again.
+ * A signature that has run out no longer counts: its signer is `pending`
+ * again, and the signatures of the others are kept.
+ *
+ * 409 `INVALID_STATUS` unless the decision is open and has no job yet, its
+ * application is under review and its score is still the live one.
  */
 export async function enqueueApproveIfComplete(
   tx: Db,
@@ -157,22 +159,29 @@ export async function enqueueApproveIfComplete(
     sql`select pg_advisory_xact_lock(hashtext(${`approve:${decisionId}`}))`,
   );
   const decision = await loadDecision(tx, decisionId);
-  if (decision.status !== "open") throw new ApiError(409, "INVALID_STATUS");
+  if (decision.status !== "open" || decision.relayerJobId !== null) {
+    throw new ApiError(409, "INVALID_STATUS");
+  }
 
+  // Only a live signature that has not run out counts; the signer of one that
+  // has is asked again, and the others keep theirs.
+  const now = new Date(clock.nowMs());
   const signatures = await tx
     .select()
     .from(signedApprovals)
-    .where(eq(signedApprovals.decisionId, decisionId))
+    .where(
+      and(
+        eq(signedApprovals.decisionId, decisionId),
+        isNull(signedApprovals.supersededAt),
+        gt(signedApprovals.deadline, now),
+      ),
+    )
     .orderBy(asc(signedApprovals.createdAt));
   const held = new Map(signatures.map((row) => [row.signerRole, row]));
   const required = requiredSignersOf(decision.managerRequired);
   const pending = required.filter((role) => !held.has(role));
   if (pending.length > 0) return { jobId: null, pending };
 
-  const now = new Date(clock.nowMs());
-  if (signatures.some((row) => row.deadline <= now)) {
-    throw new ApiError(409, "APPROVAL_EXPIRED");
-  }
   const [application] = await tx
     .select({
       applicationRef: applications.applicationRef,
@@ -231,14 +240,29 @@ export async function enqueueApproveIfComplete(
     ],
     applicationId: decision.applicationId,
   });
-  await tx
+  // Guarded: a decision replaced since it was read must not get a job; the
+  // error rolls the job insert back with the rest.
+  const [carried] = await tx
     .update(decisions)
     .set({ relayerJobId: job.id })
-    .where(eq(decisions.id, decision.id));
+    .where(
+      and(
+        eq(decisions.id, decision.id),
+        eq(decisions.status, "open"),
+        isNull(decisions.relayerJobId),
+      ),
+    )
+    .returning({ id: decisions.id });
+  if (!carried) throw new ApiError(409, "INVALID_STATUS");
   await tx
     .update(signedApprovals)
     .set({ consumedByJobId: job.id })
-    .where(eq(signedApprovals.decisionId, decision.id));
+    .where(
+      and(
+        eq(signedApprovals.decisionId, decision.id),
+        isNull(signedApprovals.supersededAt),
+      ),
+    );
   await audit(tx, {
     actorUserId: null,
     action: "decision.submitted",

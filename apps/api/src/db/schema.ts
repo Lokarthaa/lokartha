@@ -709,6 +709,9 @@ export const signedApprovals = pgTable(
     ),
     signerRole: text("signer_role").notNull().default("officer"),
     decisionId: uuid("decision_id").references(() => decisions.id),
+    // Set when the signer signed again because this signature ran out before the
+    // decision was complete; the row stays as history.
+    supersededAt: timestamp("superseded_at", { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [
@@ -718,10 +721,10 @@ export const signedApprovals = pgTable(
       "signed_approvals_signer_role_check",
       inList("signer_role", SIGNER_KINDS),
     ),
-    // One signature per role for a decision.
+    // One live signature per role for a decision.
     uniqueIndex("signed_approvals_decision_role_key")
       .on(t.decisionId, t.signerRole)
-      .where(sql`${t.decisionId} is not null`),
+      .where(sql`${t.decisionId} is not null and ${t.supersededAt} is null`),
   ],
 );
 

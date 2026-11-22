@@ -108,6 +108,13 @@ export async function recordFieldVisit(
           openLocation(columnKey, borrower.location),
         )
       : null;
+    // One visit at a time per photo hash, so two visits that race with the same
+    // photo cannot both miss each other. The hash is supplied by the client:
+    // this only catches a photo reused as it was sent, and proves nothing about
+    // the photo itself.
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`photo:${input.photo.sha256}`}, 0))`,
+    );
     // Any earlier visit, of any application, that used the same photo.
     const [reused] = await tx
       .select({ id: fieldVisits.id })

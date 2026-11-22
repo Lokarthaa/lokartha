@@ -145,7 +145,10 @@ interface DecisionView {
     overrideReason: string | null;
     jobId: string | null;
   };
-  signatures: { officer: boolean; manager: boolean };
+  signatures: Record<
+    "officer" | "manager",
+    { signed: boolean; expiresAt: string | null }
+  >;
   requiredSigners: string[];
 }
 
@@ -604,7 +607,10 @@ describe.skipIf(skip)("decisions", () => {
 
       expect(await approveJobs()).toHaveLength(0);
       const read = await json<DecisionView>(await readDecision(applied));
-      expect(read.signatures).toEqual({ officer: false, manager: false });
+      expect(read.signatures).toEqual({
+        officer: { signed: false, expiresAt: null },
+        manager: { signed: false, expiresAt: null },
+      });
 
       const sent = await sendSignature(
         applied,
@@ -628,7 +634,13 @@ describe.skipIf(skip)("decisions", () => {
       const queued = await json<DecisionView>(await readDecision(applied));
       expect(queued).toMatchObject({
         decision: { status: "open", jobId },
-        signatures: { officer: true, manager: false },
+        signatures: {
+          officer: {
+            signed: true,
+            expiresAt: new Date(Number(created.deadline) * 1000).toISOString(),
+          },
+          manager: { signed: false, expiresAt: null },
+        },
         requiredSigners: ["officer"],
       });
 
@@ -718,17 +730,15 @@ describe.skipIf(skip)("decisions", () => {
       const view = await json<DecisionView>(await readDecision(applied));
       expect(view).toMatchObject({
         decision: { status: "open", jobId: null },
-        signatures: { officer: true, manager: false },
+        signatures: {
+          officer: {
+            signed: true,
+            expiresAt: new Date((NOW_S + 15 * 60) * 1000).toISOString(),
+          },
+          manager: { signed: false, expiresAt: null },
+        },
         requiredSigners: ["officer", "manager"],
       });
-      // The explicit retry says the same.
-      const early = await t.call(
-        applied.officerDid,
-        "POST",
-        appPath(applied, "/decision/submit"),
-      );
-      expect(early.status).toBe(409);
-      expect(await json(early)).toEqual({ error: "APPROVALS_INCOMPLETE" });
       await drainAll();
       expect((await loanOf(applied)).status).toBe(CHAIN_STATUS.UnderReview);
 
@@ -763,7 +773,10 @@ describe.skipIf(skip)("decisions", () => {
       expect(await dbStatus(applied)).toBe("approved");
       expect(
         (await json<DecisionView>(await readDecision(applied))).signatures,
-      ).toEqual({ officer: true, manager: true });
+      ).toMatchObject({
+        officer: { signed: true },
+        manager: { signed: true },
+      });
     });
 
     it("refuses a second signature of a role, and a manager's below the limit", async () => {
@@ -802,8 +815,8 @@ describe.skipIf(skip)("decisions", () => {
       expect(await json(again)).toEqual({ error: "APPROVAL_USED" });
     });
 
-    it("refuses the manager's signature when the officer's has run out", async () => {
-      const { applied } = await ready("dec-expired");
+    it("keeps a late signer's signature, and asks the one that ran out to sign again", async () => {
+      const { applied } = await ready("dec-late");
       const created = await decided(applied, SINGLE_APPROVAL_LIMIT + 1_000_000);
       expect(
         (
@@ -815,22 +828,111 @@ describe.skipIf(skip)("decisions", () => {
           )
         ).status,
       ).toBe(202);
+      // The officer's signature runs out before the manager signs.
       await t.admin
         .update(signedApprovals)
-        .set({ deadline: new Date(NOW_MS - 1_000) });
+        .set({ deadline: new Date(NOW_MS - 1_000) })
+        .where(eq(signedApprovals.action, "Approve"));
+      const stale = await json<DecisionView>(await readDecision(applied));
+      expect(stale.signatures.officer.signed).toBe(false);
+
       const managers = await managerPrepares(applied);
-      const response = await sendSignature(
+      const late = await sendSignature(
         applied,
         applied.managerDid,
         applied.managerKey,
         managers,
       );
-      expect(response.status).toBe(409);
-      expect(await json(response)).toEqual({ error: "APPROVAL_EXPIRED" });
+      expect(late.status).toBe(202);
+      expect(await json(late)).toEqual({ pending: ["officer"] });
       expect(await approveJobs()).toHaveLength(0);
-      // Deciding again starts over.
-      const fresh = await decided(applied, SINGLE_APPROVAL_LIMIT + 1_000_000);
-      expect(fresh.decisionId).not.toBe(created.decisionId);
+      const waiting = await json<DecisionView>(await readDecision(applied));
+      expect(waiting.signatures.manager.signed).toBe(true);
+      expect(waiting.signatures.officer.signed).toBe(false);
+
+      // The officer signs again: the manager's signature is still there.
+      const again = await t.call(
+        applied.officerDid,
+        "POST",
+        appPath(applied, "/approvals/Approve/prepare"),
+      );
+      expect(again.status).toBe(200);
+      const fresh = await json<PreparedBody>(again);
+      expect(fresh.nonce).not.toBe(created.nonce);
+      expect(fresh.typedData.message.paramsHash).toBe(
+        created.typedData.message.paramsHash,
+      );
+      const second = await sendSignature(
+        applied,
+        applied.officerDid,
+        applied.officerKey,
+        fresh,
+      );
+      expect(second.status).toBe(202);
+      const { jobId } = await json<{ jobId: string }>(second);
+      const rows = await t.db
+        .select()
+        .from(signedApprovals)
+        .where(eq(signedApprovals.action, "Approve"))
+        .orderBy(asc(signedApprovals.createdAt));
+      expect(
+        rows.map((row) => [
+          row.signerRole,
+          row.supersededAt !== null,
+          row.consumedByJobId,
+        ]),
+      ).toEqual([
+        ["officer", true, null],
+        ["manager", false, jobId],
+        ["officer", false, jobId],
+      ]);
+      await drainAll();
+      expect((await loanOf(applied)).status).toBe(CHAIN_STATUS.Approved);
+      expect(await dbStatus(applied)).toBe("approved");
+    });
+
+    it("does not give a job to a decision whose job slot is no longer free", async () => {
+      const { applied, limit } = await ready("dec-guard");
+      const created = await decided(applied, within(limit));
+      // The guarded update finds no row to carry the job, as when the decision
+      // was replaced by another transaction after it was read.
+      await t.admin.execute(
+        sql`create function skip_job() returns trigger as $$ begin return null; end $$ language plpgsql`,
+      );
+      await t.admin.execute(
+        sql`create trigger skip_job before update of relayer_job_id on decisions for each row execute function skip_job()`,
+      );
+      try {
+        const response = await sendSignature(
+          applied,
+          applied.officerDid,
+          applied.officerKey,
+          created,
+        );
+        expect(response.status).toBe(409);
+        expect(await json(response)).toEqual({ error: "INVALID_STATUS" });
+      } finally {
+        await t.admin.execute(sql`drop trigger skip_job on decisions`);
+        await t.admin.execute(sql`drop function skip_job()`);
+      }
+      // Nothing was kept: no job, no signature, and the signature is still unused.
+      expect(await approveJobs()).toHaveLength(0);
+      expect(
+        await t.db
+          .select()
+          .from(signedApprovals)
+          .where(eq(signedApprovals.action, "Approve")),
+      ).toHaveLength(0);
+      expect(
+        (
+          await sendSignature(
+            applied,
+            applied.officerDid,
+            applied.officerKey,
+            created,
+          )
+        ).status,
+      ).toBe(202);
     });
   });
 
@@ -861,6 +963,23 @@ describe.skipIf(skip)("decisions", () => {
       expect(created.requiredSigners).toEqual(["officer", "manager"]);
       const [row] = await t.db.select().from(decisions);
       expect(row?.overrideReason).toBe(OVERRIDE_REASON);
+      const [committed] = await t.db
+        .select()
+        .from(chainCommitments)
+        .where(eq(chainCommitments.id, row?.commitmentId ?? ""));
+      expect(committed?.preimageHash).toBe(
+        keccak256(
+          stringToBytes(
+            canonicalJson({
+              kind: "approve",
+              principal: over(115),
+              termWeeks: 8,
+              reasonHash: sha256Hex(REASON),
+              overrideReasonHash: sha256Hex(OVERRIDE_REASON),
+            }),
+          ),
+        ),
+      );
       // The limit itself is 120%, exactly: the pool takes it.
       const exact = Math.floor((limit * 120) / 100 / 1_000) * 1_000;
       expect(
@@ -1220,13 +1339,13 @@ describe.skipIf(skip)("decisions", () => {
       const response = await decide(applied, body(within(limit)));
       expect(response.status).toBe(409);
       expect(await json(response)).toEqual({ error: "INVALID_STATUS" });
-      // The explicit submit finds the job already queued.
-      const submit = await t.call(
-        applied.officerDid,
+      // No one signs a decision that already has its job.
+      const prepare = await t.call(
+        applied.managerDid,
         "POST",
-        appPath(applied, "/decision/submit"),
+        appPath(applied, "/approvals/Approve/prepare"),
       );
-      expect(submit.status).toBe(202);
+      expect(prepare.status).toBe(409);
       expect(await approveJobs()).toHaveLength(1);
     });
   });

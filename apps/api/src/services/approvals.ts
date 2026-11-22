@@ -340,7 +340,9 @@ const mismatch = (): ApiError => new ApiError(422, "APPROVAL_SIGNER_MISMATCH");
 
 /**
  * The role `userId` signs a decision as: the first role the decision still
- * needs that the user holds in the koperasi. 422 `APPROVAL_SIGNER_MISMATCH`
+ * needs that the user holds in the koperasi. Any active officer of the koperasi
+ * may sign as the officer, not only the one who decided: the contract asks for
+ * an Officer, not for a particular one. 422 `APPROVAL_SIGNER_MISMATCH`
  * when they hold none of the needed roles (a manager, below the single-approval
  * limit), and 409 `APPROVAL_USED` when those roles already signed.
  */
@@ -349,6 +351,7 @@ async function signerRoleOf(
   koperasiId: string,
   userId: string,
   decision: DecisionFacts,
+  usableUntil: Date,
 ): Promise<SignerKind> {
   const memberships = await tx
     .select({ role: koperasiMembers.role })
@@ -370,10 +373,18 @@ async function signerRoleOf(
     held.has(kind),
   );
   if (eligible.length === 0) throw mismatch();
+  // A role is taken while its live signature has time left; a signature about
+  // to run out is not worth waiting for, so its signer signs again.
   const signed = await tx
     .select({ role: signedApprovals.signerRole })
     .from(signedApprovals)
-    .where(eq(signedApprovals.decisionId, decision.id));
+    .where(
+      and(
+        eq(signedApprovals.decisionId, decision.id),
+        isNull(signedApprovals.supersededAt),
+        gt(signedApprovals.deadline, usableUntil),
+      ),
+    );
   const taken = new Set(signed.map((row) => row.role));
   const next = eligible.find((kind) => !taken.has(kind));
   if (!next) throw new ApiError(409, "APPROVAL_USED");
@@ -422,9 +433,35 @@ export async function prepareApproval(
     // An approve is prepared for the open decision, as the role the user signs it in.
     const decision =
       action === "Approve" ? await loadOpenDecision(tx, facts.id) : undefined;
-    const signerRole = decision
-      ? await signerRoleOf(tx, facts.koperasiId, userId, decision)
-      : "officer";
+    let signerRole: SignerKind = "officer";
+    if (decision) {
+      // Serialized with the last signature of the decision, which reads these rows.
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext(${`approve:${decision.id}`}))`,
+      );
+      const current = await loadDecision(tx, decision.id);
+      if (current.status !== "open" || current.relayerJobId !== null) {
+        throw new ApiError(409, "INVALID_STATUS");
+      }
+      signerRole = await signerRoleOf(
+        tx,
+        facts.koperasiId,
+        userId,
+        decision,
+        reusableUntil,
+      );
+      // Signing again replaces the signature of this role that ran out.
+      await tx
+        .update(signedApprovals)
+        .set({ supersededAt: now })
+        .where(
+          and(
+            eq(signedApprovals.decisionId, decision.id),
+            eq(signedApprovals.signerRole, signerRole),
+            isNull(signedApprovals.supersededAt),
+          ),
+        );
+    }
 
     // Asking again for the same thing gives the same typed data, until it is
     // used or nearly expired: no new nonce, no new commitment version.
@@ -599,7 +636,10 @@ export async function verifyApproval(
   const decision = prepared.decisionId
     ? await loadDecision(ctx.db, prepared.decisionId)
     : undefined;
-  if (action === "Approve" && decision?.status !== "open") {
+  if (
+    action === "Approve" &&
+    (decision?.status !== "open" || decision.relayerJobId !== null)
+  ) {
     throw new ApiError(409, "INVALID_STATUS");
   }
   let paramsHash = ZERO_HASH;

@@ -7,11 +7,7 @@ import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
 import { limitBody, parseBody, rateLimit } from "../http";
 import { MAX_REASON_LENGTH, MIN_REASON_LENGTH } from "../services/approvals";
-import {
-  createDecision,
-  submitDecision,
-  viewDecision,
-} from "../services/decisions";
+import { createDecision, viewDecision } from "../services/decisions";
 
 const MAX_PER_MINUTE = 30;
 const ONE_MINUTE_MS = 60_000;
@@ -31,7 +27,8 @@ const Decide = z.strictObject({
  * salted commitment, hands the officer the typed data to sign, and queues the
  * pool's `approve` once every signature it needs is in (an officer's, and a
  * manager's above the single-approval limit; the manager signs through
- * `/approvals/Approve`).
+ * `/approvals/Approve`). A signature that runs out before the last one arrives
+ * is asked for again; the others are kept.
  */
 export function decisionRoutes(deps: {
   config: ApiConfig;
@@ -74,16 +71,6 @@ export function decisionRoutes(deps: {
         "koperasi_manager",
         "koperasi_supervisor",
       ]);
-      return c.json(await viewDecision(c.var.db, application.id));
-    })
-    .post(
-      "/applications/:id/decision/submit",
-      limitBody(),
-      limiter,
-      async (c) => {
-        const application = await requireReviewerOf(c, c.req.param("id"));
-        const submitted = await submitDecision(contextOf(c), application.id);
-        return c.json(submitted, 202);
-      },
-    );
+      return c.json(await viewDecision(c.var.db, clock, application.id));
+    });
 }
