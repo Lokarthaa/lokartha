@@ -772,3 +772,125 @@ export const decisions = pgTable(
     index("decisions_application_idx").on(t.applicationId, t.createdAt),
   ],
 );
+
+/**
+ * The terms a borrower confirmed for an approved loan. Written once: the
+ * schedule is what the borrower saw, `terms_commitment_id` names the salted
+ * commitment that went on chain, and `off_ramp_ref` is the salted commitment of
+ * the borrower's disbursement account (its salt kept encrypted) that
+ * `disburse` carries. Amounts are rupiah.
+ */
+export const loanTerms = pgTable("loan_terms", {
+  id: id(),
+  applicationId: uuid("application_id")
+    .notNull()
+    .unique()
+    .references(() => applications.id),
+  principal: integer("principal").notNull(),
+  termWeeks: integer("term_weeks").notNull(),
+  weeklyInstallment: integer("weekly_installment").notNull(),
+  totalDue: integer("total_due").notNull(),
+  schedule: jsonb("schedule").notNull(),
+  askedForOtherFees: boolean("asked_for_other_fees").notNull(),
+  confirmedAt: timestamp("confirmed_at", { withTimezone: true }).notNull(),
+  termsCommitmentId: uuid("terms_commitment_id")
+    .notNull()
+    .references(() => chainCommitments.id),
+  offRampRef: text("off_ramp_ref").notNull(),
+  offRampSaltEnc: text("off_ramp_salt_enc").notNull(),
+  createdAt: createdAt(),
+});
+
+export const FIAT_ACCOUNT_OWNERS = ["borrower", "koperasi"] as const;
+export const FIAT_LEDGER_KINDS = ["disbursement", "koperasi_deposit"] as const;
+export const FIAT_DEPOSIT_STATUSES = ["pending", "settled"] as const;
+
+/**
+ * A play-money Rupiah account of a borrower or of a koperasi's virtual
+ * account. `balance` (rupiah) only moves together with a `fiat_ledger` row.
+ */
+export const fiatAccounts = pgTable(
+  "fiat_accounts",
+  {
+    id: id(),
+    ownerKind: text("owner_kind").notNull(),
+    borrowerId: uuid("borrower_id")
+      .unique()
+      .references(() => borrowers.id),
+    koperasiId: uuid("koperasi_id")
+      .unique()
+      .references(() => koperasi.id),
+    balance: bigint("balance", { mode: "number" }).notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check(
+      "fiat_accounts_owner_check",
+      inList("owner_kind", FIAT_ACCOUNT_OWNERS),
+    ),
+    check("fiat_accounts_balance_check", sql`${t.balance} >= 0`),
+    check(
+      "fiat_accounts_one_owner_check",
+      sql`(${t.ownerKind} = 'borrower' and ${t.borrowerId} is not null and ${t.koperasiId} is null) or (${t.ownerKind} = 'koperasi' and ${t.koperasiId} is not null and ${t.borrowerId} is null)`,
+    ),
+  ],
+);
+
+/**
+ * Every change of a Rupiah balance, append-only (a trigger rejects UPDATE and
+ * DELETE). Each row cites the confirmed relayer job whose receipt carried the
+ * event that justifies it, and an idempotency key that makes it happen once.
+ */
+export const fiatLedger = pgTable(
+  "fiat_ledger",
+  {
+    id: id(),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => fiatAccounts.id),
+    kind: text("kind").notNull(),
+    amount: bigint("amount", { mode: "number" }).notNull(),
+    balanceAfter: bigint("balance_after", { mode: "number" }).notNull(),
+    relayerJobId: uuid("relayer_job_id")
+      .notNull()
+      .references(() => relayerJobs.id),
+    idempotencyKey: text("idempotency_key").notNull().unique(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check("fiat_ledger_kind_check", inList("kind", FIAT_LEDGER_KINDS)),
+    check("fiat_ledger_amount_check", sql`${t.amount} > 0`),
+    index("fiat_ledger_account_idx").on(t.accountId, t.createdAt),
+  ],
+);
+
+/**
+ * A cash deposit to a koperasi's virtual account, recorded by its manager and
+ * settled by an admin, who has it minted to the pool. `ref` is the bank's
+ * reference and is never recorded twice.
+ */
+export const fiatDeposits = pgTable(
+  "fiat_deposits",
+  {
+    id: id(),
+    koperasiId: uuid("koperasi_id")
+      .notNull()
+      .references(() => koperasi.id),
+    amount: bigint("amount", { mode: "number" }).notNull(),
+    ref: text("ref").notNull().unique(),
+    status: text("status").notNull().default("pending"),
+    recordedBy: uuid("recorded_by")
+      .notNull()
+      .references(() => users.id),
+    settleJobId: uuid("settle_job_id").references(() => relayerJobs.id),
+    settledAt: timestamp("settled_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check(
+      "fiat_deposits_status_check",
+      inList("status", FIAT_DEPOSIT_STATUSES),
+    ),
+    check("fiat_deposits_amount_check", sql`${t.amount} > 0`),
+  ],
+);

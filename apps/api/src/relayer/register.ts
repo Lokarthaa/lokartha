@@ -1,8 +1,15 @@
 import type { Deployments } from "../chain/deployments";
+import { MockFiatBridge } from "../fiat/bridge";
 import { submitConfirmed } from "../services/applications";
 import { approvalConfirmed } from "../services/approvals";
 import { approveConfirmed } from "../services/approve-job";
 import { recordConfirmed } from "../services/attestations";
+import { depositConfirmed } from "../services/deposits";
+import {
+  burnConfirmed,
+  disburseConfirmed,
+  termsConfirmed,
+} from "../services/disbursement";
 import { type HandlerRegistry, registerHandler } from "./handlers";
 
 /**
@@ -11,7 +18,7 @@ import { type HandlerRegistry, registerHandler } from "./handlers";
  */
 export function registerJobHandlers(
   registry: HandlerRegistry,
-  deployments: Pick<Deployments, "attestationRegistry">,
+  deployments: Pick<Deployments, "attestationRegistry" | "mockIdrx">,
 ): void {
   registerHandler(registry, "submit", submitConfirmed);
   registerHandler(
@@ -24,4 +31,13 @@ export function registerJobHandlers(
   registerHandler(registry, "reject", approvalConfirmed("Reject"));
   registerHandler(registry, "reverify", approvalConfirmed("Reverify"));
   registerHandler(registry, "cancel", approvalConfirmed("Cancel"));
+  const bridge = new MockFiatBridge(deployments.mockIdrx);
+  registerHandler(registry, "confirmTerms", termsConfirmed);
+  registerHandler(
+    registry,
+    "disburse",
+    disburseConfirmed(deployments.mockIdrx),
+  );
+  registerHandler(registry, "burnFrom", burnConfirmed(bridge));
+  registerHandler(registry, "mintToPool", depositConfirmed(bridge));
 }

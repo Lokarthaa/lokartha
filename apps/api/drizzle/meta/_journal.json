@@ -155,6 +155,13 @@
       "when": 1795332609812,
       "tag": "0021_late_signers",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1795333390115,
+      "tag": "0022_fiat_bridge_terms",
+      "breakpoints": true
     }
   ]
 }

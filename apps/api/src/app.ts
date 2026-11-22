@@ -15,6 +15,7 @@ import { assessmentRoutes } from "./routes/assessment";
 import { consentRoutes } from "./routes/consents";
 import { creditReviewRoutes } from "./routes/credit-review";
 import { decisionRoutes } from "./routes/decisions";
+import { fiatRoutes } from "./routes/fiat";
 import { fieldVisitRoutes } from "./routes/field-visits";
 import { koperasiRoutes } from "./routes/koperasi";
 import { kycRoutes } from "./routes/kyc";
@@ -22,6 +23,7 @@ import { meRoutes } from "./routes/me";
 import { membershipRoutes } from "./routes/memberships";
 import { proofRoutes } from "./routes/proofs";
 import { relayerJobRoutes } from "./routes/relayer-jobs";
+import { termsRoutes } from "./routes/terms";
 import { walletRoutes } from "./routes/wallet";
 
 export interface AppDeps {
@@ -84,6 +86,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", relayerJobRoutes);
   app.route("/", approvalRoutes({ ...deps, client: publicClient }));
   app.route("/", decisionRoutes({ ...deps, client: publicClient }));
+  app.route("/", termsRoutes({ ...deps, client: publicClient }));
+  app.route("/", fiatRoutes(deps));
 
   app.notFound((c) => c.json({ error: "NOT_FOUND" }, 404));
   app.onError(handleError);

@@ -33,6 +33,10 @@ export const JOB_KINDS = [
   "reject",
   "reverify",
   "cancel",
+  "confirmTerms",
+  "disburse",
+  "burnFrom",
+  "mintToPool",
 ] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 
