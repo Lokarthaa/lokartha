@@ -10,6 +10,7 @@ import type { ApiConfig } from "./config";
 import type { Db } from "./db/client";
 import { handleError } from "./http";
 import { applicationRoutes } from "./routes/applications";
+import { approvalRoutes } from "./routes/approvals";
 import { assessmentRoutes } from "./routes/assessment";
 import { consentRoutes } from "./routes/consents";
 import { creditReviewRoutes } from "./routes/credit-review";
@@ -68,13 +69,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
 
   app.route("/", meRoutes);
   app.route("/", walletRoutes(deps));
-  app.route(
-    "/",
-    koperasiRoutes({
-      config: deps.config,
-      client: chainClients(deps.config.chain).public,
-    }),
-  );
+  const publicClient = chainClients(deps.config.chain).public;
+  app.route("/", koperasiRoutes({ config: deps.config, client: publicClient }));
   app.route("/", membershipRoutes);
   app.route("/", consentRoutes);
   app.route("/", kycRoutes(deps));
@@ -83,6 +79,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", assessmentRoutes(deps));
   app.route("/", creditReviewRoutes(deps));
   app.route("/", relayerJobRoutes);
+  app.route("/", approvalRoutes({ ...deps, client: publicClient }));
 
   app.notFound((c) => c.json({ error: "NOT_FOUND" }, 404));
   app.onError(handleError);

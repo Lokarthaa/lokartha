@@ -6,7 +6,7 @@ import {
   scoreIcs,
   toIcsInput,
 } from "@lokartha/shared";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import {
   afterAll,
   beforeAll,
@@ -20,7 +20,7 @@ import { type TestDb, testDb } from "../test/db";
 import { seedApplication } from "../test/seed";
 import { createIcsStore, ScoreAlreadyStored } from "./ics-store";
 import { rowsOf } from "./rows";
-import { icsInputs } from "./schema";
+import { creditScores, icsInputs } from "./schema";
 import * as icsRole from "./with-ics-role";
 
 let t: TestDb;
@@ -91,6 +91,64 @@ describe("createIcsStore", () => {
     await expect(store.insertScore(...args)).rejects.toBeInstanceOf(
       ScoreAlreadyStored,
     );
+  });
+
+  describe("a superseded score", () => {
+    const insert = (
+      store: ReturnType<typeof createIcsStore>,
+      applicationId: string,
+    ): Promise<void> =>
+      store.insertScore(
+        applicationId,
+        result,
+        result.rulesVersion,
+        result.versions.rulesHash,
+        hashCanonical(input),
+      );
+    const supersede = (applicationId: string, at: Date): Promise<unknown> =>
+      t.db
+        .update(creditScores)
+        .set({ supersededAt: at })
+        .where(eq(creditScores.applicationId, applicationId));
+
+    it("is absent to the store, which then takes a new score and keeps the old row", async () => {
+      const { applicationId } = await seedApplication(t.db);
+      await seedInput(applicationId);
+      const store = createIcsStore(t.db);
+      await insert(store, applicationId);
+      await supersede(applicationId, new Date(Date.now() + 1000));
+
+      expect(await store.readScore(applicationId)).toBeNull();
+      expect(await store.readScoredInputHash(applicationId)).toBeNull();
+      await insert(store, applicationId);
+      expect(await store.readScore(applicationId)).toEqual(result);
+      const rows = await t.db.select().from(creditScores);
+      expect(rows.map((row) => row.supersededAt === null).sort()).toEqual([
+        false,
+        true,
+      ]);
+      // Still one live score at most.
+      await expect(insert(store, applicationId)).rejects.toBeInstanceOf(
+        ScoreAlreadyStored,
+      );
+    });
+
+    it("makes the input from before it absent, until the features are stored again", async () => {
+      const { applicationId } = await seedApplication(t.db);
+      await seedInput(applicationId);
+      const store = createIcsStore(t.db);
+      await insert(store, applicationId);
+      expect(await store.readInput(applicationId)).toEqual(input);
+
+      await supersede(applicationId, new Date(Date.now() + 60_000));
+      expect(await store.readInput(applicationId)).toBeNull();
+
+      await t.db
+        .update(icsInputs)
+        .set({ input, createdAt: new Date(Date.now() + 120_000) })
+        .where(eq(icsInputs.applicationId, applicationId));
+      expect(await store.readInput(applicationId)).toEqual(input);
+    });
   });
 
   it("runs every method as the lokartha_ics role", async () => {

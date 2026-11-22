@@ -10,7 +10,7 @@ import {
   toUnits,
   weeklyInstallmentUnits,
 } from "@lokartha/shared";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import type { ApplicationRow } from "../auth/guards";
 import { decryptJson, sha256Hex } from "../crypto";
 import type { Db } from "../db/client";
@@ -183,7 +183,12 @@ export async function loadCreditReview(
   const [scoreRow] = await tx
     .select({ result: creditScores.result })
     .from(creditScores)
-    .where(eq(creditScores.applicationId, application.id));
+    .where(
+      and(
+        eq(creditScores.applicationId, application.id),
+        isNull(creditScores.supersededAt),
+      ),
+    );
   if (!scoreRow) throw new ApiError(409, "SCORE_REQUIRED");
   const score = IcsResultSchema.parse(scoreRow.result);
 

@@ -185,6 +185,8 @@ export async function testApp(
 export interface SeededKoperasi {
   koperasiId: string;
   officerDid: string;
+  /** Further officers, when asked for. */
+  extraOfficerDids: string[];
   managerDid: string;
   supervisorDid: string;
 }
@@ -193,22 +195,36 @@ export interface SeededKoperasi {
 export async function seedKoperasi(
   t: TestApp,
   slug: string,
+  extraOfficers = 0,
 ): Promise<SeededKoperasi> {
   const officerDid = `did:privy:${slug}-officer`;
   const managerDid = `did:privy:${slug}-manager`;
   const supervisorDid = `did:privy:${slug}-supervisor`;
+  const extraOfficerDids = Array.from(
+    { length: extraOfficers },
+    (_, i) => `did:privy:${slug}-officer${i + 2}`,
+  );
   const response = await t.call(ADMIN_DID, "POST", "/koperasi", {
     name: `Koperasi ${slug}`,
     slug,
     signers: {
-      officerUserIds: [await t.userId(officerDid)],
+      officerUserIds: [
+        await t.userId(officerDid),
+        ...(await Promise.all(extraOfficerDids.map((did) => t.userId(did)))),
+      ],
       managerUserIds: [await t.userId(managerDid)],
       supervisorUserIds: [await t.userId(supervisorDid)],
     },
   });
   if (response.status !== 201) throw new Error("koperasi seed failed");
   const { id } = (await response.json()) as { id: string };
-  return { koperasiId: id, officerDid, managerDid, supervisorDid };
+  return {
+    koperasiId: id,
+    officerDid,
+    extraOfficerDids,
+    managerDid,
+    supervisorDid,
+  };
 }
 
 /** Make `did` an active borrower of `koperasiId`: request, then manager approval. */
@@ -260,7 +276,8 @@ const randomAddress = (): Address => getAddress(toHex(randomBytes(20)));
  * Without `chain` the addresses are made up, which is enough for any test
  * that never drains the relayer. With `chain`, `t` must run on that chain (its
  * config built from `chain`): the signers get wallets, and the pool is created
- * through the real routes by the chain's admin key.
+ * through the real routes by the chain's admin key. Signers that have a bound
+ * wallet already keep it; the others get a fresh one.
  */
 export async function seedPool(
   t: TestApp,
@@ -276,7 +293,7 @@ export async function seedPool(
     return pool;
   }
   const signers = await t.db
-    .select({ did: users.privyDid })
+    .select({ did: users.privyDid, wallet: users.walletAddress })
     .from(koperasiMembers)
     .innerJoin(users, eq(users.id, koperasiMembers.userId))
     .where(
@@ -289,8 +306,9 @@ export async function seedPool(
         ]),
       ),
     );
-  for (const { did } of signers) {
-    await bindTestWallet(t, did, generatePrivateKey());
+  // A signer whose wallet the test bound already keeps it, so the test knows its key.
+  for (const { did, wallet } of signers) {
+    if (wallet === null) await bindTestWallet(t, did, generatePrivateKey());
   }
   const prepared = await t.call(
     ADMIN_DID,

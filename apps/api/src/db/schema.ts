@@ -40,6 +40,13 @@ export const APPLICATION_STATUSES = [
   "cancelled",
   "active",
 ] as const;
+/** The koperasi approvals an officer signs (the contract's `Action` names). */
+export const APPROVAL_ACTIONS = [
+  "StartReview",
+  "Reject",
+  "Reverify",
+  "Cancel",
+] as const;
 export const COMMITMENT_KINDS = [
   "application",
   "consent",
@@ -391,20 +398,33 @@ export const icsInputs = pgTable("ics_inputs", {
   createdAt: createdAt(),
 });
 
-export const creditScores = pgTable("credit_scores", {
-  id: id(),
-  // One recommendation per application: it is computed once and then reused.
-  applicationId: uuid("application_id")
-    .notNull()
-    .unique()
-    .references(() => applications.id),
-  result: jsonb("result").notNull(),
-  // Canonical hash of the ics_inputs row the result was scored from.
-  inputHash: text("input_hash").notNull(),
-  rulesVersion: text("rules_version").notNull(),
-  rulesHash: text("rules_hash").notNull(),
-  createdAt: createdAt(),
-});
+/**
+ * The ICS score of an application. Only one is live at a time (the partial
+ * unique index); a reverification request marks it `superseded_at`, which
+ * makes the scoring service treat it as absent, so the application is scored
+ * again from the evidence that follows. A superseded row stays as history.
+ */
+export const creditScores = pgTable(
+  "credit_scores",
+  {
+    id: id(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id),
+    result: jsonb("result").notNull(),
+    // Canonical hash of the ics_inputs row the result was scored from.
+    inputHash: text("input_hash").notNull(),
+    rulesVersion: text("rules_version").notNull(),
+    rulesHash: text("rules_hash").notNull(),
+    supersededAt: timestamp("superseded_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("credit_scores_live_application_key")
+      .on(t.applicationId)
+      .where(sql`${t.supersededAt} is null`),
+  ],
+);
 
 /**
  * The ICS scores the SCORER key signed for the pool, one row per signature,
@@ -413,7 +433,8 @@ export const creditScores = pgTable("credit_scores", {
  * one. `score` holds the EIP-712 `Score` message with its bigints as decimal
  * strings, `attestation_ids` the ordered ids behind its `attestationsHash`,
  * `digest` what the factory computes from it and `nonce` the random uint256
- * the factory burns when the pool consumes the score.
+ * the factory burns when the pool consumes the score. A superseded row is
+ * never the current one.
  */
 export const signedScores = pgTable(
   "signed_scores",
@@ -428,6 +449,8 @@ export const signedScores = pgTable(
     digest: text("digest").notNull(),
     nonce: text("nonce").notNull(),
     deadline: timestamp("deadline", { withTimezone: true }).notNull(),
+    // Set when a reverification request replaced the score it was signed for.
+    supersededAt: timestamp("superseded_at", { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [
@@ -568,5 +591,72 @@ export const attestations = pgTable(
       t.nullifier,
     ),
     check("attestations_kind_check", inList("kind", ATTESTED_KINDS)),
+  ],
+);
+
+/**
+ * An approval the API prepared for an officer to sign: the exact values the
+ * typed data holds. The signature is accepted only for a prepared row that is
+ * unused and unexpired, once. `commitment` is the salted commitment that
+ * `params_hash` covers (reject and reverify), null for the other actions.
+ */
+export const preparedApprovals = pgTable(
+  "prepared_approvals",
+  {
+    id: id(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    action: text("action").notNull(),
+    // The random uint256 of the typed data, as a decimal string.
+    nonce: text("nonce").notNull(),
+    paramsHash: text("params_hash").notNull(),
+    commitment: text("commitment"),
+    deadline: timestamp("deadline", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("prepared_approvals_user_nonce_key").on(t.userId, t.nonce),
+    check(
+      "prepared_approvals_action_check",
+      inList("action", APPROVAL_ACTIONS),
+    ),
+  ],
+);
+
+/**
+ * A koperasi approval whose signature the server verified against the
+ * signer's bound wallet and their role on chain, kept as it was sent to the
+ * pool. A signer's nonce is used once, here as on chain.
+ */
+export const signedApprovals = pgTable(
+  "signed_approvals",
+  {
+    id: id(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id),
+    action: text("action").notNull(),
+    signerUserId: uuid("signer_user_id")
+      .notNull()
+      .references(() => users.id),
+    // EIP-55 checksummed.
+    signerAddress: text("signer_address").notNull(),
+    paramsHash: text("params_hash").notNull(),
+    nonce: text("nonce").notNull(),
+    deadline: timestamp("deadline", { withTimezone: true }).notNull(),
+    signature: text("signature").notNull(),
+    consumedByJobId: uuid("consumed_by_job_id").references(
+      () => relayerJobs.id,
+    ),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("signed_approvals_signer_nonce_key").on(t.signerAddress, t.nonce),
+    check("signed_approvals_action_check", inList("action", APPROVAL_ACTIONS)),
   ],
 );

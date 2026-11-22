@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { toUnits } from "@lokartha/shared";
-import { asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import {
   encodePacked,
   type Hex,
@@ -171,7 +171,7 @@ const reviveScore = (
   deadline: BigInt(stored.deadline as string),
 });
 
-/** The latest signature kept for an application: the one that counts. */
+/** The latest signature kept for an application that no reverification replaced: the one that counts. */
 export async function storedSignedScore(
   db: Db,
   applicationId: string,
@@ -179,7 +179,12 @@ export async function storedSignedScore(
   const [row] = await db
     .select()
     .from(signedScores)
-    .where(eq(signedScores.applicationId, applicationId))
+    .where(
+      and(
+        eq(signedScores.applicationId, applicationId),
+        isNull(signedScores.supersededAt),
+      ),
+    )
     .orderBy(desc(signedScores.createdAt), desc(signedScores.id))
     .limit(1);
   if (!row) return null;

@@ -136,3 +136,21 @@ export function requireOfficerOf(
 ): Promise<ApplicationRow> {
   return requireStaffOf(c, applicationId, ["koperasi_officer"]);
 }
+
+/**
+ * The application, for an officer of its koperasi who is not its borrower:
+ * an officer cannot act on their own application (404, like any other
+ * authorization failure).
+ */
+export async function requireReviewerOf(
+  c: Context<AppEnv>,
+  applicationId: string,
+): Promise<ApplicationRow> {
+  const application = await requireOfficerOf(c, applicationId);
+  const [borrower] = await c.var.db
+    .select({ userId: borrowers.userId })
+    .from(borrowers)
+    .where(eq(borrowers.id, application.borrowerId));
+  if (borrower?.userId === c.var.user.id) throw new NotFound();
+  return application;
+}

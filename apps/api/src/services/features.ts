@@ -8,7 +8,7 @@ import {
   toIcsInput,
   type VerifiedSource,
 } from "@lokartha/shared";
-import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { ApplicationRow } from "../auth/guards";
 import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
@@ -150,12 +150,17 @@ export async function extractFeatures(
     await requireAllConsents(tx, application.borrowerId);
 
     // The score is computed once; changing its inputs afterwards would leave
-    // a score that no longer matches the features. Re-verification is a status
-    // transition of its own.
+    // a score that no longer matches the features. A reverification request
+    // supersedes the score, and that is what opens the features again.
     const [scored] = await tx
       .select({ id: creditScores.id })
       .from(creditScores)
-      .where(eq(creditScores.applicationId, application.id));
+      .where(
+        and(
+          eq(creditScores.applicationId, application.id),
+          isNull(creditScores.supersededAt),
+        ),
+      );
     if (scored) throw new ApiError(409, "SCORE_LOCKED");
 
     const [kyc] = await tx

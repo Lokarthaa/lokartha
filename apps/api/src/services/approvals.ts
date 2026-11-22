@@ -1,0 +1,633 @@
+import { randomBytes } from "node:crypto";
+import { poolGovernanceAbi } from "@lokartha/shared";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import {
+  type Address,
+  encodeAbiParameters,
+  getAddress,
+  type Hex,
+  isHex,
+  keccak256,
+  type PublicClient,
+  recoverTypedDataAddress,
+  toHex,
+} from "viem";
+import { loanIdOf } from "../chain/ids";
+import type { Clock } from "../clock";
+import type { ApiConfig } from "../config";
+import { sha256Hex } from "../crypto";
+import type { Db } from "../db/client";
+import { isUniqueViolation } from "../db/errors";
+import {
+  APPROVAL_ACTIONS,
+  applications,
+  creditScores,
+  koperasi,
+  preparedApprovals,
+  signedApprovals,
+  signedScores,
+  users,
+} from "../db/schema";
+import { ApiError } from "../errors";
+import type { JobHandler } from "../relayer/handlers";
+import { enqueue, type JobKind, toJson } from "../relayer/jobs";
+import { audit } from "./audit";
+import { commit } from "./commitments";
+
+export type ApprovalAction = (typeof APPROVAL_ACTIONS)[number];
+export type SignedApprovalRow = typeof signedApprovals.$inferSelect;
+
+/** How long an officer has to sign what the API prepared, and the pool to take it. */
+export const APPROVAL_TTL_S = 15 * 60;
+export const MIN_REASON_LENGTH = 10;
+export const MAX_REASON_LENGTH = 500;
+const NONCE_BYTES = 32;
+const MAX_UINT256 = 2n ** 256n - 1n;
+const DECIMAL = /^\d{1,78}$/;
+
+/** The pool governance's `SignerRole.Officer`. */
+const SIGNER_ROLE_OFFICER = 1;
+const SIGNATURE_BYTES = 65;
+
+/** The EIP-712 domain name and version of a pool's governance, as the contract defines them. */
+const DOMAIN = { name: "Lokartha Pool Governance", version: "1" } as const;
+const APPROVAL_TYPES = {
+  Approval: [
+    { name: "pool", type: "address" },
+    { name: "action", type: "uint8" },
+    { name: "subject", type: "bytes32" },
+    { name: "paramsHash", type: "bytes32" },
+    { name: "nonce", type: "uint256" },
+    { name: "deadline", type: "uint256" },
+  ],
+} as const;
+
+interface ActionSpec {
+  /** The contract's `Action` enum value. */
+  code: number;
+  /** The application statuses the action may start from. */
+  from: readonly string[];
+  /** The status after the pool confirmed it. */
+  to: string;
+  /** The queue job kind, and the pool function and event behind it. */
+  job: JobKind;
+  poolFunction: string;
+  event: string;
+  /** Reject and reverify carry a written reason, committed on chain. */
+  reason?: "reject" | "reverify";
+  /** The event argument that holds the reason's commitment. */
+  commitmentArg?: string;
+  audit: string;
+}
+
+const ACTIONS = {
+  StartReview: {
+    code: 0,
+    from: ["submitted"],
+    to: "under_review",
+    job: "startReview",
+    poolFunction: "startReview",
+    event: "ReviewStarted",
+    audit: "application.review_started",
+  },
+  Reject: {
+    code: 2,
+    from: ["submitted", "under_review"],
+    to: "rejected",
+    job: "reject",
+    poolFunction: "reject",
+    event: "LoanRejected",
+    reason: "reject",
+    commitmentArg: "decisionCommitment",
+    audit: "application.rejected",
+  },
+  Reverify: {
+    code: 3,
+    from: ["under_review"],
+    to: "under_review",
+    job: "reverify",
+    poolFunction: "requestReverification",
+    event: "ReverificationRequested",
+    reason: "reverify",
+    commitmentArg: "reasonCommitment",
+    audit: "application.reverification_requested",
+  },
+  Cancel: {
+    code: 4,
+    from: ["approved"],
+    to: "cancelled",
+    job: "cancel",
+    poolFunction: "cancel",
+    event: "LoanCancelled",
+    audit: "application.cancelled",
+  },
+} as const satisfies Record<ApprovalAction, ActionSpec>;
+
+export function isApprovalAction(value: string): value is ApprovalAction {
+  return (APPROVAL_ACTIONS as readonly string[]).includes(value);
+}
+
+/** Whether the action carries a written reason (reject and reverify). */
+export const needsReason = (action: ApprovalAction): boolean =>
+  "reason" in ACTIONS[action];
+
+export interface ApprovalContext {
+  db: Db;
+  config: Pick<ApiConfig, "columnKey" | "chain">;
+  clock: Clock;
+  /** Reads the signer's role from the pool's governance. */
+  client: PublicClient;
+}
+
+/** The typed data of one approval, as viem signs and recovers it. */
+export interface ApprovalTypedData {
+  domain: {
+    name: string;
+    version: string;
+    chainId: number;
+    verifyingContract: Address;
+  };
+  types: typeof APPROVAL_TYPES;
+  primaryType: "Approval";
+  message: {
+    pool: Address;
+    action: number;
+    subject: Hex;
+    paramsHash: Hex;
+    nonce: bigint;
+    deadline: bigint;
+  };
+}
+
+const rupiah = (amount: number): string =>
+  `Rp${amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
+
+/** One plain-Indonesian sentence of what the signer is about to approve. */
+function summaryOf(
+  action: ApprovalAction,
+  application: { amount: number; tenorWeeks: number },
+  reason: string | undefined,
+): string {
+  const loan = `pengajuan ${rupiah(application.amount)} untuk ${application.tenorWeeks} minggu`;
+  switch (action) {
+    case "StartReview":
+      return `Mulai meninjau ${loan}`;
+    case "Reject":
+      return `Tolak ${loan}, alasan: ${reason}`;
+    case "Reverify":
+      return `Minta verifikasi ulang bukti ${loan}, alasan: ${reason}`;
+    case "Cancel":
+      return `Batalkan ${loan} yang sudah disetujui`;
+  }
+}
+
+export interface ApprovalParams {
+  pool: Address;
+  governance: Address;
+  loanId: Hex;
+  paramsHash: Hex;
+  nonce: bigint;
+  deadline: bigint;
+  application: { amount: number; tenorWeeks: number };
+  /** The written reason of a reject or reverify. */
+  reason?: string;
+}
+
+/**
+ * The `Approval` typed data an officer signs for `action`, under the domain
+ * of the pool's own governance, with the sentence that says what it does.
+ */
+export function approvalTypedData(
+  ctx: Pick<ApprovalContext, "config">,
+  action: ApprovalAction,
+  params: ApprovalParams,
+): { typedData: ApprovalTypedData; summary: string } {
+  return {
+    typedData: {
+      domain: {
+        ...DOMAIN,
+        chainId: ctx.config.chain.chainId,
+        verifyingContract: params.governance,
+      },
+      types: APPROVAL_TYPES,
+      primaryType: "Approval",
+      message: {
+        pool: params.pool,
+        action: ACTIONS[action].code,
+        subject: params.loanId,
+        paramsHash: params.paramsHash,
+        nonce: params.nonce,
+        deadline: params.deadline,
+      },
+    },
+    summary: summaryOf(action, params.application, params.reason),
+  };
+}
+
+/** `keccak256(abi.encode(commitment))`: the params hash of reject and reverify. */
+const commitmentParamsHash = (commitment: Hex): Hex =>
+  keccak256(encodeAbiParameters([{ type: "bytes32" }], [commitment]));
+
+const ZERO_HASH: Hex = `0x${"00".repeat(32)}`;
+
+export interface PreparedApproval {
+  /** JSON for the wallet: the uint256 values are decimal strings. */
+  typedData: unknown;
+  summary: string;
+  nonce: string;
+  deadline: string;
+}
+
+interface ApplicationFacts {
+  id: string;
+  applicationRef: string;
+  amount: number;
+  tenorWeeks: number;
+  status: string;
+  pool: Address;
+  governance: Address;
+}
+
+/** The application with the pool it is on; 409 `POOL_NOT_READY` without one. */
+async function factsOf(
+  tx: Db,
+  applicationId: string,
+): Promise<ApplicationFacts> {
+  const [row] = await tx
+    .select({
+      id: applications.id,
+      applicationRef: applications.applicationRef,
+      amount: applications.amount,
+      tenorWeeks: applications.tenorWeeks,
+      status: applications.status,
+      pool: koperasi.poolAddress,
+      governance: koperasi.governanceAddress,
+    })
+    .from(applications)
+    .innerJoin(koperasi, eq(koperasi.id, applications.koperasiId))
+    .where(eq(applications.id, applicationId));
+  if (!row) throw new Error("an approval names an unknown application");
+  if (!row.pool || !row.governance) throw new ApiError(409, "POOL_NOT_READY");
+  return {
+    ...row,
+    pool: getAddress(row.pool),
+    governance: getAddress(row.governance),
+  };
+}
+
+function requireStatus(action: ApprovalAction, status: string): void {
+  if (!(ACTIONS[action].from as readonly string[]).includes(status)) {
+    throw new ApiError(409, "INVALID_STATUS");
+  }
+}
+
+const serializable = (typedData: ApprovalTypedData): unknown =>
+  toJson(typedData);
+
+/**
+ * Prepares the approval of `action` for the officer `userId`: the typed data
+ * to sign, what it says in plain words, and the nonce and deadline it holds.
+ * The values are stored, so the signature is accepted only for exactly these.
+ * Reject and reverify need a `reason` (a salted commitment of it goes on
+ * chain; the typed data binds that commitment).
+ *
+ * 409 `INVALID_STATUS` unless the application is in a status the action may
+ * start from, and 409 `POOL_NOT_READY` when its koperasi has no pool.
+ */
+export async function prepareApproval(
+  ctx: ApprovalContext,
+  input: {
+    applicationId: string;
+    userId: string;
+    action: ApprovalAction;
+    reason?: string;
+  },
+): Promise<PreparedApproval> {
+  const { action, userId } = input;
+  const spec: ActionSpec = ACTIONS[action];
+  const wantsReason = spec.reason !== undefined;
+  if (wantsReason !== (input.reason !== undefined)) {
+    throw new ApiError(400, "INVALID_REQUEST");
+  }
+  const nowS = Math.floor(ctx.clock.nowMs() / 1000);
+  const nonce = BigInt(toHex(randomBytes(NONCE_BYTES)));
+  const deadline = BigInt(nowS + APPROVAL_TTL_S);
+
+  return ctx.db.transaction(async (tx) => {
+    const facts = await factsOf(tx, input.applicationId);
+    requireStatus(action, facts.status);
+
+    let commitment: Hex | null = null;
+    if (spec.reason) {
+      commitment = await commit(tx, ctx.config, facts.id, "decision", {
+        kind: spec.reason,
+        reasonHash: sha256Hex(input.reason ?? ""),
+      });
+    }
+    const paramsHash = commitment
+      ? commitmentParamsHash(commitment)
+      : ZERO_HASH;
+    const { typedData, summary } = approvalTypedData(ctx, action, {
+      pool: facts.pool,
+      governance: facts.governance,
+      loanId: loanIdOf(facts.applicationRef),
+      paramsHash,
+      nonce,
+      deadline,
+      application: facts,
+      ...(input.reason === undefined ? {} : { reason: input.reason }),
+    });
+    await tx.insert(preparedApprovals).values({
+      applicationId: facts.id,
+      userId,
+      action,
+      nonce: nonce.toString(),
+      paramsHash,
+      commitment,
+      deadline: new Date(Number(deadline) * 1000),
+    });
+    await audit(tx, {
+      actorUserId: userId,
+      action: "approval.prepared",
+      objectType: "application",
+      objectId: facts.id,
+      meta: { applicationId: facts.id, approval: action },
+    });
+    return {
+      typedData: serializable(typedData),
+      summary,
+      nonce: nonce.toString(),
+      deadline: deadline.toString(),
+    };
+  });
+}
+
+const mismatch = (): ApiError => new ApiError(422, "APPROVAL_SIGNER_MISMATCH");
+
+/** The signer the signature recovers to, or undefined for a malformed one. */
+async function recoverSigner(
+  typedData: ApprovalTypedData,
+  signature: Hex,
+): Promise<Address | undefined> {
+  try {
+    return getAddress(
+      await recoverTypedDataAddress({ ...typedData, signature }),
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Verifies the officer's signature of a prepared approval and queues the pool
+ * call. This is the custody guard: nothing reaches the chain unless
+ *
+ * 1. it matches what was prepared for this user, once, before its deadline
+ *    (409 `APPROVAL_EXPIRED` otherwise, which a replay meets too),
+ * 2. the application is still in a status the action may start from
+ *    (409 `INVALID_STATUS`),
+ * 3. the signature recovers, over typed data rebuilt from the database, to the
+ *    wallet bound to the logged-in user (never to an address from the
+ *    request), and
+ * 4. that wallet is an Officer of the pool's governance on chain
+ *    (422 `APPROVAL_SIGNER_MISMATCH` for both).
+ *
+ * The signature is stored with the pool call that carries it.
+ */
+export async function verifyApproval(
+  ctx: ApprovalContext,
+  input: {
+    applicationId: string;
+    userId: string;
+    action: ApprovalAction;
+    nonce: string;
+    signature: string;
+  },
+): Promise<SignedApprovalRow> {
+  const { action, userId } = input;
+  const spec: ActionSpec = ACTIONS[action];
+  if (!DECIMAL.test(input.nonce) || BigInt(input.nonce) > MAX_UINT256) {
+    throw new ApiError(400, "INVALID_REQUEST");
+  }
+  const nonce = BigInt(input.nonce);
+  if (
+    !isHex(input.signature) ||
+    input.signature.length !== 2 + SIGNATURE_BYTES * 2
+  ) {
+    throw mismatch();
+  }
+  const signature: Hex = input.signature;
+  const now = new Date(ctx.clock.nowMs());
+
+  const [prepared] = await ctx.db
+    .select()
+    .from(preparedApprovals)
+    .where(
+      and(
+        eq(preparedApprovals.applicationId, input.applicationId),
+        eq(preparedApprovals.userId, userId),
+        eq(preparedApprovals.action, action),
+        eq(preparedApprovals.nonce, nonce.toString()),
+      ),
+    );
+  if (!prepared || prepared.usedAt !== null || prepared.deadline <= now) {
+    throw new ApiError(409, "APPROVAL_EXPIRED");
+  }
+  const facts = await factsOf(ctx.db, input.applicationId);
+  requireStatus(action, facts.status);
+
+  const loanId = loanIdOf(facts.applicationRef);
+  const paramsHash = prepared.commitment
+    ? commitmentParamsHash(prepared.commitment as Hex)
+    : ZERO_HASH;
+  if (paramsHash !== prepared.paramsHash) {
+    throw new Error("a prepared approval no longer matches its commitment");
+  }
+  const { typedData } = approvalTypedData(ctx, action, {
+    pool: facts.pool,
+    governance: facts.governance,
+    loanId,
+    paramsHash,
+    nonce,
+    deadline: BigInt(Math.floor(prepared.deadline.getTime() / 1000)),
+    application: facts,
+  });
+
+  const signer = await recoverSigner(typedData, signature);
+  const [user] = await ctx.db
+    .select({ wallet: users.walletAddress })
+    .from(users)
+    .where(eq(users.id, userId));
+  if (!signer || !user?.wallet || getAddress(user.wallet) !== signer) {
+    throw mismatch();
+  }
+  const role = await ctx.client.readContract({
+    address: facts.governance,
+    abi: poolGovernanceAbi,
+    functionName: "roleOf",
+    args: [signer],
+  });
+  if (Number(role) !== SIGNER_ROLE_OFFICER) throw mismatch();
+
+  return ctx.db.transaction(async (tx) => {
+    // Once: the first request to mark it used wins.
+    const [consumed] = await tx
+      .update(preparedApprovals)
+      .set({ usedAt: now })
+      .where(
+        and(
+          eq(preparedApprovals.id, prepared.id),
+          isNull(preparedApprovals.usedAt),
+        ),
+      )
+      .returning({ id: preparedApprovals.id });
+    if (!consumed) throw new ApiError(409, "APPROVAL_EXPIRED");
+
+    const officer = {
+      signer,
+      nonce,
+      deadline: BigInt(Math.floor(prepared.deadline.getTime() / 1000)),
+      signature,
+    };
+    const job = await enqueue(tx, {
+      kind: spec.job,
+      idempotencyKey: `${action}:${facts.id}:${nonce}`,
+      sender: "relayer",
+      address: facts.pool,
+      abi: "koperasiPool",
+      functionName: spec.poolFunction,
+      args: prepared.commitment
+        ? [loanId, prepared.commitment, officer]
+        : [loanId, officer],
+      applicationId: facts.id,
+    });
+    let row: SignedApprovalRow | undefined;
+    try {
+      [row] = await tx
+        .insert(signedApprovals)
+        .values({
+          applicationId: facts.id,
+          action,
+          signerUserId: userId,
+          signerAddress: signer,
+          paramsHash,
+          nonce: nonce.toString(),
+          deadline: prepared.deadline,
+          signature,
+          consumedByJobId: job.id,
+        })
+        .returning();
+    } catch (error) {
+      if (isUniqueViolation(error, ["signed_approvals_signer_nonce_key"])) {
+        throw new ApiError(409, "APPROVAL_EXPIRED");
+      }
+      throw error;
+    }
+    if (!row) throw new Error("signed approval insert returned no row");
+    await audit(tx, {
+      actorUserId: userId,
+      action: "approval.signed",
+      objectType: "application",
+      objectId: facts.id,
+      meta: { applicationId: facts.id, approval: action, jobId: job.id },
+    });
+    return row;
+  });
+}
+
+const lower = (value: unknown): string =>
+  typeof value === "string" ? value.toLowerCase() : "";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Runs when the pool call of `action` is confirmed. The pool's own event must
+ * name this application's loan id (and, for reject and reverify, the
+ * commitment that was sent); then the status moves on and the job is audited.
+ * A reverification keeps the status and supersedes the score: the application
+ * is scored again from the evidence that follows, and its features open up.
+ */
+export function approvalConfirmed(action: ApprovalAction): JobHandler {
+  const spec: ActionSpec = ACTIONS[action];
+  return async (tx, job, receipt) => {
+    if (!job.applicationId) throw new Error(`${action} job has no application`);
+    const [application] = await tx
+      .select({
+        applicationRef: applications.applicationRef,
+        status: applications.status,
+      })
+      .from(applications)
+      .where(eq(applications.id, job.applicationId));
+    if (!application)
+      throw new Error(`${action} job names an unknown application`);
+    const loanId = loanIdOf(application.applicationRef);
+    const pool = getAddress(job.toAddress);
+    const sent = Array.isArray(job.args) ? job.args[1] : undefined;
+    // Another contract can log any event: only the pool's own counts.
+    const event = receipt.logs.find(
+      (log) =>
+        log.address === pool &&
+        log.eventName === spec.event &&
+        isRecord(log.args) &&
+        lower(log.args.loanId) === loanId &&
+        (!spec.commitmentArg ||
+          lower(log.args[spec.commitmentArg]) === lower(sent)),
+    );
+    if (!event) throw new Error(`no matching ${spec.event} event`);
+
+    const [moved] = await tx
+      .update(applications)
+      .set({ status: spec.to })
+      .where(
+        and(
+          eq(applications.id, job.applicationId),
+          inArray(applications.status, [...spec.from]),
+        ),
+      )
+      .returning({ id: applications.id });
+    if (!moved) {
+      throw new Error(
+        `${action} confirmed for an application in ${application.status}`,
+      );
+    }
+    if (action === "Reverify") await supersedeScores(tx, job.applicationId);
+    await audit(tx, {
+      actorUserId: null,
+      action: spec.audit,
+      objectType: "application",
+      objectId: job.applicationId,
+      meta: { applicationId: job.applicationId, jobId: job.id },
+    });
+  };
+}
+
+/**
+ * Marks the live ICS score and the live signed score of an application as
+ * replaced. The scoring service treats a superseded score as absent, and the
+ * features unlock because no live score is left.
+ */
+async function supersedeScores(tx: Db, applicationId: string): Promise<void> {
+  // The database's own clock: the scoring service compares it with the time
+  // features were stored, which is the database's `now()` too.
+  const mark = sql`now()`;
+  await tx
+    .update(creditScores)
+    .set({ supersededAt: mark })
+    .where(
+      and(
+        eq(creditScores.applicationId, applicationId),
+        isNull(creditScores.supersededAt),
+      ),
+    );
+  await tx
+    .update(signedScores)
+    .set({ supersededAt: mark })
+    .where(
+      and(
+        eq(signedScores.applicationId, applicationId),
+        isNull(signedScores.supersededAt),
+      ),
+    );
+}

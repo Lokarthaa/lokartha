@@ -158,6 +158,26 @@ describe("lokartha_app role", () => {
     },
   );
 
+  it("sets only the superseded mark of a score, and can read and insert the approvals", async () => {
+    const columnPrivilege = async (
+      table: string,
+      column: string,
+    ): Promise<boolean> => {
+      const result = await t.admin.execute(
+        sql`select has_column_privilege('lokartha_app', ${table}, ${column}, 'UPDATE') as allowed`,
+      );
+      return rowsOf<{ allowed: boolean }>(result)[0]?.allowed ?? false;
+    };
+    for (const table of ["credit_scores", "signed_scores"]) {
+      expect(await columnPrivilege(table, "superseded_at"), table).toBe(true);
+      expect(await columnPrivilege(table, "created_at"), table).toBe(false);
+    }
+    expect(await privilege("signed_approvals", "SELECT")).toBe(true);
+    expect(await privilege("signed_approvals", "INSERT")).toBe(true);
+    expect(await privilege("signed_approvals", "UPDATE")).toBe(false);
+    expect(await privilege("prepared_approvals", "UPDATE")).toBe(true);
+  });
+
   it("still updates the tables the app rewrites", async () => {
     for (const table of ["consents", "kyc_documents", "ics_inputs", "users"]) {
       expect(await privilege(table, "UPDATE"), table).toBe(true);
