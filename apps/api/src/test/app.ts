@@ -1,7 +1,16 @@
-import { eq } from "drizzle-orm";
+import { randomBytes } from "node:crypto";
+import { and, eq, inArray } from "drizzle-orm";
 import type { Hono } from "hono";
-import type { Hex } from "viem";
-import { privateKeyToAccount } from "viem/accounts";
+import {
+  type Address,
+  createWalletClient,
+  defineChain,
+  getAddress,
+  type Hex,
+  http,
+  toHex,
+} from "viem";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { FixtureEkyc } from "../adapters/ekyc";
 import { createApp } from "../app";
 import type { AppEnv } from "../auth/context";
@@ -9,13 +18,14 @@ import { PrivyAuthVerifier } from "../auth/verifier";
 import { fixedClock } from "../clock";
 import type { ApiConfig } from "../config";
 import type { Db } from "../db/client";
-import { users } from "../db/schema";
+import { koperasi, koperasiMembers, users } from "../db/schema";
 import {
   signTestToken,
   TEST_APP_ID,
   TEST_NOW_MS,
   testVerificationKeyPem,
 } from "./auth";
+import type { TestChain } from "./chain";
 import { type TestDb, testDb } from "./db";
 
 const key = (byte: number): Uint8Array => new Uint8Array(32).fill(byte);
@@ -241,4 +251,75 @@ export async function bindTestWallet(
     signature: await account.signMessage({ message }),
   });
   if (bound.status !== 200) throw new Error("wallet binding failed");
+}
+
+const randomAddress = (): Address => getAddress(toHex(randomBytes(20)));
+
+/**
+ * Give a koperasi a pool, as `POST /koperasi/:id/pool` would leave it.
+ * Without `chain` the addresses are made up, which is enough for any test
+ * that never drains the relayer. With `chain`, `t` must run on that chain (its
+ * config built from `chain`): the signers get wallets, and the pool is created
+ * through the real routes by the chain's admin key.
+ */
+export async function seedPool(
+  t: TestApp,
+  koperasiId: string,
+  chain?: TestChain,
+): Promise<{ poolAddress: Address; governanceAddress: Address }> {
+  if (!chain) {
+    const pool = {
+      poolAddress: randomAddress(),
+      governanceAddress: randomAddress(),
+    };
+    await t.admin.update(koperasi).set(pool).where(eq(koperasi.id, koperasiId));
+    return pool;
+  }
+  const signers = await t.db
+    .select({ did: users.privyDid })
+    .from(koperasiMembers)
+    .innerJoin(users, eq(users.id, koperasiMembers.userId))
+    .where(
+      and(
+        eq(koperasiMembers.koperasiId, koperasiId),
+        inArray(koperasiMembers.role, [
+          "koperasi_officer",
+          "koperasi_manager",
+          "koperasi_supervisor",
+        ]),
+      ),
+    );
+  for (const { did } of signers) {
+    await bindTestWallet(t, did, generatePrivateKey());
+  }
+  const prepared = await t.call(
+    ADMIN_DID,
+    "GET",
+    `/koperasi/${koperasiId}/pool/transaction`,
+  );
+  if (prepared.status !== 200) throw new Error("pool preparation failed");
+  const tx = (await prepared.json()) as { to: Address; data: Hex };
+  const wallet = createWalletClient({
+    account: privateKeyToAccount(chain.keys.admin),
+    chain: defineChain({
+      id: chain.deployments.chainId,
+      name: "test",
+      nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+      rpcUrls: { default: { http: [chain.rpcUrl] } },
+    }),
+    transport: http(chain.rpcUrl),
+  });
+  // The test chain mines on every transaction, so the receipt is there already.
+  const hash = await wallet.sendTransaction({ to: tx.to, data: tx.data });
+  const confirmed = await t.call(
+    ADMIN_DID,
+    "POST",
+    `/koperasi/${koperasiId}/pool`,
+    { txHash: hash },
+  );
+  if (confirmed.status !== 200) throw new Error("pool confirmation failed");
+  return (await confirmed.json()) as {
+    poolAddress: Address;
+    governanceAddress: Address;
+  };
 }

@@ -1,9 +1,15 @@
 import { desc, eq } from "drizzle-orm";
+import { getAddress } from "viem";
+import { loanIdOf } from "../chain/ids";
+import type { ApiConfig } from "../config";
 import type { Db } from "../db/client";
-import { applications, borrowers } from "../db/schema";
+import { applications, borrowers, koperasi } from "../db/schema";
 import { ApiError } from "../errors";
 import { newRef } from "../refs";
+import type { JobHandler } from "../relayer/handlers";
+import { enqueue } from "../relayer/jobs";
 import { audit } from "./audit";
+import { applicationPreimage, commit, consentPreimage } from "./commitments";
 import { activeConsents } from "./consents";
 import { kycStatus } from "./kyc";
 
@@ -35,11 +41,13 @@ export function utcDate(ms: number): string {
 
 /**
  * Submit an application for an active member. It needs a verified eKYC and
- * both consents; the eKYC is reported first. The application and its audit
- * row are written together.
+ * both consents (the eKYC is reported first), and a koperasi whose pool is on
+ * chain (409 `POOL_NOT_READY`). The application, its two salted commitments,
+ * the `KoperasiPool.submit` job and the audit row are written together.
  */
 export async function submitApplication(
   db: Db,
+  config: Pick<ApiConfig, "columnKey">,
   input: {
     userId: string;
     borrowerId: string;
@@ -64,6 +72,11 @@ export async function submitApplication(
     ) {
       throw new ApiError(409, "CONSENT_REQUIRED");
     }
+    const [pool] = await tx
+      .select({ poolAddress: koperasi.poolAddress })
+      .from(koperasi)
+      .where(eq(koperasi.id, application.koperasiId));
+    if (!pool?.poolAddress) throw new ApiError(409, "POOL_NOT_READY");
     const [row] = await tx
       .insert(applications)
       .values({
@@ -83,6 +96,35 @@ export async function submitApplication(
         applicationDate: applications.applicationDate,
       });
     if (!row) throw new Error("application insert returned no row");
+    const applicationCommitment = await commit(
+      tx,
+      config,
+      row.id,
+      "application",
+      applicationPreimage({ id: row.id, ...application }),
+    );
+    const consentCommitment = await commit(
+      tx,
+      config,
+      row.id,
+      "consent",
+      await consentPreimage(tx, borrowerId),
+    );
+    await enqueue(tx, {
+      kind: "submit",
+      idempotencyKey: `submit:${row.id}`,
+      sender: "relayer",
+      address: getAddress(pool.poolAddress),
+      abi: "koperasiPool",
+      functionName: "submit",
+      args: [
+        loanIdOf(row.applicationRef),
+        applicationCommitment,
+        consentCommitment,
+      ],
+      applicationId: row.id,
+      koperasiId: application.koperasiId,
+    });
     await audit(tx, {
       actorUserId: userId,
       action: "application.submitted",
@@ -115,3 +157,38 @@ export function listForUser(db: Db, userId: string) {
     .orderBy(desc(applications.createdAt), desc(applications.id))
     .limit(LIST_LIMIT);
 }
+
+/**
+ * Runs when a `submit` job is confirmed. The pool's own `LoanSubmitted` event
+ * must name this application's loan id; the status stays `submitted`, which it
+ * already is: only the audit row records that the chain has the loan.
+ */
+export const submitConfirmed: JobHandler = async (tx, job, receipt) => {
+  if (!job.applicationId) throw new Error("submit job has no application");
+  const [application] = await tx
+    .select({ applicationRef: applications.applicationRef })
+    .from(applications)
+    .where(eq(applications.id, job.applicationId));
+  if (!application) throw new Error("submit job names an unknown application");
+  const loanId = loanIdOf(application.applicationRef);
+  const pool = getAddress(job.toAddress);
+  // Another contract can log any event: only the pool's own counts.
+  const submitted = receipt.logs.find(
+    (log) =>
+      log.address === pool &&
+      log.eventName === "LoanSubmitted" &&
+      typeof log.args === "object" &&
+      log.args !== null &&
+      !Array.isArray(log.args) &&
+      typeof log.args.loanId === "string" &&
+      log.args.loanId.toLowerCase() === loanId,
+  );
+  if (!submitted) throw new Error("no matching LoanSubmitted event");
+  await audit(tx, {
+    actorUserId: null,
+    action: "application.onchain_submitted",
+    objectType: "application",
+    objectId: job.applicationId,
+    meta: { applicationId: job.applicationId, jobId: job.id },
+  });
+};

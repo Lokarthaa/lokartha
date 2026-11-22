@@ -19,6 +19,7 @@ import {
   sourceProofs,
 } from "../db/schema";
 import { ApiError } from "../errors";
+import { attestationPeriodEnd, enqueueAttestation } from "./attestations";
 import { audit } from "./audit";
 import { requireActiveConsent } from "./consents";
 import { MONTHLY_PROOF_MONTHS, priorMonths } from "./months";
@@ -42,7 +43,7 @@ export interface IntakeDeps {
   db: Db;
   config: Pick<
     ApiConfig,
-    "devWitnesses" | "nullifierKey" | "fingerprintKey" | "columnKey"
+    "devWitnesses" | "nullifierKey" | "fingerprintKey" | "columnKey" | "chain"
   >;
   clock: Clock;
   verifier: ProofVerifier;
@@ -170,6 +171,7 @@ export async function intakeProof(
         throw new ApiError(422, "STALE_DATA");
       }
 
+      const nullifier = hmacHex(config.nullifierKey, result.claimIdentifier);
       const [proof] = await tx
         .insert(sourceProofs)
         .values({
@@ -177,7 +179,7 @@ export async function intakeProof(
           kind: source.kind,
           month: result.month,
           claimIdentifier: result.claimIdentifier,
-          nullifier: hmacHex(config.nullifierKey, result.claimIdentifier),
+          nullifier,
           witness: result.witness,
           proofTimestamp: new Date(result.timestampS * 1000),
         })
@@ -215,6 +217,19 @@ export async function intakeProof(
               accountFingerprints.borrowerId,
             ],
           });
+      }
+      // A bank, QRIS or payroll proof is recorded on chain; the bureau
+      // report never is.
+      const periodEnd = attestationPeriodEnd(source);
+      if (periodEnd !== null) {
+        await enqueueAttestation(tx, config, {
+          application,
+          sourceProofId: proof.id,
+          claimIdentifier: result.claimIdentifier,
+          nullifier,
+          periodEnd,
+          nowS,
+        });
       }
       await audit(tx, {
         actorUserId: borrower.userId,

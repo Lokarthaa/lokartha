@@ -31,7 +31,22 @@ export const CONSENT_KINDS = [
   "cashflow_scoring",
   "credit_history_review",
 ] as const;
-export const APPLICATION_STATUSES = ["draft", "submitted"] as const;
+export const APPLICATION_STATUSES = [
+  "draft",
+  "submitted",
+  "under_review",
+  "approved",
+  "rejected",
+  "cancelled",
+  "active",
+] as const;
+export const COMMITMENT_KINDS = [
+  "application",
+  "consent",
+  "feature",
+  "decision",
+  "terms",
+] as const;
 export const PROOF_KINDS = ["bank", "qris", "payroll", "ideb"] as const;
 export const KYC_STATUSES = ["pending", "verified", "failed"] as const;
 export const RELAYER_SENDERS = [
@@ -265,6 +280,33 @@ export const applications = pgTable(
   ],
 );
 
+/**
+ * The salted commitments of an application that go on chain. The salt is kept
+ * encrypted and never leaves the database; `preimage_hash` is the unsalted
+ * hash of what was committed, kept to prove the preimage later.
+ */
+export const chainCommitments = pgTable(
+  "chain_commitments",
+  {
+    id: id(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id),
+    kind: text("kind").notNull(),
+    saltEnc: text("salt_enc").notNull(),
+    commitment: text("commitment").notNull(),
+    preimageHash: text("preimage_hash").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("chain_commitments_application_kind_key").on(
+      t.applicationId,
+      t.kind,
+    ),
+    check("chain_commitments_kind_check", inList("kind", COMMITMENT_KINDS)),
+  ],
+);
+
 export const sourceProofs = pgTable(
   "source_proofs",
   {
@@ -449,3 +491,28 @@ export const relayerJobs = pgTable(
     index("relayer_jobs_status_idx").on(t.status, t.createdAt),
   ],
 );
+
+/**
+ * The on-chain attestation of one accepted cash-flow proof. `nullifier` is the
+ * HMAC nullifier as bytes32 hex, which is also the attestation id on chain;
+ * `attestation_id` is filled from the registry's event once the job is
+ * confirmed. The commitment's salt is kept encrypted.
+ */
+export const attestations = pgTable("attestations", {
+  id: id(),
+  sourceProofId: uuid("source_proof_id")
+    .notNull()
+    .unique()
+    .references(() => sourceProofs.id),
+  applicationId: uuid("application_id")
+    .notNull()
+    .references(() => applications.id),
+  attestationId: text("attestation_id").unique(),
+  commitment: text("commitment").notNull(),
+  saltEnc: text("salt_enc").notNull(),
+  // Epoch seconds at 00:00 UTC of the day after the evidence period.
+  periodEnd: integer("period_end").notNull(),
+  nullifier: text("nullifier").notNull().unique(),
+  relayerJobId: uuid("relayer_job_id").references(() => relayerJobs.id),
+  createdAt: createdAt(),
+});

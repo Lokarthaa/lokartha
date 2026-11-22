@@ -25,7 +25,7 @@ import { relayerJobs } from "../db/schema";
 export type JobRow = typeof relayerJobs.$inferSelect;
 
 /** What a job does. Later tasks extend the list with their own kinds. */
-export const JOB_KINDS = ["record"] as const;
+export const JOB_KINDS = ["record", "submit"] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 
 /**

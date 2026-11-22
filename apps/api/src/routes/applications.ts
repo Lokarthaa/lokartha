@@ -8,6 +8,7 @@ import {
   requireStaffOf,
 } from "../auth/guards";
 import type { Clock } from "../clock";
+import type { ApiConfig } from "../config";
 import { NotFound } from "../errors";
 import { limitBody, parseBody, rateLimit } from "../http";
 import {
@@ -52,8 +53,11 @@ function view(row: ApplicationView): ApplicationView {
 }
 
 /** Loan applications: created behind eKYC and consent, read by owner and staff. */
-export function applicationRoutes(deps: { clock: Clock }): Hono<AppEnv> {
-  const { clock } = deps;
+export function applicationRoutes(deps: {
+  clock: Clock;
+  config: ApiConfig;
+}): Hono<AppEnv> {
+  const { clock, config } = deps;
   return new Hono<AppEnv>()
     .post(
       "/applications",
@@ -68,7 +72,7 @@ export function applicationRoutes(deps: { clock: Clock }): Hono<AppEnv> {
         const { user, db } = c.var;
         const body = await parseBody(c, CreateApplication);
         const borrower = await requireActiveBorrower(c, body.koperasiId);
-        const created = await submitApplication(db, {
+        const created = await submitApplication(db, config, {
           userId: user.id,
           borrowerId: borrower.id,
           nowMs: clock.nowMs(),

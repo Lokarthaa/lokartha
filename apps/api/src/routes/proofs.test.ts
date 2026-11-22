@@ -28,6 +28,7 @@ import {
   type SeededKoperasi,
   seedBorrowerMember,
   seedKoperasi,
+  seedPool,
   type TestApp,
   testApp,
   testConfig,
@@ -898,6 +899,7 @@ describe("proof intake after creating the application over HTTP", () => {
     const e = await testApp({ devWitnesses: DEV_WITNESSES }, NOW_MS);
     try {
       const koperasi = await seedKoperasi(e, "alpha");
+      await seedPool(e, koperasi.koperasiId);
       await seedBorrowerMember(
         e,
         koperasi.koperasiId,

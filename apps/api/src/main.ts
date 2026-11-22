@@ -8,6 +8,7 @@ import { createDb, type Db } from "./db/client";
 import { checkDbLogin } from "./db/login-check";
 import { logger } from "./logger";
 import { createHandlerRegistry } from "./relayer/handlers";
+import { registerJobHandlers } from "./relayer/register";
 import { startRelayerWorker } from "./relayer/worker";
 
 async function start(): Promise<void> {
@@ -59,13 +60,14 @@ async function start(): Promise<void> {
     fetch: app.fetch,
   });
   logger.info("api_listening", { url: server.url.toString() });
-  // Handlers for each job kind are registered on this registry as they are added.
+  const handlers = createHandlerRegistry();
+  registerJobHandlers(handlers, config.chain.deployments);
   const worker = startRelayerWorker(
     {
       db,
       clients: chainClients(config.chain),
       clock: systemClock,
-      handlers: createHandlerRegistry(),
+      handlers,
     },
     config.relayerPollMs,
   );

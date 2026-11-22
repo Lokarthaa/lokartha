@@ -92,6 +92,13 @@
       "when": 1795311434676,
       "tag": "0012_pool_provisioning_hashes",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795311687968,
+      "tag": "0013_chain_commitments_attestations",
+      "breakpoints": true
     }
   ]
 }
