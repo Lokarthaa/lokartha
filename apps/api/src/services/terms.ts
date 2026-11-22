@@ -4,6 +4,7 @@ import {
   installmentSchedule,
   koperasiPoolAbi,
   loanTotals,
+  poolGovernanceAbi,
   toUnits,
 } from "@lokartha/shared";
 import { and, desc, eq, sql } from "drizzle-orm";
@@ -128,9 +129,10 @@ function storedTerms(row: typeof loanTerms.$inferSelect): Terms {
   };
 }
 
-interface Quote {
+export interface Quote {
   terms: Terms;
   pool: Address;
+  governance: Address;
   /** `approvedAt` of the loan on chain, epoch seconds. */
   approvedAt: number;
 }
@@ -144,7 +146,7 @@ interface Quote {
  *
  * 409 `INVALID_STATUS` unless the application is `approved`, here and on chain.
  */
-async function quote(
+export async function quote(
   ctx: TermsContext,
   application: ApplicationRow,
 ): Promise<Quote> {
@@ -152,7 +154,11 @@ async function quote(
     throw new ApiError(409, "INVALID_STATUS");
   }
   const [row] = await ctx.db
-    .select({ id: decisions.id, pool: koperasi.poolAddress })
+    .select({
+      id: decisions.id,
+      pool: koperasi.poolAddress,
+      governance: koperasi.governanceAddress,
+    })
     .from(decisions)
     .innerJoin(applications, eq(applications.id, decisions.applicationId))
     .innerJoin(koperasi, eq(koperasi.id, applications.koperasiId))
@@ -166,7 +172,7 @@ async function quote(
     .orderBy(desc(decisions.createdAt))
     .limit(1);
   if (!row) throw new Error("an approved application has no decision");
-  if (!row.pool) throw new ApiError(409, "POOL_NOT_READY");
+  if (!row.pool || !row.governance) throw new ApiError(409, "POOL_NOT_READY");
   const decision = await loadDecision(ctx.db, row.id);
   const pool = getAddress(row.pool);
   const loan = await ctx.client.readContract({
@@ -186,6 +192,7 @@ async function quote(
   return {
     terms: termsFor(loan.principal, loan.aprBps, loan.termWeeks, startUnix),
     pool,
+    governance: getAddress(row.governance),
     approvedAt: Number(loan.approvedAt),
   };
 }
@@ -207,6 +214,64 @@ export async function termsOf(
   return (await quote(ctx, application)).terms;
 }
 
+/**
+ * What the pool checks at `disburse`, asked of it now so a refusal is the
+ * borrower's (or the admin's) answer and not a reverted job: the pool is not
+ * paused (409 `POOL_PAUSED`), the approval is not about to run out (409
+ * `APPROVAL_TOO_OLD`), the idle cash covers the principal (409
+ * `POOL_CASH_INSUFFICIENT`) and the principal is within the pool's share of
+ * its value (409 `LOAN_EXCEEDS_POOL_SHARE`). The chain's own clock decides.
+ */
+export async function assertCanDisburse(
+  client: PublicClient,
+  facts: {
+    pool: Address;
+    governance: Address;
+    principal: number;
+    approvedAt: number;
+  },
+): Promise<void> {
+  const { pool, governance } = facts;
+  const [block, idleCash, paused, poolValue, params] = await Promise.all([
+    client.getBlock(),
+    client.readContract({
+      address: pool,
+      abi: koperasiPoolAbi,
+      functionName: "idleCash",
+    }),
+    client.readContract({
+      address: pool,
+      abi: koperasiPoolAbi,
+      functionName: "paused",
+    }),
+    client.readContract({
+      address: pool,
+      abi: koperasiPoolAbi,
+      functionName: "poolValue",
+    }),
+    client.readContract({
+      address: governance,
+      abi: poolGovernanceAbi,
+      functionName: "getParams",
+    }),
+  ]);
+  const principalUnits = toUnits(facts.principal);
+  if (paused) throw new ApiError(409, "POOL_PAUSED");
+  if (
+    facts.approvedAt + APPROVAL_TTL_SECONDS - APPROVAL_MARGIN_SECONDS <=
+    Number(block.timestamp)
+  ) {
+    throw new ApiError(409, "APPROVAL_TOO_OLD");
+  }
+  if (idleCash < principalUnits) {
+    throw new ApiError(409, "POOL_CASH_INSUFFICIENT");
+  }
+  // The pool's own comparison, both sides scaled by BPS.
+  if (principalUnits * BigInt(BPS) > poolValue * BigInt(params.maxLoanBps)) {
+    throw new ApiError(409, "LOAN_EXCEEDS_POOL_SHARE");
+  }
+}
+
 export interface ConfirmInput {
   application: ApplicationRow;
   userId: string;
@@ -221,34 +286,23 @@ export interface ConfirmInput {
  * Rupiah credit) follows from the confirmed jobs.
  *
  * 409 `INVALID_STATUS` unless the application is `approved` and has not
- * confirmed its terms yet.
+ * confirmed its terms yet; 409 for what the pool would refuse at disbursement
+ * (see `assertCanDisburse`).
  */
 export async function confirmTerms(
   ctx: TermsContext & { config: Pick<ApiConfig, "columnKey"> },
   input: ConfirmInput,
 ): Promise<{ jobId: string }> {
   const { application } = input;
-  const { terms, pool, approvedAt } = await quote(ctx, application);
-  // The pool refuses a disbursement it cannot make (an approval older than its
-  // TTL, less idle cash than the principal): say so now, not after the
-  // borrower's agreement is on its way. The chain's own clock decides.
-  const [block, idleCash] = await Promise.all([
-    ctx.client.getBlock(),
-    ctx.client.readContract({
-      address: pool,
-      abi: koperasiPoolAbi,
-      functionName: "idleCash",
-    }),
-  ]);
-  if (
-    approvedAt + APPROVAL_TTL_SECONDS - APPROVAL_MARGIN_SECONDS <=
-    Number(block.timestamp)
-  ) {
-    throw new ApiError(409, "APPROVAL_TOO_OLD");
-  }
-  if (idleCash < toUnits(terms.principal)) {
-    throw new ApiError(409, "POOL_CASH_INSUFFICIENT");
-  }
+  const { terms, pool, governance, approvedAt } = await quote(ctx, application);
+  // The pool refuses a disbursement it cannot make: say so now, not after the
+  // borrower's agreement is on its way.
+  await assertCanDisburse(ctx.client, {
+    pool,
+    governance,
+    principal: terms.principal,
+    approvedAt,
+  });
   const confirmedAt = new Date(ctx.clock.nowMs());
   return ctx.db.transaction(async (tx) => {
     await tx.execute(

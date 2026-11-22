@@ -303,6 +303,41 @@ describe.skipIf(skip)("terms", () => {
         ),
       ).resolves.toHaveProperty("jobId");
     });
+
+    it("refuses while the pool is paused (POOL_PAUSED)", async () => {
+      const { applied } = await flow.approvedLoan("terms-paused");
+      await expect(
+        attempt(
+          applied,
+          withChain((name) => (name === "paused" ? true : undefined)),
+        ),
+      ).rejects.toMatchObject({ status: 409, code: "POOL_PAUSED" });
+      expect(await flow.t.db.select().from(loanTerms)).toHaveLength(0);
+    });
+
+    it("refuses a principal above the pool's share of its value (LOAN_EXCEEDS_POOL_SHARE)", async () => {
+      const { applied, principal } = await flow.approvedLoan("terms-share");
+      // maxLoanBps is 20%: the pool must be worth five times the principal.
+      const fiveTimes = toUnits(principal) * 5n;
+      await expect(
+        attempt(
+          applied,
+          withChain((name) =>
+            name === "poolValue" ? fiveTimes - 1n : undefined,
+          ),
+        ),
+      ).rejects.toMatchObject({
+        status: 409,
+        code: "LOAN_EXCEEDS_POOL_SHARE",
+      });
+      expect(await flow.t.db.select().from(loanTerms)).toHaveLength(0);
+      await expect(
+        attempt(
+          applied,
+          withChain((name) => (name === "poolValue" ? fiveTimes : undefined)),
+        ),
+      ).resolves.toHaveProperty("jobId");
+    });
   });
 
   it("says the pool is not ready when the koperasi has none", async () => {

@@ -9,6 +9,7 @@ import type { Clock } from "./clock";
 import type { ApiConfig } from "./config";
 import type { Db } from "./db/client";
 import { handleError } from "./http";
+import { adminRoutes } from "./routes/admin";
 import { applicationRoutes } from "./routes/applications";
 import { approvalRoutes } from "./routes/approvals";
 import { assessmentRoutes } from "./routes/assessment";
@@ -88,6 +89,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", decisionRoutes({ ...deps, client: publicClient }));
   app.route("/", termsRoutes({ ...deps, client: publicClient }));
   app.route("/", fiatRoutes(deps));
+  app.route("/", adminRoutes({ ...deps, client: publicClient }));
 
   app.notFound((c) => c.json({ error: "NOT_FOUND" }, 404));
   app.onError(handleError);

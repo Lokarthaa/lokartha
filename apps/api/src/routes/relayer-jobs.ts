@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../auth/context";
@@ -44,9 +44,28 @@ async function mayView(c: Context<AppEnv>, job: JobRow): Promise<boolean> {
   return false;
 }
 
-export const relayerJobRoutes = new Hono<AppEnv>().get(
-  "/relayer-jobs/:id",
-  async (c) => {
+export const relayerJobRoutes = new Hono<AppEnv>()
+  .get("/applications/:id/onchain", async (c) => {
+    const id = c.req.param("id");
+    // The borrower who owns the application, or staff of its koperasi.
+    try {
+      await requireBorrowerOf(c, id);
+    } catch (error) {
+      if (!(error instanceof NotFound)) throw error;
+      await requireStaffOf(c, id, STAFF);
+    }
+    const jobs = await c.var.db
+      .select({
+        kind: relayerJobs.kind,
+        status: relayerJobs.status,
+        txHash: relayerJobs.txHash,
+      })
+      .from(relayerJobs)
+      .where(eq(relayerJobs.applicationId, id))
+      .orderBy(desc(relayerJobs.createdAt), desc(relayerJobs.id));
+    return c.json({ jobs });
+  })
+  .get("/relayer-jobs/:id", async (c) => {
     const id = c.req.param("id");
     if (!Uuid.safeParse(id).success) throw new NotFound();
     const [job] = await c.var.db
@@ -62,5 +81,4 @@ export const relayerJobRoutes = new Hono<AppEnv>().get(
       txHash: job.txHash,
       lastError: job.lastError,
     });
-  },
-);
+  });
