@@ -10,7 +10,7 @@ This repository is an MVP that runs on the Base Sepolia testnet with synthetic m
 - Node.js 22.15 or newer
 - [Foundry](https://book.getfoundry.sh) (`forge`, `anvil`, `cast`)
 - [gitleaks](https://github.com/gitleaks/gitleaks), used by the pre-commit hook
-- Docker with Compose, for the local database (PostgreSQL 16 or newer is required; the migrations use `pg_has_role` with `SET`)
+- A [Supabase](https://supabase.com) project, for the database
 - [Slither](https://github.com/crytic/slither) (optional; it also runs in CI)
 
 ## Getting started
@@ -21,48 +21,26 @@ cd lokartha
 bun install
 bun run hooks:install
 cp .env.example .env   # then fill in the values
-bun run db:up
-bun run db:migrate
 ```
 
-Secrets live only in `.env`. Set `POSTGRES_PASSWORD` before `bun run db:up`; the database listens on `127.0.0.1:54320` only. `db:migrate` uses `DATABASE_URL_MIGRATE`, or `DATABASE_URL` with a warning when it is empty. The API refuses to start with a superuser database login; for local development only, set `ALLOW_UNSAFE_DB_LOGIN=true` to override that.
-
-## Database roles
-
-The migrations create two roles without a login: `lokartha_app` (the API's grants; it cannot update or delete `audit_log`) and `lokartha_ics` (read-only access to the scoring inputs and read/insert on scores). PostgreSQL 16 or newer is required.
-
-1. Run `bun run db:migrate` as the owner of the database objects, with that login in `DATABASE_URL_MIGRATE`.
-2. Create a login for the API that is a member of `lokartha_app`, and also of `lokartha_ics` when `DATABASE_URL_ICS` is empty. Put it in `DATABASE_URL`.
-3. Optionally create a scorer login that is a member of `lokartha_ics` only, and put it in `DATABASE_URL_ICS`.
-4. Never run the API as the owner or as a superuser. At startup the API checks its login and exits when the login is a superuser or holds `UPDATE` on `audit_log`.
-
-```sql
-CREATE ROLE lokartha_api LOGIN PASSWORD '...' IN ROLE lokartha_app, lokartha_ics;
-CREATE ROLE lokartha_scorer LOGIN PASSWORD '...' IN ROLE lokartha_ics;
-```
+Secrets live only in `.env`. Create a Supabase project and fill in the `SUPABASE_*` keys, `DATABASE_URL` (pooled, port 6543) and `DIRECT_URL` (direct, port 5432, used for migrations). The service role key bypasses Row Level Security and must stay server-side.
 
 ## Scripts
 
 Run from the repository root with `bun run <script>`.
 
-| Script                   | Description                                                                                                                                             |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `check`                  | Full verification: `check:ts` then `check:contracts`                                                                                                    |
-| `check:ts`               | Biome, typecheck and unit tests                                                                                                                         |
-| `check:contracts`        | `forge fmt --check`, `forge build` (warnings fail the build) and `forge test`                                                                           |
-| `typecheck`              | `tsc --noEmit` for the root and every `@lokartha/*` package                                                                                             |
-| `test`                   | Unit tests with Vitest. The API chain tests deploy the contracts to a throwaway anvil node (needs Foundry); set `LOKARTHA_SKIP_CHAIN=1` to skip that    |
-| `lint` / `fmt`           | Lint or format with Biome                                                                                                                               |
-| `contracts:deploy:local` | Deploy the contracts to a local anvil node and write `contracts/deployments/31337.json`                                                                 |
-| `contracts:demo:local`   | Seed a demo koperasi with a Rp50,000,000 pool and run one Rp5,000,000 loan to Active                                                                    |
-| `abi:export`             | Export contract ABIs to `packages/shared/src/abi` (run `forge build` first)                                                                             |
-| `hooks:install`          | Install the git hooks (lefthook)                                                                                                                        |
-| `db:up` / `db:down`      | Start or stop the local Postgres                                                                                                                        |
-| `db:migrate`             | Apply the API database migrations (`DATABASE_URL_MIGRATE`, falling back to `DATABASE_URL`)                                                              |
-| `db:generate`            | Generate a Drizzle migration after a schema change in `apps/api/src/db/schema.ts`                                                                       |
-| `demo-sources:dev`       | Serve the mock data sources (bank, QRIS merchant, HR portal, credit bureau) with synthetic data; fill in the `DEMO_SOURCES_*` variables in `.env` first |
-| `api:dev`                | Serve the API (Hono on Bun); fill in the API variables in `.env` first                                                                                  |
-| `api:dev:local`          | Like `api:dev`, against a local anvil node: fills in the chain variables and the anvil role keys (deploy first)                                         |
+| Script                   | Description                                                                             |
+| ------------------------ | --------------------------------------------------------------------------------------- |
+| `check`                  | Full verification: `check:ts` then `check:contracts`                                    |
+| `check:ts`               | Biome, typecheck and unit tests                                                         |
+| `check:contracts`        | `forge fmt --check`, `forge build` (warnings fail the build) and `forge test`           |
+| `typecheck`              | `tsc --noEmit` for the root and every `@lokartha/*` package                             |
+| `test`                   | Unit tests with Vitest                                                                  |
+| `lint` / `fmt`           | Lint or format with Biome                                                               |
+| `contracts:deploy:local` | Deploy the contracts to a local anvil node and write `contracts/deployments/31337.json` |
+| `contracts:demo:local`   | Seed a demo koperasi with a Rp50,000,000 pool and run one Rp5,000,000 loan to Active    |
+| `abi:export`             | Export contract ABIs to `packages/shared/src/abi` (run `forge build` first)             |
+| `hooks:install`          | Install the git hooks (lefthook)                                                        |
 
 ## Running the contracts locally
 
@@ -101,13 +79,9 @@ Tokens leave a pool only to the koperasi-approved off-ramp or to the fixed fee r
 
 ```
 contracts/          Solidity contracts, tests and deploy scripts (Foundry)
-apps/api/           Lokartha API: identity, applications, proofs, scoring and credit review (Hono on Bun)
-apps/demo-sources/  Mock bank, QRIS merchant, HR portal and credit bureau serving synthetic data (Hono on Bun)
 packages/shared/    Shared TypeScript types, constants and contract ABIs
-backend/            Reserved for backend work (empty for now)
-frontend/           Reserved for the web frontend (empty for now)
 scripts/            Repository scripts
 .github/workflows/  CI: commit lint, TypeScript, contracts, Slither, secret scan, dependency audit
 ```
 
-Planned: `apps/web` (Next.js) and `apps/indexer` (Envio).
+Planned: `apps/api` (Hono on Bun), `apps/web` (Next.js), `apps/indexer` (Envio) and `apps/demo-sources` (mock data sources for zkTLS).

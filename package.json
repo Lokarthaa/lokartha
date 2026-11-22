@@ -19,15 +19,8 @@
     "check:contracts": "bash scripts/check-contracts.sh",
     "check": "bun run check:ts && bun run check:contracts",
     "hooks:install": "lefthook install",
-    "db:up": "docker compose up -d --wait",
-    "db:down": "docker compose down",
-    "contracts:deploy:local": ". scripts/anvil-env.sh && cd contracts && forge script script/Deploy.s.sol --rpc-url http://127.0.0.1:8545 --broadcast",
-    "contracts:demo:local": ". scripts/anvil-env.sh && cd contracts && forge script script/Demo.s.sol --rpc-url http://127.0.0.1:8545 --broadcast",
-    "demo-sources:dev": "bun run --filter @lokartha/demo-sources dev",
-    "api:dev": "bun run --filter @lokartha/api dev",
-    "api:dev:local": ". scripts/anvil-env.sh && CHAIN_RPC_URL=http://127.0.0.1:8545 CHAIN_ID=31337 DEPLOYMENTS_FILE=$PWD/contracts/deployments/31337.json FEE_RECIPIENT_ADDRESS=$(cast wallet address --mnemonic \"$ANVIL_MNEMONIC\" --mnemonic-index 11) bun run --filter @lokartha/api dev",
-    "db:generate": "bun run --filter @lokartha/api db:generate",
-    "db:migrate": "bun run --filter @lokartha/api db:migrate",
+    "contracts:deploy:local": "cd contracts && DEPLOYER_PRIVATE_KEY=$(cast wallet private-key --mnemonic \"test test test test test test test test test test test junk\" --mnemonic-index 0) RELAYER_PRIVATE_KEY=$(cast wallet private-key --mnemonic \"test test test test test test test test test test test junk\" --mnemonic-index 1) ATTESTOR_PRIVATE_KEY=$(cast wallet private-key --mnemonic \"test test test test test test test test test test test junk\" --mnemonic-index 2) SCORER_PRIVATE_KEY=$(cast wallet private-key --mnemonic \"test test test test test test test test test test test junk\" --mnemonic-index 3) BRIDGE_PRIVATE_KEY=$(cast wallet private-key --mnemonic \"test test test test test test test test test test test junk\" --mnemonic-index 4) ROLE_ADMIN_ADDRESS=$(cast wallet address --mnemonic \"test test test test test test test test test test test junk\" --mnemonic-index 10) forge script script/Deploy.s.sol --rpc-url http://127.0.0.1:8545 --broadcast",
+    "contracts:demo:local": "cd contracts && DEPLOYER_PRIVATE_KEY=$(cast wallet private-key --mnemonic \"test test test test test test test test test test test junk\" --mnemonic-index 0) RELAYER_PRIVATE_KEY=$(cast wallet private-key --mnemonic \"test test test test test test test test test test test junk\" --mnemonic-index 1) ATTESTOR_PRIVATE_KEY=$(cast wallet private-key --mnemonic \"test test test test test test test test test test test junk\" --mnemonic-index 2) SCORER_PRIVATE_KEY=$(cast wallet private-key --mnemonic \"test test test test test test test test test test test junk\" --mnemonic-index 3) BRIDGE_PRIVATE_KEY=$(cast wallet private-key --mnemonic \"test test test test test test test test test test test junk\" --mnemonic-index 4) forge script script/Demo.s.sol --rpc-url http://127.0.0.1:8545 --broadcast",
     "abi:export": "bun scripts/export-abi.ts"
   },
   "devDependencies": {

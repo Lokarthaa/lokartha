@@ -36,3 +36,6 @@ GEMINI.md
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# Next.js generated
+next-env.d.ts
