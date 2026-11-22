@@ -124,10 +124,10 @@ export const koperasiCommitments = pgTable(
 );
 
 /**
- * The `createPool` transaction prepared for a koperasi. `args_hash` is the
- * keccak256 of its calldata: the admin's own transaction is accepted only if
- * it carries exactly this call. `tx_hash` is set once that transaction is
- * accepted.
+ * The `createPool` transactions prepared for a koperasi. `args_hashes` holds
+ * the keccak256 of each one's calldata: the admin's own transaction is
+ * accepted only if it carries exactly one of these calls. `tx_hash` is set
+ * once that transaction is accepted.
  */
 export const poolProvisioning = pgTable("pool_provisioning", {
   id: id(),
@@ -135,7 +135,9 @@ export const poolProvisioning = pgTable("pool_provisioning", {
     .notNull()
     .unique()
     .references(() => koperasi.id),
-  argsHash: text("args_hash").notNull(),
+  // Every call prepared for this koperasi, as keccak256 of its calldata: the
+  // call the admin sends may be any of them, not only the latest.
+  argsHashes: jsonb("args_hashes").$type<string[]>().notNull().default([]),
   txHash: text("tx_hash"),
   createdAt: createdAt(),
 });

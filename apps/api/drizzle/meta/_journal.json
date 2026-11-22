@@ -85,6 +85,13 @@
       "when": 1795275296452,
       "tag": "0011_wallet_and_pool_provisioning",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1795311434676,
+      "tag": "0012_pool_provisioning_hashes",
+      "breakpoints": true
     }
   ]
 }

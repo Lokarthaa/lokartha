@@ -1001,7 +1001,16 @@ describe.skipIf(skip)("relayer", () => {
           throw new BaseError("replacement transaction underpriced");
         },
       });
-      const estimate = vi.spyOn(clients.public, "estimateGas");
+      // A gas limit is asked for over the wallet's own HTTP transport, not the
+      // public client's, as `eth_fillTransaction` or `eth_estimateGas`: the
+      // JSON-RPC requests are what to look at.
+      const fetched = vi.spyOn(globalThis, "fetch");
+      const estimates = (): number =>
+        fetched.mock.calls.filter(
+          ([, init]) =>
+            typeof init?.body === "string" &&
+            /"eth_(estimateGas|fillTransaction)"/.test(init.body),
+        ).length;
 
       nowMs += HOUR_MS;
       expect(
@@ -1012,9 +1021,15 @@ describe.skipIf(skip)("relayer", () => {
       expect(row.status).toBe("needs_reconcile");
       expect(row.lastError).toBe("MissingGasLimit");
       expect(row.rawTx).toBe(raw);
-      expect(estimate).not.toHaveBeenCalled();
+      expect(estimates()).toBe(0);
       expect(handler).not.toHaveBeenCalled();
-      estimate.mockRestore();
+      // The spy does see an estimate when one is made.
+      await clients.wallets.relayer.prepareTransactionRequest({
+        to: chain.deployments.roles.deployer,
+        value: 1n,
+      });
+      expect(estimates()).toBe(1);
+      fetched.mockRestore();
     });
 
     it("confirms the job when it is the earlier version that gets mined", async () => {

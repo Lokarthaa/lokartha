@@ -99,6 +99,25 @@ describe("POST /me/wallet", () => {
     expect(await body(replay)).toEqual({ error: "INVALID_REQUEST" });
   });
 
+  it("lets exactly one of several parallel binds with the same challenge win", async () => {
+    const account = privateKeyToAccount(generatePrivateKey());
+    const message = await challenge(WARUNG);
+    const request = {
+      address: account.address,
+      signature: await account.signMessage({ message }),
+    };
+    const responses = await Promise.all(
+      [0, 1, 2, 3].map(() => t.call(WARUNG, "POST", "/me/wallet", request)),
+    );
+    expect(responses.map((r) => r.status).sort()).toEqual([200, 422, 422, 422]);
+    expect(await walletOf(WARUNG)).toBe(account.address);
+    const audits = await t.db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.action, "user.wallet_bound"));
+    expect(audits).toHaveLength(1);
+  });
+
   it("rejects an expired challenge", async () => {
     const account = privateKeyToAccount(generatePrivateKey());
     const message = await challenge(WARUNG);

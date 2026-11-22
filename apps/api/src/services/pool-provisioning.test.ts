@@ -6,11 +6,14 @@ import {
   createWalletClient,
   decodeFunctionData,
   defineChain,
+  encodeAbiParameters,
+  encodeEventTopics,
   encodeFunctionData,
   getAddress,
   type Hex,
   http,
   keccak256,
+  type PublicClient,
   stringToBytes,
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
@@ -29,9 +32,14 @@ import {
   seedKoperasi,
   type TestApp,
   testApp,
+  testConfig,
 } from "../test/app";
 import { type TestChain, testChain } from "../test/chain";
-import { DEFAULT_POOL_PARAMS } from "./pool-provisioning";
+import {
+  confirmPoolTransaction,
+  DEFAULT_POOL_PARAMS,
+  koperasiRefOf,
+} from "./pool-provisioning";
 
 const skip = process.env.LOKARTHA_SKIP_CHAIN === "1";
 
@@ -291,6 +299,41 @@ describe.skipIf(skip)("pool provisioning", () => {
       expect(audits).toHaveLength(1);
     });
 
+    it("answers three concurrent requests for the same transaction with 200 and audits once", async () => {
+      const { koperasiId } = await seedWithWallets("pool-race");
+      const tx = await prepared(koperasiId);
+      const hash = await send(chain.keys.admin, tx.to, tx.data);
+      const responses = await Promise.all(
+        [0, 1, 2].map(() => confirm(koperasiId, hash)),
+      );
+      expect(responses.map((r) => r.status)).toEqual([200, 200, 200]);
+      const audits = await t.db
+        .select()
+        .from(auditLog)
+        .where(eq(auditLog.action, "koperasi.pool_created"));
+      expect(audits).toHaveLength(1);
+    });
+
+    it("accepts any call prepared earlier, even after the configuration changed", async () => {
+      const { koperasiId } = await seedWithWallets("pool-history");
+      const first = await prepared(koperasiId);
+      const hash = await send(chain.keys.admin, first.to, first.data);
+      const original = chainConfig.feeRecipient;
+      try {
+        // The admin asks again after the fee recipient changed: a new call.
+        (chainConfig as { feeRecipient: Address }).feeRecipient = getAddress(
+          privateKeyToAccount(spare(2)).address,
+        );
+        const second = await prepared(koperasiId);
+        expect(second.data).not.toBe(first.data);
+      } finally {
+        (chainConfig as { feeRecipient: Address }).feeRecipient = original;
+      }
+      // The transaction already sent was prepared by the first request.
+      const response = await confirm(koperasiId, hash);
+      expect(response.status).toBe(200);
+    });
+
     it("is 409 POOL_EXISTS for another transaction once the koperasi has a pool, and a new call is refused too", async () => {
       const { koperasiId } = await seedWithWallets("pool-exists");
       const other = await seedWithWallets("pool-exists-b");
@@ -389,6 +432,106 @@ describe.skipIf(skip)("pool provisioning", () => {
       ).toBe(404);
       expect((await confirm(koperasiId, "0x1234")).status).toBe(400);
       expect((await confirm(koperasiId, undefined)).status).toBe(400);
+    });
+  });
+
+  describe("confirmPoolTransaction with a stubbed node", () => {
+    const FORGED = getAddress("0x00000000000000000000000000000000000f0f0f");
+    const POOL = getAddress("0x0000000000000000000000000000000000000a01");
+    const GOVERNANCE = getAddress("0x0000000000000000000000000000000000000a02");
+
+    /** A `PoolCreated` log as the node would return it. */
+    function poolCreated(
+      emitter: Address,
+      ref: Hex,
+    ): { address: Address; topics: Hex[]; data: Hex } {
+      return {
+        address: emitter,
+        topics: encodeEventTopics({
+          abi: koperasiPoolFactoryAbi,
+          eventName: "PoolCreated",
+          args: { koperasiRef: ref, pool: POOL, governance: GOVERNANCE },
+        }) as Hex[],
+        data: encodeAbiParameters([], []),
+      };
+    }
+
+    /** A node that reports `logs` for a successful call to the factory with `input`. */
+    function stubClient(
+      hash: Hex,
+      input: Hex,
+      logs: ReturnType<typeof poolCreated>[],
+    ): PublicClient {
+      return {
+        getTransactionReceipt: async () => ({
+          status: "success",
+          to: chain.deployments.factory,
+          transactionHash: hash,
+          logs,
+        }),
+        getTransaction: async () => ({ input }),
+      } as unknown as PublicClient;
+    }
+
+    async function confirmWith(
+      slug: string,
+      logsOf: (koperasiId: string) => ReturnType<typeof poolCreated>[],
+    ): Promise<{ koperasiId: string; outcome: Promise<unknown> }> {
+      const { koperasiId } = await seedWithWallets(slug);
+      const tx = await prepared(koperasiId);
+      const hash = keccak256("0x0b");
+      const client = stubClient(hash, tx.data, logsOf(koperasiId));
+      const actor = await t.userId(ADMIN_DID);
+      return {
+        koperasiId,
+        outcome: confirmPoolTransaction(
+          { db: t.db, config: { ...testConfig, chain: chainConfig }, client },
+          { id: koperasiId, name: `Koperasi ${slug}` },
+          hash,
+          actor,
+        ),
+      };
+    }
+
+    it("is 422 when the PoolCreated log came from another contract", async () => {
+      const { koperasiId, outcome } = await confirmWith("stub-forged", (id) => [
+        poolCreated(FORGED, koperasiRefOf(id)),
+      ]);
+      await expect(outcome).rejects.toMatchObject({
+        status: 422,
+        code: "NO_MATCHING_ONCHAIN_EVENT",
+      });
+      const [row] = await t.db
+        .select()
+        .from(koperasi)
+        .where(eq(koperasi.id, koperasiId));
+      expect(row?.poolAddress).toBeNull();
+    });
+
+    it("is 422 when the factory announced a pool for another koperasiRef", async () => {
+      const { koperasiId, outcome } = await confirmWith("stub-ref", () => [
+        poolCreated(chain.deployments.factory, keccak256("0x0c")),
+      ]);
+      await expect(outcome).rejects.toMatchObject({
+        status: 422,
+        code: "NO_MATCHING_ONCHAIN_EVENT",
+      });
+      const [row] = await t.db
+        .select()
+        .from(koperasi)
+        .where(eq(koperasi.id, koperasiId));
+      expect(row?.poolAddress).toBeNull();
+    });
+
+    it("accepts the factory's own log for the right koperasiRef (the stub is sound)", async () => {
+      const { koperasiId, outcome } = await confirmWith("stub-ok", (id) => [
+        poolCreated(chain.deployments.factory, koperasiRefOf(id)),
+      ]);
+      await expect(outcome).resolves.toEqual({
+        poolAddress: POOL,
+        governanceAddress: GOVERNANCE,
+      });
+      expect(koperasiId).toBeTruthy();
     });
   });
 });

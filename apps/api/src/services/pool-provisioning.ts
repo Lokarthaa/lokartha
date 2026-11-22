@@ -106,7 +106,15 @@ async function signerWallets(
   return signers;
 }
 
-/** The koperasi's withdrawal account reference: a salted commitment, created once, its salt kept encrypted. */
+/**
+ * The koperasi's withdrawal account reference: a salted commitment, created
+ * once, its salt kept encrypted.
+ *
+ * The preimage is a placeholder, `{ koperasiId, kind }`, because the
+ * koperasi's real withdrawal account does not exist yet. Once it does, the
+ * preimage must include the real account fields (bank, number, holder): a
+ * commitment over nothing but ids proves nothing about the account.
+ */
 async function withdrawalAccountRef(
   db: Db,
   config: Pick<ApiConfig, "columnKey">,
@@ -146,7 +154,7 @@ async function withdrawalAccountRef(
 
 /**
  * Builds the `createPool` call for the Lokartha admin's own wallet to send,
- * and remembers its hash so only that exact call is accepted afterwards.
+ * and remembers its hash: only a call prepared here is accepted afterwards.
  * Every signer needs a bound wallet (422 `SIGNER_WALLET_MISSING`).
  */
 export async function preparePoolTransaction(
@@ -168,12 +176,17 @@ export async function preparePoolTransaction(
       await withdrawalAccountRef(db, config, target.id),
     ],
   });
+  // Every call prepared stays acceptable: the admin may have sent an earlier
+  // one while a later GET (after a configuration change) prepared another.
+  const argsHash = keccak256(data);
   await db
     .insert(poolProvisioning)
-    .values({ koperasiId: target.id, argsHash: keccak256(data) })
+    .values({ koperasiId: target.id, argsHashes: [argsHash] })
     .onConflictDoUpdate({
       target: poolProvisioning.koperasiId,
-      set: { argsHash: keccak256(data) },
+      set: {
+        argsHashes: sql`case when ${poolProvisioning.argsHashes} @> to_jsonb(${argsHash}::text) then ${poolProvisioning.argsHashes} else ${poolProvisioning.argsHashes} || to_jsonb(${argsHash}::text) end`,
+      },
       setWhere: isNull(poolProvisioning.txHash),
     });
   return {
@@ -193,7 +206,7 @@ const NoMatchingEvent = (): ApiError =>
 
 /**
  * Accepts the admin's own `createPool` transaction: it must have succeeded,
- * been sent to the factory with exactly the call prepared for this koperasi,
+ * been sent to the factory with exactly a call prepared for this koperasi,
  * and the factory must have announced the pool for this koperasi's reference.
  * The same transaction again returns the stored addresses; any other
  * transaction for a koperasi that has a pool is `POOL_EXISTS`.
@@ -206,10 +219,14 @@ export async function confirmPoolTransaction(
 ): Promise<CreatedPool> {
   const { db, config, client } = deps;
   const factory = config.chain.deployments.factory;
-  const stored = async (): Promise<
+  // `handle` is the open transaction when called inside one: asking the pool
+  // for another connection there can wait forever for the one it holds.
+  const stored = async (
+    handle: Db = db,
+  ): Promise<
     { pool: CreatedPool | undefined; txHash: string | null } | undefined
   > => {
-    const [row] = await db
+    const [row] = await handle
       .select({
         poolAddress: koperasi.poolAddress,
         governanceAddress: koperasi.governanceAddress,
@@ -244,7 +261,7 @@ export async function confirmPoolTransaction(
   if (before) return before;
 
   const [prepared] = await db
-    .select({ argsHash: poolProvisioning.argsHash })
+    .select({ argsHashes: poolProvisioning.argsHashes })
     .from(poolProvisioning)
     .where(eq(poolProvisioning.koperasiId, target.id));
   if (!prepared) throw NoMatchingEvent();
@@ -267,7 +284,7 @@ export async function confirmPoolTransaction(
     receipt.status !== "success" ||
     !receipt.to ||
     getAddress(receipt.to) !== factory ||
-    keccak256(transaction.input) !== prepared.argsHash
+    !prepared.argsHashes.includes(keccak256(transaction.input))
   ) {
     throw NoMatchingEvent();
   }
@@ -295,7 +312,7 @@ export async function confirmPoolTransaction(
       .returning({ id: koperasi.id });
     if (!updated) {
       // Another request registered a pool first.
-      const winner = already(await stored());
+      const winner = already(await stored(tx));
       if (winner) return winner;
       throw new ApiError(409, "POOL_EXISTS");
     }
