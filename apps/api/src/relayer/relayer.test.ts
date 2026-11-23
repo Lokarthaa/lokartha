@@ -17,7 +17,6 @@ import {
 import { privateKeyToAccount } from "viem/accounts";
 import {
   afterAll,
-  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -64,9 +63,6 @@ describe.skipIf(skip)("relayer", () => {
     nowMs = Date.now();
     // Failed attempts are logged to stderr; keep the run quiet and inspectable.
     errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
-  });
-  afterEach(() => {
-    errorLog.mockRestore();
   });
 
   const chainConfig = (rpcUrl: string) => ({

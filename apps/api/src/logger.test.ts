@@ -1,9 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { logger } from "./logger";
-
-afterEach(() => {
-  vi.restoreAllMocks();
-});
 
 describe("logger.info", () => {
   it("writes one JSON line with the event and fields", () => {

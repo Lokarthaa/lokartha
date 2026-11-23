@@ -16,6 +16,7 @@
     "lint": "biome lint .",
     "fmt": "biome format --write . && (cd contracts && forge fmt)",
     "check:ts": "biome ci . && bun run typecheck && bun run test",
+    "check:push": "biome ci . && bun run typecheck && vitest run --maxWorkers=50% && bun run check:contracts",
     "check:contracts": "bash scripts/check-contracts.sh",
     "check": "bun run check:ts && bun run check:contracts",
     "hooks:install": "lefthook install",

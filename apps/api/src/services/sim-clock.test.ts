@@ -1,7 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
   afterAll,
-  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -29,10 +28,6 @@ afterAll(async () => {
 beforeEach(async () => {
   await t.reset();
 });
-afterEach(() => {
-  vi.restoreAllMocks();
-});
-
 describe("createSimClock", () => {
   it("starts at the base clock with no offset", async () => {
     const clock = await createSimClock(t.db, fixedClock(BASE_MS));

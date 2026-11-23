@@ -32,7 +32,6 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   await t.reset();
-  vi.restoreAllMocks();
 });
 
 const persona = generatePersona("warung_qris_lancar");

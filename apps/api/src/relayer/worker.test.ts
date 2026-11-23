@@ -60,7 +60,6 @@ describe("startRelayerWorker", () => {
     expect(drain).toHaveBeenCalledTimes(2);
     expect(log).toHaveBeenCalledTimes(1);
     expect(String(log.mock.calls[0]?.[0])).not.toContain("database is down");
-    log.mockRestore();
   });
 
   it("stops scheduling after stop() and waits for a drain in progress", async () => {

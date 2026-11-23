@@ -19,4 +19,5 @@ pre-commit:
 pre-push:
   commands:
     check:
-      run: bun run check
+      # Half the cores: the chain tests time out on a loaded machine.
+      run: bun run check:push
