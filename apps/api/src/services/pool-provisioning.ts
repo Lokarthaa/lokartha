@@ -128,6 +128,7 @@ async function withdrawalAccountRef(
         and(
           eq(koperasiCommitments.koperasiId, koperasiId),
           eq(koperasiCommitments.kind, WITHDRAWAL_ACCOUNT),
+          eq(koperasiCommitments.active, true),
         ),
       );
     return row?.commitment as Hex | undefined;
@@ -150,6 +151,77 @@ async function withdrawalAccountRef(
   const stored = await find();
   if (!stored) throw new Error("withdrawal account commitment vanished");
   return stored;
+}
+
+/**
+ * The next version of the koperasi's withdrawal account commitment, for a
+ * `SetWithdrawalAccount` change to put on chain: a fresh salt, stored
+ * encrypted, and not active. It turns active only when the change is
+ * executed (`activateWithdrawalAccount`). Call it inside a transaction that
+ * holds a lock of the koperasi's changes: two versions made together would
+ * collide on their number.
+ */
+export async function addWithdrawalAccountVersion(
+  tx: Db,
+  config: Pick<ApiConfig, "columnKey">,
+  koperasiId: string,
+): Promise<Hex> {
+  const [latest] = await tx
+    .select({
+      version: sql<number>`coalesce(max(${koperasiCommitments.version}), 0)`,
+    })
+    .from(koperasiCommitments)
+    .where(
+      and(
+        eq(koperasiCommitments.koperasiId, koperasiId),
+        eq(koperasiCommitments.kind, WITHDRAWAL_ACCOUNT),
+      ),
+    );
+  const version = Number(latest?.version ?? 0) + 1;
+  const preimage = { koperasiId, kind: WITHDRAWAL_ACCOUNT, version };
+  const salt = newSalt();
+  const commitment = saltedCommitment(salt, preimage);
+  await tx.insert(koperasiCommitments).values({
+    koperasiId,
+    kind: WITHDRAWAL_ACCOUNT,
+    version,
+    active: false,
+    saltEnc: encryptJson(config.columnKey, salt),
+    commitment,
+    preimageHash: keccak256(stringToBytes(canonicalJson(preimage))),
+  });
+  return commitment;
+}
+
+/**
+ * Makes the commitment `ref` the koperasi's active withdrawal account, and the
+ * one before it inactive: the pool's change to `ref` was executed. Nothing
+ * happens when `ref` is not one of the koperasi's own commitments.
+ */
+export async function activateWithdrawalAccount(
+  tx: Db,
+  koperasiId: string,
+  ref: Hex,
+): Promise<boolean> {
+  const own = and(
+    eq(koperasiCommitments.koperasiId, koperasiId),
+    eq(koperasiCommitments.kind, WITHDRAWAL_ACCOUNT),
+  );
+  const [target] = await tx
+    .select({ id: koperasiCommitments.id })
+    .from(koperasiCommitments)
+    .where(and(own, eq(koperasiCommitments.commitment, ref)));
+  if (!target) return false;
+  // One active at a time: the old one is switched off before the new one is on.
+  await tx
+    .update(koperasiCommitments)
+    .set({ active: false })
+    .where(and(own, eq(koperasiCommitments.active, true)));
+  await tx
+    .update(koperasiCommitments)
+    .set({ active: true })
+    .where(eq(koperasiCommitments.id, target.id));
+  return true;
 }
 
 /**

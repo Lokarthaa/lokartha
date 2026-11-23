@@ -8,7 +8,6 @@ import { and, desc, eq, inArray, like, sql } from "drizzle-orm";
 import {
   type Address,
   encodeAbiParameters,
-  getAddress,
   type Hex,
   keccak256,
   zeroHash,
@@ -24,10 +23,11 @@ import { DAY_MS } from "../util/time";
 import { lower } from "../util/values";
 import { audit } from "./audit";
 import {
+  type ApprovalSpec,
+  approvalArg,
   completeSignatures,
   consumeSignatures,
   type PoolApprovalContext,
-  type PoolSignedApprovalRow,
   preparePoolApproval,
   signPoolApproval,
 } from "./pool-approvals";
@@ -37,12 +37,6 @@ export type WithdrawalRow = typeof withdrawals.$inferSelect;
 
 /** The role a signer takes in the request of a withdrawal. */
 export type WithdrawalRole = "manager" | "supervisor";
-
-/** The `subject` and `paramsHash` of a pool approval, as the typed data holds them. */
-export interface ApprovalSpec {
-  subjectHex: Hex;
-  paramsHash: Hex;
-}
 
 /**
  * What the manager and the supervisor sign to request a withdrawal: the
@@ -71,7 +65,7 @@ export function cancelWithdrawalApproval(
   return { subjectHex: row.payoutRef as Hex, paramsHash: zeroHash };
 }
 
-const rupiah = (amount: number): string =>
+export const rupiah = (amount: number): string =>
   `Rp${String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
 
 /** Digits only in a day count: the simulated day a notice is written on, `YYYY-MM-DD`. */
@@ -173,14 +167,6 @@ function requireStatus(
 ): void {
   if (!statuses.includes(row.status)) throw new ApiError(409, "INVALID_STATUS");
 }
-
-/** The pool call that asks for the withdrawal, with the signatures of its manager and supervisor. */
-const approvalArg = (row: PoolSignedApprovalRow) => ({
-  signer: getAddress(row.signerAddress),
-  nonce: BigInt(row.nonce),
-  deadline: BigInt(Math.floor(row.deadline.getTime() / 1000)),
-  signature: row.signature as Hex,
-});
 
 /**
  * What the pool must allow for a request to be signed: not paused, the cash
@@ -439,7 +425,7 @@ export interface SigningView {
   cancel: SigningState;
 }
 
-/** Who has signed what for the withdrawals `ids` (a signature counts once given, whether or not a job carries it yet). */
+/** Who has signed what for the withdrawals or changes `ids` (a signature counts once given, whether or not a job carries it yet). */
 export async function signingOf(
   db: Db,
   ids: readonly string[],
@@ -462,8 +448,9 @@ export async function signingOf(
   for (const row of rows) {
     const entry = view.get(row.subjectId);
     if (!entry) continue;
-    if (row.action === "CancelWithdrawal") entry.cancel = "signed";
-    else if (row.role === "manager") entry.manager = "signed";
+    if (row.action === "CancelWithdrawal" || row.action === "CancelChange") {
+      entry.cancel = "signed";
+    } else if (row.role === "manager") entry.manager = "signed";
     else if (row.role === "supervisor") entry.supervisor = "signed";
   }
   return view;

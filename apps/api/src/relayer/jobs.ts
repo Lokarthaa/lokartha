@@ -43,6 +43,9 @@ export const JOB_KINDS = [
   "requestWithdrawal",
   "executeWithdrawal",
   "cancelWithdrawal",
+  "proposeChange",
+  "executeChange",
+  "cancelChange",
 ] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 

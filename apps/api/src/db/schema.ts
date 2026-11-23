@@ -165,13 +165,25 @@ export const koperasiCommitments = pgTable(
       .notNull()
       .references(() => koperasi.id),
     kind: text("kind").notNull(),
+    /** 1 for the commitment the pool was created with; a change to the withdrawal account adds the next. */
+    version: integer("version").notNull().default(1),
+    /** The version the pool holds: a later one turns active only when its change is executed. */
+    active: boolean("active").notNull().default(true),
     saltEnc: text("salt_enc").notNull(),
     commitment: text("commitment").notNull(),
     preimageHash: text("preimage_hash").notNull(),
     createdAt: createdAt(),
   },
   (t) => [
-    unique("koperasi_commitments_koperasi_kind_key").on(t.koperasiId, t.kind),
+    unique("koperasi_commitments_koperasi_kind_version_key").on(
+      t.koperasiId,
+      t.kind,
+      t.version,
+    ),
+    uniqueIndex("koperasi_commitments_active_key")
+      .on(t.koperasiId, t.kind)
+      .where(sql`${t.active}`),
+    check("koperasi_commitments_version_check", sql`${t.version} >= 1`),
   ],
 );
 
@@ -1407,5 +1419,80 @@ export const withdrawals = pgTable(
     check("withdrawals_amount_check", sql`${t.amount} > 0`),
     index("withdrawals_koperasi_idx").on(t.koperasiId, t.createdAt),
     index("withdrawals_status_idx").on(t.status),
+  ],
+);
+
+/** The kinds of delayed change, in the order of the contract's `ChangeKind`. */
+export const CHANGE_KINDS = [
+  "AddSigner",
+  "RemoveSigner",
+  "SetParams",
+  "SetWithdrawalAccount",
+  "SetOffRamp",
+] as const;
+
+export const CHANGE_STATUSES = [
+  "signing",
+  "proposing",
+  "pending",
+  "executing",
+  "executed",
+  "cancelling",
+  "cancelled",
+  "superseded",
+  "rejected",
+] as const;
+
+/**
+ * A delayed change of a koperasi's pool: a signer added or removed, new
+ * parameters, a new withdrawal account or a new off-ramp. The manager and the
+ * supervisor sign, the relayer proposes it to the governance, and it waits out
+ * the delay before the relayer executes it; any signer may cancel it while it
+ * waits. `params` is the validated input (rupiah for amounts, never a wallet
+ * address of a signer); `payload` is what the governance decodes, built once
+ * from it. `status` moves only when a job of the chain is confirmed (or, for a
+ * job that reverted, when the sweeper reads why). `change_id` is the
+ * governance's own, from its `ChangeProposed`.
+ */
+export const poolChanges = pgTable(
+  "pool_changes",
+  {
+    id: id(),
+    koperasiId: uuid("koperasi_id")
+      .notNull()
+      .references(() => koperasi.id),
+    kind: text("kind").notNull(),
+    params: jsonb("params").notNull(),
+    payload: text("payload").notNull(),
+    changeId: text("change_id").unique(),
+    status: text("status").notNull().default("signing"),
+    /** From the governance's `ChangeProposed`: when it lets the change run. */
+    executableAt: timestamp("executable_at", { withTimezone: true }),
+    proposedBy: uuid("proposed_by")
+      .notNull()
+      .references(() => users.id),
+    proposeJobId: uuid("propose_job_id").references(() => relayerJobs.id),
+    executeJobId: uuid("execute_job_id").references(() => relayerJobs.id),
+    cancelJobId: uuid("cancel_job_id").references(() => relayerJobs.id),
+    lastError: text("last_error"),
+    /** Executions that reverted for no reason the governance names, in a row: three reject the change. */
+    executeReverts: integer("execute_reverts").notNull().default(0),
+    /** The status a cancellation started from (always `pending`), which a cancel that reverted goes back to. */
+    statusBeforeCancel: text("status_before_cancel"),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    check("pool_changes_kind_check", inList("kind", CHANGE_KINDS)),
+    check("pool_changes_status_check", inList("status", CHANGE_STATUSES)),
+    check(
+      "pool_changes_status_before_cancel_check",
+      sql`${t.statusBeforeCancel} is null or ${t.statusBeforeCancel} = 'pending'`,
+    ),
+    check("pool_changes_execute_reverts_check", sql`${t.executeReverts} >= 0`),
+    index("pool_changes_koperasi_idx").on(t.koperasiId, t.createdAt),
+    index("pool_changes_status_idx").on(t.status),
   ],
 );

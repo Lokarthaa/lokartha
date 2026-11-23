@@ -103,6 +103,20 @@ const ACTIONS = {
   },
 } as const satisfies Record<PoolApprovalAction, ActionSpec>;
 
+/** The `subject` and `paramsHash` of a pool approval, as the typed data holds them. */
+export interface ApprovalSpec {
+  subjectHex: Hex;
+  paramsHash: Hex;
+}
+
+/** A signed approval as the governance and the pool take it in a call. */
+export const approvalArg = (row: PoolSignedApprovalRow) => ({
+  signer: getAddress(row.signerAddress),
+  nonce: BigInt(row.nonce),
+  deadline: BigInt(Math.floor(row.deadline.getTime() / 1000)),
+  signature: row.signature as Hex,
+});
+
 export interface PoolApprovalContext {
   db: Db;
   config: Pick<ApiConfig, "chain">;

@@ -214,6 +214,18 @@ describe("lokartha_app role", () => {
     expect(await columnPrivilege("koperasi_commitments", "commitment")).toBe(
       false,
     );
+    // A commitment is switched on by its change and never rewritten.
+    expect(await columnPrivilege("koperasi_commitments", "active")).toBe(true);
+    expect(await columnPrivilege("koperasi_commitments", "salt_enc")).toBe(
+      false,
+    );
+    expect(await privilege("pool_changes", "SELECT")).toBe(true);
+    expect(await privilege("pool_changes", "INSERT")).toBe(true);
+    expect(await privilege("pool_changes", "UPDATE")).toBe(false);
+    expect(await columnPrivilege("pool_changes", "status")).toBe(true);
+    for (const column of ["kind", "params", "payload", "proposed_by"]) {
+      expect(await columnPrivilege("pool_changes", column), column).toBe(false);
+    }
   });
 
   it("still updates the tables the app rewrites", async () => {

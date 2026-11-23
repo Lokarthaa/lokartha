@@ -1,4 +1,5 @@
 import { logger } from "../logger";
+import { executeDueChanges, settleRevertedChanges } from "./change-sweep";
 import {
   executeDueWithdrawals,
   requeueSignedRequests,
@@ -17,13 +18,14 @@ interface SweepStep {
 /**
  * What the sweeper does, in order. The first step reads why a reverted call
  * failed, so the second (and the executions of later tasks) see the state it
- * left. Later tasks add their own: the execution of a pending change, and of a
- * recovery.
+ * left. Later tasks add their own: the execution of a recovery.
  */
 const STEPS: readonly SweepStep[] = [
   { name: "withdrawal_reverts", run: settleRevertedWithdrawals },
+  { name: "change_reverts", run: settleRevertedChanges },
   { name: "withdrawal_requests", run: requeueSignedRequests },
   { name: "withdrawal_executions", run: executeDueWithdrawals },
+  { name: "change_executions", run: executeDueChanges },
 ];
 
 /** Rows each step changed, by its name. */

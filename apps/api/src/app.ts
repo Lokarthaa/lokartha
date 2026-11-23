@@ -13,6 +13,7 @@ import { adminRoutes } from "./routes/admin";
 import { applicationRoutes } from "./routes/applications";
 import { approvalRoutes } from "./routes/approvals";
 import { assessmentRoutes } from "./routes/assessment";
+import { changeRoutes } from "./routes/changes";
 import { collectionRoutes } from "./routes/collections";
 import { consentRoutes } from "./routes/consents";
 import { creditReviewRoutes } from "./routes/credit-review";
@@ -111,6 +112,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", notificationRoutes(deps));
   app.route("/", collectionRoutes(deps));
   app.route("/", withdrawalRoutes({ ...deps, client: publicClient }));
+  app.route("/", changeRoutes({ ...deps, client: publicClient }));
   app.route("/", adminRoutes({ ...deps, client: publicClient }));
   app.route(
     "/",

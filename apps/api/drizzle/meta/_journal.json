@@ -288,6 +288,13 @@
       "when": 1795428133337,
       "tag": "0040_withdrawal_recovery",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1795439069852,
+      "tag": "0041_pool_changes",
+      "breakpoints": true
     }
   ]
 }

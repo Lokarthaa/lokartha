@@ -245,7 +245,7 @@ describe("API_ERROR_CODES", () => {
       "INCOMPLETE",
     ]);
     // Listed for the M3e withdrawal, change and recovery routes, which throw them; drop each as its route lands.
-    const pending = new Set(["RECOVERY_COOLDOWN", "RECOVERY_PENDING"]);
+    const pending = new Set(["RECOVERY_PENDING"]);
     const unused = listed.filter(
       (code) => !codes.has(code) && !verifier.has(code) && !pending.has(code),
     );

@@ -54,7 +54,7 @@ async function moveWithdrawal(
 export async function tell(
   tx: Db,
   clock: Clock,
-  row: WithdrawalRow,
+  row: Pick<WithdrawalRow, "koperasiId" | "id">,
   kind: PoolNotificationKind,
   payload: { executableAt?: string; amount?: number } = {},
 ): Promise<void> {

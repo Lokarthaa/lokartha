@@ -5,6 +5,11 @@ import { submitConfirmed } from "../services/applications";
 import { approvalConfirmed } from "../services/approvals";
 import { approveConfirmed } from "../services/approve-job";
 import { recordConfirmed } from "../services/attestations";
+import {
+  cancelChangeConfirmed,
+  executeConfirmed,
+  proposeConfirmed,
+} from "../services/change-handlers";
 import { depositConfirmed } from "../services/deposits";
 import {
   burnConfirmed,
@@ -77,6 +82,9 @@ export function registerJobHandlers(
     executedConfirmed(deployments.mockIdrx),
   );
   registerHandler(registry, "cancelWithdrawal", cancelConfirmed(clock));
+  registerHandler(registry, "proposeChange", proposeConfirmed(clock));
+  registerHandler(registry, "executeChange", executeConfirmed(clock));
+  registerHandler(registry, "cancelChange", cancelChangeConfirmed(clock));
   registerHandler(
     registry,
     "mintToPool",
