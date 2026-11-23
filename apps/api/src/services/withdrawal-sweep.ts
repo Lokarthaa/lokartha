@@ -1,12 +1,13 @@
 import { koperasiPoolAbi } from "@lokartha/shared";
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { getAddress, type PublicClient } from "viem";
+import { getAddress, type Hex, type PublicClient } from "viem";
 import type { Clock } from "../clock";
 import type { Db } from "../db/client";
 import { koperasi, relayerJobs, withdrawals } from "../db/schema";
 import { ApiError } from "../errors";
-import { enqueue } from "../relayer/jobs";
+import { enqueue, type JobRow } from "../relayer/jobs";
 import { audit } from "./audit";
+import { logFailure } from "./log-failure";
 import { tell } from "./withdrawal-handlers";
 import { lockOf, queueRequest, type WithdrawalRow } from "./withdrawals";
 
@@ -24,6 +25,10 @@ export interface SweepDeps {
   clock: Clock;
 }
 
+/** `WithdrawalState.Executed` and `.Cancelled` of the pool. */
+const WITHDRAWAL_EXECUTED = 2;
+const WITHDRAWAL_CANCELLED = 3;
+
 /** Executions that revert in a row, for no reason the pool names, before the withdrawal is blocked. */
 export const MAX_EXECUTE_REVERTS = 3;
 
@@ -34,11 +39,21 @@ export const MAX_EXECUTE_REVERTS = 3;
 function outcomeOf(
   withdrawal: WithdrawalRow,
   reason: string,
+  chainState: number | undefined,
 ): { status: WithdrawalRow["status"]; executeReverts: number } | undefined {
   switch (withdrawal.status) {
     case "requesting":
       return { status: "rejected", executeReverts: withdrawal.executeReverts };
     case "cancelling":
+      // The pool says there was nothing left to cancel: it was cancelled already, or it went through.
+      if (chainState === WITHDRAWAL_CANCELLED) {
+        return {
+          status: "cancelled",
+          executeReverts: withdrawal.executeReverts,
+        };
+      }
+      // Executed on chain: the execution's own job tells the rest.
+      if (chainState === WITHDRAWAL_EXECUTED) return undefined;
       // The cancellation did not happen: the withdrawal is what it was, and can be cancelled again.
       return {
         status:
@@ -64,6 +79,103 @@ function outcomeOf(
   }
 }
 
+/** The job column that holds the call a withdrawal in `status` is waiting on. */
+const WAITING_JOB = {
+  requesting: "requestJobId",
+  executing: "executeJobId",
+  cancelling: "cancelJobId",
+} as const;
+
+/** A withdrawal waiting on a call, and that call, as they were read together. */
+export interface StuckWithdrawal {
+  withdrawal: WithdrawalRow;
+  job: JobRow;
+}
+
+/**
+ * Settles one withdrawal against its reverted job. `stuck` is a snapshot that
+ * may be old: under the withdrawal's lock the row is read again, and nothing
+ * changes unless it is still in the same status and still waits on that very
+ * job (a retry or a cancellation may have moved it on since). The count of
+ * unnamed execution reverts is taken from the locked row. Returns whether the
+ * withdrawal changed.
+ */
+export async function settleStuckWithdrawal(
+  deps: Pick<SweepDeps, "db" | "clock" | "client">,
+  stuck: StuckWithdrawal,
+): Promise<boolean> {
+  const { db, clock, client } = deps;
+  const { job } = stuck;
+  const status = stuck.withdrawal.status;
+  if (
+    status !== "requesting" &&
+    status !== "executing" &&
+    status !== "cancelling"
+  ) {
+    return false;
+  }
+  const column = WAITING_JOB[status];
+  const error = job.lastError ?? "";
+  // Asked before the transaction, which must not wait on the chain.
+  const chainState =
+    status === "cancelling" && error === "WithdrawalNotPending"
+      ? Number(
+          (
+            await client.readContract({
+              address: getAddress(job.toAddress),
+              abi: koperasiPoolAbi,
+              functionName: "getWithdrawal",
+              args: [stuck.withdrawal.payoutRef as Hex],
+            })
+          )[3],
+        )
+      : undefined;
+  return db.transaction(async (tx) => {
+    await tx.execute(lockOf(stuck.withdrawal.id));
+    const [current] = await tx
+      .select()
+      .from(withdrawals)
+      .where(eq(withdrawals.id, stuck.withdrawal.id));
+    if (current?.status !== status || current[column] !== job.id) return false;
+    const outcome = outcomeOf(current, error, chainState);
+    if (!outcome) return false;
+    const [row] = await tx
+      .update(withdrawals)
+      .set({
+        status: outcome.status,
+        executeReverts: outcome.executeReverts,
+        statusBeforeCancel: null,
+        lastError: error || null,
+        updatedAt: sql`now()`,
+      })
+      .where(
+        and(
+          eq(withdrawals.id, current.id),
+          eq(withdrawals.status, status),
+          eq(withdrawals[column], job.id),
+        ),
+      )
+      .returning();
+    if (!row) return false;
+    await audit(tx, {
+      actorUserId: null,
+      action: `withdrawal.${outcome.status}`,
+      objectType: "withdrawal",
+      objectId: row.id,
+      meta: { koperasiId: row.koperasiId, jobId: job.id, error },
+    });
+    if (outcome.status === "blocked" && status === "executing") {
+      await tell(tx, clock, row, "withdrawal_blocked");
+    }
+    if (outcome.status === "cancelled") {
+      await tell(tx, clock, row, "withdrawal_cancelled", {
+        amount: row.amount,
+      });
+    }
+    return true;
+  });
+}
+
 /**
  * Reads what a reverted job of a withdrawal said, which no handler sees (a
  * handler runs only for a confirmed job), and leaves the withdrawal where it
@@ -77,15 +189,17 @@ function outcomeOf(
  *   to `pending` the same way, but the third such revert in a row makes it
  *   `blocked`, with the error kept, so that it can be cancelled.
  * - `cancelWithdrawal` reverted: back to the status it had (`pending` or
- *   `blocked`); the next cancellation is queued under a key of its own.
+ *   `blocked`); the next cancellation is queued under a key of its own. When
+ *   the pool says `WithdrawalNotPending`, its own state decides: cancelled
+ *   already (`cancelled`), executed (left to the execution's job), else as above.
  *
+ * A withdrawal that fails to settle is logged and does not stop the others.
  * Returns how many withdrawals changed.
  */
 export async function settleRevertedWithdrawals(
-  deps: Pick<SweepDeps, "db" | "clock">,
+  deps: Pick<SweepDeps, "db" | "clock" | "client">,
 ): Promise<number> {
-  const { db, clock } = deps;
-  const stuck = await db
+  const stuck = await deps.db
     .select({ withdrawal: withdrawals, job: relayerJobs })
     .from(withdrawals)
     .innerJoin(
@@ -99,42 +213,12 @@ export async function settleRevertedWithdrawals(
       ),
     );
   let changed = 0;
-  for (const { withdrawal, job } of stuck) {
-    const error = job.lastError ?? "";
-    const outcome = outcomeOf(withdrawal, error);
-    if (!outcome) continue;
-    const moved = await db.transaction(async (tx) => {
-      await tx.execute(lockOf(withdrawal.id));
-      const [row] = await tx
-        .update(withdrawals)
-        .set({
-          status: outcome.status,
-          executeReverts: outcome.executeReverts,
-          statusBeforeCancel: null,
-          lastError: error || null,
-          updatedAt: sql`now()`,
-        })
-        .where(
-          and(
-            eq(withdrawals.id, withdrawal.id),
-            eq(withdrawals.status, withdrawal.status),
-          ),
-        )
-        .returning();
-      if (!row) return false;
-      await audit(tx, {
-        actorUserId: null,
-        action: `withdrawal.${outcome.status}`,
-        objectType: "withdrawal",
-        objectId: row.id,
-        meta: { koperasiId: row.koperasiId, jobId: job.id, error },
-      });
-      if (outcome.status === "blocked" && withdrawal.status === "executing") {
-        await tell(tx, clock, row, "withdrawal_blocked");
-      }
-      return true;
-    });
-    if (moved) changed += 1;
+  for (const item of stuck) {
+    try {
+      if (await settleStuckWithdrawal(deps, item)) changed += 1;
+    } catch (error) {
+      logFailure("withdrawal_settle_failed", item.withdrawal.id, error);
+    }
   }
   return changed;
 }
@@ -159,8 +243,10 @@ export async function requeueSignedRequests(deps: SweepDeps): Promise<number> {
       const { jobId } = await queueRequest(deps, withdrawal, getAddress(pool));
       if (jobId) queued += 1;
     } catch (error) {
-      // Paused, or the cash is not there: not now. Anything else is the step's to report.
-      if (!(error instanceof ApiError && error.status === 409)) throw error;
+      // Paused, or the cash is not there: not now. Anything else is logged, and the rest go on.
+      if (!(error instanceof ApiError && error.status === 409)) {
+        logFailure("withdrawal_requeue_failed", withdrawal.id, error);
+      }
     }
   }
   return queued;

@@ -12,6 +12,7 @@ import {
   it,
 } from "vitest";
 import {
+  auditLog,
   fiatAccounts,
   fiatLedger,
   koperasiMembers,
@@ -25,6 +26,7 @@ import { assertLedgerConsistent } from "../fiat/ledger";
 import { enqueue } from "../relayer/jobs";
 import { sweepDeadlines } from "../services/deadline-sweeper";
 import { signPoolApproval } from "../services/pool-approvals";
+import { settleStuckWithdrawal } from "../services/withdrawal-sweep";
 import { withdrawalApproval } from "../services/withdrawals";
 import { ADMIN_DID, bindTestWallet } from "../test/app";
 import { type TestChain, testChain } from "../test/chain";
@@ -888,6 +890,13 @@ describe.skipIf(skip)("pool withdrawals", () => {
     // Not yet reverted: nothing to retry. Nobody but an admin may.
     const retryPath = `/admin/withdrawals/${created.id}/retry-burn`;
     expect((await flow.t.call(ADMIN_DID, "POST", retryPath)).status).toBe(409);
+    // A burn that may still be mined (needs_reconcile) is not queued a second time.
+    await flow.t.admin
+      .update(relayerJobs)
+      .set({ status: "needs_reconcile" })
+      .where(eq(relayerJobs.id, burn?.id ?? ""));
+    expect((await flow.t.call(ADMIN_DID, "POST", retryPath)).status).toBe(409);
+    expect((await row(created.id)).burnJobId).toBe(burn?.id);
     await flow.t.admin
       .update(relayerJobs)
       .set({ status: "reverted", lastError: "TransactionReverted" })
@@ -926,6 +935,12 @@ describe.skipIf(skip)("pool withdrawals", () => {
       keccak256(stringToBytes(key)),
     );
     expect((await row(created.id)).burnJobId).toBe(jobId);
+    const audits = await flow.t.db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.action, "withdrawal.burn_retried"));
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({ objectId: created.id });
     // The burn is on its way: a second retry has nothing to do.
     expect((await flow.t.call(ADMIN_DID, "POST", retryPath)).status).toBe(409);
 
@@ -1022,5 +1037,92 @@ describe.skipIf(skip)("pool withdrawals", () => {
     expect(response.status).toBe(409);
     expect(await json(response)).toEqual({ error: "APPROVAL_USED" });
     expect(await statusOf(created.id)).toBe("signing");
+  });
+  it("changes nothing for a snapshot of a reverted job the withdrawal has moved on from", async () => {
+    const s = await funded();
+    const created = await pending(s);
+    await executionReverted(s, created.id, "TransactionReverted");
+    // The snapshot the sweeper read: executing, waiting on a reverted job.
+    const [stuck] = await flow.t.db
+      .select({ withdrawal: withdrawals, job: relayerJobs })
+      .from(withdrawals)
+      .innerJoin(relayerJobs, eq(relayerJobs.id, withdrawals.executeJobId))
+      .where(eq(withdrawals.id, created.id));
+    if (!stuck) throw new Error("no snapshot");
+    // Meanwhile the withdrawal went on: a new execution is live.
+    const live = await enqueue(flow.t.db, {
+      kind: "executeWithdrawal",
+      idempotencyKey: `withdraw-exec:${created.id}:${stuck.job.id}`,
+      sender: "relayer",
+      address: s.pool,
+      abi: "koperasiPool",
+      functionName: "executeWithdrawal",
+      args: [stuck.withdrawal.payoutRef],
+      koperasiId: s.koperasiId,
+    });
+    await flow.t.admin
+      .update(withdrawals)
+      .set({ executeJobId: live.id, executeReverts: 0 })
+      .where(eq(withdrawals.id, created.id));
+
+    const deps = {
+      db: flow.t.db,
+      client: flow.clients.public,
+      clock: flow.t.clock,
+    };
+    expect(await settleStuckWithdrawal(deps, stuck)).toBe(false);
+    expect(await row(created.id)).toMatchObject({
+      status: "executing",
+      executeJobId: live.id,
+      executeReverts: 0,
+    });
+    // And it also did not move when the row left `executing` altogether.
+    await flow.t.admin
+      .update(withdrawals)
+      .set({ status: "pending" })
+      .where(eq(withdrawals.id, created.id));
+    expect(await settleStuckWithdrawal(deps, stuck)).toBe(false);
+    expect(await statusOf(created.id)).toBe("pending");
+  });
+
+  it("asks the pool what became of a cancellation that reverted as not pending", async () => {
+    const s = await funded();
+    const gone = await pending(s);
+    const paid = await pending(s);
+    expect((await cancel(s, gone.id, "officer")).status).toBe(202);
+    await flow.drainAll();
+    expect(await statusOf(gone.id)).toBe("cancelled");
+    await flow.advanceDays(2);
+    await sweep();
+    await flow.drainAll();
+    expect(await statusOf(paid.id)).toBe("paid");
+    const waiting = await pending(s);
+
+    // Each of the three is `cancelling` on a cancellation the pool refused as not pending.
+    for (const id of [gone.id, paid.id, waiting.id]) {
+      const job = await revertedJob(
+        s,
+        "cancelWithdrawal",
+        "WithdrawalNotPending",
+      );
+      await flow.t.admin
+        .update(withdrawals)
+        .set({
+          status: "cancelling",
+          statusBeforeCancel: "pending",
+          cancelJobId: job.id,
+        })
+        .where(eq(withdrawals.id, id));
+    }
+    expect(await sweep()).toMatchObject({ withdrawal_reverts: 2 });
+    // Cancelled on chain already: it is cancelled here too.
+    expect(await statusOf(gone.id)).toBe("cancelled");
+    // Executed on chain: left for the execution's own path.
+    expect(await statusOf(paid.id)).toBe("cancelling");
+    // Still pending on chain: back where it was.
+    expect(await row(waiting.id)).toMatchObject({
+      status: "pending",
+      lastError: "WithdrawalNotPending",
+    });
   });
 });
