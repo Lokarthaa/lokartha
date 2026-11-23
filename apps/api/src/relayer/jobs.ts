@@ -46,6 +46,8 @@ export const JOB_KINDS = [
   "proposeChange",
   "executeChange",
   "cancelChange",
+  "executeRecovery",
+  "cancelRecovery",
 ] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 

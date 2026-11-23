@@ -244,8 +244,8 @@ describe("API_ERROR_CODES", () => {
       "MALFORMED_DATA",
       "INCOMPLETE",
     ]);
-    // Listed for the M3e withdrawal, change and recovery routes, which throw them; drop each as its route lands.
-    const pending = new Set(["RECOVERY_PENDING"]);
+    // Codes listed ahead of the route that throws them; drop each as its route lands.
+    const pending = new Set<string>();
     const unused = listed.filter(
       (code) => !codes.has(code) && !verifier.has(code) && !pending.has(code),
     );

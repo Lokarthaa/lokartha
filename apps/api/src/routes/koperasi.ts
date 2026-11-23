@@ -41,7 +41,7 @@ const ConfirmPool = z.object({
 const Uuid = z.uuid();
 
 /** The koperasi named in the path, for an admin only: everyone else, and a missing koperasi, get 404. */
-async function adminTarget(
+export async function adminTarget(
   vars: AppEnv["Variables"],
   id: string,
 ): Promise<typeof koperasi.$inferSelect> {

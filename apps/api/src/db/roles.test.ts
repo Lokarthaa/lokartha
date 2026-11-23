@@ -226,6 +226,21 @@ describe("lokartha_app role", () => {
     for (const column of ["kind", "params", "payload", "proposed_by"]) {
       expect(await columnPrivilege("pool_changes", column), column).toBe(false);
     }
+    expect(await privilege("pool_recoveries", "SELECT")).toBe(true);
+    expect(await privilege("pool_recoveries", "INSERT")).toBe(true);
+    expect(await privilege("pool_recoveries", "UPDATE")).toBe(false);
+    expect(await columnPrivilege("pool_recoveries", "status")).toBe(true);
+    expect(await columnPrivilege("pool_recoveries", "old_signers")).toBe(true);
+    for (const column of [
+      "koperasi_id",
+      "new_signers",
+      "calldata_hash",
+      "proposed_by",
+    ]) {
+      expect(await columnPrivilege("pool_recoveries", column), column).toBe(
+        false,
+      );
+    }
   });
 
   it("still updates the tables the app rewrites", async () => {

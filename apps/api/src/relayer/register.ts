@@ -17,6 +17,10 @@ import {
   termsConfirmed,
 } from "../services/disbursement";
 import { recoveryConfirmed } from "../services/loan-recovery";
+import {
+  recoveryCancelledConfirmed,
+  recoveryExecutedConfirmed,
+} from "../services/recovery-handlers";
 import { repaymentConfirmed } from "../services/repayments";
 import {
   cancelConfirmed,
@@ -85,6 +89,16 @@ export function registerJobHandlers(
   registerHandler(registry, "proposeChange", proposeConfirmed(clock));
   registerHandler(registry, "executeChange", executeConfirmed(clock));
   registerHandler(registry, "cancelChange", cancelChangeConfirmed(clock));
+  registerHandler(
+    registry,
+    "executeRecovery",
+    recoveryExecutedConfirmed(clock),
+  );
+  registerHandler(
+    registry,
+    "cancelRecovery",
+    recoveryCancelledConfirmed(clock),
+  );
   registerHandler(
     registry,
     "mintToPool",

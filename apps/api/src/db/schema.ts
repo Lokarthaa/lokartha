@@ -1496,3 +1496,96 @@ export const poolChanges = pgTable(
     index("pool_changes_status_idx").on(t.status),
   ],
 );
+
+export const RECOVERY_STATUSES = [
+  "proposed",
+  "pending",
+  "executing",
+  "executed",
+  "cancelling",
+  "cancelled",
+  "rejected",
+] as const;
+
+/** The statuses in which a recovery is still open: a koperasi has at most one. */
+export const OPEN_RECOVERY_STATUSES = [
+  "proposed",
+  "pending",
+  "executing",
+  "cancelling",
+] as const;
+
+/** The users a recovery names for each role, as the admin chose them. */
+export interface RecoverySigners {
+  officers: string[];
+  managers: string[];
+  supervisors: string[];
+}
+
+/**
+ * An emergency replacement of a koperasi's whole signer set. The admin's wallet
+ * sends `proposeRecovery`; the row is made when the API prepares that call
+ * (`proposed`, with the hash of its calldata) and moves on when the API reads
+ * the admin's receipt (`pending`). A manager or supervisor of the old set may
+ * cancel it while it waits; the relayer executes it once the delay is over.
+ * `new_signers` are users (never wallets); `old_signers` are the users who
+ * signed for the koperasi when the proposal was recorded, for the notices.
+ * `status` moves only when a job of the chain is confirmed (or, for a job that
+ * reverted, when the sweeper reads why).
+ */
+export const poolRecoveries = pgTable(
+  "pool_recoveries",
+  {
+    id: id(),
+    koperasiId: uuid("koperasi_id")
+      .notNull()
+      .references(() => koperasi.id),
+    newSigners: jsonb("new_signers").$type<RecoverySigners>().notNull(),
+    oldSigners: jsonb("old_signers").$type<string[]>(),
+    /** keccak256 of the `proposeRecovery` calldata the API prepared: the admin's transaction must carry exactly it. */
+    calldataHash: text("calldata_hash").notNull(),
+    /** From the governance's `RecoveryProposed`. */
+    recoveryId: text("recovery_id").unique(),
+    status: text("status").notNull().default("proposed"),
+    executableAt: timestamp("executable_at", { withTimezone: true }),
+    proposedBy: uuid("proposed_by")
+      .notNull()
+      .references(() => users.id),
+    /** The admin's transaction that proposed it; one transaction proposes one recovery. */
+    txHash: text("tx_hash").unique(),
+    executeJobId: uuid("execute_job_id").references(() => relayerJobs.id),
+    cancelJobId: uuid("cancel_job_id").references(() => relayerJobs.id),
+    lastError: text("last_error"),
+    /** Executions that reverted for no reason the governance names, in a row: three reject the recovery. */
+    executeReverts: integer("execute_reverts").notNull().default(0),
+    /** The status a cancellation started from (always `pending`), which a cancel that reverted goes back to. */
+    statusBeforeCancel: text("status_before_cancel"),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    check("pool_recoveries_status_check", inList("status", RECOVERY_STATUSES)),
+    check(
+      "pool_recoveries_status_before_cancel_check",
+      sql`${t.statusBeforeCancel} is null or ${t.statusBeforeCancel} = 'pending'`,
+    ),
+    check(
+      "pool_recoveries_execute_reverts_check",
+      sql`${t.executeReverts} >= 0`,
+    ),
+    check(
+      "pool_recoveries_recorded_check",
+      sql`${t.status} = 'proposed' or (${t.recoveryId} is not null and ${t.txHash} is not null and ${t.executableAt} is not null and ${t.oldSigners} is not null)`,
+    ),
+    // One open recovery per koperasi, whatever two requests race to do.
+    uniqueIndex("pool_recoveries_open_key")
+      .on(t.koperasiId)
+      .where(
+        sql`${t.status} in ('proposed', 'pending', 'executing', 'cancelling')`,
+      ),
+    index("pool_recoveries_koperasi_idx").on(t.koperasiId, t.createdAt),
+    index("pool_recoveries_status_idx").on(t.status),
+  ],
+);

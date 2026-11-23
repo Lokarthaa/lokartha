@@ -140,7 +140,7 @@ export const POOL_MESSAGES: Record<PoolNotificationKind, string> = {
 };
 
 /** The active officers, managers and supervisors of a koperasi: everyone who signs for it. */
-async function signersOf(tx: Db, koperasiId: string): Promise<string[]> {
+export async function signersOf(tx: Db, koperasiId: string): Promise<string[]> {
   const rows = await tx
     .selectDistinct({ userId: koperasiMembers.userId })
     .from(koperasiMembers)
@@ -166,6 +166,8 @@ export interface PoolNotice {
   subjectId: string;
   /** The simulated day, `YYYY-MM-DD`. */
   simDay: string;
+  /** Who is told, when not every current signer: the users, as ids. */
+  recipients?: readonly string[];
   payload: {
     /** When the pool lets it run, as an ISO time. */
     executableAt?: string;
@@ -185,7 +187,8 @@ export async function notifyPoolSigners(
   tx: Db,
   notice: PoolNotice,
 ): Promise<number> {
-  const recipients = await signersOf(tx, notice.koperasiId);
+  const recipients =
+    notice.recipients ?? (await signersOf(tx, notice.koperasiId));
   if (recipients.length === 0) return 0;
   const { executableAt, amount } = notice.payload;
   const payload = {
