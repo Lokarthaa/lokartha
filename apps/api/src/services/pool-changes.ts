@@ -4,7 +4,7 @@ import { type Address, getAddress, type Hex } from "viem";
 import type { ApiConfig } from "../config";
 import type { Db } from "../db/client";
 import { koperasiMembers, poolChanges, users } from "../db/schema";
-import { ApiError, InvalidRequest } from "../errors";
+import { ApiError, InvalidRequest, NotFound } from "../errors";
 import { enqueue } from "../relayer/jobs";
 import { lower } from "../util/values";
 import { signerMismatch } from "./approval-signing";
@@ -21,6 +21,7 @@ import {
   payloadAddress,
   payloadRef,
   refPayload,
+  SIGNER_ROLE_CODES,
   signerPayload,
 } from "./change-payloads";
 import {
@@ -98,6 +99,52 @@ function subjectOf(row: ChangeRow): Subject {
   };
 }
 
+/** The most signers a role can have on chain (the contract's `MAX_SIGNERS_PER_ROLE`). */
+const MAX_SIGNERS_PER_ROLE = 10;
+const ROLE_OF_CODE: Record<number, ChangeSignerRole> = {
+  1: "officer",
+  2: "manager",
+  3: "supervisor",
+};
+
+/**
+ * How many of the koperasi's active members with `role` hold that role on
+ * chain now, apart from `exceptUserId`. The governance has no count to read, so
+ * this is the best the API can know: the members it has, asked one by one.
+ */
+async function signersWith(
+  ctx: Pick<ChangeContext, "db" | "client">,
+  governance: Address,
+  koperasiId: string,
+  role: ChangeSignerRole,
+  exceptUserId?: string,
+): Promise<number> {
+  const members = await ctx.db
+    .selectDistinct({ userId: users.id, wallet: users.walletAddress })
+    .from(koperasiMembers)
+    .innerJoin(users, eq(users.id, koperasiMembers.userId))
+    .where(
+      and(
+        eq(koperasiMembers.koperasiId, koperasiId),
+        eq(koperasiMembers.status, "active"),
+        eq(koperasiMembers.role, MEMBER_ROLE[role]),
+      ),
+    );
+  const held = await Promise.all(
+    members
+      .filter((member) => member.wallet && member.userId !== exceptUserId)
+      .map((member) =>
+        ctx.client.readContract({
+          address: governance,
+          abi: poolGovernanceAbi,
+          functionName: "roleOf",
+          args: [getAddress(member.wallet as string)],
+        }),
+      ),
+  );
+  return held.filter((code) => Number(code) === SIGNER_ROLE_CODES[role]).length;
+}
+
 /**
  * Reads the chain and the koperasi for what the kind needs, and refuses with
  * `fail()` when it does not hold:
@@ -145,9 +192,21 @@ async function requireHolds(
       );
     if (!member || lower(member.wallet) !== lower(address)) throw fail();
     if ((await roleOf(address)) !== 0) throw fail();
+    const count = await signersWith(ctx, governance, subject.koperasiId, role);
+    if (count >= MAX_SIGNERS_PER_ROLE) throw fail();
   } else if (subject.kind === "RemoveSigner") {
     if (!subject.address) throw new Error("incomplete subject");
-    if ((await roleOf(subject.address)) === 0) throw fail();
+    const role = ROLE_OF_CODE[await roleOf(subject.address)];
+    if (!role) throw fail();
+    // The last signer of a role stays: the governance would refuse its removal 72 hours from now.
+    const others = await signersWith(
+      ctx,
+      governance,
+      subject.koperasiId,
+      role,
+      subject.userId,
+    );
+    if (others === 0) throw fail();
   } else if (subject.kind === "SetOffRamp") {
     if (!subject.address) throw new Error("incomplete subject");
     const isPool = await ctx.client.readContract({
@@ -203,16 +262,22 @@ async function build(
 ): Promise<{ params: Record<string, unknown>; payload: Hex | null }> {
   switch (input.kind) {
     case "AddSigner": {
-      const wallet = await walletOf(ctx.db, input.userId);
-      if (!wallet) {
-        const [exists] = await ctx.db
-          .select({ id: users.id })
-          .from(users)
-          .where(eq(users.id, input.userId));
-        throw exists
-          ? new ApiError(422, "SIGNER_WALLET_MISSING")
-          : new InvalidRequest();
-      }
+      // The membership first: whether a user exists is not something to learn from the answer.
+      const [member] = await ctx.db
+        .select({ wallet: users.walletAddress })
+        .from(koperasiMembers)
+        .innerJoin(users, eq(users.id, koperasiMembers.userId))
+        .where(
+          and(
+            eq(koperasiMembers.userId, input.userId),
+            eq(koperasiMembers.koperasiId, koperasiId),
+            eq(koperasiMembers.status, "active"),
+            eq(koperasiMembers.role, MEMBER_ROLE[input.role]),
+          ),
+        );
+      if (!member) throw new InvalidRequest();
+      if (!member.wallet) throw new ApiError(422, "SIGNER_WALLET_MISSING");
+      const wallet = getAddress(member.wallet);
       const subject: Subject = {
         koperasiId,
         kind: input.kind,
@@ -319,6 +384,45 @@ function describe(row: ChangeRow): string {
     case "SetOffRamp":
       return `Setujui penggantian tujuan pencairan penarikan kas koperasi. ${tail}`;
   }
+}
+
+/**
+ * The slot of a proposal the user signs: the manager's or the supervisor's. A
+ * user who holds both roles in the koperasi signs the one the wallet holds on
+ * chain, so the answer does not depend on the order of the rows. Anyone who
+ * holds neither is a 404.
+ */
+export async function proposalSlot(
+  ctx: Pick<ChangeContext, "db" | "client">,
+  koperasiId: string,
+  userId: string,
+): Promise<ChangeRole> {
+  const rows = await ctx.db
+    .select({ role: koperasiMembers.role })
+    .from(koperasiMembers)
+    .where(
+      and(
+        eq(koperasiMembers.userId, userId),
+        eq(koperasiMembers.koperasiId, koperasiId),
+        eq(koperasiMembers.status, "active"),
+      ),
+    );
+  const manager = rows.some((row) => row.role === "koperasi_manager");
+  const supervisor = rows.some((row) => row.role === "koperasi_supervisor");
+  if (!manager && !supervisor) throw new NotFound();
+  if (manager !== supervisor) return manager ? "manager" : "supervisor";
+  const wallet = await walletOf(ctx.db, userId);
+  if (!wallet) return "manager";
+  const { governance } = await poolOf(ctx.db, koperasiId);
+  const onChain = await ctx.client.readContract({
+    address: governance,
+    abi: poolGovernanceAbi,
+    functionName: "roleOf",
+    args: [wallet],
+  });
+  return Number(onChain) === SIGNER_ROLE_CODES.supervisor
+    ? "supervisor"
+    : "manager";
 }
 
 /** What the manager or the supervisor is asked to sign to propose the change. */

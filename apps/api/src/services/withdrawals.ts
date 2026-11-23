@@ -77,6 +77,14 @@ export const simDayOf = (clock: Clock): string =>
 export const lockOf = (id: string): ReturnType<typeof sql> =>
   sql`select pg_advisory_xact_lock(hashtext(${`withdrawal:${id}`}))`;
 
+/**
+ * Held while a koperasi's payout destination changes or a withdrawal is sent
+ * on: the sweeper takes it before it queues an execution of either, so the two
+ * never pass each other.
+ */
+export const payoutLockOf = (koperasiId: string): ReturnType<typeof sql> =>
+  sql`select pg_advisory_xact_lock(hashtext(${`payout:${koperasiId}`}))`;
+
 /** What the chain says of a koperasi's pool now. */
 interface PoolState {
   pool: Address;

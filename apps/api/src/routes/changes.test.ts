@@ -310,8 +310,9 @@ describe.skipIf(skip)("pool changes", () => {
     status: "proposing" | "pending" | "executing" | "cancelling",
     column?: "proposeJobId" | "executeJobId" | "cancelJobId",
     jobId?: string,
+    body: unknown = { kind: "SetWithdrawalAccount" },
   ): Promise<Created> {
-    const change = await created(s, { kind: "SetWithdrawalAccount" });
+    const change = await created(s, body);
     await flow.t.admin
       .update(poolChanges)
       .set({
@@ -328,6 +329,31 @@ describe.skipIf(skip)("pool changes", () => {
       .where(eq(poolChanges.id, change.id));
     return change;
   }
+  /** A withdrawal asked for and signed through the routes, waiting in the pool. */
+  async function requestedWithdrawal(s: PoolSetup): Promise<string> {
+    const asked = await flow.t.call(
+      s.managerDid,
+      "POST",
+      `/koperasi/${s.koperasiId}/withdrawals`,
+      { amount: AMOUNT },
+    );
+    expect(asked.status).toBe(201);
+    const { id } = await json<{ id: string }>(asked);
+    const path = `/koperasi/${s.koperasiId}/withdrawals/${id}`;
+    expect((await approve(s.managerDid, s.managerKey, path)).status).toBe(202);
+    expect((await approve(s.supervisorDid, s.supervisorKey, path)).status).toBe(
+      202,
+    );
+    await flow.drainAll();
+    return id;
+  }
+  const withdrawalStatus = async (id: string): Promise<string | undefined> =>
+    (
+      await flow.t.db
+        .select({ status: withdrawals.status })
+        .from(withdrawals)
+        .where(eq(withdrawals.id, id))
+    )[0]?.status;
   async function stubWithdrawal(
     s: PoolSetup,
     status: "executing" | "paying_out" | "paid",
@@ -548,42 +574,153 @@ describe.skipIf(skip)("pool changes", () => {
     expect(await roleOf(s, officer.address)).toBe(0);
   });
 
-  it("rejects the removal of the last signer of a role after three reverted executions", async () => {
+  it("refuses to remove the last signer of a role with 400, and keeps one that can go", async () => {
     const s = await funded();
     const manager = await flow.t.userId(s.managerDid);
-    const change = await proposed(s, { kind: "RemoveSigner", userId: manager });
+    const sole = await create(s, { kind: "RemoveSigner", userId: manager });
+    expect(sole.status).toBe(400);
+    expect(await json(sole)).toEqual({ error: "INVALID_REQUEST" });
+    const supervisor = await flow.t.userId(s.supervisorDid);
+    expect(
+      (await create(s, { kind: "RemoveSigner", userId: supervisor })).status,
+    ).toBe(400);
+    // With a second manager on chain either may go.
+    const second = await addedSigner(s, "manager");
+    expect(
+      (await create(s, { kind: "RemoveSigner", userId: second.userId })).status,
+    ).toBe(201);
+    // A proposal that was fine when asked for is refused again when it is signed after the other went.
+    const removeFirst = await created(s, {
+      kind: "RemoveSigner",
+      userId: manager,
+    });
+    const removeSecond = await proposed(s, {
+      kind: "RemoveSigner",
+      userId: second.userId,
+    });
+    await executed(removeSecond.id);
+    const prepared = await flow.t.call(
+      s.managerDid,
+      "POST",
+      `${base(s)}/${removeFirst.id}/prepare`,
+    );
+    expect(prepared.status).toBe(409);
+    expect(await json(prepared)).toEqual({ error: "STALE_DATA" });
+  });
+
+  it("rejects at once a change the governance refuses for a reason that waiting does not cure", async () => {
+    const s = await funded();
+    const member = await newMember(s, "officer");
+    // Two changes add the same member: the second cannot run once the first has.
+    const body = { kind: "AddSigner", userId: member.userId, role: "officer" };
+    const first = await proposed(s, body);
+    const second = await proposed(s, body);
     await flow.advanceDays(3);
-    // The governance refuses it each time (it is the only manager): the sweeper tries three times.
-    for (const settled of [0, 1, 1]) {
-      expect(await sweep()).toMatchObject({
-        change_reverts: settled,
-        change_executions: 1,
-      });
-      expect(await flow.drainRaw()).toMatchObject({ reverted: 1 });
-      expect(await statusOf(change.id)).toBe("executing");
-    }
+    expect(await sweep()).toMatchObject({ change_executions: 2 });
+    expect(await flow.drainRaw()).toMatchObject({ reverted: 1 });
+    expect(await roleOf(s, member.address)).toBe(1);
     expect(await sweep()).toMatchObject({
       change_reverts: 1,
       change_executions: 0,
     });
-    expect(await row(change.id)).toMatchObject({
-      status: "rejected",
-      lastError: "InvalidSignerCount",
-      executeReverts: 3,
+    const settled = await Promise.all([row(first.id), row(second.id)]);
+    expect(settled.map((x) => x.status).sort()).toEqual([
+      "executed",
+      "rejected",
+    ]);
+    expect(settled.find((x) => x.status === "rejected")).toMatchObject({
+      lastError: "SignerAlreadyRegistered",
+      executeReverts: 0,
     });
-    expect(await roleOf(s, privateKeyToAccount(s.managerKey).address)).toBe(2);
-    // The retries went under keys of their own.
-    const keys = (
-      await flow.t.db
-        .select({ key: relayerJobs.idempotencyKey })
-        .from(relayerJobs)
-        .where(eq(relayerJobs.kind, "executeChange"))
-    ).map((x) => x.key);
-    expect(keys).toHaveLength(3);
-    expect(keys).toContain(`change-exec:${change.id}`);
+  });
+
+  it("rejects a change on the third execution that reverts for no reason the governance names", async () => {
+    const s = await funded();
+    for (const [reverts, status] of [
+      [1, "pending"],
+      [2, "rejected"],
+    ] as const) {
+      const job = await revertedJob(s, "executeChange", "TransactionReverted");
+      const change = await stubbed(s, "executing", "executeJobId", job.id);
+      await flow.t.admin
+        .update(poolChanges)
+        .set({ executeReverts: reverts })
+        .where(eq(poolChanges.id, change.id));
+      await flow.t.admin
+        .update(poolChanges)
+        .set({ executableAt: new Date(FLOW_NOW_MS + 30 * 86_400_000) })
+        .where(eq(poolChanges.id, change.id));
+      expect(await sweep()).toMatchObject({ change_reverts: 1 });
+      expect(await row(change.id)).toMatchObject({
+        status,
+        executeReverts: reverts + 1,
+        lastError: "TransactionReverted",
+      });
+    }
+  });
+
+  it("keeps a due withdrawal waiting while a payout destination change executes, and sends it after", async () => {
+    const s = await funded();
+    const asked = await requestedWithdrawal(s);
+    const change = await stubbed(s, "executing", undefined, undefined, {
+      kind: "SetOffRamp",
+      address: privateKeyToAccount(generatePrivateKey()).address,
+    });
+    await flow.advanceDays(3);
+    expect(await sweep()).toMatchObject({ withdrawal_executions: 0 });
+    expect(await withdrawalStatus(asked)).toBe("pending");
+    await flow.t.admin
+      .update(poolChanges)
+      .set({ status: "executed" })
+      .where(eq(poolChanges.id, change.id));
+    expect(await sweep()).toMatchObject({ withdrawal_executions: 1 });
+    expect(await withdrawalStatus(asked)).toBe("executing");
+  });
+
+  it("voids what a removed signer signed and no job carries", async () => {
+    const s = await funded();
+    const second = await addedSigner(s, "manager");
+    // The second manager signs a proposal; the supervisor has not.
+    const open = await created(s, { kind: "SetParams", params: PARAMS });
     expect(
-      keys.filter((key) => key.startsWith(`change-exec:${change.id}:`)),
-    ).toHaveLength(2);
+      (await approve(second.did, second.key, `${base(s)}/${open.id}`)).status,
+    ).toBe(202);
+    const removal = await proposed(s, {
+      kind: "RemoveSigner",
+      userId: second.userId,
+    });
+    await executed(removal.id);
+    const [kept] = await flow.t.db
+      .select()
+      .from(poolSignedApprovals)
+      .where(eq(poolSignedApprovals.subjectId, open.id));
+    const removalRow = await row(removal.id);
+    expect(kept?.consumedByJobId).toBe(removalRow.executeJobId);
+    // The supervisor's signature no longer completes the proposal; the manager's slot is free again.
+    const lone = await signProposal(s, open.id, "supervisor");
+    expect(await json(lone)).toEqual({ jobId: null });
+    const done = await signProposal(s, open.id, "manager");
+    expect(done.status).toBe(202);
+    expect(await statusOf(open.id)).toBe("proposing");
+    await flow.drainAll();
+    expect(await statusOf(open.id)).toBe("pending");
+  });
+
+  it("signs a proposal in the slot the wallet holds on chain for a user who is both manager and supervisor in the database", async () => {
+    const s = await funded();
+    await flow.t.admin.insert(koperasiMembers).values({
+      userId: await flow.t.userId(s.supervisorDid),
+      koperasiId: s.koperasiId,
+      role: "koperasi_manager",
+      status: "active",
+    });
+    const change = await created(s, { kind: "SetParams", params: PARAMS });
+    // The user is first in the rows as a manager, but the wallet is the supervisor's on chain.
+    expect((await signProposal(s, change.id, "supervisor")).status).toBe(202);
+    const done = await signProposal(s, change.id, "manager");
+    expect(done.status).toBe(202);
+    expect(await json(done)).toMatchObject({ jobId: expect.any(String) });
+    expect(await statusOf(change.id)).toBe("proposing");
   });
 
   it("sets the parameters at the contract's bounds, and refuses any outside them with 400", async () => {

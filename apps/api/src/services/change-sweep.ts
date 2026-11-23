@@ -1,6 +1,7 @@
 import { koperasiPoolAbi } from "@lokartha/shared";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { getAddress } from "viem";
+import type { Db } from "../db/client";
 import { koperasi, poolChanges, relayerJobs, withdrawals } from "../db/schema";
 import { enqueue, type JobRow } from "../relayer/jobs";
 import { audit } from "./audit";
@@ -8,12 +9,28 @@ import { logFailure } from "./log-failure";
 import { type ChangeRow, changeLockOf } from "./pool-changes";
 import { tell } from "./withdrawal-handlers";
 import type { SweepDeps } from "./withdrawal-sweep";
+import { payoutLockOf } from "./withdrawals";
 
 /** Executions that revert in a row, for no reason the governance names, before the change is rejected. */
 export const MAX_EXECUTE_REVERTS = 3;
 
 /** The governance's reverts that only say "not now": the same call is queued again. */
 const RETRY_REVERTS: readonly string[] = ["TimelockNotElapsed", "PoolPaused"];
+/**
+ * The governance's reverts that no waiting cures: the signer set, the payload
+ * or the change itself is what it is, so the change is rejected at once.
+ */
+const FINAL_REVERTS: readonly string[] = [
+  "InvalidSignerCount",
+  "SignerAlreadyRegistered",
+  "SignerNotRegistered",
+  "ZeroAddress",
+  "InvalidSignerRole",
+  "InvalidParams",
+  "InvalidChangeKind",
+  "PayoutDestinationIsPool",
+  "ChangeNotPending",
+];
 /** The governance's revert that says the signers who proposed the change are gone. */
 const STALE_REVERT = "StaleChange";
 
@@ -34,6 +51,9 @@ function outcomeOf(
     case "executing": {
       if (reason === STALE_REVERT) {
         return { status: "superseded", executeReverts: change.executeReverts };
+      }
+      if (FINAL_REVERTS.includes(reason)) {
+        return { status: "rejected", executeReverts: change.executeReverts };
       }
       // Not now: it is queued again, and the run of unexplained reverts starts over.
       if (RETRY_REVERTS.includes(reason)) {
@@ -136,9 +156,10 @@ export async function settleStuckChange(
  * - `executeChange` reverted with `StaleChange` (a recovery replaced the
  *   signers): `superseded`, and the signers are told. Because it was too early
  *   or the pool was paused: back to `pending`, for the sweeper to queue again.
- *   For any other reason (a mined revert, a name not listed): back to
- *   `pending` the same way, but the third such revert in a row makes it
- *   `rejected`, with the error kept.
+ *   For a reason no waiting cures (the signer set or the payload is
+ *   what it is): `rejected` at once. For any other (a mined revert, a name not
+ *   listed): back to `pending` the same way, but the third such revert in a
+ *   row makes it `rejected`, with the error kept.
  * - `cancelChange` reverted: back to `pending`; the next cancellation is
  *   queued under a key of its own.
  *
@@ -172,16 +193,16 @@ export async function settleRevertedChanges(
   return moved;
 }
 
+/** The kinds that change where a withdrawal's cash goes. */
+const MOVES_PAYOUT: readonly string[] = ["SetOffRamp", "SetWithdrawalAccount"];
+
 /**
  * Whether a payout in flight would be hurt by the change running now. The
  * off-ramp is read by the burn that follows an execution, and the withdrawal
  * account by the execution itself: a change that lands in between would
  * strand the tokens, or pay the wrong account.
  */
-async function payoutInFlight(
-  deps: Pick<SweepDeps, "db">,
-  change: ChangeRow,
-): Promise<boolean> {
+async function payoutInFlight(tx: Db, change: ChangeRow): Promise<boolean> {
   const busy =
     change.kind === "SetOffRamp"
       ? ["executing", "paying_out"]
@@ -189,7 +210,7 @@ async function payoutInFlight(
         ? ["executing"]
         : [];
   if (busy.length === 0) return false;
-  const [found] = await deps.db
+  const [found] = await tx
     .select({ id: withdrawals.id })
     .from(withdrawals)
     .where(
@@ -229,10 +250,14 @@ export async function executeDueChanges(deps: SweepDeps): Promise<number> {
   const chainNowMs = Number(timestamp) * 1000;
   const paused = new Map<string, boolean>();
   let queued = 0;
-  for (const { change, pool, governance } of waiting) {
-    if (!pool || !governance) continue;
+  const queueOne = async ({
+    change,
+    pool,
+    governance,
+  }: (typeof waiting)[number]): Promise<boolean> => {
+    if (!pool || !governance) return false;
     if (!change.executableAt || change.executableAt.getTime() > chainNowMs) {
-      continue;
+      return false;
     }
     if (!paused.has(pool)) {
       paused.set(
@@ -244,15 +269,19 @@ export async function executeDueChanges(deps: SweepDeps): Promise<number> {
         }),
       );
     }
-    if (paused.get(pool)) continue;
-    if (await payoutInFlight(deps, change)) continue;
-    const moved = await db.transaction(async (tx) => {
+    if (paused.get(pool)) return false;
+    return db.transaction(async (tx) => {
+      // Before the change's own lock, as the withdrawal sweep does: a payout and a change of its destination never pass each other.
+      if (MOVES_PAYOUT.includes(change.kind)) {
+        await tx.execute(payoutLockOf(change.koperasiId));
+      }
       await tx.execute(changeLockOf(change.id));
       const [current] = await tx
         .select()
         .from(poolChanges)
         .where(eq(poolChanges.id, change.id));
       if (current?.status !== "pending" || !current.changeId) return false;
+      if (await payoutInFlight(tx, current)) return false;
       const job = await enqueue(tx, {
         kind: "executeChange",
         // A call that reverted and was undone queues a new one, under the key of the one it follows.
@@ -277,7 +306,14 @@ export async function executeDueChanges(deps: SweepDeps): Promise<number> {
         .where(eq(poolChanges.id, current.id));
       return true;
     });
-    if (moved) queued += 1;
+  };
+  for (const item of waiting) {
+    try {
+      if (await queueOne(item)) queued += 1;
+    } catch (error) {
+      // One change that cannot be queued does not stop the others: the next run tries again.
+      logFailure("change_execute_failed", item.change.id, error);
+    }
   }
   return queued;
 }

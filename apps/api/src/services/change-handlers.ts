@@ -1,14 +1,19 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { type Address, getAddress, type Hex } from "viem";
 import type { Clock } from "../clock";
 import type { Db } from "../db/client";
-import { koperasi, poolChanges } from "../db/schema";
+import { koperasi, poolChanges, poolSignedApprovals } from "../db/schema";
 import type { JobHandler } from "../relayer/handlers";
 import type { JobRow } from "../relayer/jobs";
 import { emitted } from "../util/receipt-events";
 import { lower } from "../util/values";
 import { audit } from "./audit";
-import { type ChangeKind, kindCode, payloadRef } from "./change-payloads";
+import {
+  type ChangeKind,
+  kindCode,
+  payloadAddress,
+  payloadRef,
+} from "./change-payloads";
 import type { ChangeRow } from "./pool-changes";
 import { activateWithdrawalAccount } from "./pool-provisioning";
 import { tell } from "./withdrawal-handlers";
@@ -119,6 +124,20 @@ export const executeConfirmed =
         payloadRef(row.payload as Hex),
       );
       if (!done) throw new Error("the new withdrawal account is not on record");
+    }
+    if (row.kind === "RemoveSigner") {
+      // What the removed signer signed and no job carries yet is void: a call that took it would revert.
+      const removed = payloadAddress("RemoveSigner", row.payload as Hex);
+      await tx
+        .update(poolSignedApprovals)
+        .set({ consumedByJobId: job.id })
+        .where(
+          and(
+            eq(poolSignedApprovals.koperasiId, row.koperasiId),
+            sql`lower(${poolSignedApprovals.signerAddress}) = ${removed.toLowerCase()}`,
+            isNull(poolSignedApprovals.consumedByJobId),
+          ),
+        );
     }
     await audit(tx, {
       actorUserId: null,

@@ -3,13 +3,18 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { getAddress, type Hex, type PublicClient } from "viem";
 import type { Clock } from "../clock";
 import type { Db } from "../db/client";
-import { koperasi, relayerJobs, withdrawals } from "../db/schema";
+import { koperasi, poolChanges, relayerJobs, withdrawals } from "../db/schema";
 import { ApiError } from "../errors";
 import { enqueue, type JobRow } from "../relayer/jobs";
 import { audit } from "./audit";
 import { logFailure } from "./log-failure";
 import { tell } from "./withdrawal-handlers";
-import { lockOf, queueRequest, type WithdrawalRow } from "./withdrawals";
+import {
+  lockOf,
+  payoutLockOf,
+  queueRequest,
+  type WithdrawalRow,
+} from "./withdrawals";
 
 /** The pool's reverts that mean the withdrawal itself can no longer be executed: it can only be cancelled. */
 const BLOCKING_REVERTS: readonly string[] = [
@@ -292,12 +297,27 @@ export async function executeDueWithdrawals(deps: SweepDeps): Promise<number> {
     }
     if (paused.get(pool)) continue;
     const moved = await db.transaction(async (tx) => {
+      // Before the withdrawal's own lock, as the change sweep does.
+      await tx.execute(payoutLockOf(withdrawal.koperasiId));
       await tx.execute(lockOf(withdrawal.id));
       const [current] = await tx
         .select()
         .from(withdrawals)
         .where(eq(withdrawals.id, withdrawal.id));
       if (current?.status !== "pending") return false;
+      // A change of where the cash goes is being executed: the execution waits for it, or the burn would miss.
+      const [moving] = await tx
+        .select({ id: poolChanges.id })
+        .from(poolChanges)
+        .where(
+          and(
+            eq(poolChanges.koperasiId, withdrawal.koperasiId),
+            eq(poolChanges.status, "executing"),
+            inArray(poolChanges.kind, ["SetOffRamp", "SetWithdrawalAccount"]),
+          ),
+        )
+        .limit(1);
+      if (moving) return false;
       const job = await enqueue(tx, {
         kind: "executeWithdrawal",
         // A call that reverted and was undone queues a new one, under the key of the one it follows.

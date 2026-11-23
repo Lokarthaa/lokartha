@@ -19,6 +19,7 @@ import {
   listChanges,
   prepareChange,
   prepareChangeCancel,
+  proposalSlot,
   signChange,
   signChangeCancel,
 } from "../services/pool-changes";
@@ -174,11 +175,12 @@ export function changeRoutes(deps: {
 
   /** The caller's role in a proposal: the manager's or the supervisor's. Anyone else is a 404. */
   async function proposalRole(c: Context<AppEnv>): Promise<ChangeRole> {
-    const membership = await requireKoperasiRole(c, c.req.param("id") ?? "", [
+    const koperasiId = c.req.param("id") ?? "";
+    await requireKoperasiRole(c, koperasiId, [
       "koperasi_manager",
       "koperasi_supervisor",
     ]);
-    return membership.role === "koperasi_manager" ? "manager" : "supervisor";
+    return proposalSlot(contextOf(c), koperasiId, c.var.user.id);
   }
 
   /** Any signer of the koperasi may read, and cancel. */
