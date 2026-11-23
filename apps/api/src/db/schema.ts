@@ -972,6 +972,8 @@ export const FIAT_LEDGER_KINDS = [
   "repayment_qris",
   "sales_income",
   "sales_refund",
+  "withdrawal",
+  "withdrawal_escrow",
 ] as const;
 export const REPAYMENT_SOURCES = ["va_manual", "qris_split"] as const;
 export const REPAYMENT_STATUSES = ["minting", "settled", "rejected"] as const;
@@ -1338,5 +1340,63 @@ export const notificationsOutbox = pgTable(
       "notifications_outbox_subject_check",
       sql`(${inList("kind", NOTIFICATION_KINDS)} and ${t.applicationId} is not null and ${t.koperasiId} is null and ${t.subjectId} is null) or (${inList("kind", POOL_NOTIFICATION_KINDS)} and ${t.koperasiId} is not null and ${t.subjectId} is not null and ${t.applicationId} is null)`,
     ),
+  ],
+);
+
+export const WITHDRAWAL_STATUSES = [
+  "signing",
+  "requesting",
+  "pending",
+  "executing",
+  "paying_out",
+  "paid",
+  "cancelling",
+  "cancelled",
+  "blocked",
+  "rejected",
+] as const;
+
+/**
+ * A withdrawal of a koperasi's idle cash to its bank account. The manager
+ * asks, the manager and the supervisor sign, and the relayer carries it
+ * through the pool: `requestWithdrawal`, `executeWithdrawal` after the delay,
+ * then the bridge burns the tokens the pool sent to the off-ramp. `status`
+ * moves only when a job of the chain is confirmed (or, for a job that
+ * reverted, when the sweeper reads why). `account_ref` is the withdrawal
+ * account the pool held when the withdrawal was asked for; `payout_ref` is its
+ * id on chain.
+ */
+export const withdrawals = pgTable(
+  "withdrawals",
+  {
+    id: id(),
+    koperasiId: uuid("koperasi_id")
+      .notNull()
+      .references(() => koperasi.id),
+    /** Whole rupiah. */
+    amount: bigint("amount", { mode: "number" }).notNull(),
+    payoutRef: text("payout_ref").notNull().unique(),
+    accountRef: text("account_ref").notNull(),
+    status: text("status").notNull().default("signing"),
+    /** From the pool's `WithdrawalRequested`: when the pool lets it run. */
+    executableAt: timestamp("executable_at", { withTimezone: true }),
+    requestedBy: uuid("requested_by")
+      .notNull()
+      .references(() => users.id),
+    requestJobId: uuid("request_job_id").references(() => relayerJobs.id),
+    executeJobId: uuid("execute_job_id").references(() => relayerJobs.id),
+    burnJobId: uuid("burn_job_id").references(() => relayerJobs.id),
+    cancelJobId: uuid("cancel_job_id").references(() => relayerJobs.id),
+    lastError: text("last_error"),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    check("withdrawals_status_check", inList("status", WITHDRAWAL_STATUSES)),
+    check("withdrawals_amount_check", sql`${t.amount} > 0`),
+    index("withdrawals_koperasi_idx").on(t.koperasiId, t.createdAt),
+    index("withdrawals_status_idx").on(t.status),
   ],
 );

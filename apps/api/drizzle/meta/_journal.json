@@ -274,6 +274,13 @@
       "when": 1795425271779,
       "tag": "0038_tighten_notice_check",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1795425996733,
+      "tag": "0039_withdrawals",
+      "breakpoints": true
     }
   ]
 }

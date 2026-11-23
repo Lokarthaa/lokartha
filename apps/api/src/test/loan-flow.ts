@@ -86,6 +86,7 @@ export interface PoolSetup {
   managerDid: string;
   managerKey: Hex;
   supervisorDid: string;
+  supervisorKey: Hex;
   pool: Address;
   governance: Address;
 }
@@ -311,8 +312,10 @@ export async function createLoanFlow(
     const koperasi = await seedKoperasi(t, slug);
     const officerKey = generatePrivateKey();
     const managerKey = generatePrivateKey();
+    const supervisorKey = generatePrivateKey();
     await bindTestWallet(t, koperasi.officerDid, officerKey);
     await bindTestWallet(t, koperasi.managerDid, managerKey);
+    await bindTestWallet(t, koperasi.supervisorDid, supervisorKey);
     const { poolAddress, governanceAddress } = await seedPool(
       t,
       koperasi.koperasiId,
@@ -325,6 +328,7 @@ export async function createLoanFlow(
       managerDid: koperasi.managerDid,
       managerKey,
       supervisorDid: koperasi.supervisorDid,
+      supervisorKey,
       pool: poolAddress,
       governance: governanceAddress,
     };

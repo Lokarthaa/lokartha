@@ -30,6 +30,7 @@ import { relayerJobRoutes } from "./routes/relayer-jobs";
 import { simDisabledRoutes, simRoutes } from "./routes/sim";
 import { termsRoutes } from "./routes/terms";
 import { walletRoutes } from "./routes/wallet";
+import { withdrawalRoutes } from "./routes/withdrawals";
 import type { SimClock } from "./services/sim-clock";
 
 export interface AppDeps {
@@ -109,6 +110,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", fiatRoutes(deps));
   app.route("/", notificationRoutes(deps));
   app.route("/", collectionRoutes(deps));
+  app.route("/", withdrawalRoutes({ ...deps, client: publicClient }));
   app.route("/", adminRoutes({ ...deps, client: publicClient }));
   app.route(
     "/",

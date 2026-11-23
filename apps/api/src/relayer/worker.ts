@@ -1,4 +1,5 @@
 import { logger } from "../logger";
+import { sweepDeadlines } from "../services/deadline-sweeper";
 import { drain, type RelayerDeps } from "./drain";
 
 export interface RelayerWorker {
@@ -20,7 +21,13 @@ export function startRelayerWorker(
   const live: RelayerDeps = { ...deps, signal: stopping.signal };
   const tick = (): void => {
     if (running || stopping.signal.aborted) return;
-    running = drain(live)
+    // What the delays made due is queued first, so this drain already sends it.
+    running = sweepDeadlines({
+      db: deps.db,
+      client: deps.clients.public,
+      clock: deps.clock,
+    })
+      .then(() => drain(live))
       .then((result) => {
         const total = Object.values(result).reduce((a, b) => a + b, 0);
         if (total > 0) logger.info("relayer_drained", { ...result });

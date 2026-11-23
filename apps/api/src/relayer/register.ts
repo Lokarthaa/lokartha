@@ -14,6 +14,12 @@ import {
 import { recoveryConfirmed } from "../services/loan-recovery";
 import { repaymentConfirmed } from "../services/repayments";
 import {
+  cancelConfirmed,
+  executedConfirmed,
+  requestConfirmed,
+  withdrawalBurnConfirmed,
+} from "../services/withdrawals";
+import {
   type HandlerRegistry,
   type JobHandler,
   registerHandler,
@@ -59,7 +65,18 @@ export function registerJobHandlers(
     "disburse",
     disburseConfirmed(deployments.mockIdrx),
   );
-  registerHandler(registry, "burnFrom", burnConfirmed(bridge));
+  registerHandler(
+    registry,
+    "burnFrom",
+    burnOf(burnConfirmed(bridge), withdrawalBurnConfirmed(bridge, clock)),
+  );
+  registerHandler(registry, "requestWithdrawal", requestConfirmed(clock));
+  registerHandler(
+    registry,
+    "executeWithdrawal",
+    executedConfirmed(deployments.mockIdrx),
+  );
+  registerHandler(registry, "cancelWithdrawal", cancelConfirmed(clock));
   registerHandler(
     registry,
     "mintToPool",
@@ -76,3 +93,9 @@ const mintConfirmed =
     if (kind === REPAYMENT_KIND) return repayment(tx, job, receipt);
     throw new Error(`mintToPool job ${job.id} has an unknown kind`);
   };
+
+/** A burn belongs to a loan's disbursement or to a koperasi's withdrawal, by the application its job names. */
+const burnOf =
+  (disbursement: JobHandler, withdrawal: JobHandler): JobHandler =>
+  (tx, job, receipt) =>
+    (job.applicationId ? disbursement : withdrawal)(tx, job, receipt);

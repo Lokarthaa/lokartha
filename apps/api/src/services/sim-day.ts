@@ -26,6 +26,7 @@ import {
 import { postEntry } from "../fiat/ledger";
 import { DAY_MS } from "../util/time";
 import { runCollections } from "./collections";
+import { sweepDeadlines } from "./deadline-sweeper";
 import { logFailure } from "./log-failure";
 import { qrisSalesFor, splitCut, weekShortfall } from "./qris-split";
 import {
@@ -305,6 +306,8 @@ export async function runSimDay(deps: SimDayDeps): Promise<SimDayResult> {
   for (const id of collections.failed) {
     if (!result.failed.includes(id)) result.failed.push(id);
   }
+  // The day moved the clocks on: queue the delays that ran out with it.
+  await sweepDeadlines({ db, client, clock });
   return result;
 }
 

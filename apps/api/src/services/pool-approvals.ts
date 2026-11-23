@@ -500,6 +500,38 @@ export async function signaturesFor(
   subjectId: string,
   action: PoolApprovalAction,
 ): Promise<PoolSignedApprovalRow[]> {
+  const { rows, complete } = await loadSignatures(db, clock, subjectId, action);
+  if (!complete) {
+    throw new Error(
+      `${action} needs one live signature per role, found ${rows.map((row) => row.signerRole).join(", ") || "none"}`,
+    );
+  }
+  return rows;
+}
+
+/**
+ * Like `signaturesFor`, but undefined while an action that takes a manager's
+ * and a supervisor's signature does not hold one live signature per role yet:
+ * the check a route makes after each signature to know whether the call is
+ * ready to queue.
+ */
+export async function completeSignatures(
+  db: Db,
+  clock: Clock,
+  subjectId: string,
+  action: PoolApprovalAction,
+): Promise<PoolSignedApprovalRow[] | undefined> {
+  const { rows, complete } = await loadSignatures(db, clock, subjectId, action);
+  return complete ? rows : undefined;
+}
+
+/** The live signatures of a subject's action, in the order the pool checks them, and whether the action has all it needs. */
+async function loadSignatures(
+  db: Db,
+  clock: Clock,
+  subjectId: string,
+  action: PoolApprovalAction,
+): Promise<{ rows: PoolSignedApprovalRow[]; complete: boolean }> {
   const liveUntil = new Date(clock.nowMs() + MIN_DEADLINE_LEFT_S * 1000);
   const rows = await db
     .select()
@@ -514,22 +546,18 @@ export async function signaturesFor(
     )
     .orderBy(asc(poolSignedApprovals.createdAt));
   const spec: ActionSpec = ACTIONS[action];
-  if (spec.positional) {
-    const roles = rows.map((row) => row.signerRole);
-    const complete =
-      rows.length === spec.roles.length &&
-      spec.roles.every((role) => roles.filter((r) => r === role).length === 1);
-    if (!complete) {
-      throw new Error(
-        `${action} needs one live signature per role, found ${roles.join(", ") || "none"}`,
-      );
-    }
-  }
-  return rows.sort(
+  const complete =
+    !spec.positional ||
+    (rows.length === spec.roles.length &&
+      spec.roles.every(
+        (role) => rows.filter((row) => row.signerRole === role).length === 1,
+      ));
+  rows.sort(
     (a, b) =>
       spec.roles.indexOf(a.signerRole as RequiredRole) -
       spec.roles.indexOf(b.signerRole as RequiredRole),
   );
+  return { rows, complete };
 }
 
 /**

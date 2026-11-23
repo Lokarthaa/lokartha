@@ -11,7 +11,8 @@ import { loanIdOf } from "../chain/ids";
 import { applications, loanTerms } from "../db/schema";
 import type { FiatBridge } from "../fiat/bridge";
 import type { JobHandler } from "../relayer/handlers";
-import { enqueue, type JobReceipt, type JobRow } from "../relayer/jobs";
+import { enqueue, type JobRow } from "../relayer/jobs";
+import { emitted } from "../util/receipt-events";
 import { isRecord, lower } from "../util/values";
 import { audit } from "./audit";
 
@@ -51,23 +52,6 @@ async function loanFacts(
     principal: row.principal,
     offRampRef: row.offRampRef as Hex,
   };
-}
-
-/** The first log of `eventName` that `address` emitted and whose arguments `matches`. */
-function emitted(
-  receipt: JobReceipt,
-  address: Address,
-  eventName: string,
-  matches: (args: Record<string, unknown>) => boolean,
-): Record<string, unknown> | undefined {
-  const log = receipt.logs.find(
-    (item) =>
-      lower(item.address) === lower(address) &&
-      item.eventName === eventName &&
-      isRecord(item.args) &&
-      matches(item.args),
-  );
-  return log && isRecord(log.args) ? log.args : undefined;
 }
 
 /**
