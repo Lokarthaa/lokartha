@@ -1,18 +1,13 @@
 import { and, desc, eq, notInArray } from "drizzle-orm";
 import { Hono } from "hono";
 import type { AppEnv } from "../auth/context";
-import { requireKoperasiRole } from "../auth/guards";
+import { requireKoperasiRole, STAFF_ROLES } from "../auth/guards";
 import type { Clock } from "../clock";
 import { applications, collectionCases } from "../db/schema";
 import { limitBody, rateLimit } from "../http";
 
 const MAX_PER_MINUTE = 60;
 const ONE_MINUTE_MS = 60_000;
-const STAFF = [
-  "koperasi_officer",
-  "koperasi_manager",
-  "koperasi_supervisor",
-] as const;
 
 /**
  * The collection cases of a koperasi that are past due (not current, and not
@@ -33,7 +28,11 @@ export function collectionRoutes(deps: { clock: Clock }): Hono<AppEnv> {
     limitBody(),
     limiter,
     async (c) => {
-      const membership = await requireKoperasiRole(c, c.req.param("id"), STAFF);
+      const membership = await requireKoperasiRole(
+        c,
+        c.req.param("id"),
+        STAFF_ROLES,
+      );
       const cases = await c.var.db
         .select({
           applicationId: collectionCases.applicationId,

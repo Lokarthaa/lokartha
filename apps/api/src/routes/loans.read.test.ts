@@ -11,7 +11,12 @@ import {
   it,
 } from "vitest";
 import { loanIdOf } from "../chain/ids";
-import { repayments } from "../db/schema";
+import {
+  koperasi,
+  koperasiMembers,
+  relayerJobs,
+  repayments,
+} from "../db/schema";
 import { ADMIN_DID } from "../test/app";
 import { type TestChain, testChain } from "../test/chain";
 import {
@@ -148,7 +153,7 @@ describe.skipIf(skip)("GET /loans/:applicationId", () => {
         source: "qris_split",
         amount: 12_345,
         status: "rejected",
-        simDay,
+        simDay: new Date(simDay * DAY_MS).toISOString().slice(0, 10),
         createdAt: expect.any(String),
       },
     ]);
@@ -172,6 +177,74 @@ describe.skipIf(skip)("GET /loans/:applicationId", () => {
     expect(view.payments).toHaveLength(1);
     expect(view.payments[0]?.status).toBe("minting");
     expect(view.remainingDue).toBe(fromUnits(loan.totalDue) - installment);
+  });
+
+  it("shows a payment whose mint reverted as rejected and does not count it as due", async () => {
+    const { applied } = await flow.activeLoan("read-reverted");
+    const loan = await flow.loanOf(applied);
+    const installment = fromUnits(loan.weeklyInstallment);
+    const paid = await flow.t.call(
+      applied.did,
+      "POST",
+      `/loans/${applied.applicationId}/payments`,
+      { amount: installment },
+    );
+    expect(paid.status).toBe(202);
+    const [row] = await flow.t.db
+      .select()
+      .from(repayments)
+      .where(eq(repayments.applicationId, applied.applicationId));
+    if (!row?.relayerJobId) throw new Error("no payment on its way");
+    // On its way, it is held against what is due.
+    expect((await readOk(applied.did, applied)).remainingDue).toBe(
+      fromUnits(loan.totalDue) - installment,
+    );
+
+    // The chain reverts the mint; nothing has marked the payment yet.
+    await flow.t.admin
+      .update(relayerJobs)
+      .set({ status: "reverted" })
+      .where(eq(relayerJobs.id, row.relayerJobId));
+
+    const view = await readOk(applied.did, applied);
+    expect(view.payments.map((payment) => payment.status)).toEqual([
+      "rejected",
+    ]);
+    expect(view.paid).toBe(0);
+    expect(view.remainingDue).toBe(fromUnits(loan.totalDue));
+    // Reading changes nothing: the row is as it was.
+    const [after] = await flow.t.db
+      .select()
+      .from(repayments)
+      .where(eq(repayments.id, row.id));
+    expect(after?.status).toBe("minting");
+  });
+
+  it("is a 404 for staff whose membership is not active", async () => {
+    const { applied } = await flow.activeLoan("read-inactive");
+    await flow.t.admin
+      .update(koperasiMembers)
+      .set({ status: "pending" })
+      .where(eq(koperasiMembers.koperasiId, applied.koperasiId));
+    for (const did of [
+      applied.officerDid,
+      applied.managerDid,
+      applied.supervisorDid,
+    ]) {
+      const response = await read(did, applied.applicationId);
+      expect(response.status).toBe(404);
+      expect(await json(response)).toEqual({ error: "NOT_FOUND" });
+    }
+  });
+
+  it("says the pool is not ready when the koperasi has none", async () => {
+    const { applied } = await flow.activeLoan("read-nopool");
+    await flow.t.admin.update(koperasi).set({ poolAddress: null });
+    for (const did of [applied.did, applied.officerDid]) {
+      const response = await read(did, applied.applicationId);
+      expect(response.status).toBe(409);
+      expect(await json(response)).toEqual({ error: "POOL_NOT_READY" });
+    }
   });
 
   it("is readable by the staff of the koperasi, in any staff role", async () => {

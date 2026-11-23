@@ -9,6 +9,7 @@ import {
   type ApplicationRow,
   requireBorrowerOf,
   requireStaffOf,
+  STAFF_ROLES,
 } from "../auth/guards";
 import { loanIdOf } from "../chain/ids";
 import type { Clock } from "../clock";
@@ -20,12 +21,12 @@ import {
   koperasi,
   REPAYMENT_SOURCES,
   REPAYMENT_STATUSES,
+  relayerJobs,
   repayments,
 } from "../db/schema";
 import { ApiError, NotFound } from "../errors";
 import { limitBody, parseBody, rateLimit } from "../http";
 import {
-  inFlightAmount,
   MAX_REPAYMENT,
   MIN_REPAYMENT,
   repaymentOf,
@@ -39,12 +40,6 @@ const Payment = z.strictObject({
   amount: z.number().int().min(MIN_REPAYMENT).max(MAX_REPAYMENT),
 });
 const Uuid = z.uuid();
-
-const STAFF = [
-  "koperasi_officer",
-  "koperasi_manager",
-  "koperasi_supervisor",
-] as const;
 
 /** The application statuses of a loan that has been paid out. */
 const DISBURSED = [
@@ -83,6 +78,11 @@ const units = z.string().regex(/^\d+$/);
  * whole Rupiah on chain. The principal repaid is a pro rata share and can fall
  * between two Rupiah, so it and what remains of the principal are floored to
  * Rupiah and also given exactly, in token units (100 per Rupiah), as strings.
+ * `remainingPrincipal` is that floor, which makes it the largest whole-Rupiah
+ * write-down the contract accepts; the sub-Rupiah remainder stays on the loan.
+ *
+ * A payment whose mint the chain reverted shows as `rejected` here even when
+ * its row has not been marked yet, and counts for nothing in `remainingDue`.
  */
 export const LoanReadSchema = z.strictObject({
   applicationId: Uuid,
@@ -110,8 +110,8 @@ export const LoanReadSchema = z.strictObject({
       source: z.enum(REPAYMENT_SOURCES),
       amount: rupiah,
       status: z.enum(REPAYMENT_STATUSES),
-      /** Days since the epoch (UTC), for a QRIS split only. */
-      simDay: z.number().int().optional(),
+      /** The simulated day (UTC date), for a QRIS split only. */
+      simDay: z.iso.date().optional(),
       createdAt: z.iso.datetime(),
     }),
   ),
@@ -120,7 +120,11 @@ export const LoanReadSchema = z.strictObject({
 });
 export type LoanRead = z.infer<typeof LoanReadSchema>;
 
+const DAY_MS = 86_400_000;
 const floorRupiah = (u: bigint): number => Number(u / UNITS_PER_RUPIAH);
+/** The UTC date `YYYY-MM-DD` of a day count since the epoch. */
+const isoDate = (days: number): string =>
+  new Date(days * DAY_MS).toISOString().slice(0, 10);
 
 /** The borrower who owns the application, or active staff of its koperasi. */
 async function requireReaderOf(
@@ -131,7 +135,7 @@ async function requireReaderOf(
     return await requireBorrowerOf(c, applicationId);
   } catch (error) {
     if (!(error instanceof NotFound)) throw error;
-    return requireStaffOf(c, applicationId, STAFF);
+    return requireStaffOf(c, applicationId, STAFF_ROLES);
   }
 }
 
@@ -210,37 +214,51 @@ async function readLoan(
   const address = getAddress(pool.address);
   const loanId = loanIdOf(application.applicationRef);
 
-  const [loan, dpd, payments, onItsWay, [stage]] = await Promise.all([
-    client.readContract({
-      address,
-      abi: koperasiPoolAbi,
-      functionName: "getLoan",
-      args: [loanId],
-    }),
-    client.readContract({
-      address,
-      abi: koperasiPoolAbi,
-      functionName: "daysPastDue",
-      args: [loanId],
-    }),
-    db
-      .select({
-        id: repayments.id,
-        source: repayments.source,
-        amount: repayments.amount,
-        status: repayments.status,
-        simDay: repayments.simDay,
-        createdAt: repayments.createdAt,
-      })
-      .from(repayments)
-      .where(eq(repayments.applicationId, application.id))
-      .orderBy(desc(repayments.createdAt), desc(repayments.id)),
-    inFlightAmount(db, application.id),
-    db
-      .select({ stage: collectionCases.stage })
-      .from(collectionCases)
-      .where(eq(collectionCases.applicationId, application.id)),
-  ]);
+  // What is on its way is read before the chain: a payment that confirms in
+  // between is then counted as paid twice (the loan shows less due), never
+  // missed (the loan shows more due than it owes).
+  const rows = await db
+    .select({
+      id: repayments.id,
+      source: repayments.source,
+      amount: repayments.amount,
+      status: repayments.status,
+      jobStatus: relayerJobs.status,
+      simDay: repayments.simDay,
+      createdAt: repayments.createdAt,
+    })
+    .from(repayments)
+    .leftJoin(relayerJobs, eq(relayerJobs.id, repayments.relayerJobId))
+    .where(eq(repayments.applicationId, application.id))
+    .orderBy(desc(repayments.createdAt), desc(repayments.id));
+  // The chain refused a payment whose job reverted, whether or not the row is
+  // marked yet (it is, the next time the borrower asks for a payment).
+  const payments = rows.map(({ jobStatus, ...row }) => ({
+    ...row,
+    status:
+      row.status === "minting" && jobStatus === "reverted"
+        ? "rejected"
+        : row.status,
+  }));
+  const onItsWay = payments
+    .filter((payment) => payment.status === "minting")
+    .reduce((sum, payment) => sum + payment.amount, 0);
+  const [stage] = await db
+    .select({ stage: collectionCases.stage })
+    .from(collectionCases)
+    .where(eq(collectionCases.applicationId, application.id));
+  const loan = await client.readContract({
+    address,
+    abi: koperasiPoolAbi,
+    functionName: "getLoan",
+    args: [loanId],
+  });
+  const dpd = await client.readContract({
+    address,
+    abi: koperasiPoolAbi,
+    functionName: "daysPastDue",
+    args: [loanId],
+  });
   const status = CHAIN_STATUS_NAMES[loan.status];
   if (!status) throw new ApiError(409, "INVALID_STATUS");
   const remaining = loan.principal - loan.principalRepaid - loan.writtenDown;
@@ -265,7 +283,7 @@ async function readLoan(
     remainingDue: Math.max(0, fromUnits(loan.totalDue - loan.paid) - onItsWay),
     payments: payments.map(({ createdAt, simDay, ...payment }) => ({
       ...payment,
-      ...(simDay === null ? {} : { simDay }),
+      ...(simDay === null ? {} : { simDay: isoDate(simDay) }),
       createdAt: createdAt.toISOString(),
     })),
     collectionStage: stage?.stage ?? null,
