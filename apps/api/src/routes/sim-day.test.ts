@@ -519,6 +519,54 @@ describe.skipIf(skip)("the simulated day of a loan", () => {
     warn.mockRestore();
   });
 
+  it("finds a rejected split on a repaid loan even when an earlier split of its day was refunded", async () => {
+    const { applied, principal } = await flow.activeLoan("day-stranded");
+    await setSplitBps(10_000, applied);
+    const installment = fromUnits(
+      (await flow.loanOf(applied)).weeklyInstallment,
+    );
+    const half = Math.floor(installment / 2);
+    // S1 is rejected and half of it refunded; S2 takes the other half over.
+    await runDay();
+    await rejectSplit();
+    expect((await pay(applied, half)).status).toBe(202);
+    await flow.drainAll();
+    expect(await json<SimDayResult>(await runDay())).toMatchObject({
+      repaymentsQueued: 1,
+      refunded: half,
+    });
+    // S2 is rejected too, and the borrower pays the loan off before it is settled.
+    await rejectSplit();
+    const due = fromUnits((await flow.loanOf(applied)).totalDue) - half;
+    expect((await pay(applied, due)).status).toBe(202);
+    await flow.drainAll();
+    expect((await flow.loanOf(applied)).status).toBe(REPAID);
+    expect(await flow.dbStatus(applied)).toBe("repaid");
+
+    expect(await json<SimDayResult>(await runDay())).toMatchObject({
+      loans: 0,
+      repaymentsQueued: 0,
+      refunded: installment - half,
+      failed: [],
+    });
+    expect(
+      (await ledgerOf("sales_refund")).map((row) => row.amount).sort(),
+    ).toEqual([half, installment - half].sort());
+    const [sales] = await flow.t.db.select().from(qrisSales);
+    expect(await balanceOf(applied)).toBe(
+      principal + (sales?.income ?? 0) - half - due + installment,
+    );
+    expect(await escrowOf(applied)).toBe(
+      fromUnits(await flow.idleCash(applied.pool)),
+    );
+    await assertLedgerConsistent(flow.t.db);
+    // Nothing is left to find.
+    expect(await json<SimDayResult>(await runDay())).toMatchObject({
+      refunded: 0,
+      failed: [],
+    });
+  });
+
   /** A `sales_refund` entry put straight to the ledger, for what the database lets through. */
   const refund = async (
     amount: number,
@@ -663,6 +711,42 @@ describe.skipIf(skip)("the simulated day of a loan", () => {
     // Nothing was booked, so the next run sells the day.
     expect(await flow.t.db.select().from(qrisSales)).toHaveLength(0);
     expect(await runSimDay(deps())).toMatchObject({ loans: 1, failed: [] });
+  });
+
+  it("logs a failure's short message, never an RPC error's URL", async () => {
+    await flow.activeLoan("day-log");
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    const failing = (error: Error): PublicClient =>
+      ({
+        ...flow.clients.public,
+        readContract: async () => {
+          throw error;
+        },
+      }) as unknown as PublicClient;
+    // viem: a short message, and the details (URL included) after it.
+    await runSimDay({
+      ...deps(),
+      client: failing(
+        Object.assign(
+          new Error("HTTP request failed.\n\nURL: https://rpc.example/key123"),
+          { shortMessage: "HTTP request failed." },
+        ),
+      ),
+    });
+    // Anything else: the first line.
+    await runSimDay({
+      ...deps(),
+      client: failing(
+        new Error("connection lost\nat https://rpc.example/key123"),
+      ),
+    });
+    const logged = warn.mock.calls.map(([, fields]) => fields);
+    warn.mockRestore();
+    expect(logged).toEqual([
+      expect.objectContaining({ message: "HTTP request failed." }),
+      expect.objectContaining({ message: "connection lost" }),
+    ]);
+    expect(JSON.stringify(logged)).not.toContain("rpc.example");
   });
 
   it("sells the day even when settling a rejected split fails, and settles it on the next run", async () => {

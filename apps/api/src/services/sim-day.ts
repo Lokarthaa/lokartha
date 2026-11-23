@@ -294,32 +294,43 @@ export async function runSimDay(deps: SimDayDeps): Promise<SimDayResult> {
 
 const MESSAGE_LIMIT = 300;
 
-/** Logs a loan's failure with its error's name and message (ids and amounts, no personal data). */
+/**
+ * Logs a loan's failure with its error's name and a short message: viem's
+ * `shortMessage`, else the first line (the rest of an RPC error names the URL).
+ */
 function logFailure(
   event: string,
   applicationId: string,
   cause: unknown,
 ): void {
+  const short = (cause as { shortMessage?: unknown } | null)?.shortMessage;
+  const text =
+    typeof short === "string"
+      ? short
+      : cause instanceof Error
+        ? (cause.message.split("\n")[0] ?? "")
+        : "";
   logger.warn(event, {
     applicationId,
     reason: cause instanceof Error ? cause.name : "unknown",
-    message:
-      cause instanceof Error ? cause.message.slice(0, MESSAGE_LIMIT) : "",
+    message: text.slice(0, MESSAGE_LIMIT),
   });
 }
 
 /**
- * True for an application with a rejected QRIS split (or one whose mint
- * reverted and is not marked yet) that nothing has taken over and that was not
- * refunded: a day of its sales that still has to be settled.
+ * True for an application with a QRIS split that still has to be settled, the
+ * same one `rejectedSplits` finds: the last split of its day, whose mint
+ * reverted (rejected, or not marked yet), with no live split of the day and no
+ * refund citing it.
  */
 const owesRefund = (applicationId: PgColumn): SQL => sql`exists (
   select 1
   from ${repayments} r
-  left join ${relayerJobs} j on j.id = r.relayer_job_id
+  join ${relayerJobs} j on j.id = r.relayer_job_id
   where r.application_id = ${applicationId}
     and r.source = 'qris_split'
-    and (r.status = 'rejected' or (r.status = 'minting' and j.status = 'reverted'))
+    and j.status = 'reverted'
+    and r.status in ('rejected', 'minting')
     and not exists (
       select 1
       from ${repayments} l
@@ -327,15 +338,17 @@ const owesRefund = (applicationId: PgColumn): SQL => sql`exists (
       where l.application_id = r.application_id
         and l.source = 'qris_split'
         and l.sim_day = r.sim_day
-        and l.status <> 'rejected'
-        and not (l.status = 'minting' and lj.status = 'reverted')
+        and l.id <> r.id
+        and (
+          l.created_at > r.created_at
+          or (
+            l.status <> 'rejected'
+            and not (l.status = 'minting' and lj.status = 'reverted')
+          )
+        )
     )
     and not exists (
-      select 1
-      from ${fiatLedger} f
-      join ${repayments} r2 on r2.id = f.repayment_id
-      where r2.application_id = r.application_id
-        and r2.sim_day = r.sim_day
+      select 1 from ${fiatLedger} f where f.repayment_id = r.id
     )
 )`;
 
