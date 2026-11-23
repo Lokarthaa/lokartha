@@ -1,4 +1,4 @@
-import { and, desc, eq, ne } from "drizzle-orm";
+import { and, desc, eq, notInArray } from "drizzle-orm";
 import { Hono } from "hono";
 import type { AppEnv } from "../auth/context";
 import { requireKoperasiRole } from "../auth/guards";
@@ -15,7 +15,8 @@ const STAFF = [
 ] as const;
 
 /**
- * The collection cases of a koperasi that are past due, for its staff (anyone
+ * The collection cases of a koperasi that are past due (not current, and not
+ * written off, which are closed out), for its staff (anyone
  * else gets a 404). Each case is the loan's id, its stage and days past due,
  * and the simulated day it entered the stage: no names.
  */
@@ -48,7 +49,7 @@ export function collectionRoutes(deps: { clock: Clock }): Hono<AppEnv> {
         .where(
           and(
             eq(applications.koperasiId, membership.koperasiId),
-            ne(collectionCases.stage, "current"),
+            notInArray(collectionCases.stage, ["current", "written_off"]),
           ),
         )
         .orderBy(

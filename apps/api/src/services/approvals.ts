@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { poolGovernanceAbi, UNITS_PER_RUPIAH } from "@lokartha/shared";
+import { poolGovernanceAbi, toUnits, UNITS_PER_RUPIAH } from "@lokartha/shared";
 import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import {
   type Address,
@@ -47,6 +47,15 @@ import { commit } from "./commitments";
 import { requireAllConsents } from "./consents";
 import { supersedeOpenDecisions } from "./decision-state";
 import { latestVisitFlags } from "./field-visits";
+import {
+  isRecoveryAction,
+  RECOVERY_SPECS,
+  type RecoveryAction,
+  type RecoveryParams,
+  recoveryParamsHash,
+  requireOpenToRecovery,
+  validParams,
+} from "./loan-recovery";
 
 export type ApprovalAction = (typeof APPROVAL_ACTIONS)[number];
 export type SignedApprovalRow = typeof signedApprovals.$inferSelect;
@@ -89,8 +98,8 @@ interface ActionSpec {
   job: JobKind;
   poolFunction: string;
   event: string;
-  /** Reject and reverify carry a written reason, committed on chain. */
-  reason?: "reject" | "reverify";
+  /** Reject, reverify and restructure carry a written reason, committed on chain. */
+  reason?: "reject" | "reverify" | "restructure";
   /** The event argument that holds the reason's commitment. */
   commitmentArg?: string;
   audit: string;
@@ -146,6 +155,13 @@ const ACTIONS = {
     event: "LoanCancelled",
     audit: "application.cancelled",
   },
+  Restructure: {
+    ...RECOVERY_SPECS.Restructure,
+    reason: "restructure",
+    commitmentArg: "reasonCommitment",
+  },
+  MarkDefault: RECOVERY_SPECS.MarkDefault,
+  WriteDown: RECOVERY_SPECS.WriteDown,
 } as const satisfies Record<ApprovalAction, ActionSpec>;
 
 export function isApprovalAction(value: string): value is ApprovalAction {
@@ -208,6 +224,7 @@ function summaryOf(
   reason: string | undefined,
   decision: ApprovedTerms | undefined,
   visitFlags: readonly string[],
+  recovery: RecoveryParams,
 ): string {
   const loan = `pengajuan ${rupiah(application.amount)} untuk ${application.tenorWeeks} minggu`;
   switch (action) {
@@ -222,6 +239,12 @@ function summaryOf(
       return `Minta verifikasi ulang bukti ${loan}, alasan: ${reason}`;
     case "Cancel":
       return `Batalkan ${loan} yang sudah disetujui`;
+    case "Restructure":
+      return `Restrukturisasi ${loan} menjadi ${recovery.newWeeks} minggu, alasan: ${reason}`;
+    case "MarkDefault":
+      return `Tetapkan ${loan} sebagai gagal bayar`;
+    case "WriteDown":
+      return `Hapus buku ${rupiah(recovery.amount ?? 0)} dari pokok ${loan}`;
   }
 }
 
@@ -256,6 +279,8 @@ export interface ApprovalParams {
   decision?: ApprovedTerms;
   /** The flags of the latest field visit, shown with an approve. */
   fieldVisitFlags?: readonly string[];
+  /** The term of a restructure or the amount of a write-down. */
+  recovery?: RecoveryParams;
 }
 
 /**
@@ -291,6 +316,7 @@ export function approvalTypedData(
       params.reason,
       params.decision,
       params.fieldVisitFlags ?? [],
+      params.recovery ?? {},
     ),
   };
 }
@@ -359,6 +385,10 @@ function requireStatus(action: ApprovalAction, status: string): void {
 const serializable = (typedData: ApprovalTypedData): unknown =>
   toJson(typedData);
 
+/** Whether a term or an amount was sent, which only a restructure or a write-down takes. */
+const hasParams = (params: RecoveryParams): boolean =>
+  params.newWeeks !== undefined || params.amount !== undefined;
+
 const mismatch = (): ApiError => new ApiError(422, "APPROVAL_SIGNER_MISMATCH");
 
 /**
@@ -418,11 +448,15 @@ async function signerRoleOf(
  * Prepares the approval of `action` for the officer `userId`: the typed data
  * to sign, what it says in plain words, and the nonce and deadline it holds.
  * The values are stored, so the signature is accepted only for exactly these.
- * Reject and reverify need a `reason` (a salted commitment of it goes on
- * chain; the typed data binds that commitment).
+ * Reject, reverify and restructure need a `reason` (a salted commitment of it
+ * goes on chain; the typed data binds that commitment). A restructure also
+ * needs its `newWeeks`, a write-down its `amount` (Rupiah): anything else is a
+ * 400 `INVALID_REQUEST`.
  *
  * 409 `INVALID_STATUS` unless the application is in a status the action may
- * start from, and 409 `POOL_NOT_READY` when its koperasi has no pool.
+ * start from and, for restructure, default and write-down, the loan on chain
+ * is open to it (days past due, restructures so far, remaining principal),
+ * and 409 `POOL_NOT_READY` when its koperasi has no pool.
  */
 export async function prepareApproval(
   ctx: ApprovalContext,
@@ -431,12 +465,19 @@ export async function prepareApproval(
     userId: string;
     action: ApprovalAction;
     reason?: string;
+    params?: RecoveryParams;
   },
 ): Promise<PreparedApproval> {
   const { action, userId } = input;
   const spec: ActionSpec = ACTIONS[action];
+  const params = input.params ?? {};
   const wantsReason = spec.reason !== undefined;
   if (wantsReason !== (input.reason !== undefined)) {
+    throw new ApiError(400, "INVALID_REQUEST");
+  }
+  if (
+    isRecoveryAction(action) ? !validParams(action, params) : hasParams(params)
+  ) {
     throw new ApiError(400, "INVALID_REQUEST");
   }
   const now = new Date(ctx.clock.nowMs());
@@ -453,6 +494,31 @@ export async function prepareApproval(
     );
     const facts = await factsOf(tx, input.applicationId);
     requireStatus(action, facts.status);
+    const loanId = loanIdOf(facts.applicationRef);
+    // Restructure, default and write-down rest on the loan as the pool has it.
+    const recovery = isRecoveryAction(action) ? action : undefined;
+    const chainLoan = recovery
+      ? await requireOpenToRecovery(
+          ctx.client,
+          facts.pool,
+          loanId,
+          recovery,
+          params,
+        )
+      : undefined;
+    // A restructure's reason is committed per restructure, so repeating a
+    // reason does not repeat its commitment. Asking again gives the same one.
+    let commitment: Hex | null =
+      action === "Restructure"
+        ? await commit(tx, ctx.config, facts.id, "decision", {
+            kind: spec.reason,
+            reasonHash,
+            restructureCount: chainLoan?.restructureCount ?? 0,
+          })
+        : null;
+    const recoveryHash = recovery
+      ? recoveryParamsHash(recovery, params, commitment)
+      : undefined;
     // An approve is prepared for the open decision, as the role the user signs it in.
     const decision =
       action === "Approve" ? await loadOpenDecision(tx, facts.id) : undefined;
@@ -503,6 +569,9 @@ export async function prepareApproval(
           decision
             ? eq(preparedApprovals.decisionId, decision.id)
             : isNull(preparedApprovals.decisionId),
+          recoveryHash === undefined
+            ? undefined
+            : eq(preparedApprovals.paramsHash, recoveryHash),
           isNull(preparedApprovals.usedAt),
           gt(preparedApprovals.deadline, reusableUntil),
         ),
@@ -512,8 +581,7 @@ export async function prepareApproval(
 
     let row = open;
     if (!row) {
-      let commitment: Hex | null = null;
-      if (spec.reason) {
+      if (spec.reason && commitment === null) {
         commitment = await commit(tx, ctx.config, facts.id, "decision", {
           kind: spec.reason,
           reasonHash,
@@ -527,12 +595,15 @@ export async function prepareApproval(
           userId,
           action,
           nonce: BigInt(toHex(randomBytes(NONCE_BYTES))).toString(),
-          paramsHash: decision
-            ? approveParamsHash(decision)
-            : commitment
-              ? commitmentParamsHash(commitment)
-              : ZERO_HASH,
+          paramsHash:
+            recoveryHash ??
+            (decision
+              ? approveParamsHash(decision)
+              : commitment
+                ? commitmentParamsHash(commitment)
+                : ZERO_HASH),
           commitment,
+          actionParams: recovery && hasParams(params) ? params : null,
           reasonHash,
           reasonEnc:
             input.reason === undefined
@@ -556,11 +627,12 @@ export async function prepareApproval(
     const { typedData, summary } = approvalTypedData(ctx, action, {
       pool: facts.pool,
       governance: facts.governance,
-      loanId: loanIdOf(facts.applicationRef),
+      loanId,
       paramsHash: row.paramsHash as Hex,
       nonce: BigInt(row.nonce),
       deadline,
       application: facts,
+      recovery: params,
       ...(input.reason === undefined ? {} : { reason: input.reason }),
       ...(decision
         ? {
@@ -669,6 +741,19 @@ export async function verifyApproval(
   requireStatus(action, facts.status);
 
   const loanId = loanIdOf(facts.applicationRef);
+  // The chain may have moved since the preparation (a payment can cure the
+  // days past due): the loan must still be open to the action.
+  const params: RecoveryParams = prepared.actionParams ?? {};
+  const recovery = isRecoveryAction(action) ? action : undefined;
+  if (recovery) {
+    await requireOpenToRecovery(
+      ctx.client,
+      facts.pool,
+      loanId,
+      recovery,
+      params,
+    );
+  }
   const decision = prepared.decisionId
     ? await loadDecision(ctx.db, prepared.decisionId)
     : undefined;
@@ -679,7 +764,13 @@ export async function verifyApproval(
     throw new ApiError(409, "INVALID_STATUS");
   }
   let paramsHash = ZERO_HASH;
-  if (decision) paramsHash = approveParamsHash(decision);
+  if (recovery) {
+    paramsHash = recoveryParamsHash(
+      recovery,
+      params,
+      prepared.commitment as Hex | null,
+    );
+  } else if (decision) paramsHash = approveParamsHash(decision);
   else if (prepared.commitment) {
     paramsHash = commitmentParamsHash(prepared.commitment as Hex);
   }
@@ -694,6 +785,7 @@ export async function verifyApproval(
     nonce,
     deadline: BigInt(Math.floor(prepared.deadline.getTime() / 1000)),
     application: facts,
+    recovery: params,
     ...(decision ? { decision: termsOf(decision) } : {}),
   });
 
@@ -747,9 +839,7 @@ export async function verifyApproval(
           address: facts.pool,
           abi: "koperasiPool",
           functionName: spec.poolFunction,
-          args: prepared.commitment
-            ? [loanId, prepared.commitment, officer]
-            : [loanId, officer],
+          args: callArgs(action, loanId, prepared.commitment, params, officer),
           applicationId: facts.id,
         });
     let row: SignedApprovalRow | undefined;
@@ -801,6 +891,24 @@ export async function verifyApproval(
   });
 }
 
+/** The arguments of the pool call that carries the officer's approval of `action`. */
+function callArgs(
+  action: ApprovalAction,
+  loanId: Hex,
+  commitment: string | null,
+  params: RecoveryParams,
+  officer: unknown,
+): unknown[] {
+  switch (action) {
+    case "Restructure":
+      return [loanId, params.newWeeks, commitment, officer];
+    case "WriteDown":
+      return [loanId, toUnits(params.amount ?? 0), officer];
+    default:
+      return commitment ? [loanId, commitment, officer] : [loanId, officer];
+  }
+}
+
 const lower = (value: unknown): string =>
   typeof value === "string" ? value.toLowerCase() : "";
 
@@ -815,7 +923,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * A reverification keeps the status and supersedes the score: the application
  * is scored again from the evidence that follows, and its features open up.
  */
-export function approvalConfirmed(action: ApprovalAction): JobHandler {
+export function approvalConfirmed(
+  action: Exclude<ApprovalAction, RecoveryAction>,
+): JobHandler {
   const spec: ActionSpec = ACTIONS[action];
   return async (tx, job, receipt) => {
     if (!job.applicationId) throw new Error(`${action} job has no application`);

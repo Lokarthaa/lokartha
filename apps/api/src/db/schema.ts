@@ -52,6 +52,9 @@ export const APPROVAL_ACTIONS = [
   "Reject",
   "Reverify",
   "Cancel",
+  "Restructure",
+  "MarkDefault",
+  "WriteDown",
 ] as const;
 /** Who signs an approval: the pool governance's `Officer` and `Manager` roles. */
 export const SIGNER_KINDS = ["officer", "manager"] as const;
@@ -682,6 +685,12 @@ export const preparedApprovals = pgTable(
     reasonHash: text("reason_hash"),
     // The written reason of a reject or reverify, encrypted next to its hash.
     reasonEnc: text("reason_enc"),
+    // What a restructure (`newWeeks`) or a write-down (`amount`, Rupiah) asks
+    // for besides the reason; the typed data's params hash covers it.
+    actionParams: jsonb("action_params").$type<{
+      newWeeks?: number;
+      amount?: number;
+    }>(),
     // The role the signer signs as; an approval is verified against it.
     signerRole: text("signer_role").notNull().default("officer"),
     // The decision an Approve is prepared for; its params hash covers it.
@@ -1065,6 +1074,7 @@ export const COLLECTION_STAGES = [
   "restructure_option",
   "late",
   "default_ready",
+  "written_off",
 ] as const;
 
 /** What a notification tells its recipient. */

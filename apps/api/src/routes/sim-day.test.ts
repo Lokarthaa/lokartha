@@ -39,8 +39,6 @@ const skip = process.env.LOKARTHA_SKIP_CHAIN === "1";
 const DAY_MS = 86_400_000;
 /** The contract's `LoanStatus.Repaid`. */
 const REPAID = 8;
-/** The contract's `LoanStatus.Defaulted`. */
-const DEFAULTED = 9;
 
 interface Advanced {
   nowMs: number;
@@ -322,9 +320,9 @@ describe.skipIf(skip)("the simulated day of a loan", () => {
   });
 
   it("leaves a defaulted loan its whole sales, and a repaid loan none", async () => {
-    await flow.activeLoan("day-defaulted");
-    // The chain's `getLoan`, answering with another status.
-    const status = (value: number): PublicClient => {
+    const { applied } = await flow.activeLoan("day-defaulted");
+    // The chain's `getLoan`, answering Repaid.
+    const repaidChain = (): PublicClient => {
       const client = flow.clients.public;
       const read = client.readContract as unknown as (args: {
         functionName: string;
@@ -334,18 +332,20 @@ describe.skipIf(skip)("the simulated day of a loan", () => {
         readContract: async (args: { functionName: string }) => {
           const result = await read(args);
           return args.functionName === "getLoan"
-            ? { ...result, status: value }
+            ? { ...result, status: REPAID }
             : result;
         },
       } as unknown as PublicClient;
     };
 
     // The chain has closed the loan: nothing is sold for it.
-    const repaid = await runSimDay({ ...deps(), client: status(REPAID) });
+    const repaid = await runSimDay({ ...deps(), client: repaidChain() });
     expect(repaid.loans).toBe(0);
     expect(await flow.t.db.select().from(qrisSales)).toHaveLength(0);
 
-    const defaulted = await runSimDay({ ...deps(), client: status(DEFAULTED) });
+    // The officer marks the loan defaulted, on chain.
+    await flow.defaultLoan(applied);
+    const defaulted = await runSimDay(deps());
     const [sales] = await flow.t.db.select().from(qrisSales);
     expect(defaulted).toEqual({
       day: today(),

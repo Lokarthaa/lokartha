@@ -253,6 +253,13 @@
       "when": 1795405658714,
       "tag": "0035_collections_notifications",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1795418585792,
+      "tag": "0036_recovery_actions",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,5 @@
 import type { Deployments } from "../chain/deployments";
+import { type Clock, systemClock } from "../clock";
 import { DEPOSIT_KIND, MockFiatBridge, REPAYMENT_KIND } from "../fiat/bridge";
 import { submitConfirmed } from "../services/applications";
 import { approvalConfirmed } from "../services/approvals";
@@ -10,6 +11,7 @@ import {
   disburseConfirmed,
   termsConfirmed,
 } from "../services/disbursement";
+import { recoveryConfirmed } from "../services/loan-recovery";
 import { repaymentConfirmed } from "../services/repayments";
 import {
   type HandlerRegistry,
@@ -19,11 +21,13 @@ import {
 
 /**
  * Registers what runs when a job of each kind is confirmed. Every app instance
- * calls it once on its own registry.
+ * calls it once on its own registry. `clock` is the app's, which dates the
+ * collection case moves of a restructure and a write-down on the simulated day.
  */
 export function registerJobHandlers(
   registry: HandlerRegistry,
   deployments: Pick<Deployments, "attestationRegistry" | "mockIdrx">,
+  clock: Clock = systemClock,
 ): void {
   registerHandler(registry, "submit", submitConfirmed);
   registerHandler(
@@ -36,6 +40,17 @@ export function registerJobHandlers(
   registerHandler(registry, "reject", approvalConfirmed("Reject"));
   registerHandler(registry, "reverify", approvalConfirmed("Reverify"));
   registerHandler(registry, "cancel", approvalConfirmed("Cancel"));
+  registerHandler(
+    registry,
+    "restructure",
+    recoveryConfirmed("Restructure", clock),
+  );
+  registerHandler(
+    registry,
+    "markDefault",
+    recoveryConfirmed("MarkDefault", clock),
+  );
+  registerHandler(registry, "writeDown", recoveryConfirmed("WriteDown", clock));
   const bridge = new MockFiatBridge(deployments.mockIdrx);
   registerHandler(registry, "confirmTerms", termsConfirmed);
   registerHandler(

@@ -91,7 +91,7 @@ async function start(): Promise<void> {
   });
   logger.info("api_listening", { url: server.url.toString() });
   const handlers = createHandlerRegistry();
-  registerJobHandlers(handlers, config.chain.deployments);
+  registerJobHandlers(handlers, config.chain.deployments, clock);
   const worker = startRelayerWorker(
     {
       db,

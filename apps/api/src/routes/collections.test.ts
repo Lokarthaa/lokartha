@@ -1,6 +1,5 @@
 import { fromUnits } from "@lokartha/shared";
 import { and, asc, eq } from "drizzle-orm";
-import type { PublicClient } from "viem";
 import {
   afterAll,
   afterEach,
@@ -11,12 +10,11 @@ import {
   it,
 } from "vitest";
 import {
-  applications,
   collectionCaseEvents,
   collectionCases,
   notificationsOutbox,
 } from "../db/schema";
-import { runSimDay, type SimDayResult } from "../services/sim-day";
+import type { SimDayResult } from "../services/sim-day";
 import { ADMIN_DID } from "../test/app";
 import { type TestChain, testChain } from "../test/chain";
 import { errorChain } from "../test/db";
@@ -135,13 +133,6 @@ describe.skipIf(skip)("collection cases and notifications", () => {
         asc(collectionCaseEvents.id),
       );
   };
-  const deps = () => ({
-    db: flow.t.db,
-    client: flow.clients.public,
-    clock: flow.t.clock,
-    token: chain.deployments.mockIdrx,
-  });
-
   it("opens a current case for a loan that is up to date", async () => {
     const { applied } = await flow.activeLoan("col-current");
     const result = await runDay();
@@ -394,44 +385,28 @@ describe.skipIf(skip)("collection cases and notifications", () => {
 
   it("keeps tracking a defaulted loan, which the contract reports as 0 days past due", async () => {
     const { applied } = await flow.activeLoan("col-defaulted");
-    await flow.t.admin
-      .update(applications)
-      .set({ status: "defaulted" })
-      .where(eq(applications.id, applied.applicationId));
-    // The chain's loan as Defaulted, and its days past due as given.
-    const stub = (daysPastDue: bigint): PublicClient => {
-      const client = flow.clients.public;
-      const read = client.readContract as unknown as (args: {
-        functionName: string;
-      }) => Promise<unknown>;
-      return {
-        ...client,
-        readContract: async (args: { functionName: string }) => {
-          const value = await read(args);
-          if (args.functionName === "daysPastDue") return daysPastDue;
-          if (args.functionName === "getLoan") {
-            return { ...(value as object), status: DEFAULTED };
-          }
-          return value;
-        },
-      } as unknown as PublicClient;
-    };
-
-    const first = await runSimDay({ ...deps(), client: stub(95n) });
+    // Past 90 days the loan is ready to be marked as defaulted.
+    await flow.advanceDays(98);
+    const first = await runDay();
     expect(first).toMatchObject({ casesUpdated: 1, failed: [] });
     expect(await caseOf(applied)).toMatchObject({
       stage: "default_ready",
-      daysPastDue: 95,
+      daysPastDue: 91,
     });
     expect(await inbox(applied.officerDid, "default_ready")).toHaveLength(1);
     expect(await inbox(applied.did, "default_ready")).toEqual([]);
 
+    // The officer marks it: the chain's loan is Defaulted for real.
+    await flow.recover(applied, "MarkDefault");
+    expect(await flow.dbStatus(applied)).toBe("defaulted");
+    expect(await flow.loanOf(applied)).toMatchObject({ status: DEFAULTED });
+
     // The contract counts no days for a Defaulted loan: it stays default_ready.
-    const second = await runSimDay({ ...deps(), client: stub(0n) });
+    const second = await nextDay();
     expect(second).toMatchObject({ casesUpdated: 0, notificationsWritten: 0 });
     expect(await caseOf(applied)).toMatchObject({
       stage: "default_ready",
-      daysPastDue: 95,
+      daysPastDue: 91,
     });
   });
 

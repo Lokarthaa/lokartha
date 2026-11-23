@@ -295,7 +295,7 @@ async function track(
 }
 
 /** The loan's case, locked for the rest of the transaction. */
-async function lockCase(
+export async function lockCase(
   tx: Db,
   applicationId: string,
 ): Promise<typeof collectionCases.$inferSelect | undefined> {
