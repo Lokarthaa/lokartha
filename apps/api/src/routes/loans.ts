@@ -1,13 +1,31 @@
+import { fromUnits, koperasiPoolAbi, UNITS_PER_RUPIAH } from "@lokartha/shared";
+import { desc, eq } from "drizzle-orm";
+import type { Context } from "hono";
 import { Hono } from "hono";
-import type { PublicClient } from "viem";
+import { getAddress, type PublicClient } from "viem";
 import { z } from "zod";
 import type { AppEnv } from "../auth/context";
-import { requireBorrowerOf } from "../auth/guards";
+import {
+  type ApplicationRow,
+  requireBorrowerOf,
+  requireStaffOf,
+} from "../auth/guards";
+import { loanIdOf } from "../chain/ids";
 import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
-import { NotFound } from "../errors";
+import type { Db } from "../db/client";
+import {
+  COLLECTION_STAGES,
+  collectionCases,
+  koperasi,
+  REPAYMENT_SOURCES,
+  REPAYMENT_STATUSES,
+  repayments,
+} from "../db/schema";
+import { ApiError, NotFound } from "../errors";
 import { limitBody, parseBody, rateLimit } from "../http";
 import {
+  inFlightAmount,
   MAX_REPAYMENT,
   MIN_REPAYMENT,
   repaymentOf,
@@ -21,6 +39,101 @@ const Payment = z.strictObject({
   amount: z.number().int().min(MIN_REPAYMENT).max(MAX_REPAYMENT),
 });
 const Uuid = z.uuid();
+
+const STAFF = [
+  "koperasi_officer",
+  "koperasi_manager",
+  "koperasi_supervisor",
+] as const;
+
+/** The application statuses of a loan that has been paid out. */
+const DISBURSED = [
+  "active",
+  "repaid",
+  "restructured",
+  "defaulted",
+  "written_off",
+] as const;
+
+/** The pool's `LoanStatus` of a disbursed loan, by its value on chain. */
+const CHAIN_STATUS_NAMES: Readonly<Record<number, ChainLoanStatus>> = {
+  6: "Active",
+  7: "Restructured",
+  8: "Repaid",
+  9: "Defaulted",
+  10: "WrittenOff",
+};
+const CHAIN_LOAN_STATUSES = [
+  "Active",
+  "Restructured",
+  "Repaid",
+  "Defaulted",
+  "WrittenOff",
+] as const;
+type ChainLoanStatus = (typeof CHAIN_LOAN_STATUSES)[number];
+
+const rupiah = z.number().int().nonnegative();
+const units = z.string().regex(/^\d+$/);
+
+/**
+ * What `GET /loans/:applicationId` returns: the loan as the pool holds it, in
+ * Rupiah, with the payments on record and the stage of its collection case.
+ *
+ * `paid`, `principal`, `totalDue`, `weeklyInstallment` and `writtenDown` are
+ * whole Rupiah on chain. The principal repaid is a pro rata share and can fall
+ * between two Rupiah, so it and what remains of the principal are floored to
+ * Rupiah and also given exactly, in token units (100 per Rupiah), as strings.
+ */
+export const LoanReadSchema = z.strictObject({
+  applicationId: Uuid,
+  status: z.enum(CHAIN_LOAN_STATUSES),
+  principal: rupiah,
+  totalDue: rupiah,
+  paid: rupiah,
+  weeklyInstallment: rupiah,
+  /** ISO 8601. */
+  scheduleStart: z.iso.datetime(),
+  scheduleWeeks: z.number().int().positive(),
+  daysPastDue: z.number().int().nonnegative(),
+  restructureCount: z.number().int().nonnegative(),
+  principalRepaid: rupiah,
+  principalRepaidUnits: units,
+  writtenDown: rupiah,
+  remainingPrincipal: rupiah,
+  remainingPrincipalUnits: units,
+  /** What the loan still owes, less what the payments on their way will pay. */
+  remainingDue: rupiah,
+  /** Every payment on record, newest first. */
+  payments: z.array(
+    z.strictObject({
+      id: Uuid,
+      source: z.enum(REPAYMENT_SOURCES),
+      amount: rupiah,
+      status: z.enum(REPAYMENT_STATUSES),
+      /** Days since the epoch (UTC), for a QRIS split only. */
+      simDay: z.number().int().optional(),
+      createdAt: z.iso.datetime(),
+    }),
+  ),
+  /** Null until the loan has a collection case. */
+  collectionStage: z.enum(COLLECTION_STAGES).nullable(),
+});
+export type LoanRead = z.infer<typeof LoanReadSchema>;
+
+const floorRupiah = (u: bigint): number => Number(u / UNITS_PER_RUPIAH);
+
+/** The borrower who owns the application, or active staff of its koperasi. */
+async function requireReaderOf(
+  c: Context<AppEnv>,
+  applicationId: string,
+): Promise<ApplicationRow> {
+  try {
+    return await requireBorrowerOf(c, applicationId);
+  } catch (error) {
+    if (!(error instanceof NotFound)) throw error;
+    return requireStaffOf(c, applicationId, STAFF);
+  }
+}
 
 /**
  * A borrower's own loan: paying an installment from their Rupiah account
@@ -57,6 +170,13 @@ export function loanRoutes(deps: {
       );
       return c.json(queued, 202);
     })
+    .get("/loans/:applicationId", limitBody(), limiter, async (c) => {
+      const application = await requireReaderOf(
+        c,
+        c.req.param("applicationId"),
+      );
+      return c.json(await readLoan(c.var.db, client, application));
+    })
     .get(
       "/loans/:applicationId/payments/:repaymentId",
       limitBody(),
@@ -71,4 +191,83 @@ export function loanRoutes(deps: {
         return c.json(await repaymentOf(c.var.db, application, repaymentId));
       },
     );
+}
+
+/** The loan of a disbursed application: the chain's figures, the payments and the case. */
+async function readLoan(
+  db: Db,
+  client: PublicClient,
+  application: ApplicationRow,
+): Promise<LoanRead> {
+  if (!DISBURSED.some((status) => status === application.status)) {
+    throw new ApiError(409, "INVALID_STATUS");
+  }
+  const [pool] = await db
+    .select({ address: koperasi.poolAddress })
+    .from(koperasi)
+    .where(eq(koperasi.id, application.koperasiId));
+  if (!pool?.address) throw new ApiError(409, "POOL_NOT_READY");
+  const address = getAddress(pool.address);
+  const loanId = loanIdOf(application.applicationRef);
+
+  const [loan, dpd, payments, onItsWay, [stage]] = await Promise.all([
+    client.readContract({
+      address,
+      abi: koperasiPoolAbi,
+      functionName: "getLoan",
+      args: [loanId],
+    }),
+    client.readContract({
+      address,
+      abi: koperasiPoolAbi,
+      functionName: "daysPastDue",
+      args: [loanId],
+    }),
+    db
+      .select({
+        id: repayments.id,
+        source: repayments.source,
+        amount: repayments.amount,
+        status: repayments.status,
+        simDay: repayments.simDay,
+        createdAt: repayments.createdAt,
+      })
+      .from(repayments)
+      .where(eq(repayments.applicationId, application.id))
+      .orderBy(desc(repayments.createdAt), desc(repayments.id)),
+    inFlightAmount(db, application.id),
+    db
+      .select({ stage: collectionCases.stage })
+      .from(collectionCases)
+      .where(eq(collectionCases.applicationId, application.id)),
+  ]);
+  const status = CHAIN_STATUS_NAMES[loan.status];
+  if (!status) throw new ApiError(409, "INVALID_STATUS");
+  const remaining = loan.principal - loan.principalRepaid - loan.writtenDown;
+
+  return LoanReadSchema.parse({
+    applicationId: application.id,
+    status,
+    principal: fromUnits(loan.principal),
+    totalDue: fromUnits(loan.totalDue),
+    paid: fromUnits(loan.paid),
+    weeklyInstallment: fromUnits(loan.weeklyInstallment),
+    scheduleStart: new Date(Number(loan.scheduleStart) * 1000).toISOString(),
+    scheduleWeeks: loan.scheduleWeeks,
+    daysPastDue: Number(dpd),
+    restructureCount: loan.restructureCount,
+    principalRepaid: floorRupiah(loan.principalRepaid),
+    principalRepaidUnits: loan.principalRepaid.toString(),
+    writtenDown: fromUnits(loan.writtenDown),
+    remainingPrincipal: floorRupiah(remaining),
+    remainingPrincipalUnits: remaining.toString(),
+    // The payments still on their way can be on chain already: never below zero.
+    remainingDue: Math.max(0, fromUnits(loan.totalDue - loan.paid) - onItsWay),
+    payments: payments.map(({ createdAt, simDay, ...payment }) => ({
+      ...payment,
+      ...(simDay === null ? {} : { simDay }),
+      createdAt: createdAt.toISOString(),
+    })),
+    collectionStage: stage?.stage ?? null,
+  });
 }
