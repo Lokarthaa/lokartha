@@ -16,6 +16,7 @@ import { assertLedgerConsistent, postEntry } from "../fiat/ledger";
 import { enqueue } from "../relayer/jobs";
 import { ADMIN_DID } from "../test/app";
 import { type TestChain, testChain } from "../test/chain";
+import { errorChain } from "../test/db";
 import {
   type Applied,
   CHAIN_STATUS,
@@ -435,8 +436,8 @@ describe.skipIf(skip)("manual repayments", () => {
       .where(eq(fiatAccounts.ownerKind, "borrower"));
     if (!deposit || !account?.borrowerId) throw new Error("no loan to pay");
     for (const kind of ["koperasi_deposit", "repayment_qris"] as const) {
-      await expect(
-        flow.t.db.transaction((tx) =>
+      const message = await flow.t.db
+        .transaction((tx) =>
           postEntry(tx, {
             owner: {
               kind: "borrower",
@@ -447,8 +448,14 @@ describe.skipIf(skip)("manual repayments", () => {
             relayerJobId: deposit.id,
             idempotencyKey: `test:${kind}`,
           }),
-        ),
-      ).rejects.toThrow();
+        )
+        .then(
+          () => "accepted",
+          (error: unknown) => errorChain(error),
+        );
+      expect(message, kind).toContain(
+        `an entry of kind ${kind} must credit a koperasi_escrow account`,
+      );
     }
     expect(await balanceOf(applied)).toBeGreaterThan(0);
     await assertLedgerConsistent(flow.t.db);

@@ -145,17 +145,14 @@ export async function assertLedgerConsistent(db: Db): Promise<void> {
       `fiat ledger is inconsistent for accounts ${bad.map((row) => row.id).join(", ")}`,
     );
   }
-  // Only a single credit to a koperasi's escrow may stand without a balancing
-  // leg (see above); the same kinds on any other account are not exempt.
+  // Only a single credit to the account its kind belongs to may stand without
+  // a balancing leg (`fiat_ledger_exempt_owner` maps the kinds; see above).
   const unbalanced = rowsOf<{ job: string }>(
     await db.execute(sql`
       select l.relayer_job_id::text as job
       from fiat_ledger l
       join fiat_accounts a on a.id = l.account_id
-      where not (
-        l.kind in ('koperasi_deposit', 'repayment_qris')
-        and a.owner_kind = 'koperasi_escrow'
-      )
+      where a.owner_kind is distinct from fiat_ledger_exempt_owner(l.kind)
       group by l.relayer_job_id
       having sum(l.amount) <> 0
     `),

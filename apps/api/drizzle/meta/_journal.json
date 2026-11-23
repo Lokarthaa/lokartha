@@ -218,6 +218,13 @@
       "when": 1795397092698,
       "tag": "0030_narrow_ledger_exemptions",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1795398027552,
+      "tag": "0031_ledger_exempt_owner",
+      "breakpoints": true
     }
   ]
 }
