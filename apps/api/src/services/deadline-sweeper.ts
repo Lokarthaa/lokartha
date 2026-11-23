@@ -3,9 +3,9 @@ import {
   executeDueWithdrawals,
   type SweepDeps,
   settleRevertedWithdrawals,
-} from "./withdrawals";
+} from "./withdrawal-sweep";
 
-export type { SweepDeps } from "./withdrawals";
+export type { SweepDeps } from "./withdrawal-sweep";
 
 /** One thing the sweeper looks at: a name for the log, and a step that returns how many rows it changed. */
 interface SweepStep {

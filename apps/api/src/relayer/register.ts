@@ -18,7 +18,7 @@ import {
   executedConfirmed,
   requestConfirmed,
   withdrawalBurnConfirmed,
-} from "../services/withdrawals";
+} from "../services/withdrawal-handlers";
 import {
   type HandlerRegistry,
   type JobHandler,

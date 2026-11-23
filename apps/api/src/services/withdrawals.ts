@@ -11,30 +11,16 @@ import {
   getAddress,
   type Hex,
   keccak256,
-  type PublicClient,
   zeroHash,
 } from "viem";
 import type { Clock } from "../clock";
 import type { Db } from "../db/client";
-import {
-  koperasi,
-  poolSignedApprovals,
-  relayerJobs,
-  withdrawals,
-} from "../db/schema";
+import { poolSignedApprovals, withdrawals } from "../db/schema";
 import { ApiError } from "../errors";
-import {
-  type FiatBridge,
-  payoutRefOf,
-  withdrawalBurnRefOf,
-} from "../fiat/bridge";
-import type { JobHandler } from "../relayer/handlers";
-import { enqueue, type JobRow } from "../relayer/jobs";
-import { emitted } from "../util/receipt-events";
+import { payoutRefOf } from "../fiat/bridge";
+import { enqueue } from "../relayer/jobs";
 import { DAY_MS } from "../util/time";
-import { lower } from "../util/values";
 import { audit } from "./audit";
-import { notifyPoolSigners, type PoolNotificationKind } from "./notifier";
 import {
   completeSignatures,
   consumeSignatures,
@@ -43,7 +29,7 @@ import {
   preparePoolApproval,
   signPoolApproval,
 } from "./pool-approvals";
-import { poolOf, requireNotPaused } from "./pool-gate";
+import { poolOf } from "./pool-gate";
 
 export type WithdrawalRow = typeof withdrawals.$inferSelect;
 
@@ -87,21 +73,36 @@ const rupiah = (amount: number): string =>
   `Rp${String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
 
 /** Digits only in a day count: the simulated day a notice is written on, `YYYY-MM-DD`. */
-const simDayOf = (clock: Clock): string =>
+export const simDayOf = (clock: Clock): string =>
   new Date(Math.floor(clock.nowMs() / DAY_MS) * DAY_MS)
     .toISOString()
     .slice(0, 10);
 
-const lockOf = (id: string): ReturnType<typeof sql> =>
+export const lockOf = (id: string): ReturnType<typeof sql> =>
   sql`select pg_advisory_xact_lock(hashtext(${`withdrawal:${id}`}))`;
 
-/** The pool's idle cash and its current withdrawal account, as the chain says now. */
-async function poolFacts(
+/** What the chain says of a koperasi's pool now. */
+interface PoolState {
+  pool: Address;
+  paused: boolean;
+  /** Rupiah. */
+  idleCash: number;
+  /** The pool's current withdrawal account. */
+  accountRef: Hex;
+}
+
+/** The pool of a koperasi, whether it is paused, its idle cash and its withdrawal account: one resolution, the reads together. */
+async function readPool(
   ctx: Pick<PoolApprovalContext, "db" | "client">,
   koperasiId: string,
-): Promise<{ idleCash: number; accountRef: Hex }> {
+): Promise<PoolState> {
   const { pool, governance } = await poolOf(ctx.db, koperasiId);
-  const [idle, accountRef] = await Promise.all([
+  const [paused, idle, accountRef] = await Promise.all([
+    ctx.client.readContract({
+      address: pool,
+      abi: koperasiPoolAbi,
+      functionName: "paused",
+    }),
     ctx.client.readContract({
       address: pool,
       abi: koperasiPoolAbi,
@@ -113,12 +114,16 @@ async function poolFacts(
       functionName: "withdrawalAccountRef",
     }),
   ]);
-  return { idleCash: fromUnits(idle), accountRef };
+  return { pool, paused, idleCash: fromUnits(idle), accountRef };
 }
 
-/** 409 `WITHDRAWAL_EXCEEDS_IDLE_CASH` unless `amount` is a positive whole number of rupiah the pool holds idle. */
-function requireWithinIdleCash(amount: number, idleCash: number): void {
-  if (!Number.isSafeInteger(amount) || amount < 1 || amount > idleCash) {
+/** 409 `POOL_PAUSED`, then 409 `WITHDRAWAL_EXCEEDS_IDLE_CASH` unless `amount` is within what the pool holds idle. */
+function requireCash(
+  state: Pick<PoolState, "paused" | "idleCash">,
+  amount: number,
+): void {
+  if (state.paused) throw new ApiError(409, "POOL_PAUSED");
+  if (!Number.isSafeInteger(amount) || amount < 1 || amount > state.idleCash) {
     throw new ApiError(409, "WITHDRAWAL_EXCEEDS_IDLE_CASH");
   }
 }
@@ -132,9 +137,8 @@ export async function createWithdrawal(
   ctx: PoolApprovalContext,
   input: { koperasiId: string; userId: string; amount: number },
 ): Promise<WithdrawalRow> {
-  await requireNotPaused(ctx, input.koperasiId);
-  const facts = await poolFacts(ctx, input.koperasiId);
-  requireWithinIdleCash(input.amount, facts.idleCash);
+  const facts = await readPool(ctx, input.koperasiId);
+  requireCash(facts, input.amount);
   const id = crypto.randomUUID();
   return ctx.db.transaction(async (tx) => {
     const [row] = await tx
@@ -176,16 +180,17 @@ const approvalArg = (row: PoolSignedApprovalRow) => ({
   signature: row.signature as Hex,
 });
 
-/** What the pool must still allow for a request to be queued: not paused, and the cash there. */
+/**
+ * What the pool must allow for a request to be signed: not paused, the cash
+ * there. Read once, with the pool's address for the caller to keep.
+ */
 async function requireRequestable(
   ctx: PoolApprovalContext,
   row: WithdrawalRow,
-): Promise<void> {
-  await requireNotPaused(ctx, row.koperasiId);
-  requireWithinIdleCash(
-    row.amount,
-    (await poolFacts(ctx, row.koperasiId)).idleCash,
-  );
+): Promise<Address> {
+  const state = await readPool(ctx, row.koperasiId);
+  requireCash(state, row.amount);
+  return state.pool;
 }
 
 /** What the manager or the supervisor is asked to sign to request the withdrawal. */
@@ -228,7 +233,7 @@ export async function signWithdrawal(
   const { withdrawal } = input;
   requireStatus(withdrawal, ["signing"]);
   // Before the signature is taken, so a signer is not left holding one the pool cannot use.
-  await requireRequestable(ctx, withdrawal);
+  const pool = await requireRequestable(ctx, withdrawal);
   await signPoolApproval(ctx, {
     koperasiId: withdrawal.koperasiId,
     userId: input.userId,
@@ -240,24 +245,36 @@ export async function signWithdrawal(
     nonce: input.nonce,
     signature: input.signature,
   });
-  return queueRequest(ctx, withdrawal.id);
+  return queueRequest(ctx, withdrawal, pool);
 }
 
-/** Queues `requestWithdrawal` once both signatures are live; `jobId` is null while one is missing. */
-async function queueRequest(
-  ctx: PoolApprovalContext,
-  id: string,
+/**
+ * Queues `requestWithdrawal` once both signatures are live; `jobId` is null
+ * while one is missing. Pause and idle cash are read again right before the
+ * transaction, since the signatures were taken some time ago.
+ */
+export async function queueRequest(
+  ctx: Pick<PoolApprovalContext, "db" | "clock" | "client">,
+  row: WithdrawalRow,
+  pool: Address,
 ): Promise<{ jobId: string | null }> {
-  const [row] = await ctx.db
-    .select()
-    .from(withdrawals)
-    .where(eq(withdrawals.id, id));
-  if (!row) throw new Error("withdrawal vanished");
+  const id = row.id;
   if (!(await completeSignatures(ctx.db, ctx.clock, id, "Withdraw"))) {
     return { jobId: null };
   }
-  await requireRequestable(ctx, row);
-  const { pool } = await poolOf(ctx.db, row.koperasiId);
+  const [paused, idle] = await Promise.all([
+    ctx.client.readContract({
+      address: pool,
+      abi: koperasiPoolAbi,
+      functionName: "paused",
+    }),
+    ctx.client.readContract({
+      address: pool,
+      abi: koperasiPoolAbi,
+      functionName: "idleCash",
+    }),
+  ]);
+  requireCash({ paused, idleCash: fromUnits(idle) }, row.amount);
   return ctx.db.transaction(async (tx) => {
     await tx.execute(lockOf(id));
     const [current] = await tx
@@ -393,360 +410,6 @@ export async function signCancel(
     });
     return { jobId: job.id };
   });
-}
-
-/** The withdrawal of a confirmed job, with the pool the job must have called. */
-async function withdrawalOfJob(
-  tx: Db,
-  job: JobRow,
-  column: "requestJobId" | "executeJobId" | "burnJobId" | "cancelJobId",
-  status: WithdrawalRow["status"],
-): Promise<WithdrawalRow & { pool: Address }> {
-  const [row] = await tx
-    .select({ withdrawal: withdrawals, pool: koperasi.poolAddress })
-    .from(withdrawals)
-    .innerJoin(koperasi, eq(koperasi.id, withdrawals.koperasiId))
-    .where(eq(withdrawals[column], job.id));
-  if (!row?.pool) throw new Error(`${job.kind} job has no withdrawal`);
-  if (row.withdrawal.status !== status) {
-    throw new Error(
-      `${job.kind} confirmed for a withdrawal in ${row.withdrawal.status}`,
-    );
-  }
-  return { ...row.withdrawal, pool: getAddress(row.pool) };
-}
-
-/** Moves the withdrawal from `from` to `to`; throws when it is not in `from` any more. */
-async function moveWithdrawal(
-  tx: Db,
-  id: string,
-  from: WithdrawalRow["status"],
-  patch: Partial<typeof withdrawals.$inferInsert> & {
-    status: WithdrawalRow["status"];
-  },
-): Promise<void> {
-  const [moved] = await tx
-    .update(withdrawals)
-    .set({ ...patch, updatedAt: sql`now()` })
-    .where(and(eq(withdrawals.id, id), eq(withdrawals.status, from)))
-    .returning({ id: withdrawals.id });
-  if (!moved) throw new Error(`withdrawal ${id} is not ${from}`);
-}
-
-async function tell(
-  tx: Db,
-  clock: Clock,
-  row: WithdrawalRow,
-  kind: PoolNotificationKind,
-  payload: { executableAt?: string; amount?: number } = {},
-): Promise<void> {
-  await notifyPoolSigners(tx, {
-    koperasiId: row.koperasiId,
-    kind,
-    subjectId: row.id,
-    simDay: simDayOf(clock),
-    payload,
-  });
-}
-
-/**
- * Runs when the pool's `requestWithdrawal` is confirmed: its own
- * `WithdrawalRequested` must name this withdrawal, its amount and its
- * withdrawal account. The withdrawal is then `pending` until the time the
- * event gives, and the signers are told.
- */
-export const requestConfirmed =
-  (clock: Clock): JobHandler =>
-  async (tx, job, receipt) => {
-    const row = await withdrawalOfJob(tx, job, "requestJobId", "requesting");
-    if (lower(job.toAddress) !== lower(row.pool)) {
-      throw new Error("requestWithdrawal did not call the koperasi's pool");
-    }
-    const event = emitted(
-      receipt,
-      row.pool,
-      "WithdrawalRequested",
-      (args) =>
-        lower(args.requestId) === lower(row.payoutRef) &&
-        String(args.amount) === toUnits(row.amount).toString() &&
-        lower(args.accountRef) === lower(row.accountRef),
-    );
-    if (!event) throw new Error("no matching WithdrawalRequested event");
-    const executableAt = new Date(Number(event.executableAt) * 1000);
-    await moveWithdrawal(tx, row.id, "requesting", {
-      status: "pending",
-      executableAt,
-    });
-    await audit(tx, {
-      actorUserId: null,
-      action: "withdrawal.requested",
-      objectType: "withdrawal",
-      objectId: row.id,
-      meta: { koperasiId: row.koperasiId, jobId: job.id },
-    });
-    await tell(tx, clock, row, "withdrawal_requested", {
-      executableAt: executableAt.toISOString(),
-      amount: row.amount,
-    });
-  };
-
-/**
- * Runs when the pool's `executeWithdrawal` is confirmed: its own
- * `WithdrawalExecuted` must name this withdrawal and amount, and the off-ramp
- * it sent the tokens to. The withdrawal is `paying_out`, and the bridge is
- * told to burn what the off-ramp holds.
- */
-export const executedConfirmed =
-  (token: Address): JobHandler =>
-  async (tx, job, receipt) => {
-    const row = await withdrawalOfJob(tx, job, "executeJobId", "executing");
-    if (lower(job.toAddress) !== lower(row.pool)) {
-      throw new Error("executeWithdrawal did not call the koperasi's pool");
-    }
-    const units = toUnits(row.amount);
-    const event = emitted(
-      receipt,
-      row.pool,
-      "WithdrawalExecuted",
-      (args) =>
-        lower(args.requestId) === lower(row.payoutRef) &&
-        String(args.amount) === units.toString() &&
-        typeof args.offRamp === "string",
-    );
-    if (!event) throw new Error("no matching WithdrawalExecuted event");
-    const burn = await enqueue(tx, {
-      kind: "burnFrom",
-      idempotencyKey: `withdraw-burn:${row.id}`,
-      sender: "bridge",
-      address: token,
-      abi: "mockIdrx",
-      functionName: "burnFrom",
-      args: [
-        row.pool,
-        getAddress(String(event.offRamp)),
-        units,
-        withdrawalBurnRefOf(row.id),
-      ],
-      koperasiId: row.koperasiId,
-    });
-    await moveWithdrawal(tx, row.id, "executing", {
-      status: "paying_out",
-      burnJobId: burn.id,
-    });
-    await audit(tx, {
-      actorUserId: null,
-      action: "withdrawal.executed",
-      objectType: "withdrawal",
-      objectId: row.id,
-      meta: { koperasiId: row.koperasiId, jobId: job.id, burnJobId: burn.id },
-    });
-  };
-
-/**
- * Runs when the bridge's burn of a withdrawal is confirmed: the koperasi's
- * account is credited, if and only if the fiat bridge finds the burn event of
- * this very job in its receipt. The withdrawal is then `paid`.
- */
-export const withdrawalBurnConfirmed =
-  (bridge: FiatBridge, clock: Clock): JobHandler =>
-  async (tx, job) => {
-    const row = await withdrawalOfJob(tx, job, "burnJobId", "paying_out");
-    const ledger = await bridge.creditWithdrawal(tx, job.id);
-    await moveWithdrawal(tx, row.id, "paying_out", { status: "paid" });
-    await audit(tx, {
-      actorUserId: null,
-      action: "withdrawal.paid",
-      objectType: "withdrawal",
-      objectId: row.id,
-      meta: { koperasiId: row.koperasiId, ledgerId: ledger.id, jobId: job.id },
-    });
-    await tell(tx, clock, row, "withdrawal_paid", { amount: row.amount });
-  };
-
-/**
- * Runs when the pool's `cancelWithdrawal` is confirmed: its own
- * `WithdrawalCancelled` must name this withdrawal. The withdrawal is
- * `cancelled`, and the signers are told.
- */
-export const cancelConfirmed =
-  (clock: Clock): JobHandler =>
-  async (tx, job, receipt) => {
-    const row = await withdrawalOfJob(tx, job, "cancelJobId", "cancelling");
-    if (lower(job.toAddress) !== lower(row.pool)) {
-      throw new Error("cancelWithdrawal did not call the koperasi's pool");
-    }
-    const event = emitted(
-      receipt,
-      row.pool,
-      "WithdrawalCancelled",
-      (args) => lower(args.requestId) === lower(row.payoutRef),
-    );
-    if (!event) throw new Error("no matching WithdrawalCancelled event");
-    await moveWithdrawal(tx, row.id, "cancelling", { status: "cancelled" });
-    await audit(tx, {
-      actorUserId: null,
-      action: "withdrawal.cancelled",
-      objectType: "withdrawal",
-      objectId: row.id,
-      meta: { koperasiId: row.koperasiId, jobId: job.id },
-    });
-    await tell(tx, clock, row, "withdrawal_cancelled", { amount: row.amount });
-  };
-
-/** The pool's reverts that mean the withdrawal itself can no longer be executed: it can only be cancelled. */
-const BLOCKING_REVERTS: readonly string[] = [
-  "WithdrawalAccountChanged",
-  "WithdrawalOffRampChanged",
-];
-/** The reverts that only say "not now": the same call is queued again. */
-const RETRY_REVERTS: readonly string[] = ["WithdrawalNotReady", "Paused"];
-
-export interface SweepDeps {
-  db: Db;
-  client: PublicClient;
-  clock: Clock;
-}
-
-/**
- * Reads what a reverted job of a withdrawal said, which no handler sees (a
- * handler runs only for a confirmed job). A `requestWithdrawal` that reverted
- * makes the withdrawal `rejected`, with the pool's error as `last_error`. An
- * `executeWithdrawal` that reverted because the withdrawal account or the
- * off-ramp changed makes it `blocked` (only a cancellation can end it); one
- * that reverted because it was too early or the pool was paused sends it back
- * to `pending`, for the sweeper to queue again. Any other revert is left to
- * the job's own failure path. Returns how many withdrawals changed.
- */
-export async function settleRevertedWithdrawals(
-  deps: Pick<SweepDeps, "db" | "clock">,
-): Promise<number> {
-  const { db, clock } = deps;
-  const stuck = await db
-    .select({ withdrawal: withdrawals, job: relayerJobs })
-    .from(withdrawals)
-    .innerJoin(
-      relayerJobs,
-      sql`${relayerJobs.id} = case ${withdrawals.status} when 'requesting' then ${withdrawals.requestJobId} else ${withdrawals.executeJobId} end`,
-    )
-    .where(
-      and(
-        inArray(withdrawals.status, ["requesting", "executing"]),
-        eq(relayerJobs.status, "reverted"),
-      ),
-    );
-  let changed = 0;
-  for (const { withdrawal, job } of stuck) {
-    const error = job.lastError ?? "";
-    const next: WithdrawalRow["status"] | undefined =
-      withdrawal.status === "requesting"
-        ? "rejected"
-        : BLOCKING_REVERTS.includes(error)
-          ? "blocked"
-          : RETRY_REVERTS.includes(error)
-            ? "pending"
-            : undefined;
-    if (!next) continue;
-    const moved = await db.transaction(async (tx) => {
-      await tx.execute(lockOf(withdrawal.id));
-      const [row] = await tx
-        .update(withdrawals)
-        .set({ status: next, lastError: error || null, updatedAt: sql`now()` })
-        .where(
-          and(
-            eq(withdrawals.id, withdrawal.id),
-            eq(withdrawals.status, withdrawal.status),
-          ),
-        )
-        .returning();
-      if (!row) return false;
-      await audit(tx, {
-        actorUserId: null,
-        action: `withdrawal.${next}`,
-        objectType: "withdrawal",
-        objectId: row.id,
-        meta: { koperasiId: row.koperasiId, jobId: job.id, error },
-      });
-      if (next === "blocked") await tell(tx, clock, row, "withdrawal_blocked");
-      return true;
-    });
-    if (moved) changed += 1;
-  }
-  return changed;
-}
-
-/**
- * Queues `executeWithdrawal` for each `pending` withdrawal the chain's own
- * clock says the pool lets run now, unless its pool is paused (the call would
- * revert). The withdrawal is `executing`; running again queues nothing twice:
- * the key is the withdrawal's, and a call that reverted only for being early
- * or paused gets a key of its own from the job it follows. Returns how many
- * were queued.
- */
-export async function executeDueWithdrawals(deps: SweepDeps): Promise<number> {
-  const { db, client } = deps;
-  const waiting = await db
-    .select({ withdrawal: withdrawals, pool: koperasi.poolAddress })
-    .from(withdrawals)
-    .innerJoin(koperasi, eq(koperasi.id, withdrawals.koperasiId))
-    .where(eq(withdrawals.status, "pending"));
-  // Nothing waits: no need to ask the chain what time it is.
-  if (waiting.length === 0) return 0;
-  const { timestamp } = await client.getBlock({ blockTag: "latest" });
-  const chainNowMs = Number(timestamp) * 1000;
-  const due = waiting.filter(
-    ({ withdrawal }) =>
-      withdrawal.executableAt !== null &&
-      withdrawal.executableAt.getTime() <= chainNowMs,
-  );
-  const paused = new Map<string, boolean>();
-  let queued = 0;
-  for (const { withdrawal, pool } of due) {
-    if (!pool) continue;
-    if (!paused.has(pool)) {
-      paused.set(
-        pool,
-        await client.readContract({
-          address: getAddress(pool),
-          abi: koperasiPoolAbi,
-          functionName: "paused",
-        }),
-      );
-    }
-    if (paused.get(pool)) continue;
-    const moved = await db.transaction(async (tx) => {
-      await tx.execute(lockOf(withdrawal.id));
-      const [current] = await tx
-        .select()
-        .from(withdrawals)
-        .where(eq(withdrawals.id, withdrawal.id));
-      if (current?.status !== "pending") return false;
-      const job = await enqueue(tx, {
-        kind: "executeWithdrawal",
-        // A call that reverted and was undone queues a new one, under the key of the one it follows.
-        idempotencyKey: current.executeJobId
-          ? `withdraw-exec:${current.id}:${current.executeJobId}`
-          : `withdraw-exec:${current.id}`,
-        sender: "relayer",
-        address: getAddress(pool),
-        abi: "koperasiPool",
-        functionName: "executeWithdrawal",
-        args: [current.payoutRef],
-        koperasiId: current.koperasiId,
-      });
-      await tx
-        .update(withdrawals)
-        .set({
-          status: "executing",
-          executeJobId: job.id,
-          lastError: null,
-          updatedAt: sql`now()`,
-        })
-        .where(eq(withdrawals.id, current.id));
-      return true;
-    });
-    if (moved) queued += 1;
-  }
-  return queued;
 }
 
 /** How a signer of the withdrawal stands: a signature of its action was given, or is still to come. */
