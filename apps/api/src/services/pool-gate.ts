@@ -33,6 +33,23 @@ export async function poolOf(
 }
 
 /**
+ * Refuses 409 `POOL_PAUSED` while the pool at `pool` is paused, by its own
+ * flag or by the global pause. For a caller that already holds the pool's
+ * address.
+ */
+export async function assertNotPaused(
+  client: PublicClient,
+  pool: Address,
+): Promise<void> {
+  const paused = await client.readContract({
+    address: pool,
+    abi: koperasiPoolAbi,
+    functionName: "paused",
+  });
+  if (paused) throw new ApiError(409, "POOL_PAUSED");
+}
+
+/**
  * Refuses 409 `POOL_PAUSED` while the koperasi's pool is paused, by its own
  * flag or by the global pause: the pool would revert what the API queues. Call
  * it before anything that starts a submit, a review, an approval, a
@@ -45,10 +62,5 @@ export async function requireNotPaused(
   koperasiId: string,
 ): Promise<void> {
   const { pool } = await poolOf(ctx.db, koperasiId);
-  const paused = await ctx.client.readContract({
-    address: pool,
-    abi: koperasiPoolAbi,
-    functionName: "paused",
-  });
-  if (paused) throw new ApiError(409, "POOL_PAUSED");
+  await assertNotPaused(ctx.client, pool);
 }

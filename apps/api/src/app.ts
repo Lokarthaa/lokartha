@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import type { PublicClient } from "viem";
 import type { Ekyc } from "./adapters/ekyc";
 import type { AppEnv } from "./auth/context";
 import { requireAuth } from "./auth/middleware";
@@ -26,6 +27,7 @@ import { loanRoutes } from "./routes/loans";
 import { meRoutes } from "./routes/me";
 import { membershipRoutes } from "./routes/memberships";
 import { notificationRoutes } from "./routes/notifications";
+import { pauseRoutes } from "./routes/pause";
 import { proofRoutes } from "./routes/proofs";
 import { recoveryRoutes } from "./routes/recovery";
 import { relayerJobRoutes } from "./routes/relayer-jobs";
@@ -48,6 +50,8 @@ export interface AppDeps {
   icsDb?: Db;
   auth: AuthVerifier;
   ekyc: Ekyc;
+  /** Reads the chain; made from the config's chain when absent (tests stand one in). */
+  client?: PublicClient;
 }
 
 export function createApp(deps: AppDeps): Hono<AppEnv> {
@@ -87,7 +91,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
 
   app.route("/", meRoutes);
   app.route("/", walletRoutes(deps));
-  const publicClient = chainClients(deps.config.chain).public;
+  const publicClient = deps.client ?? chainClients(deps.config.chain).public;
   app.route(
     "/",
     koperasiRoutes({
@@ -99,7 +103,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", membershipRoutes(deps));
   app.route("/", consentRoutes);
   app.route("/", kycRoutes(deps));
-  app.route("/", applicationRoutes(deps));
+  app.route("/", applicationRoutes({ ...deps, client: publicClient }));
   app.route("/", proofRoutes(deps));
   app.route("/", assessmentRoutes(deps));
   app.route("/", creditReviewRoutes(deps));
@@ -115,6 +119,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", withdrawalRoutes({ ...deps, client: publicClient }));
   app.route("/", changeRoutes({ ...deps, client: publicClient }));
   app.route("/", recoveryRoutes({ ...deps, client: publicClient }));
+  app.route("/", pauseRoutes({ ...deps, client: publicClient }));
   app.route("/", adminRoutes({ ...deps, client: publicClient }));
   app.route(
     "/",

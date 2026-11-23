@@ -1590,3 +1590,64 @@ export const poolRecoveries = pgTable(
     index("pool_recoveries_status_idx").on(t.status),
   ],
 );
+
+export const POOL_PAUSE_STATUSES = [
+  "prepared",
+  "confirmed",
+  /** Prepared, never recorded, and replaced by a later preparation. */
+  "discarded",
+] as const;
+
+/**
+ * Each pause or unpause of a pool, or of every pool, as the admin's wallet
+ * sent it. It is prepared (the call the admin sends) and `confirmed` only from
+ * the receipt of that transaction. A confirmed row is one event, and its id is
+ * what the notices of that event are written under. Only the status, the
+ * transaction and the time of the confirmation change after the row is made.
+ */
+export const poolPauseEvents = pgTable(
+  "pool_pause_events",
+  {
+    id: id(),
+    /** `pool` for one koperasi's own flag, `global` for the factory's. */
+    scope: text("scope").notNull(),
+    /** The koperasi of a pool pause; null for a global one. */
+    koperasiId: uuid("koperasi_id").references(() => koperasi.id),
+    action: text("action").notNull(),
+    /** keccak256 of the calldata the API prepared: the admin's transaction must carry exactly it. */
+    calldataHash: text("calldata_hash").notNull(),
+    status: text("status").notNull().default("prepared"),
+    /** The admin's transaction that did it; one transaction is one event. */
+    txHash: text("tx_hash").unique(),
+    preparedBy: uuid("prepared_by")
+      .notNull()
+      .references(() => users.id),
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check("pool_pause_events_scope_check", inList("scope", ["pool", "global"])),
+    check(
+      "pool_pause_events_action_check",
+      inList("action", ["pause", "unpause"]),
+    ),
+    check(
+      "pool_pause_events_status_check",
+      inList("status", POOL_PAUSE_STATUSES),
+    ),
+    check(
+      "pool_pause_events_koperasi_check",
+      sql`(${t.scope} = 'pool') = (${t.koperasiId} is not null)`,
+    ),
+    check(
+      "pool_pause_events_confirmed_check",
+      sql`${t.status} <> 'confirmed' or (${t.txHash} is not null and ${t.confirmedAt} is not null)`,
+    ),
+    index("pool_pause_events_target_idx").on(
+      t.scope,
+      t.koperasiId,
+      t.action,
+      t.status,
+    ),
+  ],
+);

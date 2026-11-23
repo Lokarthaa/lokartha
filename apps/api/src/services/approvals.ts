@@ -65,6 +65,7 @@ import {
   requireOpenToRecovery,
   validParams,
 } from "./loan-recovery";
+import { assertNotPaused } from "./pool-gate";
 
 export type ApprovalAction = (typeof APPROVAL_ACTIONS)[number];
 export type SignedApprovalRow = typeof signedApprovals.$inferSelect;
@@ -337,6 +338,22 @@ async function factsOf(
   };
 }
 
+/**
+ * The actions whose pool function refuses a paused pool (`whenNotPaused`): a
+ * review start and an approve. Reject, reverify, cancel, restructure, default
+ * and write-down still run while paused.
+ */
+const PAUSE_GATED: readonly ApprovalAction[] = ["StartReview", "Approve"];
+
+/** 409 `POOL_PAUSED` for an action the pool would refuse while paused. */
+async function requireRunnable(
+  client: PublicClient,
+  action: ApprovalAction,
+  pool: Address,
+): Promise<void> {
+  if (PAUSE_GATED.includes(action)) await assertNotPaused(client, pool);
+}
+
 function requireStatus(action: ApprovalAction, status: string): void {
   if (!(ACTIONS[action].from as readonly string[]).includes(status)) {
     throw new ApiError(409, "INVALID_STATUS");
@@ -450,6 +467,8 @@ export async function prepareApproval(
     );
     const facts = await factsOf(tx, input.applicationId);
     requireStatus(action, facts.status);
+    // Nobody is asked to sign what the pool would refuse.
+    await requireRunnable(ctx.client, action, facts.pool);
     const loanId = loanIdOf(facts.applicationRef);
     // Restructure, default and write-down rest on the loan as the pool has it.
     const recovery = isRecoveryAction(action) ? action : undefined;
@@ -671,6 +690,8 @@ export async function verifyApproval(
   }
   const facts = await factsOf(ctx.db, input.applicationId);
   requireStatus(action, facts.status);
+  // Before the signature is taken, so a signer is not left holding one the pool cannot use.
+  await requireRunnable(ctx.client, action, facts.pool);
 
   const loanId = loanIdOf(facts.applicationRef);
   // The chain may have moved since the preparation (a payment can cure the

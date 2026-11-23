@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import type { PublicClient } from "viem";
 import { z } from "zod";
 import type { AppEnv } from "../auth/context";
 import {
@@ -56,8 +57,9 @@ function view(row: ApplicationView): ApplicationView {
 export function applicationRoutes(deps: {
   clock: Clock;
   config: ApiConfig;
+  client: PublicClient;
 }): Hono<AppEnv> {
-  const { clock, config } = deps;
+  const { clock, config, client } = deps;
   return new Hono<AppEnv>()
     .post(
       "/applications",
@@ -72,12 +74,15 @@ export function applicationRoutes(deps: {
         const { user, db } = c.var;
         const body = await parseBody(c, CreateApplication);
         const borrower = await requireActiveBorrower(c, body.koperasiId);
-        const created = await submitApplication(db, config, {
-          userId: user.id,
-          borrowerId: borrower.id,
-          nowMs: clock.nowMs(),
-          application: body,
-        });
+        const created = await submitApplication(
+          { db, config, client },
+          {
+            userId: user.id,
+            borrowerId: borrower.id,
+            nowMs: clock.nowMs(),
+            application: body,
+          },
+        );
         return c.json(created, 201);
       },
     )

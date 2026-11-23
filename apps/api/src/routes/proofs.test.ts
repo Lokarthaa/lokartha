@@ -32,6 +32,7 @@ import {
   type TestApp,
   testApp,
   testConfig,
+  unpausedChain,
 } from "../test/app";
 import { TEST_NOW_MS, TEST_NOW_S } from "../test/auth";
 import {
@@ -913,7 +914,12 @@ describe("proof intake after creating the application over HTTP", () => {
   PNG.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
   it("accepts a bank proof for an application dated on the clock day", async () => {
-    const e = await testApp({ devWitnesses: DEV_WITNESSES }, NOW_MS);
+    const e = await testApp(
+      { devWitnesses: DEV_WITNESSES },
+      NOW_MS,
+      undefined,
+      { client: unpausedChain },
+    );
     try {
       const koperasi = await seedKoperasi(e, "alpha");
       await seedPool(e, koperasi.koperasiId);

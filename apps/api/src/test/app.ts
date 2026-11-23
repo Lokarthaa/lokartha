@@ -8,6 +8,7 @@ import {
   getAddress,
   type Hex,
   http,
+  type PublicClient,
   toHex,
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
@@ -33,6 +34,11 @@ const key = (byte: number): Uint8Array => new Uint8Array(32).fill(byte);
 const address = "0x1111111111111111111111111111111111111111";
 
 export const ADMIN_DID = "did:privy:test-admin";
+
+/** A chain reader for pools that are only addresses in the database: every pool reads as not paused. */
+export const unpausedChain = {
+  readContract: async (): Promise<boolean> => false,
+} as unknown as PublicClient;
 
 export const testConfig: ApiConfig = {
   port: 4000,
@@ -121,13 +127,14 @@ export interface TestApp {
  * the helpers sign match it.
  * `icsDb`, when given, is the connection the ICS store uses.
  * `options.simClock: false` starts the app as it runs with the simulated clock
- * off (`ALLOW_SIM_CLOCK` unset): it is handed none.
+ * off (`ALLOW_SIM_CLOCK` unset): it is handed none. `options.client` stands in
+ * for the chain reader, for tests whose pool addresses are not on any chain.
  */
 export async function testApp(
   overrides: Partial<ApiConfig> = {},
   now: number | Clock = TEST_NOW_MS,
   icsDb?: Db,
-  options: { simClock?: boolean } = {},
+  options: { simClock?: boolean; client?: PublicClient } = {},
 ): Promise<TestApp> {
   const t: TestDb = await testDb();
   const frozen = typeof now === "number" ? fixedClock(now) : now;
@@ -137,6 +144,7 @@ export async function testApp(
     config: { ...testConfig, ...overrides },
     clock,
     ...(options.simClock === false ? {} : { simClock: clock }),
+    ...(options.client ? { client: options.client } : {}),
     db: t.db,
     ...(icsDb ? { icsDb } : {}),
     // Tokens are signed at real test time, so the verifier ignores the offset.
