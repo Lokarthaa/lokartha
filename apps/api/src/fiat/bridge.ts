@@ -33,9 +33,19 @@ export const depositRefOf = (ref: string): Hex =>
 export const repaymentRefOf = (repaymentId: string): Hex =>
   keccak256(stringToBytes(`repay:${repaymentId}`));
 
-/** The reference of the burn that follows a withdrawal's execution: `keccak256(utf8("withdraw-burn:" + withdrawalId))`. */
-export const withdrawalBurnRefOf = (withdrawalId: string): Hex =>
-  keccak256(stringToBytes(`withdraw-burn:${withdrawalId}`));
+/**
+ * The reference of the burn that follows a withdrawal's execution:
+ * `keccak256(utf8("withdraw-burn:" + withdrawalId))`, and for the burn an admin
+ * queued again after a revert, the same with `":" + attempt` (1, 2, ...).
+ */
+export const withdrawalBurnRefOf = (withdrawalId: string, attempt = 0): Hex =>
+  keccak256(
+    stringToBytes(
+      attempt === 0
+        ? `withdraw-burn:${withdrawalId}`
+        : `withdraw-burn:${withdrawalId}:${attempt}`,
+    ),
+  );
 
 /** The id of a withdrawal on chain: `keccak256(utf8("withdraw:" + withdrawalId))`. */
 export const payoutRefOf = (withdrawalId: string): Hex =>
@@ -90,6 +100,16 @@ export interface FiatBridge {
 export const DEPOSIT_KIND = 0;
 /** `MintKind.Repayment` of the token. */
 export const REPAYMENT_KIND = 1;
+
+/** Which try of a withdrawal's burn a job is, by its key: 0 for the first, then 1, 2, ...; NaN for a key that is not one of its burns. */
+function attemptOf(key: string, withdrawalId: string): number {
+  const prefix = `withdraw-burn:${withdrawalId}`;
+  if (key === prefix) return 0;
+  const suffix = key.startsWith(`${prefix}:`)
+    ? key.slice(prefix.length + 1)
+    : "";
+  return /^[1-9]\d*$/.test(suffix) ? Number(suffix) : Number.NaN;
+}
 
 const noMatch = (): ApiError => new ApiError(422, "NO_MATCHING_ONCHAIN_EVENT");
 
@@ -280,7 +300,10 @@ export class MockFiatBridge implements FiatBridge {
       !row?.pool ||
       lower(row.pool) !== lower(pool) ||
       amount !== toUnits(row.amount) ||
-      lower(ref) !== lower(withdrawalBurnRefOf(row.id)) ||
+      lower(ref) !==
+        lower(
+          withdrawalBurnRefOf(row.id, attemptOf(job.idempotencyKey, row.id)),
+        ) ||
       lower(row.payoutRef) !== lower(payoutRefOf(row.id)) ||
       !row.executeJobId
     ) {

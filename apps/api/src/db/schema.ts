@@ -1388,6 +1388,10 @@ export const withdrawals = pgTable(
     burnJobId: uuid("burn_job_id").references(() => relayerJobs.id),
     cancelJobId: uuid("cancel_job_id").references(() => relayerJobs.id),
     lastError: text("last_error"),
+    /** Executions that reverted for no reason the pool names, in a row: three block the withdrawal. */
+    executeReverts: integer("execute_reverts").notNull().default(0),
+    /** The status a cancellation started from (`pending` or `blocked`), which a cancel that reverted goes back to. */
+    statusBeforeCancel: text("status_before_cancel"),
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
@@ -1395,6 +1399,11 @@ export const withdrawals = pgTable(
   },
   (t) => [
     check("withdrawals_status_check", inList("status", WITHDRAWAL_STATUSES)),
+    check(
+      "withdrawals_status_before_cancel_check",
+      sql`${t.statusBeforeCancel} is null or ${t.statusBeforeCancel} in ('pending', 'blocked')`,
+    ),
+    check("withdrawals_execute_reverts_check", sql`${t.executeReverts} >= 0`),
     check("withdrawals_amount_check", sql`${t.amount} > 0`),
     index("withdrawals_koperasi_idx").on(t.koperasiId, t.createdAt),
     index("withdrawals_status_idx").on(t.status),

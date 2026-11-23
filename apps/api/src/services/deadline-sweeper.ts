@@ -1,6 +1,7 @@
 import { logger } from "../logger";
 import {
   executeDueWithdrawals,
+  requeueSignedRequests,
   type SweepDeps,
   settleRevertedWithdrawals,
 } from "./withdrawal-sweep";
@@ -21,6 +22,7 @@ interface SweepStep {
  */
 const STEPS: readonly SweepStep[] = [
   { name: "withdrawal_reverts", run: settleRevertedWithdrawals },
+  { name: "withdrawal_requests", run: requeueSignedRequests },
   { name: "withdrawal_executions", run: executeDueWithdrawals },
 ];
 

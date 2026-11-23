@@ -28,8 +28,10 @@ const ONE_MINUTE_MS = 60_000;
 
 const Uuid = z.uuid();
 
-/** The body of a request: the amount in whole rupiah. Whether it is a positive amount the pool holds is the pool's to say (409). */
-const Request = z.strictObject({ amount: z.number() });
+/** The body of a request: a positive amount in whole rupiah (400 otherwise). Whether the pool holds that much idle is the pool's to say (409). */
+const Request = z.strictObject({
+  amount: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+});
 const Signed = z.strictObject({
   nonce: z.string().max(80),
   signature: z.string().max(200),

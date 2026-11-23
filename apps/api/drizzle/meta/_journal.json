@@ -281,6 +281,13 @@
       "when": 1795425996733,
       "tag": "0039_withdrawals",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1795428133337,
+      "tag": "0040_withdrawal_recovery",
+      "breakpoints": true
     }
   ]
 }

@@ -4,7 +4,7 @@ import {
   poolGovernanceAbi,
   toUnits,
 } from "@lokartha/shared";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, like, sql } from "drizzle-orm";
 import {
   type Address,
   encodeAbiParameters,
@@ -13,13 +13,15 @@ import {
   keccak256,
   zeroHash,
 } from "viem";
+import type { Sender } from "../chain/config";
 import type { Clock } from "../clock";
 import type { Db } from "../db/client";
-import { poolSignedApprovals, withdrawals } from "../db/schema";
-import { ApiError } from "../errors";
-import { payoutRefOf } from "../fiat/bridge";
-import { enqueue } from "../relayer/jobs";
+import { poolSignedApprovals, relayerJobs, withdrawals } from "../db/schema";
+import { ApiError, NotFound } from "../errors";
+import { payoutRefOf, withdrawalBurnRefOf } from "../fiat/bridge";
+import { type AbiRef, abiOf, decodeArgs, enqueue } from "../relayer/jobs";
 import { DAY_MS } from "../util/time";
+import { lower } from "../util/values";
 import { audit } from "./audit";
 import {
   completeSignatures,
@@ -117,13 +119,13 @@ async function readPool(
   return { pool, paused, idleCash: fromUnits(idle), accountRef };
 }
 
-/** 409 `POOL_PAUSED`, then 409 `WITHDRAWAL_EXCEEDS_IDLE_CASH` unless `amount` is within what the pool holds idle. */
+/** 409 `POOL_PAUSED`, then 409 `WITHDRAWAL_EXCEEDS_IDLE_CASH` when `amount` (whole rupiah, checked by the route) is more than the pool holds idle. */
 function requireCash(
   state: Pick<PoolState, "paused" | "idleCash">,
   amount: number,
 ): void {
   if (state.paused) throw new ApiError(409, "POOL_PAUSED");
-  if (!Number.isSafeInteger(amount) || amount < 1 || amount > state.idleCash) {
+  if (amount > state.idleCash) {
     throw new ApiError(409, "WITHDRAWAL_EXCEEDS_IDLE_CASH");
   }
 }
@@ -182,7 +184,9 @@ const approvalArg = (row: PoolSignedApprovalRow) => ({
 
 /**
  * What the pool must allow for a request to be signed: not paused, the cash
- * there. Read once, with the pool's address for the caller to keep.
+ * there, and the withdrawal account the signers saw still the pool's (409
+ * `STALE_DATA` when it changed: the withdrawal has to be asked for again).
+ * Read once, with the pool's address for the caller to keep.
  */
 async function requireRequestable(
   ctx: PoolApprovalContext,
@@ -190,6 +194,9 @@ async function requireRequestable(
 ): Promise<Address> {
   const state = await readPool(ctx, row.koperasiId);
   requireCash(state, row.amount);
+  if (lower(state.accountRef) !== lower(row.accountRef)) {
+    throw new ApiError(409, "STALE_DATA");
+  }
   return state.pool;
 }
 
@@ -375,20 +382,30 @@ export async function signCancel(
   return ctx.db.transaction(async (tx) => {
     await tx.execute(lockOf(withdrawal.id));
     // Only while it still waits: the sweeper may have taken it to execution since.
-    const [moved] = await tx
+    const [current] = await tx
+      .select({
+        status: withdrawals.status,
+        cancelJobId: withdrawals.cancelJobId,
+      })
+      .from(withdrawals)
+      .where(eq(withdrawals.id, withdrawal.id));
+    if (current?.status !== "pending" && current?.status !== "blocked") {
+      throw new ApiError(409, "INVALID_STATUS");
+    }
+    await tx
       .update(withdrawals)
-      .set({ status: "cancelling", updatedAt: sql`now()` })
-      .where(
-        and(
-          eq(withdrawals.id, withdrawal.id),
-          inArray(withdrawals.status, ["pending", "blocked"]),
-        ),
-      )
-      .returning({ id: withdrawals.id });
-    if (!moved) throw new ApiError(409, "INVALID_STATUS");
+      .set({
+        status: "cancelling",
+        statusBeforeCancel: current.status,
+        updatedAt: sql`now()`,
+      })
+      .where(eq(withdrawals.id, withdrawal.id));
     const job = await enqueue(tx, {
       kind: "cancelWithdrawal",
-      idempotencyKey: `withdraw-cancel:${withdrawal.id}`,
+      // A cancellation that reverted and was undone is queued again under the key of the one it follows.
+      idempotencyKey: current.cancelJobId
+        ? `withdraw-cancel:${withdrawal.id}:${current.cancelJobId}`
+        : `withdraw-cancel:${withdrawal.id}`,
       sender: "relayer",
       address: pool,
       abi: "koperasiPool",
@@ -466,4 +483,72 @@ export function listWithdrawals(
     .where(eq(withdrawals.koperasiId, koperasiId))
     .orderBy(desc(withdrawals.createdAt), desc(withdrawals.id))
     .limit(WITHDRAWAL_PAGE);
+}
+
+/**
+ * Queues the burn of a withdrawal again after it reverted, for an admin who has
+ * seen why (the revert is on the job). The same burn, from the same sender and
+ * to the same off-ramp, under a reference and key of its own:
+ * `withdraw-burn:<id>:<attempt>`. The withdrawal must be `paying_out` and its
+ * latest burn `reverted`; anything else is 409 `INVALID_STATUS`.
+ */
+export async function retryWithdrawalBurn(
+  db: Db,
+  input: { withdrawalId: string; adminUserId: string },
+): Promise<{ jobId: string }> {
+  return db.transaction(async (tx) => {
+    await tx.execute(lockOf(input.withdrawalId));
+    const [row] = await tx
+      .select({ withdrawal: withdrawals, burn: relayerJobs })
+      .from(withdrawals)
+      .leftJoin(relayerJobs, eq(relayerJobs.id, withdrawals.burnJobId))
+      .where(eq(withdrawals.id, input.withdrawalId));
+    if (!row) throw new NotFound();
+    const { withdrawal, burn } = row;
+    if (
+      withdrawal.status !== "paying_out" ||
+      burn?.status !== "reverted" ||
+      burn.kind !== "burnFrom"
+    ) {
+      throw new ApiError(409, "INVALID_STATUS");
+    }
+    const attempts = await tx
+      .select({ id: relayerJobs.id })
+      .from(relayerJobs)
+      .where(
+        and(
+          eq(relayerJobs.kind, "burnFrom"),
+          like(relayerJobs.idempotencyKey, `withdraw-burn:${withdrawal.id}%`),
+        ),
+      );
+    const attempt = attempts.length;
+    const args = decodeArgs(abiOf(burn.abiRef), burn.functionName, burn.args);
+    const retry = await enqueue(tx, {
+      kind: "burnFrom",
+      idempotencyKey: `withdraw-burn:${withdrawal.id}:${attempt}`,
+      sender: burn.sender as Sender,
+      address: burn.toAddress as Address,
+      abi: burn.abiRef as AbiRef,
+      functionName: burn.functionName,
+      args: [
+        args[0],
+        args[1],
+        args[2],
+        withdrawalBurnRefOf(withdrawal.id, attempt),
+      ],
+      koperasiId: withdrawal.koperasiId,
+    });
+    await tx
+      .update(withdrawals)
+      .set({ burnJobId: retry.id, updatedAt: sql`now()` })
+      .where(eq(withdrawals.id, withdrawal.id));
+    await audit(tx, {
+      actorUserId: input.adminUserId,
+      action: "withdrawal.burn_retried",
+      objectType: "withdrawal",
+      objectId: withdrawal.id,
+      meta: { koperasiId: withdrawal.koperasiId, jobId: retry.id, attempt },
+    });
+    return { jobId: retry.id };
+  });
 }

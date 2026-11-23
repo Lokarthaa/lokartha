@@ -4,10 +4,11 @@ import { getAddress, type PublicClient } from "viem";
 import type { Clock } from "../clock";
 import type { Db } from "../db/client";
 import { koperasi, relayerJobs, withdrawals } from "../db/schema";
+import { ApiError } from "../errors";
 import { enqueue } from "../relayer/jobs";
 import { audit } from "./audit";
 import { tell } from "./withdrawal-handlers";
-import { lockOf, type WithdrawalRow } from "./withdrawals";
+import { lockOf, queueRequest, type WithdrawalRow } from "./withdrawals";
 
 /** The pool's reverts that mean the withdrawal itself can no longer be executed: it can only be cancelled. */
 const BLOCKING_REVERTS: readonly string[] = [
@@ -23,15 +24,62 @@ export interface SweepDeps {
   clock: Clock;
 }
 
+/** Executions that revert in a row, for no reason the pool names, before the withdrawal is blocked. */
+export const MAX_EXECUTE_REVERTS = 3;
+
+/**
+ * Where a reverted job leaves its withdrawal, and what its count of unnamed
+ * execution reverts becomes. Undefined for a withdrawal that moves nowhere.
+ */
+function outcomeOf(
+  withdrawal: WithdrawalRow,
+  reason: string,
+): { status: WithdrawalRow["status"]; executeReverts: number } | undefined {
+  switch (withdrawal.status) {
+    case "requesting":
+      return { status: "rejected", executeReverts: withdrawal.executeReverts };
+    case "cancelling":
+      // The cancellation did not happen: the withdrawal is what it was, and can be cancelled again.
+      return {
+        status:
+          withdrawal.statusBeforeCancel === "blocked" ? "blocked" : "pending",
+        executeReverts: withdrawal.executeReverts,
+      };
+    case "executing": {
+      if (BLOCKING_REVERTS.includes(reason)) {
+        return { status: "blocked", executeReverts: withdrawal.executeReverts };
+      }
+      // Not now: it is queued again, and the run of unexplained reverts starts over.
+      if (RETRY_REVERTS.includes(reason)) {
+        return { status: "pending", executeReverts: 0 };
+      }
+      const reverts = withdrawal.executeReverts + 1;
+      return {
+        status: reverts >= MAX_EXECUTE_REVERTS ? "blocked" : "pending",
+        executeReverts: reverts,
+      };
+    }
+    default:
+      return undefined;
+  }
+}
+
 /**
  * Reads what a reverted job of a withdrawal said, which no handler sees (a
- * handler runs only for a confirmed job). A `requestWithdrawal` that reverted
- * makes the withdrawal `rejected`, with the pool's error as `last_error`. An
- * `executeWithdrawal` that reverted because the withdrawal account or the
- * off-ramp changed makes it `blocked` (only a cancellation can end it); one
- * that reverted because it was too early or the pool was paused sends it back
- * to `pending`, for the sweeper to queue again. Any other revert is left to
- * the job's own failure path. Returns how many withdrawals changed.
+ * handler runs only for a confirmed job), and leaves the withdrawal where it
+ * can go on:
+ *
+ * - `requestWithdrawal` reverted: `rejected`, with the pool's error as `last_error`.
+ * - `executeWithdrawal` reverted because the withdrawal account or the
+ *   off-ramp changed: `blocked` (only a cancellation can end it). Because it
+ *   was too early or the pool was paused: back to `pending`, for the sweeper to
+ *   queue again. For any other reason (a mined revert, a name not listed): back
+ *   to `pending` the same way, but the third such revert in a row makes it
+ *   `blocked`, with the error kept, so that it can be cancelled.
+ * - `cancelWithdrawal` reverted: back to the status it had (`pending` or
+ *   `blocked`); the next cancellation is queued under a key of its own.
+ *
+ * Returns how many withdrawals changed.
  */
 export async function settleRevertedWithdrawals(
   deps: Pick<SweepDeps, "db" | "clock">,
@@ -42,31 +90,30 @@ export async function settleRevertedWithdrawals(
     .from(withdrawals)
     .innerJoin(
       relayerJobs,
-      sql`${relayerJobs.id} = case ${withdrawals.status} when 'requesting' then ${withdrawals.requestJobId} else ${withdrawals.executeJobId} end`,
+      sql`${relayerJobs.id} = case ${withdrawals.status} when 'requesting' then ${withdrawals.requestJobId} when 'cancelling' then ${withdrawals.cancelJobId} else ${withdrawals.executeJobId} end`,
     )
     .where(
       and(
-        inArray(withdrawals.status, ["requesting", "executing"]),
+        inArray(withdrawals.status, ["requesting", "executing", "cancelling"]),
         eq(relayerJobs.status, "reverted"),
       ),
     );
   let changed = 0;
   for (const { withdrawal, job } of stuck) {
     const error = job.lastError ?? "";
-    const next: WithdrawalRow["status"] | undefined =
-      withdrawal.status === "requesting"
-        ? "rejected"
-        : BLOCKING_REVERTS.includes(error)
-          ? "blocked"
-          : RETRY_REVERTS.includes(error)
-            ? "pending"
-            : undefined;
-    if (!next) continue;
+    const outcome = outcomeOf(withdrawal, error);
+    if (!outcome) continue;
     const moved = await db.transaction(async (tx) => {
       await tx.execute(lockOf(withdrawal.id));
       const [row] = await tx
         .update(withdrawals)
-        .set({ status: next, lastError: error || null, updatedAt: sql`now()` })
+        .set({
+          status: outcome.status,
+          executeReverts: outcome.executeReverts,
+          statusBeforeCancel: null,
+          lastError: error || null,
+          updatedAt: sql`now()`,
+        })
         .where(
           and(
             eq(withdrawals.id, withdrawal.id),
@@ -77,17 +124,46 @@ export async function settleRevertedWithdrawals(
       if (!row) return false;
       await audit(tx, {
         actorUserId: null,
-        action: `withdrawal.${next}`,
+        action: `withdrawal.${outcome.status}`,
         objectType: "withdrawal",
         objectId: row.id,
         meta: { koperasiId: row.koperasiId, jobId: job.id, error },
       });
-      if (next === "blocked") await tell(tx, clock, row, "withdrawal_blocked");
+      if (outcome.status === "blocked" && withdrawal.status === "executing") {
+        await tell(tx, clock, row, "withdrawal_blocked");
+      }
       return true;
     });
     if (moved) changed += 1;
   }
   return changed;
+}
+
+/**
+ * Queues the `requestWithdrawal` of each `signing` withdrawal that holds both
+ * signatures, live: a pause that came between its last signature and the
+ * queueing left it there. A paused pool, or one without the cash now, is left
+ * for a later run. Returns how many were queued.
+ */
+export async function requeueSignedRequests(deps: SweepDeps): Promise<number> {
+  const { db } = deps;
+  const waiting = await db
+    .select({ withdrawal: withdrawals, pool: koperasi.poolAddress })
+    .from(withdrawals)
+    .innerJoin(koperasi, eq(koperasi.id, withdrawals.koperasiId))
+    .where(eq(withdrawals.status, "signing"));
+  let queued = 0;
+  for (const { withdrawal, pool } of waiting) {
+    if (!pool) continue;
+    try {
+      const { jobId } = await queueRequest(deps, withdrawal, getAddress(pool));
+      if (jobId) queued += 1;
+    } catch (error) {
+      // Paused, or the cash is not there: not now. Anything else is the step's to report.
+      if (!(error instanceof ApiError && error.status === 409)) throw error;
+    }
+  }
+  return queued;
 }
 
 /**

@@ -24,6 +24,8 @@ import { MockFiatBridge } from "../fiat/bridge";
 import { assertLedgerConsistent } from "../fiat/ledger";
 import { enqueue } from "../relayer/jobs";
 import { sweepDeadlines } from "../services/deadline-sweeper";
+import { signPoolApproval } from "../services/pool-approvals";
+import { withdrawalApproval } from "../services/withdrawals";
 import { ADMIN_DID, bindTestWallet } from "../test/app";
 import { type TestChain, testChain } from "../test/chain";
 import {
@@ -169,6 +171,66 @@ describe.skipIf(skip)("pool withdrawals", () => {
         ),
       );
     return rows.length;
+  }
+  /** A member of the koperasi with the manager's role in the database and a wallet, who is not a signer on chain. */
+  async function secondManager(
+    s: PoolSetup,
+  ): Promise<{ did: string; key: Hex }> {
+    const did = `did:privy:wd-second-manager-${counter}`;
+    const key = generatePrivateKey();
+    await bindTestWallet(flow.t, did, key);
+    await flow.t.admin.insert(koperasiMembers).values({
+      userId: await flow.t.userId(did),
+      koperasiId: s.koperasiId,
+      role: "koperasi_manager",
+      status: "active",
+    });
+    return { did, key };
+  }
+  /** A call of the withdrawal's pool that is `reverted` with `error`, as the relayer would leave it. */
+  async function revertedJob(
+    s: PoolSetup,
+    functionName: "executeWithdrawal" | "cancelWithdrawal",
+    error: string,
+  ) {
+    const job = await enqueue(flow.t.db, {
+      kind: functionName,
+      idempotencyKey: `stub:${crypto.randomUUID()}`,
+      sender: "relayer",
+      address: s.pool,
+      abi: "koperasiPool",
+      functionName,
+      args:
+        functionName === "executeWithdrawal"
+          ? [keccak256(stringToBytes("x"))]
+          : [
+              keccak256(stringToBytes("x")),
+              {
+                signer: s.pool,
+                nonce: 1n,
+                deadline: 1n,
+                signature: "0x00",
+              },
+            ],
+      koperasiId: s.koperasiId,
+    });
+    await flow.t.admin
+      .update(relayerJobs)
+      .set({ status: "reverted", lastError: error })
+      .where(eq(relayerJobs.id, job.id));
+    return job;
+  }
+  /** The withdrawal is `executing`, and its execution reverted with `error`. */
+  async function executionReverted(
+    s: PoolSetup,
+    id: string,
+    error: string,
+  ): Promise<void> {
+    const job = await revertedJob(s, "executeWithdrawal", error);
+    await flow.t.admin
+      .update(withdrawals)
+      .set({ status: "executing", executeJobId: job.id })
+      .where(eq(withdrawals.id, id));
   }
   const sweep = () =>
     sweepDeadlines({
@@ -351,16 +413,20 @@ describe.skipIf(skip)("pool withdrawals", () => {
     await assertLedgerConsistent(flow.t.db);
   });
 
-  it("refuses a request for more than the idle cash, or for no cash, with 409", async () => {
+  it("refuses a malformed amount with 400 and one above the idle cash with 409", async () => {
     const s = await funded();
-    for (const amount of [CASH + 1, 0, -5, 1.5]) {
+    for (const amount of [0, -5, 1.5, 2 ** 53, "5000000", null]) {
       const response = await request(s, amount);
-      expect(response.status).toBe(409);
+      expect(response.status, String(amount)).toBe(400);
+      expect(await json(response)).toEqual({ error: "INVALID_REQUEST" });
+    }
+    for (const amount of [CASH + 1, Number.MAX_SAFE_INTEGER]) {
+      const response = await request(s, amount);
+      expect(response.status, String(amount)).toBe(409);
       expect(await json(response)).toEqual({
         error: "WITHDRAWAL_EXCEEDS_IDLE_CASH",
       });
     }
-    expect((await request(s, "5000000")).status).toBe(400);
     expect((await request(s, CASH)).status).toBe(201);
     expect(await flow.t.db.select().from(withdrawals)).toHaveLength(1);
   });
@@ -394,15 +460,7 @@ describe.skipIf(skip)("pool withdrawals", () => {
     const created = await requested(s);
 
     // A second manager of the koperasi who is not the pool's manager on chain: 422.
-    const did = "did:privy:wd-second-manager";
-    const key = generatePrivateKey();
-    await bindTestWallet(flow.t, did, key);
-    await flow.t.admin.insert(koperasiMembers).values({
-      userId: await flow.t.userId(did),
-      koperasiId: s.koperasiId,
-      role: "koperasi_manager",
-      status: "active",
-    });
+    const { did, key } = await secondManager(s);
     const second = await approve(did, key, `${base(s)}/${created.id}`);
     expect(second.status).toBe(422);
     expect(await json(second)).toEqual({ error: "APPROVAL_SIGNER_MISMATCH" });
@@ -702,5 +760,267 @@ describe.skipIf(skip)("pool withdrawals", () => {
     expect(
       (await json<{ withdrawals: unknown[] }>(theirs)).withdrawals,
     ).toEqual([]);
+  });
+  it("takes a third unnamed revert of an execution as a block, and a named one resets the count", async () => {
+    const s = await funded();
+    const created = await pending(s);
+    const strike = async (error: string) => {
+      await executionReverted(s, created.id, error);
+      expect(await sweep()).toMatchObject({ withdrawal_reverts: 1 });
+      return row(created.id);
+    };
+    expect(await strike("TransactionReverted")).toMatchObject({
+      status: "pending",
+      executeReverts: 1,
+      lastError: "TransactionReverted",
+    });
+    expect(await strike("UnknownRevert")).toMatchObject({
+      status: "pending",
+      executeReverts: 2,
+    });
+    // A revert that only says "not now" is not a strike against the withdrawal: the run starts over.
+    expect(await strike("WithdrawalNotReady")).toMatchObject({
+      status: "pending",
+      executeReverts: 0,
+    });
+    expect(await strike("SomethingNew")).toMatchObject({ executeReverts: 1 });
+    expect(await strike("TransactionReverted")).toMatchObject({
+      status: "pending",
+      executeReverts: 2,
+    });
+    expect(await noticesOf(s, "withdrawal_blocked")).toBe(0);
+    expect(await strike("TransactionReverted")).toMatchObject({
+      status: "blocked",
+      executeReverts: 3,
+      lastError: "TransactionReverted",
+    });
+    expect(await noticesOf(s, "withdrawal_blocked")).toBe(3);
+
+    // Blocked, it is not executed again, and can be cancelled.
+    await flow.advanceDays(3);
+    expect(await sweep()).toMatchObject({ withdrawal_executions: 0 });
+    expect((await cancel(s, created.id, "officer")).status).toBe(202);
+    await flow.drainAll();
+    expect(await statusOf(created.id)).toBe("cancelled");
+    expect(await idleCash(s)).toBe(CASH);
+  });
+
+  it("puts a withdrawal whose cancellation reverted back where it was, and cancels again under a new key", async () => {
+    const s = await funded();
+    const created = await pending(s);
+    const first = await cancel(s, created.id, "officer");
+    expect(first.status).toBe(202);
+    const { jobId } = await json<{ jobId: string }>(first);
+    expect(await row(created.id)).toMatchObject({
+      status: "cancelling",
+      statusBeforeCancel: "pending",
+    });
+    await flow.t.admin
+      .update(relayerJobs)
+      .set({ status: "reverted", lastError: "TransactionReverted" })
+      .where(eq(relayerJobs.id, jobId));
+
+    expect(await sweep()).toMatchObject({ withdrawal_reverts: 1 });
+    expect(await row(created.id)).toMatchObject({
+      status: "pending",
+      lastError: "TransactionReverted",
+    });
+    const again = await cancel(s, created.id, "supervisor");
+    expect(again.status).toBe(202);
+    const retry = await json<{ jobId: string }>(again);
+    const [job] = await flow.t.db
+      .select()
+      .from(relayerJobs)
+      .where(eq(relayerJobs.id, retry.jobId));
+    expect(job?.idempotencyKey).toBe(`withdraw-cancel:${created.id}:${jobId}`);
+    await flow.drainAll();
+    expect(await statusOf(created.id)).toBe("cancelled");
+    expect(await idleCash(s)).toBe(CASH);
+    await assertLedgerConsistent(flow.t.db);
+  });
+
+  it("puts a blocked withdrawal whose cancellation reverted back to blocked", async () => {
+    const s = await funded();
+    const created = await pending(s);
+    await executionReverted(s, created.id, "WithdrawalOffRampChanged");
+    expect(await sweep()).toMatchObject({ withdrawal_reverts: 1 });
+    expect(await statusOf(created.id)).toBe("blocked");
+
+    const queued = await cancel(s, created.id, "manager");
+    const { jobId } = await json<{ jobId: string }>(queued);
+    expect((await row(created.id)).statusBeforeCancel).toBe("blocked");
+    await flow.t.admin
+      .update(relayerJobs)
+      .set({ status: "reverted", lastError: "UnknownRevert" })
+      .where(eq(relayerJobs.id, jobId));
+    expect(await sweep()).toMatchObject({ withdrawal_reverts: 1 });
+    expect(await statusOf(created.id)).toBe("blocked");
+  });
+
+  it("lets an admin queue a withdrawal's burn again once it reverted", async () => {
+    const s = await funded();
+    const created = await pending(s);
+    await flow.advanceDays(2);
+    // A stuck earlier job of the bridge holds the burn back, so the withdrawal waits in `paying_out`.
+    const blocker = await enqueue(flow.t.db, {
+      kind: "burnFrom",
+      idempotencyKey: "stub-blocker",
+      sender: "bridge",
+      address: chain.deployments.mockIdrx,
+      abi: "mockIdrx",
+      functionName: "burnFrom",
+      args: [s.pool, s.pool, 1n, keccak256(stringToBytes("blocker"))],
+    });
+    await flow.t.admin
+      .update(relayerJobs)
+      .set({ status: "failed" })
+      .where(eq(relayerJobs.id, blocker.id));
+    await sweep();
+    await flow.drainAll();
+    const waiting = await row(created.id);
+    expect(waiting.status).toBe("paying_out");
+    const [burn] = await flow.t.db
+      .select()
+      .from(relayerJobs)
+      .where(eq(relayerJobs.id, waiting.burnJobId ?? ""));
+    expect(burn?.status).toBe("queued");
+
+    // Not yet reverted: nothing to retry. Nobody but an admin may.
+    const retryPath = `/admin/withdrawals/${created.id}/retry-burn`;
+    expect((await flow.t.call(ADMIN_DID, "POST", retryPath)).status).toBe(409);
+    await flow.t.admin
+      .update(relayerJobs)
+      .set({ status: "reverted", lastError: "TransactionReverted" })
+      .where(eq(relayerJobs.id, burn?.id ?? ""));
+    await flow.t.admin
+      .update(relayerJobs)
+      .set({ status: "reverted" })
+      .where(eq(relayerJobs.id, blocker.id));
+    expect((await flow.t.call(s.managerDid, "POST", retryPath)).status).toBe(
+      404,
+    );
+    expect(
+      (
+        await flow.t.call(
+          ADMIN_DID,
+          "POST",
+          `/admin/withdrawals/${crypto.randomUUID()}/retry-burn`,
+        )
+      ).status,
+    ).toBe(404);
+
+    const retried = await flow.t.call(ADMIN_DID, "POST", retryPath);
+    expect(retried.status).toBe(202);
+    const { jobId } = await json<{ jobId: string }>(retried);
+    const [job] = await flow.t.db
+      .select()
+      .from(relayerJobs)
+      .where(eq(relayerJobs.id, jobId));
+    const key = `withdraw-burn:${created.id}:1`;
+    expect(job).toMatchObject({
+      kind: "burnFrom",
+      sender: "bridge",
+      idempotencyKey: key,
+    });
+    expect(((job?.args ?? []) as unknown[])[3]).toBe(
+      keccak256(stringToBytes(key)),
+    );
+    expect((await row(created.id)).burnJobId).toBe(jobId);
+    // The burn is on its way: a second retry has nothing to do.
+    expect((await flow.t.call(ADMIN_DID, "POST", retryPath)).status).toBe(409);
+
+    await flow.drainAll();
+    const paid = await row(created.id);
+    expect(paid.status).toBe("paid");
+    expect(await escrowOf(s, "koperasi")).toBe(AMOUNT);
+    expect(await escrowOf(s, "koperasi_escrow")).toBe(await idleCash(s));
+    const legs = (await flow.t.db.select().from(fiatLedger)).filter(
+      (x) => x.kind === "withdrawal" || x.kind === "withdrawal_escrow",
+    );
+    expect(legs.every((x) => x.relayerJobId === jobId)).toBe(true);
+    await assertLedgerConsistent(flow.t.db);
+  });
+
+  it("refuses to prepare or sign a request whose withdrawal account changed since", async () => {
+    const s = await funded();
+    const created = await requested(s);
+    await flow.t.admin
+      .update(withdrawals)
+      .set({ accountRef: keccak256(stringToBytes("an older account")) })
+      .where(eq(withdrawals.id, created.id));
+    const path = `${base(s)}/${created.id}`;
+    for (const [step, body] of [
+      ["prepare", undefined],
+      ["sign", { nonce: "1", signature: "0x00" }],
+    ] as const) {
+      const response = await flow.t.call(
+        s.managerDid,
+        "POST",
+        `${path}/${step}`,
+        body,
+      );
+      expect(response.status, step).toBe(409);
+      expect(await json(response)).toEqual({ error: "STALE_DATA" });
+    }
+  });
+
+  it("queues a request whose signatures were both in before a pause, once the pool runs again", async () => {
+    const s = await funded();
+    const created = await requested(s);
+    const path = `${base(s)}/${created.id}`;
+    expect((await signRequest(s, created.id, "manager")).status).toBe(202);
+    const prepared = await json<PreparedBody>(
+      await flow.t.call(s.supervisorDid, "POST", `${path}/prepare`),
+    );
+    const { pause, unpause } = poolPauser(chain, flow.clients.public);
+    await pause(s.pool);
+    try {
+      // The pause came between the gate and the signature: it is stored, but nothing can be queued.
+      await signPoolApproval(
+        {
+          db: flow.t.db,
+          config: { chain: flow.chainConfig },
+          clock: flow.t.clock,
+          client: flow.clients.public,
+        },
+        {
+          koperasiId: s.koperasiId,
+          userId: await flow.t.userId(s.supervisorDid),
+          subjectKind: "withdrawal",
+          subjectId: created.id,
+          action: "Withdraw",
+          ...withdrawalApproval(await row(created.id)),
+          requiredRole: "supervisor",
+          nonce: prepared.nonce,
+          signature: await signRaw(s.supervisorKey, prepared),
+        },
+      );
+      expect(await sweep()).toMatchObject({ withdrawal_requests: 0 });
+      expect(await statusOf(created.id)).toBe("signing");
+    } finally {
+      await unpause(s.pool);
+    }
+    expect(await sweep()).toMatchObject({ withdrawal_requests: 1 });
+    expect((await row(created.id)).status).toBe("requesting");
+    // Sweeping again finds nothing more to queue.
+    expect(await sweep()).toMatchObject({ withdrawal_requests: 0 });
+    await flow.drainAll();
+    expect(await statusOf(created.id)).toBe("pending");
+    expect(await idleCash(s)).toBe(CASH - AMOUNT);
+  });
+
+  it("refuses a second manager's signature once the manager's is in", async () => {
+    const s = await funded();
+    const created = await requested(s);
+    expect((await signRequest(s, created.id, "manager")).status).toBe(202);
+    const { did } = await secondManager(s);
+    const response = await flow.t.call(
+      did,
+      "POST",
+      `${base(s)}/${created.id}/prepare`,
+    );
+    expect(response.status).toBe(409);
+    expect(await json(response)).toEqual({ error: "APPROVAL_USED" });
+    expect(await statusOf(created.id)).toBe("signing");
   });
 });
