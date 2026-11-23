@@ -49,6 +49,18 @@ async function onChain<T>(step: () => Promise<T>): Promise<T> {
 }
 
 /**
+ * What `/admin/sim/*` answers when the API runs without a simulated clock: an
+ * admin is told it is off (404 `SIM_CLOCK_DISABLED`), anyone else gets the
+ * usual answer for an unknown route.
+ */
+export function simDisabledRoutes(): Hono<AppEnv> {
+  return new Hono<AppEnv>().all("/admin/sim/*", (c) => {
+    requireAdmin(c);
+    throw new ApiError(404, "SIM_CLOCK_DISABLED");
+  });
+}
+
+/**
  * Admin only, and only when `ALLOW_SIM_CLOCK=true`: move the simulated clock
  * forward by days and hours, and run the simulated day the clock is on. On the
  * local chain the block time follows the clock, so the contract's own day

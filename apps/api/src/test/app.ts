@@ -120,11 +120,14 @@ export interface TestApp {
  * The clock is frozen at `now` (a time, or a clock to follow), and the tokens
  * the helpers sign match it.
  * `icsDb`, when given, is the connection the ICS store uses.
+ * `options.simClock: false` starts the app as it runs with the simulated clock
+ * off (`ALLOW_SIM_CLOCK` unset): it is handed none.
  */
 export async function testApp(
   overrides: Partial<ApiConfig> = {},
   now: number | Clock = TEST_NOW_MS,
   icsDb?: Db,
+  options: { simClock?: boolean } = {},
 ): Promise<TestApp> {
   const t: TestDb = await testDb();
   const frozen = typeof now === "number" ? fixedClock(now) : now;
@@ -133,7 +136,7 @@ export async function testApp(
   const app = createApp({
     config: { ...testConfig, ...overrides },
     clock,
-    simClock: clock,
+    ...(options.simClock === false ? {} : { simClock: clock }),
     db: t.db,
     ...(icsDb ? { icsDb } : {}),
     // Tokens are signed at real test time, so the verifier ignores the offset.

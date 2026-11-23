@@ -27,7 +27,7 @@ import { membershipRoutes } from "./routes/memberships";
 import { notificationRoutes } from "./routes/notifications";
 import { proofRoutes } from "./routes/proofs";
 import { relayerJobRoutes } from "./routes/relayer-jobs";
-import { simRoutes } from "./routes/sim";
+import { simDisabledRoutes, simRoutes } from "./routes/sim";
 import { termsRoutes } from "./routes/terms";
 import { walletRoutes } from "./routes/wallet";
 import type { SimClock } from "./services/sim-clock";
@@ -37,7 +37,7 @@ export interface AppDeps {
   clock: Clock;
   /**
    * The same clock as `clock`, when it is the simulated one: it carries the
-   * advance the admin route needs. Without it that route is not mounted.
+   * advance the admin routes need. Without it they answer `SIM_CLOCK_DISABLED`.
    */
   simClock?: SimClock;
   db: Db;
@@ -110,16 +110,16 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", notificationRoutes(deps));
   app.route("/", collectionRoutes(deps));
   app.route("/", adminRoutes({ ...deps, client: publicClient }));
-  if (deps.simClock) {
-    app.route(
-      "/",
-      simRoutes({
-        config: deps.config,
-        clock: deps.simClock,
-        client: publicClient,
-      }),
-    );
-  }
+  app.route(
+    "/",
+    deps.simClock
+      ? simRoutes({
+          config: deps.config,
+          clock: deps.simClock,
+          client: publicClient,
+        })
+      : simDisabledRoutes(),
+  );
 
   app.notFound((c) => c.json({ error: "NOT_FOUND" }, 404));
   app.onError(handleError);

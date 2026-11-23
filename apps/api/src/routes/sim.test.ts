@@ -267,6 +267,46 @@ describe("POST /admin/sim/advance when the simulated clock is off", () => {
   });
 });
 
+describe("/admin/sim/* when the API has no simulated clock", () => {
+  let t: TestApp;
+  beforeAll(async () => {
+    t = await testApp({}, TEST_NOW_MS, undefined, { simClock: false });
+  });
+  afterAll(async () => {
+    await t.close();
+  });
+
+  it("tells an admin the clock is disabled, whatever the method", async () => {
+    for (const [method, path] of [
+      ["POST", "/admin/sim/advance"],
+      ["POST", "/admin/sim/day"],
+      ["GET", "/admin/sim/anything"],
+    ] as const) {
+      const response = await t.call(
+        ADMIN_DID,
+        method,
+        path,
+        method === "POST" ? { days: 1 } : undefined,
+      );
+      expect(response.status, `${method} ${path}`).toBe(404);
+      expect(await response.json()).toEqual({ error: "SIM_CLOCK_DISABLED" });
+    }
+    // No advance was made, and none was run.
+    expect(
+      (await t.db.select().from(auditLog)).filter((row) =>
+        row.action.startsWith("sim."),
+      ),
+    ).toEqual([]);
+  });
+
+  it("still answers a non-admin and an anonymous caller as it does elsewhere", async () => {
+    const stranger = await t.call(WARUNG, "POST", "/admin/sim/day");
+    expect(stranger.status).toBe(404);
+    expect(await stranger.json()).toEqual({ error: "NOT_FOUND" });
+    expect((await t.call(null, "POST", "/admin/sim/day")).status).toBe(401);
+  });
+});
+
 const skip = process.env.LOKARTHA_SKIP_CHAIN === "1";
 const TOLERANCE_MS = 2_500;
 
