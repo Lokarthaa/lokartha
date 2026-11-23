@@ -8,11 +8,13 @@ import { limitBody, rateLimit } from "../http";
 
 const MAX_PER_MINUTE = 60;
 const ONE_MINUTE_MS = 60_000;
+/** The most cases a list answers with: the ones the longest past due. */
+const MAX_CASES = 200;
 
 /**
  * The collection cases of a koperasi that are past due (not current, and not
- * written off, which are closed out), for its staff (anyone
- * else gets a 404). Each case is the loan's id, its stage and days past due,
+ * written off, which are closed out), the 200 longest past due first, for its
+ * staff (anyone else gets a 404). Each case is the loan's id, its stage and days past due,
  * and the simulated day it entered the stage: no names.
  */
 export function collectionRoutes(deps: { clock: Clock }): Hono<AppEnv> {
@@ -54,7 +56,8 @@ export function collectionRoutes(deps: { clock: Clock }): Hono<AppEnv> {
         .orderBy(
           desc(collectionCases.daysPastDue),
           collectionCases.applicationId,
-        );
+        )
+        .limit(MAX_CASES);
       return c.json({ cases });
     },
   );

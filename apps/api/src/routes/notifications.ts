@@ -14,7 +14,8 @@ const ONE_MINUTE_MS = 60_000;
 const PAGE = 100;
 
 const Uuid = z.uuid();
-const Unread = z.enum(["true", "false"]).optional();
+/** `?unread=true` is the only filter there is: nothing else is a value of it. */
+const Unread = z.literal("true").optional();
 
 const columns = {
   id: notificationsOutbox.id,
@@ -27,7 +28,8 @@ const columns = {
 };
 
 /**
- * A user's own notifications: the newest 100, optionally only the unread ones,
+ * A user's own notifications: the 100 of the latest simulated days (the
+ * newest first within a day), optionally only the unread ones (`?unread=true`),
  * and marking one read. Someone else's notification is a 404, like a missing
  * one.
  */
@@ -49,14 +51,14 @@ export function notificationRoutes(deps: { clock: Clock }): Hono<AppEnv> {
         .where(
           and(
             eq(notificationsOutbox.recipientUserId, c.var.user.id),
-            unread.data === "true"
-              ? isNull(notificationsOutbox.readAt)
-              : undefined,
+            unread.data === undefined
+              ? undefined
+              : isNull(notificationsOutbox.readAt),
           ),
         )
         .orderBy(
-          desc(notificationsOutbox.createdAt),
           desc(notificationsOutbox.simDay),
+          desc(notificationsOutbox.createdAt),
           desc(notificationsOutbox.id),
         )
         .limit(PAGE);

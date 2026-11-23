@@ -10,6 +10,7 @@ import {
   collectionCases,
   koperasi,
 } from "../db/schema";
+import { logger } from "../logger";
 import { logFailure } from "./log-failure";
 import {
   type CollectionStage,
@@ -317,6 +318,9 @@ async function track(
   const entry = entered ? ENTRY_NOTICES[stage] : undefined;
   if (entry) {
     const officers = await officersOf(tx, input.koperasiId);
+    if (officers.length === 0) {
+      logger.warn("collections_no_officers", { koperasiId: input.koperasiId });
+    }
     await tell(entry.kind, entry.borrower ? [...officers, borrower] : officers);
   }
   return { updated, notifications };

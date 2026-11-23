@@ -8,12 +8,16 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from "vitest";
 import {
+  applications,
   collectionCaseEvents,
   collectionCases,
+  koperasiMembers,
   notificationsOutbox,
 } from "../db/schema";
+import { logger } from "../logger";
 import type { SimDayResult } from "../services/sim-day";
 import { ADMIN_DID } from "../test/app";
 import { type TestChain, testChain } from "../test/chain";
@@ -410,7 +414,72 @@ describe.skipIf(skip)("collection cases and notifications", () => {
     });
   });
 
+  it("warns when a stage entry finds no officer to tell", async () => {
+    const { applied } = await flow.activeLoan("col-no-officer");
+    await flow.t.admin
+      .update(koperasiMembers)
+      .set({ status: "pending" })
+      .where(eq(koperasiMembers.role, "koperasi_officer"));
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+
+    await advanceToDpd(applied, 8);
+
+    expect(warn).toHaveBeenCalledWith("collections_no_officers", {
+      koperasiId: applied.koperasiId,
+    });
+    // The case moved all the same; only the staff were not told.
+    expect(await caseOf(applied)).toMatchObject({ stage: "field_visit" });
+    expect(await inbox(applied.officerDid, "field_visit_task")).toHaveLength(0);
+  });
+
   describe("GET /koperasi/:id/collections", () => {
+    it("lists at most 200 cases, the longest past due first", async () => {
+      const { applied } = await flow.activeLoan("col-cap");
+      const [source] = await flow.t.db
+        .select()
+        .from(applications)
+        .where(eq(applications.id, applied.applicationId));
+      if (!source) throw new Error("no application");
+      // 201 more loans of the koperasi, 1 to 201 days past due.
+      const extra = await flow.t.admin
+        .insert(applications)
+        .values(
+          Array.from({ length: 201 }, (_, index) => ({
+            borrowerId: source.borrowerId,
+            koperasiId: source.koperasiId,
+            applicationRef: `col-cap-extra-${index}`,
+            amount: source.amount,
+            tenorWeeks: source.tenorWeeks,
+            purpose: source.purpose,
+            applicationDate: source.applicationDate,
+            status: "defaulted",
+          })),
+        )
+        .returning({ id: applications.id, ref: applications.applicationRef });
+      await flow.t.admin.insert(collectionCases).values(
+        extra.map((row) => ({
+          applicationId: row.id,
+          stage: "default_ready",
+          daysPastDue: Number(row.ref.split("-").at(-1)) + 1,
+          stageEnteredOn: today(),
+        })),
+      );
+
+      const response = await flow.t.call(
+        applied.officerDid,
+        "GET",
+        `/koperasi/${applied.koperasiId}/collections`,
+      );
+      expect(response.status).toBe(200);
+      const { cases } = await json<{ cases: { daysPastDue: number }[] }>(
+        response,
+      );
+      expect(cases).toHaveLength(200);
+      expect(cases.map((entry) => entry.daysPastDue)).toEqual(
+        Array.from({ length: 200 }, (_, index) => 201 - index),
+      );
+    });
+
     it("lists the cases past due to the staff of the koperasi, and no one else", async () => {
       const { applied } = await flow.activeLoan("col-list");
       const other = await flow.provision("col-list-other");
@@ -503,15 +572,53 @@ describe.skipIf(skip)("collection cases and notifications", () => {
       );
       expect(unread.notifications.map((n) => n.id)).not.toContain(first?.id);
       expect(unread.notifications).toHaveLength(4);
-      expect(
-        (
-          await flow.t.call(
-            applied.did,
-            "GET",
-            "/me/notifications?unread=maybe",
-          )
-        ).status,
-      ).toBe(400);
+      // `true` is the one value the filter takes.
+      for (const value of ["maybe", "false", "", "TRUE", "1"]) {
+        const refused = await flow.t.call(
+          applied.did,
+          "GET",
+          `/me/notifications?unread=${value}`,
+        );
+        expect(refused.status, `unread=${value}`).toBe(400);
+        expect(await json(refused)).toEqual({ error: "INVALID_REQUEST" });
+      }
+    });
+
+    it("lists the latest simulated day first, and the newest within a day first", async () => {
+      const { applied } = await flow.activeLoan("col-order");
+      const recipient = await flow.t.userId(applied.did);
+      const now = Date.now();
+      const row = (kind: string, simDay: string, ageMs: number) => ({
+        recipientUserId: recipient,
+        applicationId: applied.applicationId,
+        kind,
+        simDay,
+        payload: { stage: "reminder", daysPastDue: 1 },
+        createdAt: new Date(now - ageMs),
+      });
+      // Written in an order that is not the order of the days.
+      const inserted = await flow.t.admin
+        .insert(notificationsOutbox)
+        .values([
+          row("reminder_overdue", "2030-01-02", 3_600_000),
+          row("reminder_due_tomorrow", "2030-01-01", 0),
+          row("field_visit_task", "2030-01-02", 1_800_000),
+        ])
+        .returning({
+          id: notificationsOutbox.id,
+          kind: notificationsOutbox.kind,
+        });
+      const idOf = (kind: string): string | undefined =>
+        inserted.find((entry) => entry.kind === kind)?.id;
+
+      const { notifications } = await json<{
+        notifications: NotificationBody[];
+      }>(await flow.t.call(applied.did, "GET", "/me/notifications"));
+      expect(notifications.map((n) => n.id)).toEqual([
+        idOf("field_visit_task"),
+        idOf("reminder_overdue"),
+        idOf("reminder_due_tomorrow"),
+      ]);
     });
 
     it("marks a notification read once and answers the same again", async () => {
