@@ -87,6 +87,9 @@ async function start(): Promise<void> {
   const server = Bun.serve({
     hostname: config.host,
     port: config.port,
+    // A simulated advance that runs its days can take minutes; Bun's default
+    // idle timeout (10 seconds) would cut it off. 255 is Bun's largest.
+    idleTimeout: 255,
     fetch: app.fetch,
   });
   logger.info("api_listening", { url: server.url.toString() });

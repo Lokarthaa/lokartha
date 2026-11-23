@@ -22,6 +22,8 @@ const Advance = z.strictObject({
   days: z.number().int().min(0).max(120).optional(),
   hours: z.number().int().min(0).max(23).optional(),
 });
+/** The most days an advance may run the day for in one request; it walks them one by one. */
+const MAX_RUN_DAYS = 31;
 const RunDay = z.enum(["true", "false"]).optional();
 
 /** Runs one task at a time, so a reconcile and the advance after it never interleave. */
@@ -51,6 +53,11 @@ async function onChain<T>(step: () => Promise<T>): Promise<T> {
  * forward by days and hours, and run the simulated day the clock is on. On the
  * local chain the block time follows the clock, so the contract's own day
  * counts agree with the API's.
+ *
+ * An advance is not idempotent: a client that did not see the response (a
+ * timeout, a dropped connection) must read where the clock stands before it
+ * sends the same advance again, or the clock moves twice. With `runDay=true` an advance is capped at
+ * `MAX_RUN_DAYS` days so one request stays within the server's idle timeout.
  */
 export function simRoutes(deps: {
   config: ApiConfig;
@@ -134,6 +141,9 @@ export function simRoutes(deps: {
       const body = await parseBody(c, Advance);
       const ms = (body.days ?? 0) * DAY_MS + (body.hours ?? 0) * HOUR_MS;
       if (ms <= 0) throw new InvalidRequest();
+      if (runDay.data === "true" && (body.days ?? 0) > MAX_RUN_DAYS) {
+        throw new InvalidRequest();
+      }
       return serialized(async () => {
         await reconcile(c);
         if (runDay.data !== "true") {

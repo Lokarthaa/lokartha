@@ -195,6 +195,27 @@ describe("POST /admin/sim/advance", () => {
     expect(await bad.json()).toEqual({ error: "INVALID_REQUEST" });
   });
 
+  it("runs up to 31 days in one request and refuses 32", async () => {
+    const run = (days: number): Promise<Response> =>
+      t.call(ADMIN_DID, "POST", "/admin/sim/advance?runDay=true", { days });
+    const tooMany = await run(32);
+    expect(tooMany.status).toBe(400);
+    expect(await tooMany.json()).toEqual({ error: "INVALID_REQUEST" });
+    // The refused advance moved nothing.
+    expect(
+      await t.db
+        .select()
+        .from(auditLog)
+        .where(eq(auditLog.action, "sim.clock_advanced")),
+    ).toHaveLength(0);
+
+    const month = await run(31);
+    expect(month.status).toBe(200);
+    expect(((await month.json()) as { days: unknown[] }).days).toHaveLength(31);
+    // The plain advance is not capped this way.
+    expect((await advance(ADMIN_DID, { days: 120 })).status).toBe(200);
+  });
+
   it("hides the day from a non-admin and an anonymous caller", async () => {
     const stranger = await t.call(WARUNG, "POST", "/admin/sim/day");
     expect(stranger.status).toBe(404);
