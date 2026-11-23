@@ -137,8 +137,14 @@ export interface PreparedPoolApproval {
   deadline: string;
 }
 
+const BYTES32 = /^0x[0-9a-fA-F]{64}$/;
+
 /** The action's spec, after checking that the subject kind and the requirement belong to it. */
 function specOf(subject: PoolApprovalSubject): ActionSpec {
+  for (const value of [subject.subjectHex, subject.paramsHash]) {
+    if (!BYTES32.test(value))
+      throw new Error("a pool approval needs bytes32 hashes");
+  }
   const spec: ActionSpec = ACTIONS[subject.action];
   if (spec.kind !== subject.subjectKind) {
     throw new Error(
@@ -477,23 +483,24 @@ export async function signPoolApproval(
   });
 }
 
-const ROLE_ORDER: Record<string, number> = {
-  manager: 0,
-  supervisor: 1,
-  officer: 2,
-};
-
 /**
- * The signatures of a subject's action that no job carries yet, a manager's
- * before a supervisor's (the order the pool checks them in). `liveUntil`, when
- * given, leaves out those whose deadline is not after it.
+ * The signatures that carry a subject's action to the pool: the live ones (no
+ * job carries them yet, and enough time is left on them for the pool to mine
+ * the call, as `signPoolApproval` counts), a manager's before a supervisor's
+ * (the order the pool checks them in). A signature that ran out is left out, so
+ * a signer who signed again is served with the new one only.
+ *
+ * For an action that takes a manager's and a supervisor's signature, it throws
+ * unless there is exactly one live signature per role: a call to the pool with
+ * fewer, or with two of a role, would revert.
  */
 export async function signaturesFor(
   db: Db,
+  clock: Clock,
   subjectId: string,
   action: PoolApprovalAction,
-  liveUntil?: Date,
 ): Promise<PoolSignedApprovalRow[]> {
+  const liveUntil = new Date(clock.nowMs() + MIN_DEADLINE_LEFT_S * 1000);
   const rows = await db
     .select()
     .from(poolSignedApprovals)
@@ -502,14 +509,26 @@ export async function signaturesFor(
         eq(poolSignedApprovals.subjectId, subjectId),
         eq(poolSignedApprovals.action, action),
         isNull(poolSignedApprovals.consumedByJobId),
-        liveUntil === undefined
-          ? undefined
-          : gt(poolSignedApprovals.deadline, liveUntil),
+        gt(poolSignedApprovals.deadline, liveUntil),
       ),
     )
     .orderBy(asc(poolSignedApprovals.createdAt));
+  const spec: ActionSpec = ACTIONS[action];
+  if (spec.positional) {
+    const roles = rows.map((row) => row.signerRole);
+    const complete =
+      rows.length === spec.roles.length &&
+      spec.roles.every((role) => roles.filter((r) => r === role).length === 1);
+    if (!complete) {
+      throw new Error(
+        `${action} needs one live signature per role, found ${roles.join(", ") || "none"}`,
+      );
+    }
+  }
   return rows.sort(
-    (a, b) => (ROLE_ORDER[a.signerRole] ?? 9) - (ROLE_ORDER[b.signerRole] ?? 9),
+    (a, b) =>
+      spec.roles.indexOf(a.signerRole as RequiredRole) -
+      spec.roles.indexOf(b.signerRole as RequiredRole),
   );
 }
 

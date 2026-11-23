@@ -1,4 +1,4 @@
-import { koperasiPoolAbi } from "@lokartha/shared";
+import { koperasiPoolAbi, koperasiPoolFactoryAbi } from "@lokartha/shared";
 import { eq } from "drizzle-orm";
 import { type Address, createWalletClient, defineChain, http } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -41,12 +41,8 @@ describe.skipIf(skip)("requireNotPaused", () => {
     await t.reset();
   });
 
-  /** Send `functionName` to the pool from the deployer, which holds PAUSER and ADMIN on the factory. */
-  async function asDeployer(
-    pool: Address,
-    functionName: "pause" | "unpause",
-  ): Promise<void> {
-    const wallet = createWalletClient({
+  const deployer = () =>
+    createWalletClient({
       account: privateKeyToAccount(chain.keys.admin),
       chain: defineChain({
         id: chain.deployments.chainId,
@@ -56,9 +52,27 @@ describe.skipIf(skip)("requireNotPaused", () => {
       }),
       transport: http(chain.rpcUrl),
     });
-    const hash = await wallet.writeContract({
+
+  /** Send `functionName` to the pool from the deployer, which holds PAUSER and ADMIN on the factory. */
+  async function asDeployer(
+    pool: Address,
+    functionName: "pause" | "unpause",
+  ): Promise<void> {
+    const hash = await deployer().writeContract({
       address: pool,
       abi: koperasiPoolAbi,
+      functionName,
+    });
+    await clients.public.waitForTransactionReceipt({ hash });
+  }
+
+  /** The global pause, sent to the factory by the same wallet. */
+  async function globally(
+    functionName: "pauseAll" | "unpauseAll",
+  ): Promise<void> {
+    const hash = await deployer().writeContract({
+      address: chain.deployments.factory,
+      abi: koperasiPoolFactoryAbi,
       functionName,
     });
     await clients.public.waitForTransactionReceipt({ hash });
@@ -77,6 +91,26 @@ describe.skipIf(skip)("requireNotPaused", () => {
     });
     await asDeployer(poolAddress, "unpause");
     await expect(requireNotPaused(ctx, koperasiId)).resolves.toBeUndefined();
+  });
+
+  it("refuses every pool while the global pause is on, and passes again after it is lifted", async () => {
+    const first = await seedKoperasi(t, "gate-global-a");
+    const second = await seedKoperasi(t, "gate-global-b");
+    await seedPool(t, first.koperasiId, chain);
+    await seedPool(t, second.koperasiId, chain);
+    const ctx = { db: t.db, client: clients.public };
+
+    await globally("pauseAll");
+    for (const { koperasiId } of [first, second]) {
+      await expect(requireNotPaused(ctx, koperasiId)).rejects.toMatchObject({
+        status: 409,
+        code: "POOL_PAUSED",
+      });
+    }
+    await globally("unpauseAll");
+    for (const { koperasiId } of [first, second]) {
+      await expect(requireNotPaused(ctx, koperasiId)).resolves.toBeUndefined();
+    }
   });
 
   it("answers 409 POOL_NOT_READY for a koperasi without a pool", async () => {

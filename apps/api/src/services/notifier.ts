@@ -157,7 +157,12 @@ async function signersOf(tx: Db, koperasiId: string): Promise<string[]> {
 export interface PoolNotice {
   koperasiId: string;
   kind: PoolNotificationKind;
-  /** The withdrawal, change or recovery (or, for a pause, the koperasi) the notice is about. */
+  /**
+   * The id of the event the notice is about: the withdrawal, change or recovery
+   * row, or the row of its own pause or unpause event. Each event has its own
+   * id: a notice is written once per recipient, kind and subject, so a reused
+   * id would hide the next event of that kind.
+   */
   subjectId: string;
   /** The simulated day, `YYYY-MM-DD`. */
   simDay: string;

@@ -1333,9 +1333,10 @@ export const notificationsOutbox = pgTable(
       "notifications_outbox_kind_check",
       inList("kind", ALL_NOTIFICATION_KINDS),
     ),
+    // A loan notice is about a loan only, a pool notice about a koperasi's subject only.
     check(
       "notifications_outbox_subject_check",
-      sql`${t.applicationId} is not null or ${t.koperasiId} is not null`,
+      sql`(${inList("kind", NOTIFICATION_KINDS)} and ${t.applicationId} is not null and ${t.koperasiId} is null and ${t.subjectId} is null) or (${inList("kind", POOL_NOTIFICATION_KINDS)} and ${t.koperasiId} is not null and ${t.subjectId} is not null and ${t.applicationId} is null)`,
     ),
   ],
 );

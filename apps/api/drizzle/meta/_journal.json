@@ -267,6 +267,13 @@
       "when": 1795424418871,
       "tag": "0037_pool_approvals_notices",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1795425271779,
+      "tag": "0038_tighten_notice_check",
+      "breakpoints": true
     }
   ]
 }

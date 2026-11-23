@@ -131,19 +131,67 @@ describe("pool notices", () => {
     expect(await notify(crypto.randomUUID(), crypto.randomUUID())).toBe(0);
   });
 
-  it("needs a loan or a koperasi behind every notice", async () => {
+  it("keeps a notice of the same kind for each event of a koperasi", async () => {
+    const seeded = await seedKoperasi(t, "notice-events");
+    // Two pauses of one koperasi: each has its own event id, so each is news.
+    expect(
+      await notify(seeded.koperasiId, crypto.randomUUID(), "pool_paused"),
+    ).toBe(3);
+    expect(
+      await notify(seeded.koperasiId, crypto.randomUUID(), "pool_paused"),
+    ).toBe(3);
+    expect(await t.db.select().from(notificationsOutbox)).toHaveLength(6);
+  });
+
+  it("keeps a loan notice about a loan only and a pool notice about a koperasi's subject only", async () => {
     const seeded = await seedKoperasi(t, "notice-check");
     const recipientUserId = await t.userId(seeded.officerDid);
-    await expect(
-      t.admin.insert(notificationsOutbox).values({
-        recipientUserId,
-        kind: "pool_paused",
-        simDay: "2026-11-01",
-        payload: {},
-      }),
-    ).rejects.toSatisfy((error: unknown) =>
-      errorChain(error).includes("notifications_outbox_subject_check"),
-    );
+    const refused = async (
+      row: Partial<typeof notificationsOutbox.$inferInsert> & { kind: string },
+    ): Promise<void> => {
+      await expect(
+        t.admin.insert(notificationsOutbox).values({
+          recipientUserId,
+          simDay: "2026-11-01",
+          payload: {},
+          ...row,
+        }),
+      ).rejects.toSatisfy((error: unknown) =>
+        errorChain(error).includes("notifications_outbox_subject_check"),
+      );
+    };
+    const other = crypto.randomUUID();
+    // Neither a loan nor a koperasi.
+    await refused({ kind: "pool_paused" });
+    await refused({ kind: "reminder_overdue" });
+    // A loan notice that is also about a koperasi's subject.
+    await refused({
+      kind: "reminder_overdue",
+      applicationId: other,
+      koperasiId: seeded.koperasiId,
+    });
+    await refused({
+      kind: "reminder_overdue",
+      applicationId: other,
+      subjectId: other,
+    });
+    // A pool notice that is about a loan, or has no subject.
+    await refused({
+      kind: "pool_paused",
+      koperasiId: seeded.koperasiId,
+      subjectId: other,
+      applicationId: other,
+    });
+    await refused({ kind: "pool_paused", koperasiId: seeded.koperasiId });
+    await refused({ kind: "pool_paused", subjectId: other });
+    await t.admin.insert(notificationsOutbox).values({
+      recipientUserId,
+      simDay: "2026-11-01",
+      payload: {},
+      kind: "pool_paused",
+      koperasiId: seeded.koperasiId,
+      subjectId: other,
+    });
   });
 
   it("lists pool notices with their koperasi and subject, and loan ones as before", async () => {

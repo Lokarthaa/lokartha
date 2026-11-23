@@ -460,7 +460,7 @@ describe.skipIf(skip)("pool approvals", () => {
       s.keys.supervisor,
     );
     await sign(s, asManager, subjectId, s.users.manager, m, s.keys.manager);
-    const rows = await signaturesFor(t.db, subjectId, "Withdraw");
+    const rows = await signaturesFor(t.db, t.clock, subjectId, "Withdraw");
     expect(rows.map((row) => row.signerRole)).toEqual([
       "manager",
       "supervisor",
@@ -490,21 +490,41 @@ describe.skipIf(skip)("pool approvals", () => {
     ).rejects.toMatchObject(mismatch);
   });
 
-  it("serves the unconsumed signatures of a subject and marks them consumed by a job", async () => {
+  it("serves the live signatures of a subject and marks them consumed by a job", async () => {
     const s = await setup();
     const subjectId = crypto.randomUUID();
-    const prepared = await prepare(s, withdraw, subjectId, s.users.manager);
-    const { approval } = await sign(
+    const asManager = { ...withdraw, role: "manager" } as const;
+    const asSupervisor = { ...withdraw, role: "supervisor" } as const;
+    const m = await prepare(s, asManager, subjectId, s.users.manager);
+    const first = await sign(
       s,
-      withdraw,
+      asManager,
       subjectId,
       s.users.manager,
-      prepared,
+      m,
       s.keys.manager,
     );
-    expect(await signaturesFor(t.db, subjectId, "CancelWithdrawal")).toEqual(
-      [],
+    // One role is not enough for a call the pool would revert.
+    await expect(
+      signaturesFor(t.db, t.clock, subjectId, "Withdraw"),
+    ).rejects.toThrow(/one live signature per role/);
+    const p = await prepare(s, asSupervisor, subjectId, s.users.supervisor);
+    const second = await sign(
+      s,
+      asSupervisor,
+      subjectId,
+      s.users.supervisor,
+      p,
+      s.keys.supervisor,
     );
+    expect(
+      await signaturesFor(t.db, t.clock, subjectId, "CancelWithdrawal"),
+    ).toEqual([]);
+    const served = await signaturesFor(t.db, t.clock, subjectId, "Withdraw");
+    expect(served.map((row) => row.id)).toEqual([
+      first.approval.id,
+      second.approval.id,
+    ]);
     const job = await enqueue(t.db, {
       kind: "approve",
       idempotencyKey: `pool-approval-test:${subjectId}`,
@@ -515,14 +535,69 @@ describe.skipIf(skip)("pool approvals", () => {
       args: [],
     });
     await t.db.transaction((tx) =>
-      consumeSignatures(tx, [approval.id], job.id),
+      consumeSignatures(tx, [first.approval.id, second.approval.id], job.id),
     );
-    expect(await signaturesFor(t.db, subjectId, "Withdraw")).toEqual([]);
-    const [row] = await t.db
+    await expect(
+      signaturesFor(t.db, t.clock, subjectId, "Withdraw"),
+    ).rejects.toThrow(/one live signature per role/);
+    const rows = await t.db
       .select()
       .from(poolSignedApprovals)
-      .where(eq(poolSignedApprovals.id, approval.id));
-    expect(row?.consumedByJobId).toBe(job.id);
+      .where(eq(poolSignedApprovals.subjectId, subjectId));
+    expect(rows.map((row) => row.consumedByJobId)).toEqual([job.id, job.id]);
+    await expect(
+      t.db.transaction((tx) =>
+        consumeSignatures(tx, [first.approval.id], job.id),
+      ),
+    ).rejects.toThrow(/already carried/);
+  });
+
+  it("serves the new signature, not the one that ran out, when a signer signs again", async () => {
+    const s = await setup();
+    const subjectId = crypto.randomUUID();
+    const asManager = { ...withdraw, role: "manager" } as const;
+    const asSupervisor = { ...withdraw, role: "supervisor" } as const;
+    const m = await prepare(s, asManager, subjectId, s.users.manager);
+    const old = await sign(
+      s,
+      asManager,
+      subjectId,
+      s.users.manager,
+      m,
+      s.keys.manager,
+    );
+    const p = await prepare(s, asSupervisor, subjectId, s.users.supervisor);
+    await sign(
+      s,
+      asSupervisor,
+      subjectId,
+      s.users.supervisor,
+      p,
+      s.keys.supervisor,
+    );
+    // The manager's signature is about to run out.
+    await t.admin
+      .update(poolSignedApprovals)
+      .set({ deadline: new Date(t.clock.nowMs() + 60_000) })
+      .where(eq(poolSignedApprovals.id, old.approval.id));
+    await expect(
+      signaturesFor(t.db, t.clock, subjectId, "Withdraw"),
+    ).rejects.toThrow(/one live signature per role/);
+    const again = await prepare(s, asManager, subjectId, s.users.manager);
+    expect(again.nonce).not.toBe(m.nonce);
+    const fresh = await sign(
+      s,
+      asManager,
+      subjectId,
+      s.users.manager,
+      again,
+      s.keys.manager,
+    );
+    const served = await signaturesFor(t.db, t.clock, subjectId, "Withdraw");
+    expect(served.map((row) => [row.signerRole, row.id])).toEqual([
+      ["manager", fresh.approval.id],
+      ["supervisor", expect.any(String)],
+    ]);
   });
 
   it("lets the app role change only the used and consumed markers", async () => {
@@ -600,6 +675,35 @@ describe.skipIf(skip)("pool approvals", () => {
         summary: "x",
       }),
     ).rejects.toThrow();
+  });
+
+  it("needs bytes32 values for the subject and the params hash", async () => {
+    const s = await setup();
+    const base = input(s, withdraw, crypto.randomUUID(), s.users.manager);
+    for (const bad of ["0x1234", `0x${"g".repeat(64)}`, `${"ab".repeat(32)}`]) {
+      await expect(
+        preparePoolApproval(ctx, {
+          ...base,
+          subjectHex: bad as Hex,
+          summary: "x",
+        }),
+      ).rejects.toThrow(/bytes32/);
+      await expect(
+        preparePoolApproval(ctx, {
+          ...base,
+          paramsHash: bad as Hex,
+          summary: "x",
+        }),
+      ).rejects.toThrow(/bytes32/);
+    }
+    await expect(
+      signPoolApproval(ctx, {
+        ...base,
+        subjectHex: "0x12" as Hex,
+        nonce: "1",
+        signature: `0x${"11".repeat(65)}`,
+      }),
+    ).rejects.toThrow(/bytes32/);
   });
 });
 

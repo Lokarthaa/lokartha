@@ -254,6 +254,8 @@ describe("API_ERROR_CODES", () => {
       (code) => !codes.has(code) && !verifier.has(code) && !pending.has(code),
     );
     expect(unused).toEqual([]);
+    // A code that is thrown now needs no exemption: drop it from `pending`.
+    expect([...pending].filter((code) => codes.has(code))).toEqual([]);
   });
 
   it("has no duplicates", () => {
