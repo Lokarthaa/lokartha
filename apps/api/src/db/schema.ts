@@ -836,6 +836,7 @@ export const FIAT_LEDGER_KINDS = [
   "koperasi_deposit",
   "repayment_va",
   "repayment_qris",
+  "sales_income",
 ] as const;
 export const REPAYMENT_SOURCES = ["va_manual", "qris_split"] as const;
 export const REPAYMENT_STATUSES = ["minting", "settled", "rejected"] as const;
@@ -883,8 +884,10 @@ export const fiatAccounts = pgTable(
  * DELETE). `amount` is signed and never zero: a credit is positive, a debit
  * negative. Each row cites the confirmed relayer job whose receipt carried the
  * event that justifies it, and an idempotency key that makes it happen once.
- * The legs of one job sum to zero, except a deposit, whose cash arrives from
- * outside the ledger (the bank, recorded in `fiat_deposits`).
+ * The legs of one job sum to zero, except the single credits whose cash
+ * arrives from outside the ledger: a deposit (the bank, recorded in
+ * `fiat_deposits`), a QRIS split (the shop's sales) and `sales_income` (the
+ * rest of those sales, credited to the borrower and recorded in `qris_sales`).
  */
 export const fiatLedger = pgTable(
   "fiat_ledger",
@@ -898,18 +901,57 @@ export const fiatLedger = pgTable(
     kind: text("kind").notNull(),
     amount: bigint("amount", { mode: "number" }).notNull(),
     balanceAfter: bigint("balance_after", { mode: "number" }).notNull(),
-    relayerJobId: uuid("relayer_job_id")
-      .notNull()
-      .references(() => relayerJobs.id),
+    /** The confirmed job that justifies the entry; none for `sales_income`, which cites `qrisSalesId`. */
+    relayerJobId: uuid("relayer_job_id").references(() => relayerJobs.id),
+    /** The day's sales that `sales_income` credits; set for that kind only. */
+    qrisSalesId: uuid("qris_sales_id")
+      .unique()
+      .references(() => qrisSales.id),
     idempotencyKey: text("idempotency_key").notNull().unique(),
     createdAt: createdAt(),
   },
   (t) => [
     check("fiat_ledger_kind_check", inList("kind", FIAT_LEDGER_KINDS)),
     check("fiat_ledger_amount_check", sql`${t.amount} <> 0`),
+    check(
+      "fiat_ledger_job_check",
+      sql`(${t.kind} = 'sales_income') = (${t.relayerJobId} is null)`,
+    ),
+    check(
+      "fiat_ledger_sales_check",
+      sql`(${t.kind} = 'sales_income') = (${t.qrisSalesId} is not null)`,
+    ),
     // One leg per account for a job: a job moves each account once.
     unique("fiat_ledger_job_account_key").on(t.relayerJobId, t.accountId),
     index("fiat_ledger_account_idx").on(t.accountId, t.createdAt),
+  ],
+);
+
+/**
+ * One simulated day of a loan's QRIS sales (`gross`, whole rupiah): `split`
+ * goes to the pool as a repayment and `income` is credited to the borrower's
+ * account (`sales_income`). At most one row per loan and day, which is what
+ * makes running a day twice change nothing.
+ */
+export const qrisSales = pgTable(
+  "qris_sales",
+  {
+    id: id(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id),
+    simDay: date("sim_day", { mode: "string" }).notNull(),
+    gross: integer("gross").notNull(),
+    split: integer("split").notNull(),
+    income: integer("income").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("qris_sales_application_day_key").on(t.applicationId, t.simDay),
+    check(
+      "qris_sales_amounts_check",
+      sql`${t.split} >= 0 and ${t.income} >= 0 and ${t.gross} = ${t.split} + ${t.income}`,
+    ),
   ],
 );
 

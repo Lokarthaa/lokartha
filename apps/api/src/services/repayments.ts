@@ -25,8 +25,15 @@ import { audit } from "./audit";
 export const MIN_REPAYMENT = 1;
 export const MAX_REPAYMENT = 1_000_000_000_000;
 
+/** `LoanStatus.Active` and `Restructured`: the loan is live. */
+export const LIVE_CHAIN_STATUSES: readonly number[] = [6, 7];
+
 /** The `LoanStatus` values that take a payment: live, Defaulted and WrittenOff (PRD 7.5). */
-const PAYABLE_CHAIN_STATUSES: readonly number[] = [6, 7, 9, 10];
+export const PAYABLE_CHAIN_STATUSES: readonly number[] = [
+  ...LIVE_CHAIN_STATUSES,
+  9,
+  10,
+];
 
 export interface PaymentContext {
   db: Db;
@@ -51,7 +58,10 @@ export interface RepaymentView {
  * reverted, which frees what they held. A reverted job is final: nothing was
  * minted and nothing was moved. Run it under the borrower's account lock.
  */
-async function rejectReverted(tx: Db, borrowerId: string): Promise<void> {
+export async function rejectReverted(
+  tx: Db,
+  borrowerId: string,
+): Promise<void> {
   await tx
     .update(repayments)
     .set({ status: "rejected" })
@@ -77,13 +87,84 @@ async function rejectReverted(tx: Db, borrowerId: string): Promise<void> {
 }
 
 /** The same lock the ledger takes for the borrower's account, so a payment and an entry never interleave. */
-const lockBorrowerAccount = (tx: Db, borrowerId: string) =>
+export const lockBorrowerAccount = (tx: Db, borrowerId: string) =>
   tx.execute(
     sql`select pg_advisory_xact_lock(hashtext(${`fiat:borrower:${borrowerId}`}))`,
   );
 
 const sumOf = (amount: ReturnType<typeof sql<number>>) =>
   sql<number>`coalesce(sum(${amount}), 0)::bigint`.mapWith(Number);
+
+/** What the payments of a loan still on their way to the chain will pay, in Rupiah. */
+export async function inFlightAmount(
+  tx: Db,
+  applicationId: string,
+): Promise<number> {
+  const [row] = await tx
+    .select({ total: sumOf(sql`${repayments.amount}`) })
+    .from(repayments)
+    .where(
+      and(
+        eq(repayments.applicationId, applicationId),
+        eq(repayments.status, "minting"),
+      ),
+    );
+  return row?.total ?? 0;
+}
+
+export type RepaymentOrigin =
+  | { source: "va_manual" }
+  /** `simDay` is the number of days since the epoch (UTC). */
+  | { source: "qris_split"; simDay: number };
+
+/**
+ * Records a `minting` repayment of `amount` Rupiah and queues the bridge's
+ * `mintToPool(Repayment)` for it, in the caller's transaction. Nothing moves
+ * in the ledger until the chain confirms the job.
+ */
+export async function queueRepayment(
+  tx: Db,
+  input: {
+    application: Pick<ApplicationRow, "id" | "applicationRef">;
+    pool: Address;
+    token: Address;
+    amount: number;
+    origin: RepaymentOrigin;
+  },
+): Promise<{ repaymentId: string; jobId: string }> {
+  const { application, pool, token, amount, origin } = input;
+  const repaymentId = randomUUID();
+  await tx.insert(repayments).values({
+    id: repaymentId,
+    applicationId: application.id,
+    source: origin.source,
+    amount,
+    paymentRef: repaymentRefOf(repaymentId),
+    status: "minting",
+    ...(origin.source === "qris_split" ? { simDay: origin.simDay } : {}),
+  });
+  const job = await enqueue(tx, {
+    kind: "mintToPool",
+    idempotencyKey: `repay:${repaymentId}`,
+    sender: "bridge",
+    address: token,
+    abi: "mockIdrx",
+    functionName: "mintToPool",
+    args: [
+      pool,
+      toUnits(amount),
+      REPAYMENT_KIND,
+      repaymentRefOf(repaymentId),
+      loanIdOf(application.applicationRef),
+    ],
+    applicationId: application.id,
+  });
+  await tx
+    .update(repayments)
+    .set({ relayerJobId: job.id })
+    .where(eq(repayments.id, repaymentId));
+  return { repaymentId, jobId: job.id };
+}
 
 /**
  * A borrower pays from their Rupiah account. Nothing moves yet: the bridge's
@@ -116,15 +197,7 @@ export async function requestPayment(
 
     // What is on its way is read before the chain: a payment that confirms in
     // between is then counted twice (a refusal), never missed.
-    const [onItsWay] = await tx
-      .select({ total: sumOf(sql`${repayments.amount}`) })
-      .from(repayments)
-      .where(
-        and(
-          eq(repayments.applicationId, application.id),
-          eq(repayments.status, "minting"),
-        ),
-      );
+    const onItsWay = await inFlightAmount(tx, application.id);
     const [held] = await tx
       .select({ total: sumOf(sql`${repayments.amount}`) })
       .from(repayments)
@@ -145,7 +218,7 @@ export async function requestPayment(
     if (!PAYABLE_CHAIN_STATUSES.includes(loan.status)) {
       throw new ApiError(409, "INVALID_STATUS");
     }
-    const owed = fromUnits(loan.totalDue - loan.paid) - (onItsWay?.total ?? 0);
+    const owed = fromUnits(loan.totalDue - loan.paid) - onItsWay;
     if (amount > owed) throw new ApiError(422, "REPAYMENT_EXCEEDS_DUE");
 
     const [account] = await tx
@@ -155,43 +228,21 @@ export async function requestPayment(
     const available = (account?.balance ?? 0) - (held?.total ?? 0);
     if (amount > available) throw new ApiError(409, "INSUFFICIENT_BALANCE");
 
-    const repaymentId = randomUUID();
-    await tx.insert(repayments).values({
-      id: repaymentId,
-      applicationId: application.id,
-      source: "va_manual",
+    const { repaymentId, jobId } = await queueRepayment(tx, {
+      application,
+      pool,
+      token: ctx.token,
       amount,
-      paymentRef: repaymentRefOf(repaymentId),
-      status: "minting",
+      origin: { source: "va_manual" },
     });
-    const job = await enqueue(tx, {
-      kind: "mintToPool",
-      idempotencyKey: `repay:${repaymentId}`,
-      sender: "bridge",
-      address: ctx.token,
-      abi: "mockIdrx",
-      functionName: "mintToPool",
-      args: [
-        pool,
-        toUnits(amount),
-        REPAYMENT_KIND,
-        repaymentRefOf(repaymentId),
-        loanId,
-      ],
-      applicationId: application.id,
-    });
-    await tx
-      .update(repayments)
-      .set({ relayerJobId: job.id })
-      .where(eq(repayments.id, repaymentId));
     await audit(tx, {
       actorUserId: input.userId,
       action: "repayment.requested",
       objectType: "repayment",
       objectId: repaymentId,
-      meta: { applicationId: application.id, amount, jobId: job.id },
+      meta: { applicationId: application.id, amount, jobId },
     });
-    return { repaymentId, jobId: job.id };
+    return { repaymentId, jobId };
   });
 }
 

@@ -1,0 +1,464 @@
+import { fromUnits, toUnits } from "@lokartha/shared";
+import { and, eq } from "drizzle-orm";
+import type { PublicClient } from "viem";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
+import { loanIdOf } from "../chain/ids";
+import {
+  auditLog,
+  fiatAccounts,
+  fiatLedger,
+  koperasi,
+  qrisSales,
+  relayerJobs,
+  repayments,
+} from "../db/schema";
+import { assertLedgerConsistent } from "../fiat/ledger";
+import { qrisSalesFor } from "../services/qris-split";
+import { runSimDay, type SimDayResult } from "../services/sim-day";
+import { ADMIN_DID } from "../test/app";
+import { type TestChain, testChain } from "../test/chain";
+import { errorChain } from "../test/db";
+import {
+  type Applied,
+  createLoanFlow,
+  json,
+  type LoanFlow,
+} from "../test/loan-flow";
+
+const skip = process.env.LOKARTHA_SKIP_CHAIN === "1";
+const DAY_MS = 86_400_000;
+/** The contract's `LoanStatus.Repaid`. */
+const REPAID = 8;
+/** The contract's `LoanStatus.Defaulted`. */
+const DEFAULTED = 9;
+
+interface Advanced {
+  nowMs: number;
+  day: SimDayResult;
+}
+
+describe.skipIf(skip)("the simulated day of a loan", () => {
+  let chain: TestChain;
+  let flow: LoanFlow;
+
+  beforeAll(async () => {
+    chain = await testChain();
+    flow = await createLoanFlow(chain, { allowSimClock: true });
+  });
+  afterAll(async () => {
+    await Promise.all([chain.stop(), flow.t.close()]);
+  });
+  // The days these tests advance move the chain's clock too, and a chain that
+  // is days ahead refuses the next test's fresh evidence: each test gets the
+  // chain as it was.
+  let snapshot: unknown;
+  beforeEach(async () => {
+    snapshot = await chainRpc("evm_snapshot", []);
+    await flow.t.reset();
+  });
+  afterEach(async () => {
+    await chainRpc("evm_revert", [snapshot]);
+  });
+  const chainRpc = (method: string, params: unknown[]): Promise<unknown> =>
+    (
+      flow.clients.public.request as unknown as (args: {
+        method: string;
+        params: unknown[];
+      }) => Promise<unknown>
+    )({ method, params });
+
+  /** The simulated date the clock is on. */
+  const today = (): string =>
+    new Date(flow.t.clock.nowMs()).toISOString().slice(0, 10);
+  const runDay = () => flow.t.call(ADMIN_DID, "POST", "/admin/sim/day");
+  /** Move one day on and run it. */
+  const nextDay = async (): Promise<SimDayResult> => {
+    const response = await flow.t.call(
+      ADMIN_DID,
+      "POST",
+      "/admin/sim/advance?runDay=true",
+      { days: 1 },
+    );
+    expect(response.status).toBe(200);
+    return (await json<Advanced>(response)).day;
+  };
+  const setSplitBps = (bps: number, applied: Applied) =>
+    flow.t.admin
+      .update(koperasi)
+      .set({ qrisSplitBps: bps })
+      .where(eq(koperasi.id, applied.koperasiId));
+  const balanceOf = async (applied: Applied): Promise<number> =>
+    (
+      await json<{ balance: number }>(
+        await flow.t.call(applied.did, "GET", "/fiat/me"),
+      )
+    ).balance;
+  const escrowOf = async (applied: Applied): Promise<number | undefined> =>
+    (
+      await flow.t.db
+        .select()
+        .from(fiatAccounts)
+        .where(
+          and(
+            eq(fiatAccounts.ownerKind, "koperasi_escrow"),
+            eq(fiatAccounts.koperasiId, applied.koperasiId),
+          ),
+        )
+    )[0]?.balance;
+  const ledgerOf = (kind: "sales_income" | "repayment_qris") =>
+    flow.t.db.select().from(fiatLedger).where(eq(fiatLedger.kind, kind));
+  const pay = (applied: Applied, amount: number) =>
+    flow.t.call(
+      applied.did,
+      "POST",
+      `/loans/${applied.applicationId}/payments`,
+      {
+        amount,
+      },
+    );
+  const deps = () => ({
+    db: flow.t.db,
+    client: flow.clients.public,
+    clock: flow.t.clock,
+    token: chain.deployments.mockIdrx,
+  });
+
+  it("collects a tenth of the day's sales and credits the rest to the borrower", async () => {
+    const { applied, principal } = await flow.activeLoan("day-split");
+    const day = today();
+    const gross = qrisSalesFor(loanIdOf(applied.applicationRef), day);
+    const cut = Math.floor(gross / 10);
+    const income = gross - cut;
+
+    const response = await runDay();
+    expect(response.status).toBe(200);
+    expect(await json(response)).toEqual({
+      day,
+      loans: 1,
+      repaymentsQueued: 1,
+      incomeCredited: income,
+    });
+
+    const [sales] = await flow.t.db.select().from(qrisSales);
+    expect(sales).toMatchObject({
+      applicationId: applied.applicationId,
+      simDay: day,
+      gross,
+      split: cut,
+      income,
+    });
+    const [queued] = await flow.t.db.select().from(repayments);
+    expect(queued).toMatchObject({
+      source: "qris_split",
+      amount: cut,
+      status: "minting",
+      simDay: Math.floor(flow.t.clock.nowMs() / DAY_MS),
+    });
+    const [job] = await flow.t.db
+      .select()
+      .from(relayerJobs)
+      .where(eq(relayerJobs.id, queued?.relayerJobId ?? ""));
+    expect(job).toMatchObject({
+      kind: "mintToPool",
+      sender: "bridge",
+      idempotencyKey: `repay:${queued?.id}`,
+      applicationId: applied.applicationId,
+    });
+
+    // The income is the borrower's at once, with no chain behind it.
+    const [credit, ...rest] = await ledgerOf("sales_income");
+    expect(rest).toEqual([]);
+    expect(credit).toMatchObject({
+      amount: income,
+      qrisSalesId: sales?.id,
+      relayerJobId: null,
+    });
+    expect(await balanceOf(applied)).toBe(principal + income);
+    // The split is the escrow's only when the chain confirms it.
+    expect(await ledgerOf("repayment_qris")).toHaveLength(0);
+
+    await flow.drainAll();
+
+    expect((await flow.loanOf(applied)).paid).toBe(toUnits(cut));
+    expect((await ledgerOf("repayment_qris")).map((row) => row.amount)).toEqual(
+      [cut],
+    );
+    expect(await escrowOf(applied)).toBe(
+      fromUnits(await flow.idleCash(applied.pool)),
+    );
+    expect(await balanceOf(applied)).toBe(principal + income);
+    expect((await flow.t.db.select().from(repayments))[0]?.status).toBe(
+      "settled",
+    );
+    await assertLedgerConsistent(flow.t.db);
+
+    const [run] = await flow.t.db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.action, "sim.day_run"));
+    expect(run?.actorUserId).toBe(await flow.t.userId(ADMIN_DID));
+    expect(run?.meta).toEqual({
+      day,
+      loans: 1,
+      repaymentsQueued: 1,
+      incomeCredited: income,
+    });
+  });
+
+  it("collects no more than the week's installment, then nothing once it is paid", async () => {
+    const { applied } = await flow.activeLoan("day-cap");
+    const installment = fromUnits(
+      (await flow.loanOf(applied)).weeklyInstallment,
+    );
+    // Every sale is more than an installment: the cap alone decides.
+    await setSplitBps(10_000, applied);
+
+    const first = await json<SimDayResult>(await runDay());
+    expect(first.repaymentsQueued).toBe(1);
+    const [capped] = await flow.t.db.select().from(qrisSales);
+    expect(capped?.split).toBe(installment);
+    expect(capped?.income).toBe((capped?.gross ?? 0) - installment);
+    await flow.drainAll();
+    expect((await flow.loanOf(applied)).paidSinceSchedule).toBe(
+      toUnits(installment),
+    );
+
+    // The week is paid: the next day sells all the same, and keeps it all.
+    const next = await nextDay();
+    const gross = qrisSalesFor(loanIdOf(applied.applicationRef), next.day);
+    expect(next).toEqual({
+      day: today(),
+      loans: 1,
+      repaymentsQueued: 0,
+      incomeCredited: gross,
+    });
+    expect(await flow.t.db.select().from(repayments)).toHaveLength(1);
+    const days = await flow.t.db.select().from(qrisSales);
+    expect(days.map((row) => row.split).sort()).toEqual([0, installment]);
+    expect(await escrowOf(applied)).toBe(
+      fromUnits(await flow.idleCash(applied.pool)),
+    );
+    await assertLedgerConsistent(flow.t.db);
+  });
+
+  it("counts a split still on its way as paid", async () => {
+    const { applied } = await flow.activeLoan("day-in-flight");
+    const installment = fromUnits(
+      (await flow.loanOf(applied)).weeklyInstallment,
+    );
+    await setSplitBps(10_000, applied);
+
+    await runDay();
+    // Not drained: the chain has seen none of it, the week is covered all the same.
+    const next = await nextDay();
+    expect(next.repaymentsQueued).toBe(0);
+    await flow.drainAll();
+    expect((await flow.loanOf(applied)).paid).toBe(toUnits(installment));
+  });
+
+  it("changes nothing when the same day runs again", async () => {
+    const { applied } = await flow.activeLoan("day-twice");
+    const first = await json<SimDayResult>(await runDay());
+    expect(first.loans).toBe(1);
+    const count = async () => ({
+      sales: (await flow.t.db.select().from(qrisSales)).length,
+      payments: (await flow.t.db.select().from(repayments)).length,
+      ledger: (await flow.t.db.select().from(fiatLedger)).length,
+      jobs: (await flow.t.db.select().from(relayerJobs)).length,
+      balance: await balanceOf(applied),
+    });
+    const before = await count();
+
+    const again = await json<SimDayResult>(await runDay());
+    expect(again).toEqual({
+      day: first.day,
+      loans: 0,
+      repaymentsQueued: 0,
+      incomeCredited: 0,
+    });
+    expect(await count()).toEqual(before);
+  });
+
+  it("books the day once when two runs overlap", async () => {
+    const { applied } = await flow.activeLoan("day-race");
+    const runs = await Promise.all([runSimDay(deps()), runSimDay(deps())]);
+    expect(runs.map((run) => run.loans).sort()).toEqual([0, 1]);
+    expect(await flow.t.db.select().from(qrisSales)).toHaveLength(1);
+    expect(await flow.t.db.select().from(repayments)).toHaveLength(1);
+    expect(await ledgerOf("sales_income")).toHaveLength(1);
+    await flow.drainAll();
+    expect(await escrowOf(applied)).toBe(
+      fromUnits(await flow.idleCash(applied.pool)),
+    );
+  });
+
+  it("leaves a defaulted loan its whole sales, and a repaid loan none", async () => {
+    await flow.activeLoan("day-defaulted");
+    // The chain's `getLoan`, answering with another status.
+    const status = (value: number): PublicClient => {
+      const client = flow.clients.public;
+      const read = client.readContract as unknown as (
+        args: unknown,
+      ) => Promise<Record<string, unknown>>;
+      return {
+        ...client,
+        readContract: async (args: unknown) => ({
+          ...(await read(args)),
+          status: value,
+        }),
+      } as unknown as PublicClient;
+    };
+
+    // The chain has closed the loan: nothing is sold for it.
+    const repaid = await runSimDay({ ...deps(), client: status(REPAID) });
+    expect(repaid.loans).toBe(0);
+    expect(await flow.t.db.select().from(qrisSales)).toHaveLength(0);
+
+    const defaulted = await runSimDay({ ...deps(), client: status(DEFAULTED) });
+    const [sales] = await flow.t.db.select().from(qrisSales);
+    expect(defaulted).toEqual({
+      day: today(),
+      loans: 1,
+      repaymentsQueued: 0,
+      incomeCredited: sales?.gross,
+    });
+    expect(sales?.split).toBe(0);
+    expect(await flow.t.db.select().from(repayments)).toHaveLength(0);
+    expect(await ledgerOf("sales_income")).toHaveLength(1);
+  });
+
+  it("repays a whole loan from splits and manual payments out of the sales income", async () => {
+    const { applied, principal } = await flow.activeLoan("day-e2e");
+    // A small share: the weeks' installments need the borrower's own payments too.
+    await setSplitBps(300, applied);
+    const start = await flow.loanOf(applied);
+    const installment = fromUnits(start.weeklyInstallment);
+    const weeks = start.scheduleWeeks;
+    let income = 0;
+    let manual = 0;
+
+    for (let day = 0; day < weeks * 7; day++) {
+      const ran =
+        day === 0 ? await json<SimDayResult>(await runDay()) : await nextDay();
+      income += ran.incomeCredited;
+      await flow.drainAll();
+      if (day % 7 !== 6) continue;
+      // The end of a week: the borrower pays what the splits did not cover.
+      const loan = await flow.loanOf(applied);
+      const lacking = installment * ((day + 1) / 7) - fromUnits(loan.paid);
+      if (lacking <= 0) continue;
+      expect((await pay(applied, lacking)).status).toBe(202);
+      manual += lacking;
+      await flow.drainAll();
+    }
+
+    const loan = await flow.loanOf(applied);
+    expect(loan.status).toBe(REPAID);
+    expect(loan.paid).toBe(loan.totalDue);
+    expect(await flow.dbStatus(applied)).toBe("repaid");
+    expect(manual).toBeGreaterThan(0);
+
+    const payments = await flow.t.db.select().from(repayments);
+    expect(payments.every((row) => row.status === "settled")).toBe(true);
+    const bySource = (source: string): number =>
+      payments
+        .filter((row) => row.source === source)
+        .reduce((sum, row) => sum + row.amount, 0);
+    expect(bySource("va_manual")).toBe(manual);
+    expect(bySource("qris_split")).toBeGreaterThan(0);
+    expect(bySource("va_manual") + bySource("qris_split")).toBe(
+      fromUnits(loan.totalDue),
+    );
+    // The borrower's account: the principal and the sales income, less what they paid.
+    expect(await balanceOf(applied)).toBe(principal + income - manual);
+    expect(await escrowOf(applied)).toBe(
+      fromUnits(await flow.idleCash(applied.pool)),
+    );
+    await assertLedgerConsistent(flow.t.db);
+
+    // Nothing is sold for a loan that is paid off.
+    const after = await nextDay();
+    expect(after).toMatchObject({ loans: 0, repaymentsQueued: 0 });
+  }, 240_000);
+
+  it("takes a sales_income entry only as the income of its own sales", async () => {
+    const { applied } = await flow.activeLoan("day-ledger");
+    await runDay();
+    const [sales] = await flow.t.db.select().from(qrisSales);
+    const [credit] = await ledgerOf("sales_income");
+    const accounts = await flow.t.db.select().from(fiatAccounts);
+    const escrow = accounts.find((row) => row.ownerKind === "koperasi_escrow");
+    const borrower = accounts.find((row) => row.ownerKind === "borrower");
+    if (!sales || !credit || !escrow || !borrower) throw new Error("no sales");
+    const entry = (values: Partial<typeof fiatLedger.$inferInsert>) =>
+      flow.t.db
+        .insert(fiatLedger)
+        .values({
+          accountId: borrower.id,
+          kind: "sales_income",
+          amount: 1,
+          balanceAfter: borrower.balance + 1,
+          qrisSalesId: sales.id,
+          idempotencyKey: `bad:${Math.random()}`,
+          ...values,
+        })
+        .then(
+          () => "accepted",
+          (error: unknown) => errorChain(error),
+        );
+
+    // Sales not yet credited: one that earned 1,000 Rupiah.
+    const [other] = await flow.t.admin
+      .insert(qrisSales)
+      .values({
+        applicationId: applied.applicationId,
+        simDay: "2030-01-01",
+        gross: 1_000,
+        split: 0,
+        income: 1_000,
+      })
+      .returning();
+    if (!other) throw new Error("no sales");
+
+    // The sales are credited once, for what they earned, to a borrower.
+    expect(await entry({})).toContain("fiat_ledger_qris_sales_id_unique");
+    expect(await entry({ qrisSalesId: other.id, amount: 999 })).toContain(
+      "must credit the income of the sales it cites",
+    );
+    expect(
+      await entry({ qrisSalesId: other.id, accountId: escrow.id }),
+    ).toContain("an entry of kind sales_income must credit a borrower account");
+    expect(await entry({ qrisSalesId: other.id, amount: -1_000 })).toContain(
+      "an entry of kind sales_income must credit a borrower account",
+    );
+    // It cites the sales and no job; any other kind cites a job and no sales.
+    const [job] = await flow.t.db.select().from(relayerJobs);
+    expect(await entry({ relayerJobId: job?.id })).toContain(
+      "fiat_ledger_job_check",
+    );
+    expect(await entry({ qrisSalesId: null })).toContain(
+      "fiat_ledger_sales_check",
+    );
+    expect(await entry({ kind: "disbursement", relayerJobId: null })).toMatch(
+      /fiat_ledger_(job|sales)_check/,
+    );
+    // And one for the right amount stands.
+    expect(
+      await entry({
+        qrisSalesId: other.id,
+        amount: 1_000,
+        balanceAfter: borrower.balance + 1_000,
+      }),
+    ).toBe("accepted");
+    expect(await balanceOf(applied)).toBe(borrower.balance + 1_000);
+    await assertLedgerConsistent(flow.t.db);
+  });
+});

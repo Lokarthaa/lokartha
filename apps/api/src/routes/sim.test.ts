@@ -108,6 +108,72 @@ describe("POST /admin/sim/advance", () => {
     expect(rows[0]?.actorUserId).toBe(await t.userId(ADMIN_DID));
     expect(rows[0]?.meta).toEqual({ ms: DAY_MS + HOUR_MS });
   });
+
+  it("runs the day the clock is on, with nothing to sell and nothing to do", async () => {
+    const response = await t.call(ADMIN_DID, "POST", "/admin/sim/day");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      day: "2026-11-21",
+      loans: 0,
+      repaymentsQueued: 0,
+      incomeCredited: 0,
+    });
+    const rows = await t.db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.action, "sim.day_run"));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.meta).toEqual({
+      day: "2026-11-21",
+      loans: 0,
+      repaymentsQueued: 0,
+      incomeCredited: 0,
+    });
+  });
+
+  it("runs the new day after an advance only when asked to", async () => {
+    const plain = await advance(ADMIN_DID, { days: 1 });
+    expect(Object.keys((await plain.json()) as object)).toEqual([
+      "nowMs",
+      "offsetMs",
+    ]);
+    const response = await t.call(
+      ADMIN_DID,
+      "POST",
+      "/admin/sim/advance?runDay=true",
+      { days: 1 },
+    );
+    expect(response.status).toBe(200);
+    expect(
+      ((await response.json()) as Advanced & { day: unknown }).day,
+    ).toEqual({
+      day: "2026-11-23",
+      loans: 0,
+      repaymentsQueued: 0,
+      incomeCredited: 0,
+    });
+    const rows = await t.db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.action, "sim.day_run"));
+    expect(rows).toHaveLength(1);
+
+    const bad = await t.call(
+      ADMIN_DID,
+      "POST",
+      "/admin/sim/advance?runDay=yes",
+      { days: 1 },
+    );
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toEqual({ error: "INVALID_REQUEST" });
+  });
+
+  it("hides the day from a non-admin and an anonymous caller", async () => {
+    const stranger = await t.call(WARUNG, "POST", "/admin/sim/day");
+    expect(stranger.status).toBe(404);
+    expect(await stranger.json()).toEqual({ error: "NOT_FOUND" });
+    expect((await t.call(null, "POST", "/admin/sim/day")).status).toBe(401);
+  });
 });
 
 describe("POST /admin/sim/advance when the simulated clock is off", () => {
@@ -131,6 +197,17 @@ describe("POST /admin/sim/advance when the simulated clock is off", () => {
       .select()
       .from(auditLog)
       .where(eq(auditLog.action, "sim.clock_advanced"));
+    expect(rows).toEqual([]);
+  });
+
+  it("runs no day either", async () => {
+    const response = await t.call(ADMIN_DID, "POST", "/admin/sim/day");
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "SIM_CLOCK_DISABLED" });
+    const rows = await t.db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.action, "sim.day_run"));
     expect(rows).toEqual([]);
   });
 

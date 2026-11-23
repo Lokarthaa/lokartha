@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import type { PublicClient } from "viem";
 import { z } from "zod";
 import type { AppEnv } from "../auth/context";
@@ -10,6 +10,7 @@ import { logger } from "../logger";
 import { audit } from "../services/audit";
 import { increaseChainTime, reconcileSimChain } from "../services/sim-chain";
 import type { SimClock } from "../services/sim-clock";
+import { runSimDay, type SimDayResult } from "../services/sim-day";
 import { requireAdmin } from "./admin";
 
 const MAX_PER_MINUTE = 30;
@@ -21,6 +22,7 @@ const Advance = z.strictObject({
   days: z.number().int().min(0).max(120).optional(),
   hours: z.number().int().min(0).max(23).optional(),
 });
+const RunDay = z.enum(["true", "false"]).optional();
 
 /** Runs one task at a time, so a reconcile and the advance after it never interleave. */
 function serializer(): <T>(task: () => Promise<T>) => Promise<T> {
@@ -46,8 +48,9 @@ async function onChain<T>(step: () => Promise<T>): Promise<T> {
 
 /**
  * Admin only, and only when `ALLOW_SIM_CLOCK=true`: move the simulated clock
- * forward by days and hours. On the local chain the block time follows, so
- * the contract's own day counts agree with the API's.
+ * forward by days and hours, and run the simulated day the clock is on. On the
+ * local chain the block time follows the clock, so the contract's own day
+ * counts agree with the API's.
  */
 export function simRoutes(deps: {
   config: ApiConfig;
@@ -64,23 +67,50 @@ export function simRoutes(deps: {
     clock,
   });
 
-  return new Hono<AppEnv>().post(
-    "/admin/sim/advance",
-    limitBody(),
-    limiter,
-    async (c) => {
-      requireAdmin(c);
-      if (config.allowSimClock !== true) {
-        throw new ApiError(404, "SIM_CLOCK_DISABLED");
-      }
+  function requireSimAdmin(c: Context<AppEnv>): void {
+    requireAdmin(c);
+    if (config.allowSimClock !== true) {
+      throw new ApiError(404, "SIM_CLOCK_DISABLED");
+    }
+  }
+
+  /** Runs the day the clock is on and records that it was run. */
+  async function dayRun(c: Context<AppEnv>): Promise<SimDayResult> {
+    const db = c.var.db;
+    const result = await runSimDay({
+      db,
+      client,
+      clock,
+      token: config.chain.deployments.mockIdrx,
+    });
+    await audit(db, {
+      actorUserId: c.var.user.id,
+      action: "sim.day_run",
+      objectType: "sim_clock",
+      objectId: "1",
+      meta: {
+        day: result.day,
+        loans: result.loans,
+        repaymentsQueued: result.repaymentsQueued,
+        incomeCredited: result.incomeCredited,
+      },
+    });
+    return result;
+  }
+
+  return new Hono<AppEnv>()
+    .post("/admin/sim/advance", limitBody(), limiter, async (c) => {
+      requireSimAdmin(c);
+      const runDay = RunDay.safeParse(c.req.query("runDay"));
+      if (!runDay.success) throw new InvalidRequest();
       const body = await parseBody(c, Advance);
       const ms = (body.days ?? 0) * DAY_MS + (body.hours ?? 0) * HOUR_MS;
       if (ms <= 0) throw new InvalidRequest();
       const db = c.var.db;
-      const offsetMs = await serialized(async () => {
+      return serialized(async () => {
         if (local)
           await onChain(() => reconcileSimChain({ db, clock, client }));
-        const next = await db.transaction(async (tx) => {
+        const offsetMs = await db.transaction(async (tx) => {
           const offset = await clock.advance(tx, ms);
           await audit(tx, {
             actorUserId: c.var.user.id,
@@ -93,9 +123,16 @@ export function simRoutes(deps: {
         });
         await clock.refresh();
         if (local) await onChain(() => increaseChainTime(client, ms / 1000));
-        return next;
+        const day = runDay.data === "true" ? await dayRun(c) : undefined;
+        return c.json({
+          nowMs: clock.nowMs(),
+          offsetMs,
+          ...(day ? { day } : {}),
+        });
       });
-      return c.json({ nowMs: clock.nowMs(), offsetMs });
-    },
-  );
+    })
+    .post("/admin/sim/day", limitBody(), limiter, async (c) => {
+      requireSimAdmin(c);
+      return c.json(await serialized(() => dayRun(c)));
+    });
 }

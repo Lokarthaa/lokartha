@@ -125,6 +125,9 @@ export interface LoanView {
   weeklyInstallment: bigint;
   totalDue: bigint;
   paid: bigint;
+  scheduleStart: bigint;
+  scheduleWeeks: number;
+  paidSinceSchedule: bigint;
   termsCommitment: Hex;
   approvedAt: bigint;
 }
@@ -174,6 +177,11 @@ export interface LoanFlow {
   ): Promise<void>;
   /** A funded pool and an application approved on chain: the point where the borrower sees terms. */
   approvedLoan(
+    slug: string,
+    cash?: number,
+  ): Promise<{ applied: Applied; principal: number }>;
+  /** An approved loan the borrower agreed to and was paid out: Active on chain, `active` in the database. */
+  activeLoan(
     slug: string,
     cash?: number,
   ): Promise<{ applied: Applied; principal: number }>;
@@ -555,6 +563,32 @@ export async function createLoanFlow(
     return { applied, principal };
   }
 
+  const loanOf = (applied: Applied): Promise<LoanView> =>
+    live.public.readContract({
+      address: applied.pool,
+      abi: koperasiPoolAbi,
+      functionName: "getLoan",
+      args: [loanIdOf(applied.applicationRef)],
+    });
+
+  async function activeLoan(
+    slug: string,
+    cash = DEFAULT_CASH,
+  ): Promise<{ applied: Applied; principal: number }> {
+    const loan = await approvedLoan(slug, cash);
+    const agreed = await t.call(
+      loan.applied.did,
+      "POST",
+      appPath(loan.applied, "/terms"),
+      { agree: true, askedForOtherFees: false },
+    );
+    expect(agreed.status).toBe(202);
+    await drainAll();
+    expect((await loanOf(loan.applied)).status).toBe(CHAIN_STATUS.Active);
+    expect(await dbStatus(loan.applied)).toBe("active");
+    return loan;
+  }
+
   return {
     chain,
     chainConfig,
@@ -570,13 +604,7 @@ export async function createLoanFlow(
     },
     mine,
     drainAll,
-    loanOf: (applied) =>
-      live.public.readContract({
-        address: applied.pool,
-        abi: koperasiPoolAbi,
-        functionName: "getLoan",
-        args: [loanIdOf(applied.applicationRef)],
-      }),
+    loanOf,
     idleCash: (pool) =>
       live.public.readContract({
         address: pool,
@@ -598,5 +626,6 @@ export async function createLoanFlow(
     signApprove,
     approve,
     approvedLoan,
+    activeLoan,
   };
 }

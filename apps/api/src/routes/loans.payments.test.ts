@@ -19,7 +19,6 @@ import { type TestChain, testChain } from "../test/chain";
 import { errorChain } from "../test/db";
 import {
   type Applied,
-  CHAIN_STATUS,
   createLoanFlow,
   json,
   type LoanFlow,
@@ -47,26 +46,6 @@ describe.skipIf(skip)("manual repayments", () => {
     await flow.t.reset();
   });
 
-  /** An active loan: the borrower agreed to the terms and was paid out. */
-  async function activeLoan(
-    slug: string,
-  ): Promise<{ applied: Applied; principal: number }> {
-    const loan = await flow.approvedLoan(slug);
-    const agreed = await flow.t.call(
-      loan.applied.did,
-      "POST",
-      flow.appPath(loan.applied, "/terms"),
-      {
-        agree: true,
-        askedForOtherFees: false,
-      },
-    );
-    expect(agreed.status).toBe(202);
-    await flow.drainAll();
-    expect((await flow.loanOf(loan.applied)).status).toBe(CHAIN_STATUS.Active);
-    return loan;
-  }
-
   const payPath = (applied: Applied): string =>
     `/loans/${applied.applicationId}/payments`;
   const pay = (applied: Applied, amount: unknown, did = applied.did) =>
@@ -91,7 +70,7 @@ describe.skipIf(skip)("manual repayments", () => {
     )[0]?.balance;
 
   it("pays one installment from the borrower's account into the escrow", async () => {
-    const { applied, principal } = await activeLoan("pay-one");
+    const { applied, principal } = await flow.activeLoan("pay-one");
     const loan = await flow.loanOf(applied);
     const installment = fromUnits(loan.weeklyInstallment);
 
@@ -151,7 +130,7 @@ describe.skipIf(skip)("manual repayments", () => {
   });
 
   it("refuses more than the loan still owes", async () => {
-    const { applied } = await activeLoan("pay-over");
+    const { applied } = await flow.activeLoan("pay-over");
     const loan = await flow.loanOf(applied);
     const response = await pay(applied, fromUnits(loan.totalDue) + 1);
     expect(response.status).toBe(422);
@@ -160,7 +139,7 @@ describe.skipIf(skip)("manual repayments", () => {
   });
 
   it("is the borrower's own route only, and takes a whole positive amount", async () => {
-    const { applied } = await activeLoan("pay-own");
+    const { applied } = await flow.activeLoan("pay-own");
     for (const did of [applied.officerDid, applied.managerDid, ADMIN_DID]) {
       expect((await pay(applied, 1_000, did)).status, did).toBe(404);
     }
@@ -183,7 +162,7 @@ describe.skipIf(skip)("manual repayments", () => {
   });
 
   it("holds the amount of a payment on its way against the next one", async () => {
-    const { applied, principal } = await activeLoan("pay-race");
+    const { applied, principal } = await flow.activeLoan("pay-race");
     // Each fits the balance, both together do not, and both fit what is owed.
     const amount = Math.floor(principal / 2) + 1_000;
     const results = await Promise.all([
@@ -204,7 +183,7 @@ describe.skipIf(skip)("manual repayments", () => {
   });
 
   it("counts payments on their way against what the loan owes", async () => {
-    const { applied, principal } = await activeLoan("pay-pending-due");
+    const { applied, principal } = await flow.activeLoan("pay-pending-due");
     const loan = await flow.loanOf(applied);
     const due = fromUnits(loan.totalDue);
     const first = principal - 1_000;
@@ -215,7 +194,7 @@ describe.skipIf(skip)("manual repayments", () => {
   });
 
   it("rejects a payment whose mint the token reverted, and frees what it held", async () => {
-    const { applied, principal } = await activeLoan("pay-revert");
+    const { applied, principal } = await flow.activeLoan("pay-revert");
     const amount = Math.floor(principal * 0.6);
     const { repaymentId } = await json<Queued>(await pay(applied, amount));
     const [row] = await flow.t.db.select().from(repayments);
@@ -254,7 +233,7 @@ describe.skipIf(skip)("manual repayments", () => {
   });
 
   it("marks a reverted payment rejected when the next payment is asked for", async () => {
-    const { applied, principal } = await activeLoan("pay-revert-next");
+    const { applied, principal } = await flow.activeLoan("pay-revert-next");
     const amount = Math.floor(principal * 0.6);
     await pay(applied, amount);
     const [row] = await flow.t.db.select().from(repayments);
@@ -275,7 +254,7 @@ describe.skipIf(skip)("manual repayments", () => {
   });
 
   it("credits a QRIS split to the escrow alone, and a repayment only once", async () => {
-    const { applied, principal } = await activeLoan("pay-qris");
+    const { applied, principal } = await flow.activeLoan("pay-qris");
     const loan = await flow.loanOf(applied);
     const amount = 50_000;
     const id = randomUUID();
@@ -353,7 +332,7 @@ describe.skipIf(skip)("manual repayments", () => {
   });
 
   it("credits nothing for a payment the job does not match", async () => {
-    const { applied, principal } = await activeLoan("pay-mismatch");
+    const { applied, principal } = await flow.activeLoan("pay-mismatch");
     const loan = await flow.loanOf(applied);
     const { jobId, repaymentId } = await json<Queued>(
       await pay(applied, fromUnits(loan.weeklyInstallment)),
@@ -389,7 +368,7 @@ describe.skipIf(skip)("manual repayments", () => {
   });
 
   it("credits nothing for a payment that carries a service fee", async () => {
-    const { applied } = await activeLoan("pay-fee");
+    const { applied } = await flow.activeLoan("pay-fee");
     const loan = await flow.loanOf(applied);
     const { jobId } = await json<Queued>(
       await pay(applied, fromUnits(loan.weeklyInstallment)),
@@ -425,7 +404,7 @@ describe.skipIf(skip)("manual repayments", () => {
   });
 
   it("refuses the single-credit kinds on any account but an escrow", async () => {
-    const { applied } = await activeLoan("pay-kinds");
+    const { applied } = await flow.activeLoan("pay-kinds");
     const [deposit] = await flow.t.db
       .select()
       .from(relayerJobs)
