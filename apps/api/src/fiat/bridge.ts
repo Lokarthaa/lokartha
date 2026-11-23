@@ -70,8 +70,10 @@ export interface FiatBridge {
   creditRepayment(tx: Db, jobId: string): Promise<RepaymentCredit>;
 }
 
+/** `MintKind.Deposit` of the token. */
+export const DEPOSIT_KIND = 0;
 /** `MintKind.Repayment` of the token. */
-const REPAYMENT_KIND = 1;
+export const REPAYMENT_KIND = 1;
 
 const noMatch = (): ApiError => new ApiError(422, "NO_MATCHING_ONCHAIN_EVENT");
 
@@ -249,9 +251,9 @@ export class MockFiatBridge implements FiatBridge {
         lower(log.args.pool) === lower(pool) &&
         amountOf(log.args.amount) === amount &&
         lower(log.args.ref) === lower(ref) &&
-        Number(log.args.kind) === 0,
+        Number(log.args.kind) === DEPOSIT_KIND,
     );
-    if (!minted || amount === undefined || Number(kindArg) !== 0) {
+    if (!minted || amount === undefined || Number(kindArg) !== DEPOSIT_KIND) {
       throw noMatch();
     }
 
@@ -346,7 +348,11 @@ export class MockFiatBridge implements FiatBridge {
         isRecord(log.args) &&
         lower(log.args.loanId) === lower(loanId) &&
         amountOf(log.args.amount) === amount &&
-        lower(log.args.paymentRef) === lower(ref),
+        lower(log.args.paymentRef) === lower(ref) &&
+        // A service fee leaves the pool for its fee recipient and needs a ledger
+        // leg of its own: until there is one, a payment that carries a fee is
+        // not credited (the pools of the MVP are deployed with fee 0).
+        amountOf(log.args.fee) === 0n,
     );
     if (!minted || !booked) throw noMatch();
     const fullyRepaid = receipt.logs.some(

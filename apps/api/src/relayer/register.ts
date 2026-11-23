@@ -1,5 +1,5 @@
 import type { Deployments } from "../chain/deployments";
-import { MockFiatBridge } from "../fiat/bridge";
+import { DEPOSIT_KIND, MockFiatBridge, REPAYMENT_KIND } from "../fiat/bridge";
 import { submitConfirmed } from "../services/applications";
 import { approvalConfirmed } from "../services/approvals";
 import { approveConfirmed } from "../services/approve-job";
@@ -51,13 +51,12 @@ export function registerJobHandlers(
   );
 }
 
-/** `MintKind.Repayment`: the bridge mints for deposits (0) and for repayments (1). */
-const REPAYMENT_KIND = 1;
-
-/** A mint is a repayment or a deposit by the kind it was called with; the bridge checks the rest. */
+/** A mint is a deposit or a repayment by the kind it was called with; the bridge checks the rest. */
 const mintConfirmed =
   (deposit: JobHandler, repayment: JobHandler): JobHandler =>
   (tx, job, receipt) => {
     const kind = Array.isArray(job.args) ? Number(job.args[2]) : Number.NaN;
-    return (kind === REPAYMENT_KIND ? repayment : deposit)(tx, job, receipt);
+    if (kind === DEPOSIT_KIND) return deposit(tx, job, receipt);
+    if (kind === REPAYMENT_KIND) return repayment(tx, job, receipt);
+    throw new Error(`mintToPool job ${job.id} has an unknown kind`);
   };

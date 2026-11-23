@@ -115,7 +115,8 @@ export async function postEntry(tx: Db, entry: Entry): Promise<LedgerRow> {
  * deposit (`koperasi_deposit`) and a QRIS split (`repayment_qris`): their cash
  * comes from outside (the bank, the shop's sales), which the ledger does not
  * hold an account for (their own rows record the receipt), so each is a single
- * credit to the escrow.
+ * credit to the escrow (on any other account the same kinds are not exempt,
+ * and the database refuses them there).
  * Reconciliation (M7) will start from the same check.
  */
 export async function assertLedgerConsistent(db: Db): Promise<void> {
@@ -144,13 +145,19 @@ export async function assertLedgerConsistent(db: Db): Promise<void> {
       `fiat ledger is inconsistent for accounts ${bad.map((row) => row.id).join(", ")}`,
     );
   }
+  // Only a single credit to a koperasi's escrow may stand without a balancing
+  // leg (see above); the same kinds on any other account are not exempt.
   const unbalanced = rowsOf<{ job: string }>(
     await db.execute(sql`
-      select relayer_job_id::text as job
-      from fiat_ledger
-      where kind not in ('koperasi_deposit', 'repayment_qris')
-      group by relayer_job_id
-      having sum(amount) <> 0
+      select l.relayer_job_id::text as job
+      from fiat_ledger l
+      join fiat_accounts a on a.id = l.account_id
+      where not (
+        l.kind in ('koperasi_deposit', 'repayment_qris')
+        and a.owner_kind = 'koperasi_escrow'
+      )
+      group by l.relayer_job_id
+      having sum(l.amount) <> 0
     `),
   );
   if (unbalanced.length > 0) {

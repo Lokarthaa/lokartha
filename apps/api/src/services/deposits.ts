@@ -5,14 +5,13 @@ import type { Db } from "../db/client";
 import { isUniqueViolation } from "../db/errors";
 import { fiatDeposits, koperasi, relayerJobs } from "../db/schema";
 import { ApiError, NotFound } from "../errors";
-import { depositRefOf, type FiatBridge } from "../fiat/bridge";
+import { DEPOSIT_KIND, depositRefOf, type FiatBridge } from "../fiat/bridge";
 import type { JobHandler } from "../relayer/handlers";
 import { enqueue } from "../relayer/jobs";
 import { audit } from "./audit";
 
 export const MIN_DEPOSIT = 1;
 export const MAX_DEPOSIT = 1_000_000_000_000;
-const DEPOSIT_KIND = 0; // MintKind.Deposit
 
 export interface RecordedDeposit {
   id: string;

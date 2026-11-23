@@ -838,12 +838,7 @@ export const FIAT_LEDGER_KINDS = [
   "repayment_qris",
 ] as const;
 export const REPAYMENT_SOURCES = ["va_manual", "qris_split"] as const;
-export const REPAYMENT_STATUSES = [
-  "pending",
-  "minting",
-  "settled",
-  "rejected",
-] as const;
+export const REPAYMENT_STATUSES = ["minting", "settled", "rejected"] as const;
 export const FIAT_DEPOSIT_STATUSES = [
   "pending",
   "settled",
@@ -987,7 +982,7 @@ export const repayments = pgTable(
     source: text("source").notNull(),
     amount: bigint("amount", { mode: "number" }).notNull(),
     paymentRef: text("payment_ref").notNull().unique(),
-    status: text("status").notNull().default("pending"),
+    status: text("status").notNull().default("minting"),
     relayerJobId: uuid("relayer_job_id").references(() => relayerJobs.id),
     simDay: integer("sim_day"),
     createdAt: createdAt(),

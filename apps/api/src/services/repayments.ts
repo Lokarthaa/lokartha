@@ -13,14 +13,17 @@ import {
   repayments,
 } from "../db/schema";
 import { ApiError, NotFound } from "../errors";
-import { type FiatBridge, repaymentRefOf } from "../fiat/bridge";
+import {
+  type FiatBridge,
+  REPAYMENT_KIND,
+  repaymentRefOf,
+} from "../fiat/bridge";
 import type { JobHandler } from "../relayer/handlers";
 import { enqueue } from "../relayer/jobs";
 import { audit } from "./audit";
 
 export const MIN_REPAYMENT = 1;
 export const MAX_REPAYMENT = 1_000_000_000_000;
-const REPAYMENT_KIND = 1; // MintKind.Repayment
 
 /** The `LoanStatus` values that take a payment: live, Defaulted and WrittenOff (PRD 7.5). */
 const PAYABLE_CHAIN_STATUSES: readonly number[] = [6, 7, 9, 10];
@@ -39,6 +42,8 @@ export interface RepaymentView {
   source: string;
   status: string;
   jobId: string | null;
+  /** Why the chain refused it, for a rejected payment. */
+  lastError: string | null;
 }
 
 /**
@@ -210,8 +215,10 @@ export async function repaymentOf(
         source: repayments.source,
         status: repayments.status,
         jobId: repayments.relayerJobId,
+        jobError: relayerJobs.lastError,
       })
       .from(repayments)
+      .leftJoin(relayerJobs, eq(relayerJobs.id, repayments.relayerJobId))
       .where(
         and(
           eq(repayments.id, repaymentId),
@@ -219,7 +226,11 @@ export async function repaymentOf(
         ),
       );
     if (!row) throw new NotFound();
-    return row;
+    const { jobError, ...view } = row;
+    return {
+      ...view,
+      lastError: view.status === "rejected" ? jobError : null,
+    };
   });
 }
 

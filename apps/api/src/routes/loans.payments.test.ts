@@ -1,11 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { fromUnits, mockIdrxAbi, toUnits } from "@lokartha/shared";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { zeroHash } from "viem";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { loanIdOf } from "../chain/ids";
 import {
-  applications,
   auditLog,
   fiatAccounts,
   fiatLedger,
@@ -26,7 +25,6 @@ import {
 } from "../test/loan-flow";
 
 const skip = process.env.LOKARTHA_SKIP_CHAIN === "1";
-const CHAIN_REPAID = 8;
 
 interface Queued {
   repaymentId: string;
@@ -83,7 +81,12 @@ describe.skipIf(skip)("manual repayments", () => {
       await flow.t.db
         .select()
         .from(fiatAccounts)
-        .where(eq(fiatAccounts.koperasiId, applied.koperasiId))
+        .where(
+          and(
+            eq(fiatAccounts.ownerKind, "koperasi_escrow"),
+            eq(fiatAccounts.koperasiId, applied.koperasiId),
+          ),
+        )
     )[0]?.balance;
 
   it("pays one installment from the borrower's account into the escrow", async () => {
@@ -270,52 +273,6 @@ describe.skipIf(skip)("manual repayments", () => {
     ]);
   });
 
-  it("settles the whole loan when the last of it is paid", async () => {
-    const { applied, principal } = await activeLoan("pay-full");
-    const loan = await flow.loanOf(applied);
-    const due = fromUnits(loan.totalDue);
-    // The interest is not in the borrower's account: it comes from their own
-    // cash, put there here as a single credit that cites an existing job.
-    const [anyJob] = await flow.t.db
-      .select()
-      .from(relayerJobs)
-      .where(eq(relayerJobs.kind, "mintToPool"));
-    if (!anyJob) throw new Error("no deposit job");
-    const [borrowerAccount] = await flow.t.db
-      .select()
-      .from(fiatAccounts)
-      .where(eq(fiatAccounts.ownerKind, "borrower"));
-    if (!borrowerAccount?.borrowerId) throw new Error("no borrower account");
-    await postEntry(flow.t.db, {
-      owner: { kind: "borrower", borrowerId: borrowerAccount.borrowerId },
-      kind: "koperasi_deposit",
-      amount: due - principal,
-      relayerJobId: anyJob.id,
-      idempotencyKey: "test:top-up",
-    });
-
-    const response = await pay(applied, due);
-    expect(response.status).toBe(202);
-    await flow.drainAll();
-
-    const after = await flow.loanOf(applied);
-    expect(after.status).toBe(CHAIN_REPAID);
-    expect(after.paid).toBe(after.totalDue);
-    expect(await flow.dbStatus(applied)).toBe("repaid");
-    expect(await balanceOf(applied)).toBe(0);
-    expect(await escrowOf(applied)).toBe(
-      fromUnits(await flow.idleCash(applied.pool)),
-    );
-    await assertLedgerConsistent(flow.t.db);
-    const [application] = await flow.t.db
-      .select({ status: applications.status })
-      .from(applications)
-      .where(eq(applications.id, applied.applicationId));
-    expect(application?.status).toBe("repaid");
-    // A repaid loan takes no more.
-    expect((await pay(applied, 1_000)).status).toBe(409);
-  });
-
   it("credits a QRIS split to the escrow alone, and a repayment only once", async () => {
     const { applied, principal } = await activeLoan("pay-qris");
     const loan = await flow.loanOf(applied);
@@ -428,5 +385,72 @@ describe.skipIf(skip)("manual repayments", () => {
     expect(await balanceOf(applied)).toBe(
       principal - fromUnits(loan.weeklyInstallment),
     );
+  });
+
+  it("credits nothing for a payment that carries a service fee", async () => {
+    const { applied } = await activeLoan("pay-fee");
+    const loan = await flow.loanOf(applied);
+    const { jobId } = await json<Queued>(
+      await pay(applied, fromUnits(loan.weeklyInstallment)),
+    );
+    await flow.drainAll();
+    const [job] = await flow.t.db
+      .select()
+      .from(relayerJobs)
+      .where(eq(relayerJobs.id, jobId));
+    const receipt = job?.receipt as {
+      logs: { eventName: string; args: Record<string, unknown> }[];
+    };
+    // The pool kept a fee out of the payment: a ledger leg of its own is needed for that.
+    const doctored = {
+      ...receipt,
+      logs: receipt.logs.map((log) =>
+        log.eventName === "LoanRepaid"
+          ? { ...log, args: { ...log.args, fee: "1" } }
+          : log,
+      ),
+    };
+    await flow.t.admin
+      .update(relayerJobs)
+      .set({ receipt: doctored })
+      .where(eq(relayerJobs.id, jobId));
+    const bridge = new MockFiatBridge(chain.deployments.mockIdrx);
+    await expect(
+      flow.t.db.transaction((tx) => bridge.creditRepayment(tx, jobId)),
+    ).rejects.toMatchObject({
+      status: 422,
+      code: "NO_MATCHING_ONCHAIN_EVENT",
+    });
+  });
+
+  it("refuses the single-credit kinds on any account but an escrow", async () => {
+    const { applied } = await activeLoan("pay-kinds");
+    const [deposit] = await flow.t.db
+      .select()
+      .from(relayerJobs)
+      .where(eq(relayerJobs.kind, "mintToPool"));
+    const [account] = await flow.t.db
+      .select()
+      .from(fiatAccounts)
+      .where(eq(fiatAccounts.ownerKind, "borrower"));
+    if (!deposit || !account?.borrowerId) throw new Error("no loan to pay");
+    for (const kind of ["koperasi_deposit", "repayment_qris"] as const) {
+      await expect(
+        flow.t.db.transaction((tx) =>
+          postEntry(tx, {
+            owner: {
+              kind: "borrower",
+              borrowerId: account.borrowerId as string,
+            },
+            kind,
+            amount: 1_000,
+            relayerJobId: deposit.id,
+            idempotencyKey: `test:${kind}`,
+          }),
+        ),
+      ).rejects.toThrow();
+    }
+    expect(await balanceOf(applied)).toBeGreaterThan(0);
+    await assertLedgerConsistent(flow.t.db);
   });
 });

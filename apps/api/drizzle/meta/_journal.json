@@ -211,6 +211,13 @@
       "when": 1795355505886,
       "tag": "0029_repayments",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1795397092698,
+      "tag": "0030_narrow_ledger_exemptions",
+      "breakpoints": true
     }
   ]
 }
