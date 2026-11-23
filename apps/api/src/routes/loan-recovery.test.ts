@@ -1,4 +1,4 @@
-import { fromUnits, toUnits } from "@lokartha/shared";
+import { fromUnits, koperasiPoolAbi, toUnits } from "@lokartha/shared";
 import { and, asc, eq } from "drizzle-orm";
 import { generatePrivateKey } from "viem/accounts";
 import {
@@ -10,6 +10,7 @@ import {
   expect,
   it,
 } from "vitest";
+import { loanIdOf } from "../chain/ids";
 import { sha256Hex } from "../crypto";
 import {
   auditLog,
@@ -157,6 +158,77 @@ describe.skipIf(skip)("restructure, default and write-down", () => {
       );
       expect(response.status).toBe(409);
       expect(await json(response)).toEqual({ error: "INVALID_STATUS" });
+    });
+
+    it("opens at 1 day past due", async () => {
+      const { applied } = await flow.activeLoan("rec-bounds");
+      // The first installment is due a week in: day 8 is 1 day past due.
+      await flow.advanceDays(8);
+      expect(
+        (await flow.prepareAction(applied, "Restructure", restructureBody()))
+          .status,
+      ).toBe(200);
+      await flow.recover(applied, "Restructure", restructureBody(4));
+      expect(await flow.dbStatus(applied)).toBe("restructured");
+    });
+
+    it("stays open at 90 days past due and closes at 91", async () => {
+      const late = await flow.activeLoan("rec-bounds-late");
+      await flow.advanceDays(97);
+      expect(
+        (
+          await flow.prepareAction(
+            late.applied,
+            "Restructure",
+            restructureBody(),
+          )
+        ).status,
+      ).toBe(200);
+      await flow.advanceDays(1);
+      const refused = await flow.prepareAction(
+        late.applied,
+        "Restructure",
+        restructureBody(),
+      );
+      expect(refused.status).toBe(409);
+      expect(await json(refused)).toEqual({ error: "INVALID_STATUS" });
+    });
+
+    it("refuses at signing when a payment cured the loan after the restructure was prepared", async () => {
+      const { applied } = await flow.activeLoan("rec-cured");
+      await flow.advanceDays(42);
+      const ready = await prepared(applied, "Restructure", restructureBody(6));
+      expect((await flow.loanOf(applied)).restructureCount).toBe(0);
+      // Six installments are due by now: paying them all leaves nothing late.
+      const installment = fromUnits(
+        (await flow.loanOf(applied)).weeklyInstallment,
+      );
+      const paid = await flow.t.call(
+        applied.did,
+        "POST",
+        `/loans/${applied.applicationId}/payments`,
+        { amount: installment * 6 },
+      );
+      expect(paid.status).toBe(202);
+      await flow.drainAll();
+      const dpd = await flow.clients.public.readContract({
+        address: applied.pool,
+        abi: koperasiPoolAbi,
+        functionName: "daysPastDue",
+        args: [loanIdOf(applied.applicationRef)],
+      });
+      expect(dpd).toBe(0n);
+
+      const sent = await flow.signAction(applied, "Restructure", ready);
+      expect(sent.status).toBe(409);
+      expect(await json(sent)).toEqual({ error: "INVALID_STATUS" });
+      expect(await recoverySignatures()).toHaveLength(0);
+      expect(
+        (await flow.t.db.select().from(relayerJobs)).filter(
+          (job) => job.kind === "restructure",
+        ),
+      ).toHaveLength(0);
+      expect((await flow.loanOf(applied)).restructureCount).toBe(0);
     });
 
     it("gives a loan 35 days past due a new schedule and resets its case", async () => {
@@ -436,6 +508,33 @@ describe.skipIf(skip)("restructure, default and write-down", () => {
       await flow.recover(applied, "WriteDown", { amount: rest });
       expect(await remainingPrincipal(applied)).toBe(0n);
       expect((await flow.loanOf(applied)).status).toBe(CHAIN_STATUS.WrittenOff);
+    });
+
+    it("refuses at signing an amount that a write-down in between left too large", async () => {
+      const { applied, principal } = await flow.activeLoan("rec-write-twice");
+      await flow.defaultLoan(applied);
+      // 80% is prepared; then 50% is written down and confirmed.
+      const large = await prepared(applied, "WriteDown", {
+        amount: (principal * 8) / 10,
+      });
+      await flow.recover(applied, "WriteDown", { amount: principal / 2 });
+      expect(await remainingPrincipal(applied)).toBe(toUnits(principal / 2));
+
+      const sent = await flow.signAction(applied, "WriteDown", large);
+      expect(sent.status).toBe(409);
+      expect(await json(sent)).toEqual({ error: "INVALID_STATUS" });
+      expect(await remainingPrincipal(applied)).toBe(toUnits(principal / 2));
+      // Only the first write-down was signed.
+      expect(
+        (await recoverySignatures()).filter(
+          (row) => row.action === "WriteDown",
+        ),
+      ).toHaveLength(1);
+      expect(
+        (await flow.t.db.select().from(relayerJobs)).filter(
+          (job) => job.kind === "writeDown",
+        ),
+      ).toHaveLength(1);
     });
 
     it("still records a payment after the write-off", async () => {
