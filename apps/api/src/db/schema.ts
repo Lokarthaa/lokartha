@@ -1623,6 +1623,8 @@ export const poolPauseEvents = pgTable(
       .notNull()
       .references(() => users.id),
     confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+    /** The chain's latest block time when the call was prepared: a transaction mined well before it is not this call's. */
+    preparedAtChain: timestamp("prepared_at_chain", { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [

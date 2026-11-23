@@ -58,7 +58,7 @@ async function latestJob(
  */
 export async function retryDisbursement(
   ctx: RetryContext,
-  input: { applicationId: string; adminUserId: string },
+  input: { applicationId: string; adminUserId: string | null },
 ): Promise<{ jobId: string; kind: JobKind }> {
   const [application] = await ctx.db
     .select()

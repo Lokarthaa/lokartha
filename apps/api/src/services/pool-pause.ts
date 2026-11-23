@@ -16,9 +16,16 @@ import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
 import type { Db } from "../db/client";
 import { isUniqueViolation } from "../db/errors";
-import { koperasi, poolPauseEvents } from "../db/schema";
+import {
+  applications,
+  koperasi,
+  poolPauseEvents,
+  relayerJobs,
+} from "../db/schema";
 import { ApiError } from "../errors";
+import { logger } from "../logger";
 import { audit } from "./audit";
+import { retryDisbursement } from "./disbursement-retry";
 import { notifyPoolSigners } from "./notifier";
 import { poolOf } from "./pool-gate";
 import { simDayOf } from "./withdrawals";
@@ -167,7 +174,7 @@ const SUMMARIES = {
  * 409 `POOL_NOT_READY` for a koperasi without a pool.
  */
 export async function preparePause(
-  ctx: Pick<PauseContext, "db" | "config">,
+  ctx: Pick<PauseContext, "db" | "config" | "client">,
   target: PauseTarget,
   action: PauseAction,
   actorUserId: string,
@@ -175,6 +182,8 @@ export async function preparePause(
   const to = await addressOf(ctx, target);
   const data = calldataOf(target.scope, action);
   const koperasiId = target.scope === "pool" ? target.koperasi.id : null;
+  // The chain's clock, to tell later whether a transaction came before this call.
+  const { timestamp } = await ctx.client.getBlock();
   await ctx.db.transaction(async (tx) => {
     await tx.execute(lockOf(target, action));
     await tx
@@ -194,6 +203,7 @@ export async function preparePause(
         action,
         calldataHash: keccak256(data),
         preparedBy: actorUserId,
+        preparedAtChain: new Date(Number(timestamp) * 1000),
       })
       .returning({ id: poolPauseEvents.id });
     if (!row) throw new Error("pause insert returned no row");
@@ -225,14 +235,82 @@ async function recordedBy(db: Db, txHash: Hex): Promise<PauseRow | undefined> {
   return found;
 }
 
-/** The koperasi that have a pool: all of them are told of a global pause. */
-async function koperasiWithPool(tx: Db): Promise<string[]> {
-  const rows = await tx
-    .select({ id: koperasi.id })
-    .from(koperasi)
-    .where(isNotNull(koperasi.poolAddress))
-    .orderBy(koperasi.id);
-  return rows.map((row) => row.id);
+/** How far before its preparation (the chain's clock) a transaction may be mined and still be taken for the call. */
+const PREPARE_TOLERANCE_MS = 5 * 60_000;
+
+/**
+ * The koperasi told of a confirmed event, with their pools: for a pause, the
+ * koperasi it is about (every koperasi with a pool for a global one). For an
+ * unpause only those whose pool now reads as running: a pool's own unpause
+ * under the global pause, or a global unpause over a pool paused on its own,
+ * announces nothing, since service has not resumed there.
+ */
+async function koperasiToTell(
+  ctx: Pick<PauseContext, "db" | "client">,
+  target: PauseTarget,
+  action: PauseAction,
+  address: Address,
+): Promise<{ id: string; pool: Address }[]> {
+  const affected =
+    target.scope === "pool"
+      ? [{ id: target.koperasi.id, pool: address }]
+      : (
+          await ctx.db
+            .select({ id: koperasi.id, pool: koperasi.poolAddress })
+            .from(koperasi)
+            .where(isNotNull(koperasi.poolAddress))
+            .orderBy(koperasi.id)
+        ).flatMap((row) =>
+          row.pool ? [{ id: row.id, pool: getAddress(row.pool) }] : [],
+        );
+  if (action === "pause") return affected;
+  const running = await Promise.all(
+    affected.map(async ({ pool }) => {
+      const paused = await ctx.client.readContract({
+        address: pool,
+        abi: koperasiPoolAbi,
+        functionName: "paused",
+      });
+      return !paused;
+    }),
+  );
+  return affected.filter((_, index) => running[index]);
+}
+
+/**
+ * Queues `disburse` again for the approved loans of `koperasiIds` whose last
+ * disbursement reverted because the pool was paused (the same path as the
+ * admin's retry, audited as the system). A loan that cannot go out now is
+ * left for the admin: it is logged and the others go on.
+ */
+async function resumeDisbursements(
+  ctx: Pick<PauseContext, "db" | "client" | "clock">,
+  koperasiIds: readonly string[],
+): Promise<void> {
+  if (koperasiIds.length === 0) return;
+  const stuck = await ctx.db
+    .selectDistinct({ id: applications.id })
+    .from(applications)
+    .innerJoin(relayerJobs, eq(relayerJobs.applicationId, applications.id))
+    .where(
+      and(
+        inArray(applications.koperasiId, [...koperasiIds]),
+        eq(applications.status, "approved"),
+        eq(relayerJobs.kind, "disburse"),
+        eq(relayerJobs.status, "reverted"),
+        eq(relayerJobs.lastError, "Paused"),
+      ),
+    );
+  for (const { id } of stuck) {
+    try {
+      await retryDisbursement(ctx, { applicationId: id, adminUserId: null });
+    } catch (error) {
+      logger.warn("disbursement_resume_failed", {
+        applicationId: id,
+        errorName: error instanceof Error ? error.name : "unknown",
+      });
+    }
+  }
 }
 
 /**
@@ -317,13 +395,25 @@ export async function confirmPause(
   if (!announced(target.scope, action, address, receipt.logs)) {
     throw NoMatchingEvent();
   }
+  // One mined well before this call was prepared is an older call's: it is not recorded now.
+  if (prepared.preparedAtChain) {
+    const mined = await client.getBlock({ blockNumber: receipt.blockNumber });
+    if (
+      Number(mined.timestamp) * 1000 <
+      prepared.preparedAtChain.getTime() - PREPARE_TOLERANCE_MS
+    ) {
+      throw new ApiError(409, "STALE_DATA");
+    }
+  }
   // The transaction may be old: what it did must still show.
   if (!(await effectHolds(ctx, target, action, address))) {
     throw new ApiError(409, "STALE_DATA");
   }
 
+  const told = await koperasiToTell(ctx, target, action, address);
+  let recorded: PauseRow;
   try {
-    return await db.transaction(async (tx) => {
+    recorded = await db.transaction(async (tx) => {
       await tx.execute(lockOf(target, action));
       const [moved] = await tx
         .update(poolPauseEvents)
@@ -353,9 +443,7 @@ export async function confirmPause(
         meta: { scope: target.scope, koperasiId, action },
       });
       const kind = action === "pause" ? "pool_paused" : "pool_unpaused";
-      const told =
-        koperasiId === null ? await koperasiWithPool(tx) : [koperasiId];
-      for (const id of told) {
+      for (const { id } of told) {
         await notifyPoolSigners(tx, {
           koperasiId: id,
           kind,
@@ -368,8 +456,18 @@ export async function confirmPause(
     });
   } catch (error) {
     if (isUniqueViolation(error, ["pool_pause_events_tx_hash_unique"])) {
+      // Another request recorded this very transaction: that is the answer when it is for the same event.
+      const winner = known(await recordedBy(db, hash));
+      if (winner) return winner;
       throw new ApiError(409, "PAUSE_TX_USED");
     }
     throw error;
   }
+  if (action === "unpause") {
+    await resumeDisbursements(
+      ctx,
+      told.map(({ id }) => id),
+    );
+  }
+  return recorded;
 }

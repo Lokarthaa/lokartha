@@ -390,7 +390,7 @@ describe.skipIf(skip)("emergency pause", { timeout: 120_000 }, () => {
       });
     });
 
-    it("tells the signers of every koperasi with a pool of a global pause", async () => {
+    it("tells the signers of every koperasi with a pool of a global pause, and of its end only where service resumes", async () => {
       const a = await flow.provision("ps-gn-a");
       const b = await flow.provision("ps-gn-b");
       await pauseAll();
@@ -400,9 +400,47 @@ describe.skipIf(skip)("emergency pause", { timeout: 120_000 }, () => {
           await signerIds(s),
         );
       }
+      // A pool's own unpause under the global pause resumes nothing: no notice.
+      await unpausePool(a);
+      expect(await isPaused(a.pool)).toBe(true);
+      expect(await noticesOf(a.koperasiId, "pool_unpaused")).toHaveLength(0);
       await unpauseAll();
       expect(await noticesOf(a.koperasiId, "pool_unpaused")).toHaveLength(3);
       expect(await noticesOf(b.koperasiId, "pool_unpaused")).toHaveLength(3);
+    });
+
+    it("does not announce a global unpause over a pool that is paused on its own", async () => {
+      const a = await flow.provision("ps-own-a");
+      const b = await flow.provision("ps-own-b");
+      await pausePool(a);
+      await pauseAll();
+      await unpauseAll();
+      expect(await isPaused(a.pool)).toBe(true);
+      expect(await isPaused(b.pool)).toBe(false);
+      expect(await noticesOf(a.koperasiId, "pool_unpaused")).toHaveLength(0);
+      expect(await noticesOf(b.koperasiId, "pool_unpaused")).toHaveLength(3);
+      await unpausePool(a);
+      expect(await noticesOf(a.koperasiId, "pool_unpaused")).toHaveLength(3);
+    });
+
+    it("refuses a transaction mined before the call it would be recorded for was prepared (STALE_DATA)", async () => {
+      const s = await flow.provision("ps-old");
+      const first = await json<Tx>(await prepare(poolBase(s, "pause")));
+      const hash = await sendAsAdmin(first.to, first.data);
+      // A day passes on the chain, and the call is prepared again.
+      await flow.advanceDays(1);
+      await flow.mine(1);
+      await prepare(poolBase(s, "pause"));
+      const response = await confirm(poolBase(s, "pause"), hash);
+      expect(response.status).toBe(409);
+      expect(await json(response)).toEqual({ error: "STALE_DATA" });
+      expect(await eventsOf(eq(poolPauseEvents.status, "confirmed"))).toEqual(
+        [],
+      );
+      // A transaction sent after the preparation is fine.
+      const second = await json<Tx>(await prepare(poolBase(s, "pause")));
+      const fresh = await sendAsAdmin(second.to, second.data);
+      expect((await confirm(poolBase(s, "pause"), fresh)).status).toBe(200);
     });
 
     it("answers 404 to everyone but the admin, on every route", async () => {
@@ -621,6 +659,43 @@ describe.skipIf(skip)("emergency pause", { timeout: 120_000 }, () => {
       expect((await request(b)).status).toBe(201);
       expect(await sweep()).toMatchObject({ withdrawal_executions: 1 });
       await flow.drainAll();
+    });
+
+    it("queues a disbursement that reverted for the pause again once the pool is unpaused", async () => {
+      const { applied } = await flow.approvedLoan("ps-resume");
+      const agreed = await flow.t.call(
+        applied.did,
+        "POST",
+        appBase(applied, "/terms"),
+        { agree: true, askedForOtherFees: false },
+      );
+      expect(agreed.status).toBe(202);
+      // The pause comes after the terms were confirmed: the disbursement reverts.
+      await pausePool(applied);
+      expect(await flow.drainRaw()).toMatchObject({ reverted: 1 });
+      expect(await flow.dbStatus(applied)).toBe("approved");
+
+      await unpausePool(applied);
+      const jobs = await flow.t.db
+        .select()
+        .from(relayerJobs)
+        .where(
+          and(
+            eq(relayerJobs.applicationId, applied.applicationId),
+            eq(relayerJobs.kind, "disburse"),
+          ),
+        );
+      expect(jobs.map((j) => j.status).sort()).toEqual(["queued", "reverted"]);
+      const [entry] = await flow.t.db
+        .select()
+        .from(auditLog)
+        .where(eq(auditLog.action, "loan.disbursement_retried"));
+      expect(entry).toMatchObject({
+        objectId: applied.applicationId,
+        actorUserId: null,
+      });
+      await flow.drainAll();
+      expect(await flow.dbStatus(applied)).toBe("active");
     });
 
     it("keeps a manual payment and the QRIS split going while the pool is paused", async () => {

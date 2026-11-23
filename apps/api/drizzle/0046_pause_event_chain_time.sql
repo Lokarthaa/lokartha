@@ -1,0 +1,1 @@
+ALTER TABLE "pool_pause_events" ADD COLUMN "prepared_at_chain" timestamp with time zone;
