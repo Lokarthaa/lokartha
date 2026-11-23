@@ -1,0 +1,61 @@
+import { and, desc, eq, ne } from "drizzle-orm";
+import { Hono } from "hono";
+import type { AppEnv } from "../auth/context";
+import { requireKoperasiRole } from "../auth/guards";
+import type { Clock } from "../clock";
+import { applications, collectionCases } from "../db/schema";
+import { limitBody, rateLimit } from "../http";
+
+const MAX_PER_MINUTE = 60;
+const ONE_MINUTE_MS = 60_000;
+const STAFF = [
+  "koperasi_officer",
+  "koperasi_manager",
+  "koperasi_supervisor",
+] as const;
+
+/**
+ * The collection cases of a koperasi that are past due, for its staff (anyone
+ * else gets a 404). Each case is the loan's id, its stage and days past due,
+ * and the simulated day it entered the stage: no names.
+ */
+export function collectionRoutes(deps: { clock: Clock }): Hono<AppEnv> {
+  const limiter = rateLimit({
+    key: (c) => c.var.user.id,
+    max: MAX_PER_MINUTE,
+    windowMs: ONE_MINUTE_MS,
+    clock: deps.clock,
+  });
+
+  return new Hono<AppEnv>().get(
+    "/koperasi/:id/collections",
+    limitBody(),
+    limiter,
+    async (c) => {
+      const membership = await requireKoperasiRole(c, c.req.param("id"), STAFF);
+      const cases = await c.var.db
+        .select({
+          applicationId: collectionCases.applicationId,
+          stage: collectionCases.stage,
+          daysPastDue: collectionCases.daysPastDue,
+          stageEnteredOn: collectionCases.stageEnteredOn,
+        })
+        .from(collectionCases)
+        .innerJoin(
+          applications,
+          eq(applications.id, collectionCases.applicationId),
+        )
+        .where(
+          and(
+            eq(applications.koperasiId, membership.koperasiId),
+            ne(collectionCases.stage, "current"),
+          ),
+        )
+        .orderBy(
+          desc(collectionCases.daysPastDue),
+          collectionCases.applicationId,
+        );
+      return c.json({ cases });
+    },
+  );
+}

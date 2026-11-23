@@ -1056,3 +1056,117 @@ export const repayments = pgTable(
     index("repayments_application_idx").on(t.applicationId, t.status),
   ],
 );
+
+/** Where a loan stands in collections, by its days past due. */
+export const COLLECTION_STAGES = [
+  "current",
+  "reminder",
+  "field_visit",
+  "restructure_option",
+  "late",
+  "default_ready",
+] as const;
+
+/** What a notification tells its recipient. */
+export const NOTIFICATION_KINDS = [
+  "reminder_due_tomorrow",
+  "reminder_overdue",
+  "field_visit_task",
+  "restructure_option",
+  "default_ready",
+] as const;
+
+/**
+ * Where each loan stands in collections: one row per application, moved by the
+ * simulated day. Its history is `collection_case_events`.
+ */
+export const collectionCases = pgTable(
+  "collection_cases",
+  {
+    id: id(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .unique()
+      .references(() => applications.id),
+    stage: text("stage").notNull(),
+    daysPastDue: integer("days_past_due").notNull(),
+    /** The simulated day the case entered its stage. */
+    stageEnteredOn: date("stage_entered_on", { mode: "string" }).notNull(),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    check("collection_cases_stage_check", inList("stage", COLLECTION_STAGES)),
+    check("collection_cases_dpd_check", sql`${t.daysPastDue} >= 0`),
+  ],
+);
+
+/** A case changing stage: append-only (the app role may only insert and read). */
+export const collectionCaseEvents = pgTable(
+  "collection_case_events",
+  {
+    id: id(),
+    caseId: uuid("case_id")
+      .notNull()
+      .references(() => collectionCases.id),
+    simDay: date("sim_day", { mode: "string" }).notNull(),
+    /** Null for the first stage a case is opened at. */
+    fromStage: text("from_stage"),
+    toStage: text("to_stage").notNull(),
+    daysPastDue: integer("days_past_due").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("collection_case_events_case_idx").on(t.caseId, t.createdAt),
+    check(
+      "collection_case_events_to_check",
+      inList("to_stage", COLLECTION_STAGES),
+    ),
+    check(
+      "collection_case_events_from_check",
+      sql`${t.fromStage} is null or ${inList("from_stage", COLLECTION_STAGES)}`,
+    ),
+  ],
+);
+
+/**
+ * What the simulated day tells people, for a front end to show. `payload`
+ * holds the loan's id, its days past due, its stage and a short message: no
+ * names, amounts or other personal data. One row per recipient, loan, kind and
+ * day, so running a day again writes nothing twice.
+ */
+export const notificationsOutbox = pgTable(
+  "notifications_outbox",
+  {
+    id: id(),
+    recipientUserId: uuid("recipient_user_id")
+      .notNull()
+      .references(() => users.id),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id),
+    kind: text("kind").notNull(),
+    simDay: date("sim_day", { mode: "string" }).notNull(),
+    payload: jsonb("payload").notNull(),
+    createdAt: createdAt(),
+    readAt: timestamp("read_at", { withTimezone: true }),
+  },
+  (t) => [
+    unique("notifications_outbox_recipient_loan_kind_day_key").on(
+      t.recipientUserId,
+      t.applicationId,
+      t.kind,
+      t.simDay,
+    ),
+    index("notifications_outbox_recipient_idx").on(
+      t.recipientUserId,
+      t.createdAt,
+    ),
+    check(
+      "notifications_outbox_kind_check",
+      inList("kind", NOTIFICATION_KINDS),
+    ),
+  ],
+);

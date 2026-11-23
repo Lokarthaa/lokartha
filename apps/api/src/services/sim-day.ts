@@ -24,7 +24,8 @@ import {
   repayments,
 } from "../db/schema";
 import { postEntry } from "../fiat/ledger";
-import { logger } from "../logger";
+import { runCollections } from "./collections";
+import { logFailure } from "./log-failure";
 import { qrisSalesFor, splitCut, weekShortfall } from "./qris-split";
 import {
   inFlightAmount,
@@ -65,6 +66,10 @@ export interface SimDayResult {
   incomeCredited: number;
   /** Rupiah given back to the borrowers as `sales_refund`, for splits the chain rejected. */
   refunded: number;
+  /** Collection cases opened, or moved to another stage or day count. */
+  casesUpdated: number;
+  /** Notifications written to the outbox (none that were already there). */
+  notificationsWritten: number;
   /** Applications whose day failed and was left for the next run. */
   failed: string[];
 }
@@ -92,6 +97,9 @@ const NOTHING: LoanOutcome = { loans: 0, queued: 0, income: 0, refunded: 0 };
  * whether or not that run books a day for the loan: it is queued again for as
  * much as the loan still takes, and what it no longer takes goes back to the
  * borrower as `sales_refund`.
+ *
+ * After the sales, every loan's collection case is brought up to the day (see
+ * `runCollections`), in a transaction of its own.
  *
  * Running the same day again records nothing and changes nothing. A loan whose
  * day fails is logged and left for the next run; the others go on.
@@ -137,6 +145,8 @@ export async function runSimDay(deps: SimDayDeps): Promise<SimDayResult> {
     repaymentsQueued: 0,
     incomeCredited: 0,
     refunded: 0,
+    casesUpdated: 0,
+    notificationsWritten: 0,
     failed: [],
   };
   for (const loan of outstanding) {
@@ -289,32 +299,14 @@ export async function runSimDay(deps: SimDayDeps): Promise<SimDayResult> {
       result.failed.push(loan.id);
     }
   }
+
+  const collections = await runCollections({ db, client }, { day, dayNumber });
+  result.casesUpdated = collections.casesUpdated;
+  result.notificationsWritten = collections.notificationsWritten;
+  for (const id of collections.failed) {
+    if (!result.failed.includes(id)) result.failed.push(id);
+  }
   return result;
-}
-
-const MESSAGE_LIMIT = 300;
-
-/**
- * Logs a loan's failure with its error's name and a short message: viem's
- * `shortMessage`, else the first line (the rest of an RPC error names the URL).
- */
-function logFailure(
-  event: string,
-  applicationId: string,
-  cause: unknown,
-): void {
-  const short = (cause as { shortMessage?: unknown } | null)?.shortMessage;
-  const text =
-    typeof short === "string"
-      ? short
-      : cause instanceof Error
-        ? (cause.message.split("\n")[0] ?? "")
-        : "";
-  logger.warn(event, {
-    applicationId,
-    reason: cause instanceof Error ? cause.name : "unknown",
-    message: text.slice(0, MESSAGE_LIMIT),
-  });
 }
 
 /**

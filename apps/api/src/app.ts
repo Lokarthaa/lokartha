@@ -13,6 +13,7 @@ import { adminRoutes } from "./routes/admin";
 import { applicationRoutes } from "./routes/applications";
 import { approvalRoutes } from "./routes/approvals";
 import { assessmentRoutes } from "./routes/assessment";
+import { collectionRoutes } from "./routes/collections";
 import { consentRoutes } from "./routes/consents";
 import { creditReviewRoutes } from "./routes/credit-review";
 import { decisionRoutes } from "./routes/decisions";
@@ -23,6 +24,7 @@ import { kycRoutes } from "./routes/kyc";
 import { loanRoutes } from "./routes/loans";
 import { meRoutes } from "./routes/me";
 import { membershipRoutes } from "./routes/memberships";
+import { notificationRoutes } from "./routes/notifications";
 import { proofRoutes } from "./routes/proofs";
 import { relayerJobRoutes } from "./routes/relayer-jobs";
 import { simRoutes } from "./routes/sim";
@@ -105,6 +107,8 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", termsRoutes({ ...deps, client: publicClient }));
   app.route("/", loanRoutes({ ...deps, client: publicClient }));
   app.route("/", fiatRoutes(deps));
+  app.route("/", notificationRoutes(deps));
+  app.route("/", collectionRoutes(deps));
   app.route("/", adminRoutes({ ...deps, client: publicClient }));
   if (deps.simClock) {
     app.route(

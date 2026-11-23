@@ -94,6 +94,8 @@ export function simRoutes(deps: {
         repaymentsQueued: result.repaymentsQueued,
         incomeCredited: result.incomeCredited,
         refunded: result.refunded,
+        casesUpdated: result.casesUpdated,
+        notificationsWritten: result.notificationsWritten,
         failed: result.failed,
       },
     });

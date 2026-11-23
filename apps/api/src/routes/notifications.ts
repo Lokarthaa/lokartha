@@ -1,0 +1,97 @@
+import { and, desc, eq, isNull } from "drizzle-orm";
+import { Hono } from "hono";
+import { z } from "zod";
+import type { AppEnv } from "../auth/context";
+import type { Clock } from "../clock";
+import { notificationsOutbox } from "../db/schema";
+import { InvalidRequest, NotFound } from "../errors";
+import { limitBody, rateLimit } from "../http";
+import { audit } from "../services/audit";
+
+const MAX_PER_MINUTE = 60;
+const ONE_MINUTE_MS = 60_000;
+/** The most notifications a list answers with. */
+const PAGE = 100;
+
+const Uuid = z.uuid();
+const Unread = z.enum(["true", "false"]).optional();
+
+const columns = {
+  id: notificationsOutbox.id,
+  applicationId: notificationsOutbox.applicationId,
+  kind: notificationsOutbox.kind,
+  simDay: notificationsOutbox.simDay,
+  payload: notificationsOutbox.payload,
+  createdAt: notificationsOutbox.createdAt,
+  readAt: notificationsOutbox.readAt,
+};
+
+/**
+ * A user's own notifications: the newest 100, optionally only the unread ones,
+ * and marking one read. Someone else's notification is a 404, like a missing
+ * one.
+ */
+export function notificationRoutes(deps: { clock: Clock }): Hono<AppEnv> {
+  const limiter = rateLimit({
+    key: (c) => c.var.user.id,
+    max: MAX_PER_MINUTE,
+    windowMs: ONE_MINUTE_MS,
+    clock: deps.clock,
+  });
+
+  return new Hono<AppEnv>()
+    .get("/me/notifications", limitBody(), limiter, async (c) => {
+      const unread = Unread.safeParse(c.req.query("unread"));
+      if (!unread.success) throw new InvalidRequest();
+      const notifications = await c.var.db
+        .select(columns)
+        .from(notificationsOutbox)
+        .where(
+          and(
+            eq(notificationsOutbox.recipientUserId, c.var.user.id),
+            unread.data === "true"
+              ? isNull(notificationsOutbox.readAt)
+              : undefined,
+          ),
+        )
+        .orderBy(
+          desc(notificationsOutbox.createdAt),
+          desc(notificationsOutbox.simDay),
+          desc(notificationsOutbox.id),
+        )
+        .limit(PAGE);
+      return c.json({ notifications });
+    })
+    .post("/me/notifications/:id/read", limitBody(), limiter, async (c) => {
+      const id = c.req.param("id");
+      if (!Uuid.safeParse(id).success) throw new NotFound();
+      const { db, user } = c.var;
+      const row = await db.transaction(async (tx) => {
+        const owned = and(
+          eq(notificationsOutbox.id, id),
+          eq(notificationsOutbox.recipientUserId, user.id),
+        );
+        const [found] = await tx
+          .select(columns)
+          .from(notificationsOutbox)
+          .where(owned)
+          .for("update");
+        if (!found) throw new NotFound();
+        if (found.readAt) return found;
+        const [read] = await tx
+          .update(notificationsOutbox)
+          .set({ readAt: new Date(deps.clock.nowMs()) })
+          .where(owned)
+          .returning(columns);
+        if (!read) throw new Error("notification read returned no row");
+        await audit(tx, {
+          actorUserId: user.id,
+          action: "notification.read",
+          objectType: "notification",
+          objectId: id,
+        });
+        return read;
+      });
+      return c.json(row);
+    });
+}

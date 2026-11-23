@@ -118,6 +118,8 @@ describe("POST /admin/sim/advance", () => {
       repaymentsQueued: 0,
       incomeCredited: 0,
       refunded: 0,
+      casesUpdated: 0,
+      notificationsWritten: 0,
       failed: [],
     });
     const rows = await t.db
@@ -131,6 +133,8 @@ describe("POST /admin/sim/advance", () => {
       repaymentsQueued: 0,
       incomeCredited: 0,
       refunded: 0,
+      casesUpdated: 0,
+      notificationsWritten: 0,
       failed: [],
     });
   });
@@ -164,6 +168,8 @@ describe("POST /admin/sim/advance", () => {
       repaymentsQueued: 0,
       incomeCredited: 0,
       refunded: 0,
+      casesUpdated: 0,
+      notificationsWritten: 0,
       failed: [],
     });
     const advances = await t.db

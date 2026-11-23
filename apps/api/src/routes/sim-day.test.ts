@@ -151,6 +151,8 @@ describe.skipIf(skip)("the simulated day of a loan", () => {
       repaymentsQueued: 1,
       incomeCredited: income,
       refunded: 0,
+      casesUpdated: 1,
+      notificationsWritten: 0,
       failed: [],
     });
 
@@ -218,6 +220,8 @@ describe.skipIf(skip)("the simulated day of a loan", () => {
       repaymentsQueued: 1,
       incomeCredited: income,
       refunded: 0,
+      casesUpdated: 1,
+      notificationsWritten: 0,
       failed: [],
     });
   });
@@ -249,6 +253,8 @@ describe.skipIf(skip)("the simulated day of a loan", () => {
       repaymentsQueued: 0,
       incomeCredited: gross,
       refunded: 0,
+      casesUpdated: 0,
+      notificationsWritten: 0,
       failed: [],
     });
     expect(await flow.t.db.select().from(repayments)).toHaveLength(1);
@@ -295,6 +301,8 @@ describe.skipIf(skip)("the simulated day of a loan", () => {
       repaymentsQueued: 0,
       incomeCredited: 0,
       refunded: 0,
+      casesUpdated: 0,
+      notificationsWritten: 0,
       failed: [],
     });
     expect(await count()).toEqual(before);
@@ -318,15 +326,17 @@ describe.skipIf(skip)("the simulated day of a loan", () => {
     // The chain's `getLoan`, answering with another status.
     const status = (value: number): PublicClient => {
       const client = flow.clients.public;
-      const read = client.readContract as unknown as (
-        args: unknown,
-      ) => Promise<Record<string, unknown>>;
+      const read = client.readContract as unknown as (args: {
+        functionName: string;
+      }) => Promise<Record<string, unknown>>;
       return {
         ...client,
-        readContract: async (args: unknown) => ({
-          ...(await read(args)),
-          status: value,
-        }),
+        readContract: async (args: { functionName: string }) => {
+          const result = await read(args);
+          return args.functionName === "getLoan"
+            ? { ...result, status: value }
+            : result;
+        },
       } as unknown as PublicClient;
     };
 
@@ -343,6 +353,8 @@ describe.skipIf(skip)("the simulated day of a loan", () => {
       repaymentsQueued: 0,
       incomeCredited: sales?.gross,
       refunded: 0,
+      casesUpdated: 1,
+      notificationsWritten: 1,
       failed: [],
     });
     expect(sales?.split).toBe(0);
@@ -386,6 +398,8 @@ describe.skipIf(skip)("the simulated day of a loan", () => {
       repaymentsQueued: 1,
       incomeCredited: 0,
       refunded: 0,
+      casesUpdated: 0,
+      notificationsWritten: 0,
       failed: [],
     });
     const rows = await flow.t.db.select().from(repayments);
@@ -700,9 +714,16 @@ describe.skipIf(skip)("the simulated day of a loan", () => {
       repaymentsQueued: 0,
       incomeCredited: 0,
       refunded: 0,
+      casesUpdated: 0,
+      notificationsWritten: 0,
       failed: [applied.applicationId],
     });
     expect(warn).toHaveBeenCalledWith("sim_day_loan_failed", {
+      applicationId: applied.applicationId,
+      reason: "Error",
+      message: "rpc down",
+    });
+    expect(warn).toHaveBeenCalledWith("sim_day_collections_failed", {
       applicationId: applied.applicationId,
       reason: "Error",
       message: "rpc down",
@@ -742,8 +763,11 @@ describe.skipIf(skip)("the simulated day of a loan", () => {
     });
     const logged = warn.mock.calls.map(([, fields]) => fields);
     warn.mockRestore();
+    // Each run logs the sales and the collection case of the loan.
     expect(logged).toEqual([
       expect.objectContaining({ message: "HTTP request failed." }),
+      expect.objectContaining({ message: "HTTP request failed." }),
+      expect.objectContaining({ message: "connection lost" }),
       expect.objectContaining({ message: "connection lost" }),
     ]);
     expect(JSON.stringify(logged)).not.toContain("rpc.example");
