@@ -22,6 +22,7 @@ import {
   signedApprovals,
 } from "../db/schema";
 import { assertLedgerConsistent } from "../fiat/ledger";
+import { runCollections } from "../services/collections";
 import type { SimDayResult } from "../services/sim-day";
 import { ADMIN_DID } from "../test/app";
 import { type TestChain, testChain } from "../test/chain";
@@ -461,6 +462,93 @@ describe.skipIf(skip)("restructure, default and write-down", () => {
         fromUnits(await flow.idleCash(applied.pool)),
       );
       await assertLedgerConsistent(flow.t.db);
+    });
+  });
+
+  describe("a simulated day that lists a loan before a recovery confirms", () => {
+    /**
+     * Runs the collections of today with a database whose first transaction
+     * waits for `between`: the loans are listed by then, so what `between`
+     * confirms is what the list could not know.
+     */
+    const collectionsAfter = async (between: () => Promise<void>) => {
+      const db = flow.t.db;
+      let waited = false;
+      const racing = new Proxy(db, {
+        get(target, key, receiver) {
+          const value = Reflect.get(target, key, receiver);
+          if (key !== "transaction") return value;
+          return async (...args: unknown[]) => {
+            if (!waited) {
+              waited = true;
+              await between();
+            }
+            return (value as (...a: unknown[]) => unknown).apply(target, args);
+          };
+        },
+      });
+      const nowMs = flow.t.clock.nowMs();
+      return runCollections(
+        { db: racing, client: flow.clients.public },
+        {
+          day: today(),
+          dayNumber: Math.floor(nowMs / 86_400_000),
+        },
+      );
+    };
+
+    it("keeps a case written off closed when the write-down confirms in between", async () => {
+      const { applied, principal } = await flow.activeLoan("rec-race-written");
+      await flow.defaultLoan(applied);
+      await runDay();
+      expect(await caseOf(applied)).toMatchObject({ stage: "default_ready" });
+      const notices = (await flow.t.db.select().from(notificationsOutbox))
+        .length;
+
+      const outcome = await collectionsAfter(() =>
+        flow.recover(applied, "WriteDown", { amount: principal / 2 }),
+      );
+
+      expect(outcome).toEqual({
+        casesUpdated: 0,
+        notificationsWritten: 0,
+        failed: [],
+      });
+      expect(await flow.dbStatus(applied)).toBe("written_off");
+      expect(await caseOf(applied)).toMatchObject({ stage: "written_off" });
+      expect((await events(applied)).at(-1)).toMatchObject({
+        toStage: "written_off",
+      });
+      expect((await flow.t.db.select().from(notificationsOutbox)).length).toBe(
+        notices,
+      );
+    });
+
+    it("keeps a restructured case current when the restructure confirms in between", async () => {
+      const { applied } = await flow.activeLoan("rec-race-restructured");
+      await flow.advanceDays(42);
+      await runDay();
+      await flow.drainAll();
+      expect(await caseOf(applied)).toMatchObject({
+        stage: "restructure_option",
+      });
+      const notices = (await flow.t.db.select().from(notificationsOutbox))
+        .length;
+
+      const outcome = await collectionsAfter(() =>
+        flow.recover(applied, "Restructure", restructureBody(6)),
+      );
+
+      expect(outcome.failed).toEqual([]);
+      expect(outcome.notificationsWritten).toBe(0);
+      expect(await flow.dbStatus(applied)).toBe("restructured");
+      expect(await caseOf(applied)).toMatchObject({
+        stage: "current",
+        daysPastDue: 0,
+      });
+      expect((await flow.t.db.select().from(notificationsOutbox)).length).toBe(
+        notices,
+      );
     });
   });
 

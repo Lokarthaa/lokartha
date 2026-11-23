@@ -138,9 +138,8 @@ export async function runCollections(
     const pool = getAddress(loan.pool);
     const loanId = loanIdOf(loan.applicationRef);
     try {
-      const chain = await readChain(client, pool, loanId);
       const result = await db.transaction((tx) =>
-        track(tx, { ...loan, ...when, chain }),
+        track(tx, client, { ...loan, ...when, pool, loanId }),
       );
       if (result.updated) outcome.casesUpdated += 1;
       outcome.notificationsWritten += result.notifications;
@@ -191,18 +190,47 @@ interface TrackInput {
   id: string;
   koperasiId: string;
   borrowerUserId: string;
+  pool: Address;
+  loanId: Hex;
   day: string;
   dayNumber: number;
-  chain: ChainView;
 }
 
-/** Brings one loan's case up to the day, in the transaction `tx`. */
+const UNCHANGED = { updated: false, notifications: 0 };
+
+/**
+ * Brings one loan's case up to the day, in the transaction `tx`. The loan is
+ * listed before its transaction begins, so what the list said may be stale:
+ * the application row is locked first (the same order the recovery handlers
+ * take: application, then case) and its status is read again; a loan that is
+ * no longer out, or whose case is closed as `written_off` (a terminal stage),
+ * is left alone. The chain is read only then, under the locks, so a
+ * restructure or write-down that confirmed in between is never overwritten
+ * with the state read before it.
+ */
 async function track(
   tx: Db,
+  client: PublicClient,
   input: TrackInput,
 ): Promise<{ updated: boolean; notifications: number }> {
-  const { id, day, chain } = input;
+  const { id, day } = input;
+  const [application] = await tx
+    .select({ status: applications.status })
+    .from(applications)
+    .where(eq(applications.id, id))
+    .for("share");
+  if (
+    !application ||
+    !(
+      application.status === "repaid" ||
+      (COLLECTIBLE_STATUSES as readonly string[]).includes(application.status)
+    )
+  ) {
+    return UNCHANGED;
+  }
   let current = await lockCase(tx, id);
+  if (current?.stage === "written_off") return UNCHANGED;
+  const chain = await readChain(client, input.pool, input.loanId);
   // The contract counts no days past due for a loan it has defaulted or
   // written off, which is not the same as being up to date: such a loan stays
   // at `default_ready`, keeping the days it had.
