@@ -12,14 +12,8 @@ import { applications, loanTerms } from "../db/schema";
 import type { FiatBridge } from "../fiat/bridge";
 import type { JobHandler } from "../relayer/handlers";
 import { enqueue, type JobReceipt, type JobRow } from "../relayer/jobs";
+import { isRecord, lower } from "../util/values";
 import { audit } from "./audit";
-
-const lower = (value: unknown): string =>
-  typeof value === "string" ? value.toLowerCase() : "";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /** The single-use reference of the burn that follows a disbursement. */
 export const burnRefOf = (loanId: Hex): Hex =>

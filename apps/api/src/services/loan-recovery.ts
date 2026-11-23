@@ -7,6 +7,7 @@ import {
   type Hex,
   keccak256,
   type PublicClient,
+  zeroHash,
 } from "viem";
 import { loanIdOf } from "../chain/ids";
 import type { Clock } from "../clock";
@@ -19,6 +20,8 @@ import {
 import { ApiError } from "../errors";
 import type { JobHandler } from "../relayer/handlers";
 import type { JobKind } from "../relayer/jobs";
+import { DAY_MS } from "../util/time";
+import { isRecord, lower } from "../util/values";
 import { audit } from "./audit";
 import { lockCase } from "./collections";
 import type { CollectionStage } from "./notifier";
@@ -43,7 +46,6 @@ const DEFAULT_AFTER_DAYS = 90;
 /** The contract's `LoanStatus.Defaulted` and `WrittenOff`. */
 const DEFAULTED = 9;
 const WRITTEN_OFF = 10;
-const DAY_MS = 86_400_000;
 
 interface RecoverySpec {
   /** The contract's `Action` enum value. */
@@ -90,8 +92,6 @@ export const RECOVERY_SPECS = {
 
 export const isRecoveryAction = (action: string): action is RecoveryAction =>
   Object.hasOwn(RECOVERY_SPECS, action);
-
-const ZERO_HASH: Hex = `0x${"00".repeat(32)}`;
 
 /**
  * Whether `params` are the ones the action takes: a restructure a term of 2 to
@@ -151,7 +151,7 @@ export function recoveryParamsHash(
         encodeAbiParameters([{ type: "uint256" }], [toUnits(params.amount)]),
       );
     case "MarkDefault":
-      return ZERO_HASH;
+      return zeroHash;
   }
 }
 
@@ -214,20 +214,12 @@ export async function requireOpenToRecovery(
   return { restructureCount: loan.restructureCount };
 }
 
-const lower = (value: unknown): string =>
-  typeof value === "string" ? value.toLowerCase() : "";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 /**
  * Runs when the pool call of `action` is confirmed. The pool's own event must
  * name this application's loan id and carry what was sent (the term and the
  * reason commitment of a restructure, the amount of a write-down); then the
  * status moves on, the collection case follows (a restructure resets it to
  * `current`, a write-down closes it as `written_off`) and the job is audited.
- * A default that already took effect changes nothing.
  */
 export function recoveryConfirmed(
   action: RecoveryAction,
@@ -271,8 +263,6 @@ export function recoveryConfirmed(
       )
       .returning({ id: applications.id });
     if (!moved) {
-      // The default already took effect: nothing more to do.
-      if (application.status === spec.to) return;
       throw new Error(
         `${action} confirmed for an application in ${application.status}`,
       );

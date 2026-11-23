@@ -683,7 +683,7 @@ export const preparedApprovals = pgTable(
     commitment: text("commitment"),
     // Hash of the written reason, to hand the same unused preparation out again.
     reasonHash: text("reason_hash"),
-    // The written reason of a reject or reverify, encrypted next to its hash.
+    // The written reason of a reject, reverify or restructure, encrypted next to its hash.
     reasonEnc: text("reason_enc"),
     // What a restructure (`newWeeks`) or a write-down (`amount`, Rupiah) asks
     // for besides the reason; the typed data's params hash covers it.

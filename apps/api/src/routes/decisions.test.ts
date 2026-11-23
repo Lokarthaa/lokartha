@@ -289,7 +289,7 @@ describe.skipIf(skip)("decisions", () => {
 
   function drainRaw(): ReturnType<typeof drain> {
     const handlers = createHandlerRegistry();
-    registerJobHandlers(handlers, chain.deployments);
+    registerJobHandlers(handlers, chain.deployments, fixedClock(NOW_MS));
     return drain({
       db: t.db,
       clients,

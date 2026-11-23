@@ -96,7 +96,7 @@ describe.skipIf(skip)("admin relayer controls", () => {
   /** Drains until `stopAfter` is handled: the jobs that follow it stay queued. */
   function drainUntil(stopAfter: string): ReturnType<typeof drain> {
     const handlers = createHandlerRegistry();
-    registerJobHandlers(handlers, chain.deployments);
+    registerJobHandlers(handlers, chain.deployments, fixedClock(FLOW_NOW_MS));
     const stop = new AbortController();
     const inner = handlers.get(stopAfter as never);
     if (!inner) throw new Error(`no handler for ${stopAfter}`);

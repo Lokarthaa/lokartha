@@ -32,6 +32,7 @@ import {
   repaymentOf,
   requestPayment,
 } from "../services/repayments";
+import { DAY_MS } from "../util/time";
 
 const MAX_PER_MINUTE = 30;
 const ONE_MINUTE_MS = 60_000;
@@ -120,7 +121,6 @@ export const LoanReadSchema = z.strictObject({
 });
 export type LoanRead = z.infer<typeof LoanReadSchema>;
 
-const DAY_MS = 86_400_000;
 const floorRupiah = (u: bigint): number => Number(u / UNITS_PER_RUPIAH);
 /** The UTC date `YYYY-MM-DD` of a day count since the epoch. */
 const isoDate = (days: number): string =>

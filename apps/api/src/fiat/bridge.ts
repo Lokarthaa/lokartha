@@ -19,6 +19,7 @@ import {
 } from "../db/schema";
 import { ApiError } from "../errors";
 import type { JobReceipt, JobRow } from "../relayer/jobs";
+import { isRecord, lower } from "../util/values";
 import { type LedgerRow, postEntry } from "./ledger";
 
 export type { LedgerRow } from "./ledger";
@@ -76,14 +77,6 @@ export const DEPOSIT_KIND = 0;
 export const REPAYMENT_KIND = 1;
 
 const noMatch = (): ApiError => new ApiError(422, "NO_MATCHING_ONCHAIN_EVENT");
-
-type Args = Record<string, unknown>;
-
-const isRecord = (value: unknown): value is Args =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const lower = (value: unknown): string =>
-  typeof value === "string" ? value.toLowerCase() : "";
 
 function amountOf(value: unknown): bigint | undefined {
   if (typeof value !== "string" && typeof value !== "number") return undefined;
@@ -363,6 +356,10 @@ export class MockFiatBridge implements FiatBridge {
         lower(log.args.loanId) === lower(loanId),
     );
 
+    // Lock order: a manual payment locks the borrower's account, then the
+    // escrow's; `creditOffRamp` takes them the other way round (escrow, then
+    // borrower). The two can never wait on each other only because the relayer
+    // drain is serialized: one confirmed job is handled at a time.
     const ledger: LedgerRow[] = [];
     if (row.source === "va_manual") {
       ledger.push(

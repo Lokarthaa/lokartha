@@ -241,7 +241,7 @@ describe.skipIf(skip)("signed score", () => {
 
   async function drainAll(): Promise<void> {
     const handlers = createHandlerRegistry();
-    registerJobHandlers(handlers, chain.deployments);
+    registerJobHandlers(handlers, chain.deployments, fixedClock(NOW_MS));
     const result = await drain({
       db: t.db,
       clients,

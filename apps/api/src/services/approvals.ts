@@ -11,6 +11,7 @@ import {
   type PublicClient,
   recoverTypedDataAddress,
   toHex,
+  zeroHash,
 } from "viem";
 import { loanIdOf } from "../chain/ids";
 import type { Clock } from "../clock";
@@ -32,6 +33,7 @@ import {
 import { ApiError, NotFound } from "../errors";
 import type { JobHandler } from "../relayer/handlers";
 import { enqueue, type JobKind, toJson } from "../relayer/jobs";
+import { isRecord, lower } from "../util/values";
 import {
   approveParamsHash,
   type DecisionFacts,
@@ -168,7 +170,7 @@ export function isApprovalAction(value: string): value is ApprovalAction {
   return (APPROVAL_ACTIONS as readonly string[]).includes(value);
 }
 
-/** Whether the action carries a written reason (reject and reverify). */
+/** Whether the action carries a written reason (reject, reverify and restructure). */
 export const needsReason = (action: ApprovalAction): boolean =>
   "reason" in ACTIONS[action];
 
@@ -273,7 +275,7 @@ export interface ApprovalParams {
   nonce: bigint;
   deadline: bigint;
   application: { amount: number; tenorWeeks: number };
-  /** The written reason of a reject or reverify. */
+  /** The written reason of a reject, reverify or restructure. */
   reason?: string;
   /** The terms of an approve. */
   decision?: ApprovedTerms;
@@ -324,8 +326,6 @@ export function approvalTypedData(
 /** `keccak256(abi.encode(commitment))`: the params hash of reject and reverify. */
 const commitmentParamsHash = (commitment: Hex): Hex =>
   keccak256(encodeAbiParameters([{ type: "bytes32" }], [commitment]));
-
-const ZERO_HASH: Hex = `0x${"00".repeat(32)}`;
 
 export interface PreparedApproval {
   /** JSON for the wallet: the uint256 values are decimal strings. */
@@ -601,7 +601,7 @@ export async function prepareApproval(
               ? approveParamsHash(decision)
               : commitment
                 ? commitmentParamsHash(commitment)
-                : ZERO_HASH),
+                : zeroHash),
           commitment,
           actionParams: recovery && hasParams(params) ? params : null,
           reasonHash,
@@ -763,7 +763,7 @@ export async function verifyApproval(
   ) {
     throw new ApiError(409, "INVALID_STATUS");
   }
-  let paramsHash = ZERO_HASH;
+  let paramsHash: Hex = zeroHash;
   if (recovery) {
     paramsHash = recoveryParamsHash(
       recovery,
@@ -903,17 +903,13 @@ function callArgs(
     case "Restructure":
       return [loanId, params.newWeeks, commitment, officer];
     case "WriteDown":
-      return [loanId, toUnits(params.amount ?? 0), officer];
+      if (params.amount === undefined) {
+        throw new Error("a write-down needs its amount");
+      }
+      return [loanId, toUnits(params.amount), officer];
     default:
       return commitment ? [loanId, commitment, officer] : [loanId, officer];
   }
-}
-
-const lower = (value: unknown): string =>
-  typeof value === "string" ? value.toLowerCase() : "";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**

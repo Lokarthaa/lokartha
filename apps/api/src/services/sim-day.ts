@@ -24,6 +24,7 @@ import {
   repayments,
 } from "../db/schema";
 import { postEntry } from "../fiat/ledger";
+import { DAY_MS } from "../util/time";
 import { runCollections } from "./collections";
 import { logFailure } from "./log-failure";
 import { qrisSalesFor, splitCut, weekShortfall } from "./qris-split";
@@ -35,8 +36,6 @@ import {
   queueRepayment,
   rejectReverted,
 } from "./repayments";
-
-const DAY_MS = 86_400_000;
 
 /** The applications whose loans are out. The chain has the last word on each. */
 const OUTSTANDING_STATUSES = [

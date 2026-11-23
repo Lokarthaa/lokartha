@@ -1,5 +1,5 @@
 import type { Deployments } from "../chain/deployments";
-import { type Clock, systemClock } from "../clock";
+import type { Clock } from "../clock";
 import { DEPOSIT_KIND, MockFiatBridge, REPAYMENT_KIND } from "../fiat/bridge";
 import { submitConfirmed } from "../services/applications";
 import { approvalConfirmed } from "../services/approvals";
@@ -21,13 +21,14 @@ import {
 
 /**
  * Registers what runs when a job of each kind is confirmed. Every app instance
- * calls it once on its own registry. `clock` is the app's, which dates the
- * collection case moves of a restructure and a write-down on the simulated day.
+ * calls it once on its own registry. `clock` is the app's and has no default:
+ * it dates the collection case moves of a restructure and a write-down on the
+ * simulated day, which the system clock would get wrong.
  */
 export function registerJobHandlers(
   registry: HandlerRegistry,
   deployments: Pick<Deployments, "attestationRegistry" | "mockIdrx">,
-  clock: Clock = systemClock,
+  clock: Clock,
 ): void {
   registerHandler(registry, "submit", submitConfirmed);
   registerHandler(

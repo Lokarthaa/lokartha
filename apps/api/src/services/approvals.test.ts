@@ -116,7 +116,7 @@ describe("approvalTypedData", () => {
 });
 
 describe("actions", () => {
-  it("knows the five actions of this milestone, and no other", () => {
+  it("knows the eight actions, and no other", () => {
     for (const name of [
       "StartReview",
       "Approve",

@@ -11,12 +11,12 @@ import { audit } from "../services/audit";
 import { increaseChainTime, reconcileSimChain } from "../services/sim-chain";
 import type { SimClock } from "../services/sim-clock";
 import { runSimDay, type SimDayResult } from "../services/sim-day";
+import { DAY_MS } from "../util/time";
 import { requireAdmin } from "./admin";
 
 const MAX_PER_MINUTE = 30;
 const ONE_MINUTE_MS = 60_000;
 const HOUR_MS = 3_600_000;
-const DAY_MS = 24 * HOUR_MS;
 
 const Advance = z.strictObject({
   days: z.number().int().min(0).max(120).optional(),
