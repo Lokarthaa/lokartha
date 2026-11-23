@@ -13,6 +13,7 @@ import { adminRoutes } from "./routes/admin";
 import { applicationRoutes } from "./routes/applications";
 import { approvalRoutes } from "./routes/approvals";
 import { assessmentRoutes } from "./routes/assessment";
+import { collectionRoutes } from "./routes/collections";
 import { consentRoutes } from "./routes/consents";
 import { creditReviewRoutes } from "./routes/credit-review";
 import { decisionRoutes } from "./routes/decisions";
@@ -20,16 +21,25 @@ import { fiatRoutes } from "./routes/fiat";
 import { fieldVisitRoutes } from "./routes/field-visits";
 import { koperasiRoutes } from "./routes/koperasi";
 import { kycRoutes } from "./routes/kyc";
+import { loanRoutes } from "./routes/loans";
 import { meRoutes } from "./routes/me";
 import { membershipRoutes } from "./routes/memberships";
+import { notificationRoutes } from "./routes/notifications";
 import { proofRoutes } from "./routes/proofs";
 import { relayerJobRoutes } from "./routes/relayer-jobs";
+import { simDisabledRoutes, simRoutes } from "./routes/sim";
 import { termsRoutes } from "./routes/terms";
 import { walletRoutes } from "./routes/wallet";
+import type { SimClock } from "./services/sim-clock";
 
 export interface AppDeps {
   config: ApiConfig;
   clock: Clock;
+  /**
+   * The same clock as `clock`, when it is the simulated one: it carries the
+   * advance the admin routes need. Without it they answer `SIM_CLOCK_DISABLED`.
+   */
+  simClock?: SimClock;
   db: Db;
   /** Connection for the `lokartha_ics` login (`DATABASE_URL_ICS`); `db` is used when absent. */
   icsDb?: Db;
@@ -58,7 +68,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
         origin: deps.config.corsOrigins,
         credentials: false,
         allowHeaders: ["Authorization", "Content-Type"],
-        allowMethods: ["GET", "POST", "DELETE"],
+        allowMethods: ["GET", "POST", "PATCH", "DELETE"],
       }),
     );
   }
@@ -95,8 +105,21 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", approvalRoutes({ ...deps, client: publicClient }));
   app.route("/", decisionRoutes({ ...deps, client: publicClient }));
   app.route("/", termsRoutes({ ...deps, client: publicClient }));
+  app.route("/", loanRoutes({ ...deps, client: publicClient }));
   app.route("/", fiatRoutes(deps));
+  app.route("/", notificationRoutes(deps));
+  app.route("/", collectionRoutes(deps));
   app.route("/", adminRoutes({ ...deps, client: publicClient }));
+  app.route(
+    "/",
+    deps.simClock
+      ? simRoutes({
+          config: deps.config,
+          clock: deps.simClock,
+          client: publicClient,
+        })
+      : simDisabledRoutes(),
+  );
 
   app.notFound((c) => c.json({ error: "NOT_FOUND" }, 404));
   app.onError(handleError);

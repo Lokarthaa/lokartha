@@ -62,7 +62,7 @@ Run from the repository root with `bun run <script>`.
 | `db:generate`            | Generate a Drizzle migration after a schema change in `apps/api/src/db/schema.ts`                                                                       |
 | `demo-sources:dev`       | Serve the mock data sources (bank, QRIS merchant, HR portal, credit bureau) with synthetic data; fill in the `DEMO_SOURCES_*` variables in `.env` first |
 | `api:dev`                | Serve the API (Hono on Bun); fill in the API variables in `.env` first                                                                                  |
-| `api:dev:local`          | Like `api:dev`, against a local anvil node: fills in the chain variables and the anvil role keys (deploy first)                                         |
+| `api:dev:local`          | Like `api:dev`, against a local anvil node: fills in the chain variables and the anvil role keys, and turns on the simulated clock (deploy first)       |
 
 ## Running the contracts locally
 
@@ -95,6 +95,7 @@ A broadcast writes `contracts/deployments/<chainId>.json`.
 - **Relayer worker.** The worker runs inside the API process and polls every `RELAYER_POLL_MS`; there is no separate service. At most one drain runs across processes (a database advisory lock).
 - **Confirmations.** `CHAIN_CONFIRMATIONS` is the number of blocks a transaction needs before its job counts as final and Rupiah moves for it. It defaults to 1 on the local chain and 3 elsewhere.
 - **Stuck jobs.** As an admin, `GET /admin/relayer-jobs` lists jobs (filter by `status`, `kind` or `applicationId`) and `POST /admin/relayer-jobs/:id/requeue` puts a `failed`, `needs_reconcile` or `handler_failed` job back in the queue. `POST /admin/applications/:id/retry-disbursement` queues a reverted disbursement or burn again once its cause is gone. Each of these is audited.
+- **Simulated clock.** `ALLOW_SIM_CLOCK=true` lets an admin move time forward to age a loan: `POST /admin/sim/advance` with `{ "days": <=120, "hours": <=23 }`, and with `?runDay=true` (at most 31 days) it runs each day it passes, selling QRIS sales, splitting repayments and updating collection cases. `POST /admin/sim/day` runs the day the clock is on. Both are admin only and audited. The flag is allowed only on chain 31337 (the local anvil node, whose block time follows the clock): the API refuses to start with it elsewhere, and it must stay empty in production. The clock only moves forward, so once it has advanced, new demo-source proofs and visit photos are refused; restart anvil (and redeploy) before starting a fresh application.
 
 ## Contracts
 

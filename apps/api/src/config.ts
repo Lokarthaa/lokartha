@@ -27,6 +27,8 @@ export interface ApiConfig {
   corsOrigins: string[];
   /** Local development only: start even when the database login is a superuser or can edit `audit_log`. */
   allowUnsafeDbLogin: boolean;
+  /** Lets an admin advance the simulated clock. Never on in production. */
+  allowSimClock: boolean;
   chain: ChainConfig;
   /** How often the relayer looks for queued jobs, in milliseconds. */
   relayerPollMs: number;
@@ -133,6 +135,7 @@ const EnvSchema = z.object({
   DEV_WITNESS_IDEB_ADDRESS: WitnessAddress,
   API_CORS_ORIGINS: List,
   ALLOW_UNSAFE_DB_LOGIN: z.string().optional(),
+  ALLOW_SIM_CLOCK: z.string().optional(),
   CHAIN_RPC_URL: z.url({ message: "must be a URL" }),
   CHAIN_ID: z.coerce
     .number({ message: "must be a positive integer" })
@@ -195,6 +198,7 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
     DEV_WITNESS_IDEB_ADDRESS: present(env.DEV_WITNESS_IDEB_ADDRESS),
     API_CORS_ORIGINS: env.API_CORS_ORIGINS,
     ALLOW_UNSAFE_DB_LOGIN: present(env.ALLOW_UNSAFE_DB_LOGIN),
+    ALLOW_SIM_CLOCK: present(env.ALLOW_SIM_CLOCK),
     CHAIN_RPC_URL: present(env.CHAIN_RPC_URL),
     CHAIN_ID: present(env.CHAIN_ID),
     DEPLOYMENTS_FILE: present(env.DEPLOYMENTS_FILE),
@@ -263,6 +267,13 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
       );
     }
   }
+  // Days past due are read on chain, so moving only the API's clock on a real
+  // chain cannot age a loan; it would only put the two out of step.
+  if (values.ALLOW_SIM_CLOCK === "true" && values.CHAIN_ID !== LOCAL_CHAIN_ID) {
+    throw new Error(
+      `Invalid environment variables: ALLOW_SIM_CLOCK is only allowed on chain ${LOCAL_CHAIN_ID}`,
+    );
+  }
   let deployments: ChainConfig["deployments"];
   try {
     deployments = readDeployments(values.DEPLOYMENTS_FILE);
@@ -297,6 +308,7 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
     },
     corsOrigins: values.API_CORS_ORIGINS,
     allowUnsafeDbLogin: values.ALLOW_UNSAFE_DB_LOGIN === "true",
+    allowSimClock: values.ALLOW_SIM_CLOCK === "true",
     chain: {
       rpcUrl: values.CHAIN_RPC_URL,
       chainId: values.CHAIN_ID,

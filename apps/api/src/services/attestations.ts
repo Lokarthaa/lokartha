@@ -14,6 +14,7 @@ import {
 } from "../db/schema";
 import type { JobHandler } from "../relayer/handlers";
 import { enqueue, type JobRow } from "../relayer/jobs";
+import { isRecord, lower } from "../util/values";
 import { audit } from "./audit";
 
 export type AttestedKind = (typeof ATTESTED_KINDS)[number];
@@ -292,11 +293,4 @@ export function recordConfirmed(registry: Address): JobHandler {
       meta: { applicationId: row.applicationId, jobId: job.id },
     });
   };
-}
-
-const lower = (value: unknown): string =>
-  typeof value === "string" ? value.toLowerCase() : "";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

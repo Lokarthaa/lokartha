@@ -5,7 +5,7 @@ import {
   poolGovernanceAbi,
   type SourceKind,
 } from "@lokartha/shared";
-import { asc, desc, eq, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, isNull } from "drizzle-orm";
 import {
   type Address,
   encodeAbiParameters,
@@ -243,7 +243,7 @@ describe.skipIf(skip)("koperasi approvals", () => {
 
   function drainRaw(): ReturnType<typeof drain> {
     const handlers = createHandlerRegistry();
-    registerJobHandlers(handlers, chain.deployments);
+    registerJobHandlers(handlers, chain.deployments, fixedClock(NOW_MS));
     return drain({
       db: t.db,
       clients,
@@ -1050,7 +1050,12 @@ describe.skipIf(skip)("koperasi approvals", () => {
         const [row] = await t.db
           .select()
           .from(preparedApprovals)
-          .where(eq(preparedApprovals.action, action));
+          .where(
+            and(
+              eq(preparedApprovals.applicationId, applied.applicationId),
+              eq(preparedApprovals.action, action),
+            ),
+          );
         expect(row?.reasonHash).toBe(sha256Hex(REASON));
         expect(row?.reasonEnc).toMatch(/^v1:/);
         expect(row?.reasonEnc).not.toContain(REASON);
@@ -1060,7 +1065,12 @@ describe.skipIf(skip)("koperasi approvals", () => {
           await t.db
             .select()
             .from(preparedApprovals)
-            .where(eq(preparedApprovals.action, action)),
+            .where(
+              and(
+                eq(preparedApprovals.applicationId, applied.applicationId),
+                eq(preparedApprovals.action, action),
+              ),
+            ),
         ).toHaveLength(1);
       },
     );

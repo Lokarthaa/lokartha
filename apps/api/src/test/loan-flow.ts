@@ -52,6 +52,9 @@ export const CHAIN_STATUS = {
   UnderReview: 2,
   Approved: 3,
   Active: 6,
+  Restructured: 7,
+  Defaulted: 9,
+  WrittenOff: 10,
   Cancelled: 5,
 } as const;
 
@@ -124,6 +127,13 @@ export interface LoanView {
   termWeeks: number;
   weeklyInstallment: bigint;
   totalDue: bigint;
+  paid: bigint;
+  scheduleStart: bigint;
+  scheduleWeeks: number;
+  paidSinceSchedule: bigint;
+  restructureCount: number;
+  principalRepaid: bigint;
+  writtenDown: bigint;
   termsCommitment: Hex;
   approvedAt: bigint;
 }
@@ -148,6 +158,29 @@ export interface LoanFlow {
   mine(blocks: number): Promise<void>;
   /** Drain the relayer; nothing may revert, fail or be retried. */
   drainAll(): Promise<void>;
+  /** The officer asks for the typed data of a koperasi action (restructure, default, write-down). */
+  prepareAction(
+    applied: Applied,
+    action: string,
+    body?: Record<string, unknown>,
+  ): Promise<Response>;
+  /** The officer signs a prepared action with `key` (their own by default) and sends it. */
+  signAction(
+    applied: Applied,
+    action: string,
+    prepared: PreparedBody,
+    key?: Hex,
+  ): Promise<Response>;
+  /** Move the simulated clock, and the local chain's, forward without running a day. */
+  advanceDays(days: number): Promise<void>;
+  /** An officer-signed action that is prepared, signed, sent (202) and drained. */
+  recover(
+    applied: Applied,
+    action: string,
+    body?: Record<string, unknown>,
+  ): Promise<void>;
+  /** An active loan 98 days on (91 past due), marked defaulted by the officer and confirmed. */
+  defaultLoan(applied: Applied): Promise<void>;
   loanOf(applied: Applied): Promise<LoanView>;
   idleCash(pool: Address): Promise<bigint>;
   tokenBalance(holder: Address): Promise<bigint>;
@@ -173,6 +206,11 @@ export interface LoanFlow {
   ): Promise<void>;
   /** A funded pool and an application approved on chain: the point where the borrower sees terms. */
   approvedLoan(
+    slug: string,
+    cash?: number,
+  ): Promise<{ applied: Applied; principal: number }>;
+  /** An approved loan the borrower agreed to and was paid out: Active on chain, `active` in the database. */
+  activeLoan(
     slug: string,
     cash?: number,
   ): Promise<{ applied: Applied; principal: number }>;
@@ -305,7 +343,7 @@ export async function createLoanFlow(
 
   function drainRaw(): ReturnType<typeof drain> {
     const handlers = createHandlerRegistry();
-    registerJobHandlers(handlers, chain.deployments);
+    registerJobHandlers(handlers, chain.deployments, t.clock);
     return drain({
       db: t.db,
       clients: live,
@@ -450,6 +488,64 @@ export async function createLoanFlow(
     );
   }
 
+  function prepareAction(
+    applied: Applied,
+    action: string,
+    body?: Record<string, unknown>,
+  ): Promise<Response> {
+    return t.call(
+      applied.officerDid,
+      "POST",
+      appPath(applied, `/approvals/${action}/prepare`),
+      body,
+    );
+  }
+
+  async function signAction(
+    applied: Applied,
+    action: string,
+    prepared: PreparedBody,
+    key: Hex = applied.officerKey,
+  ): Promise<Response> {
+    return t.call(
+      applied.officerDid,
+      "POST",
+      appPath(applied, `/approvals/${action}`),
+      { nonce: prepared.nonce, signature: await signWith(key, prepared) },
+    );
+  }
+
+  async function advanceDays(days: number): Promise<void> {
+    const moved = await t.call(ADMIN_DID, "POST", "/admin/sim/advance", {
+      days,
+    });
+    expect(moved.status).toBe(200);
+  }
+
+  async function recover(
+    applied: Applied,
+    action: string,
+    body?: Record<string, unknown>,
+  ): Promise<void> {
+    const prepared = await prepareAction(applied, action, body);
+    expect(prepared.status).toBe(200);
+    const sent = await signAction(
+      applied,
+      action,
+      await json<PreparedBody>(prepared),
+    );
+    expect(sent.status).toBe(202);
+    await drainAll();
+  }
+
+  async function defaultLoan(applied: Applied): Promise<void> {
+    // The first installment is due a week in; the loan defaults past 90 days.
+    await advanceDays(98);
+    await recover(applied, "MarkDefault");
+    expect((await loanOf(applied)).status).toBe(CHAIN_STATUS.Defaulted);
+    expect(await dbStatus(applied)).toBe("defaulted");
+  }
+
   async function reviewed(applied: Applied): Promise<void> {
     expect((await officerApproves(applied, "StartReview")).status).toBe(202);
     await drainAll();
@@ -554,6 +650,32 @@ export async function createLoanFlow(
     return { applied, principal };
   }
 
+  const loanOf = (applied: Applied): Promise<LoanView> =>
+    live.public.readContract({
+      address: applied.pool,
+      abi: koperasiPoolAbi,
+      functionName: "getLoan",
+      args: [loanIdOf(applied.applicationRef)],
+    });
+
+  async function activeLoan(
+    slug: string,
+    cash = DEFAULT_CASH,
+  ): Promise<{ applied: Applied; principal: number }> {
+    const loan = await approvedLoan(slug, cash);
+    const agreed = await t.call(
+      loan.applied.did,
+      "POST",
+      appPath(loan.applied, "/terms"),
+      { agree: true, askedForOtherFees: false },
+    );
+    expect(agreed.status).toBe(202);
+    await drainAll();
+    expect((await loanOf(loan.applied)).status).toBe(CHAIN_STATUS.Active);
+    expect(await dbStatus(loan.applied)).toBe("active");
+    return loan;
+  }
+
   return {
     chain,
     chainConfig,
@@ -569,13 +691,12 @@ export async function createLoanFlow(
     },
     mine,
     drainAll,
-    loanOf: (applied) =>
-      live.public.readContract({
-        address: applied.pool,
-        abi: koperasiPoolAbi,
-        functionName: "getLoan",
-        args: [loanIdOf(applied.applicationRef)],
-      }),
+    prepareAction,
+    signAction,
+    advanceDays,
+    recover,
+    defaultLoan,
+    loanOf,
     idleCash: (pool) =>
       live.public.readContract({
         address: pool,
@@ -597,5 +718,6 @@ export async function createLoanFlow(
     signApprove,
     approve,
     approvedLoan,
+    activeLoan,
   };
 }

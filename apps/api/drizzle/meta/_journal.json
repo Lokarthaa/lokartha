@@ -197,6 +197,69 @@
       "when": 1795349982961,
       "tag": "0027_hardening_reasons_ledger_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1795353459982,
+      "tag": "0028_sim_clock",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1795355505886,
+      "tag": "0029_repayments",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1795397092698,
+      "tag": "0030_narrow_ledger_exemptions",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1795398027552,
+      "tag": "0031_ledger_exempt_owner",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1795398189305,
+      "tag": "0032_qris_sales",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1795400420788,
+      "tag": "0033_qris_refunds",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1795401869649,
+      "tag": "0034_bound_qris_refunds",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1795405658714,
+      "tag": "0035_collections_notifications",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1795418585792,
+      "tag": "0036_recovery_actions",
+      "breakpoints": true
     }
   ]
 }

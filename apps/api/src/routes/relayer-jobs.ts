@@ -6,17 +6,13 @@ import {
   requireBorrowerOf,
   requireKoperasiRole,
   requireStaffOf,
+  STAFF_ROLES,
 } from "../auth/guards";
 import { relayerJobs } from "../db/schema";
 import { NotFound } from "../errors";
 import type { JobRow } from "../relayer/jobs";
 
 const Uuid = z.uuid();
-const STAFF = [
-  "koperasi_officer",
-  "koperasi_manager",
-  "koperasi_supervisor",
-] as const;
 
 /**
  * Who may see a job: an admin, the borrower who owns its application, staff
@@ -30,9 +26,10 @@ async function mayView(c: Context<AppEnv>, job: JobRow): Promise<boolean> {
   const { applicationId, koperasiId } = job;
   if (applicationId) {
     checks.push(() => requireBorrowerOf(c, applicationId));
-    checks.push(() => requireStaffOf(c, applicationId, STAFF));
+    checks.push(() => requireStaffOf(c, applicationId, STAFF_ROLES));
   }
-  if (koperasiId) checks.push(() => requireKoperasiRole(c, koperasiId, STAFF));
+  if (koperasiId)
+    checks.push(() => requireKoperasiRole(c, koperasiId, STAFF_ROLES));
   for (const check of checks) {
     try {
       await check();
@@ -52,7 +49,7 @@ export const relayerJobRoutes = new Hono<AppEnv>()
       await requireBorrowerOf(c, id);
     } catch (error) {
       if (!(error instanceof NotFound)) throw error;
-      await requireStaffOf(c, id, STAFF);
+      await requireStaffOf(c, id, STAFF_ROLES);
     }
     const jobs = await c.var.db
       .select({

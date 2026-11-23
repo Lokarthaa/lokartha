@@ -40,6 +40,10 @@ export const APPLICATION_STATUSES = [
   "rejected",
   "cancelled",
   "active",
+  "repaid",
+  "restructured",
+  "defaulted",
+  "written_off",
 ] as const;
 /** The koperasi approvals an officer signs (the contract's `Action` names). */
 export const APPROVAL_ACTIONS = [
@@ -48,6 +52,9 @@ export const APPROVAL_ACTIONS = [
   "Reject",
   "Reverify",
   "Cancel",
+  "Restructure",
+  "MarkDefault",
+  "WriteDown",
 ] as const;
 /** Who signs an approval: the pool governance's `Officer` and `Manager` roles. */
 export const SIGNER_KINDS = ["officer", "manager"] as const;
@@ -125,15 +132,26 @@ export const walletChallenges = pgTable(
   (t) => [index("wallet_challenges_user_idx").on(t.userId, t.createdAt)],
 );
 
-export const koperasi = pgTable("koperasi", {
-  id: id(),
-  name: text("name").notNull(),
-  slug: text("slug").notNull().unique(),
-  poolAddress: text("pool_address").unique(),
-  governanceAddress: text("governance_address").unique(),
-  dsrLimitBps: integer("dsr_limit_bps").notNull().default(3500),
-  createdAt: createdAt(),
-});
+export const koperasi = pgTable(
+  "koperasi",
+  {
+    id: id(),
+    name: text("name").notNull(),
+    slug: text("slug").notNull().unique(),
+    poolAddress: text("pool_address").unique(),
+    governanceAddress: text("governance_address").unique(),
+    dsrLimitBps: integer("dsr_limit_bps").notNull().default(3500),
+    /** The share of a day's QRIS sales the pool collects towards the loan, in basis points. */
+    qrisSplitBps: integer("qris_split_bps").notNull().default(1000),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check(
+      "koperasi_qris_split_bps_check",
+      sql`${t.qrisSplitBps} between 0 and 10000`,
+    ),
+  ],
+);
 
 /**
  * Salted commitments of a koperasi that go on chain (the withdrawal account
@@ -665,8 +683,14 @@ export const preparedApprovals = pgTable(
     commitment: text("commitment"),
     // Hash of the written reason, to hand the same unused preparation out again.
     reasonHash: text("reason_hash"),
-    // The written reason of a reject or reverify, encrypted next to its hash.
+    // The written reason of a reject, reverify or restructure, encrypted next to its hash.
     reasonEnc: text("reason_enc"),
+    // What a restructure (`newWeeks`) or a write-down (`amount`, Rupiah) asks
+    // for besides the reason; the typed data's params hash covers it.
+    actionParams: jsonb("action_params").$type<{
+      newWeeks?: number;
+      amount?: number;
+    }>(),
     // The role the signer signs as; an approval is verified against it.
     signerRole: text("signer_role").notNull().default("officer"),
     // The decision an Approve is prepared for; its params hash covers it.
@@ -819,7 +843,13 @@ export const FIAT_LEDGER_KINDS = [
   "disbursement",
   "disbursement_escrow",
   "koperasi_deposit",
+  "repayment_va",
+  "repayment_qris",
+  "sales_income",
+  "sales_refund",
 ] as const;
+export const REPAYMENT_SOURCES = ["va_manual", "qris_split"] as const;
+export const REPAYMENT_STATUSES = ["minting", "settled", "rejected"] as const;
 export const FIAT_DEPOSIT_STATUSES = [
   "pending",
   "settled",
@@ -864,8 +894,11 @@ export const fiatAccounts = pgTable(
  * DELETE). `amount` is signed and never zero: a credit is positive, a debit
  * negative. Each row cites the confirmed relayer job whose receipt carried the
  * event that justifies it, and an idempotency key that makes it happen once.
- * The legs of one job sum to zero, except a deposit, whose cash arrives from
- * outside the ledger (the bank, recorded in `fiat_deposits`).
+ * The legs of one job sum to zero, except the single credits whose cash
+ * arrives from outside the ledger: a deposit (the bank, recorded in
+ * `fiat_deposits`), a QRIS split (the shop's sales), `sales_income` (the rest
+ * of those sales, credited to the borrower and recorded in `qris_sales`) and
+ * `sales_refund` (a split the chain rejected, given back to the borrower).
  */
 export const fiatLedger = pgTable(
   "fiat_ledger",
@@ -879,18 +912,67 @@ export const fiatLedger = pgTable(
     kind: text("kind").notNull(),
     amount: bigint("amount", { mode: "number" }).notNull(),
     balanceAfter: bigint("balance_after", { mode: "number" }).notNull(),
-    relayerJobId: uuid("relayer_job_id")
-      .notNull()
-      .references(() => relayerJobs.id),
+    /** The confirmed job that justifies the entry; none for `sales_income` and `sales_refund`, which cite their own source. */
+    relayerJobId: uuid("relayer_job_id").references(() => relayerJobs.id),
+    /** The day's sales that `sales_income` credits; set for that kind only. */
+    qrisSalesId: uuid("qris_sales_id")
+      .unique()
+      .references(() => qrisSales.id),
+    /** The rejected split that `sales_refund` gives back to the borrower; set for that kind only, once per split. */
+    repaymentId: uuid("repayment_id")
+      .unique()
+      .references(() => repayments.id),
     idempotencyKey: text("idempotency_key").notNull().unique(),
     createdAt: createdAt(),
   },
   (t) => [
     check("fiat_ledger_kind_check", inList("kind", FIAT_LEDGER_KINDS)),
     check("fiat_ledger_amount_check", sql`${t.amount} <> 0`),
+    check(
+      "fiat_ledger_job_check",
+      sql`(${t.kind} in ('sales_income', 'sales_refund')) = (${t.relayerJobId} is null)`,
+    ),
+    check(
+      "fiat_ledger_sales_check",
+      sql`(${t.kind} = 'sales_income') = (${t.qrisSalesId} is not null)`,
+    ),
+    check(
+      "fiat_ledger_refund_check",
+      sql`(${t.kind} = 'sales_refund') = (${t.repaymentId} is not null)`,
+    ),
     // One leg per account for a job: a job moves each account once.
     unique("fiat_ledger_job_account_key").on(t.relayerJobId, t.accountId),
     index("fiat_ledger_account_idx").on(t.accountId, t.createdAt),
+  ],
+);
+
+/**
+ * One simulated day of a loan's QRIS sales (`gross`, whole rupiah): `split`
+ * goes to the pool as a repayment and `income` is credited to the borrower's
+ * account (`sales_income`). At most one row per loan and day, which is what
+ * makes running a day twice change nothing. This path exists only on
+ * simulation deployments: the sales are synthetic, so `gross` is bounded.
+ */
+export const qrisSales = pgTable(
+  "qris_sales",
+  {
+    id: id(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id),
+    simDay: date("sim_day", { mode: "string" }).notNull(),
+    gross: integer("gross").notNull(),
+    split: integer("split").notNull(),
+    income: integer("income").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("qris_sales_application_day_key").on(t.applicationId, t.simDay),
+    check(
+      "qris_sales_amounts_check",
+      sql`${t.split} >= 0 and ${t.income} >= 0 and ${t.gross} = ${t.split} + ${t.income}`,
+    ),
+    check("qris_sales_gross_check", sql`${t.gross} between 0 and 100000000`),
   ],
 );
 
@@ -922,5 +1004,179 @@ export const fiatDeposits = pgTable(
       inList("status", FIAT_DEPOSIT_STATUSES),
     ),
     check("fiat_deposits_amount_check", sql`${t.amount} > 0`),
+  ],
+);
+
+/**
+ * The simulated clock: one row whose offset is added to the system time. It
+ * only moves forward (a trigger rejects a smaller offset), and only through
+ * the admin route.
+ */
+export const simClock = pgTable(
+  "sim_clock",
+  {
+    id: integer("id").primaryKey().default(1),
+    offsetMs: bigint("offset_ms", { mode: "number" }).notNull().default(0),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    check("sim_clock_single_row_check", sql`${t.id} = 1`),
+    check("sim_clock_offset_check", sql`${t.offsetMs} >= 0`),
+  ],
+);
+
+/**
+ * A payment towards a loan. `va_manual` is the borrower paying from their
+ * Rupiah account; `qris_split` is the share of a simulated day's QRIS sales
+ * (at most one live one per loan and simulated day). Either one is minted to the pool
+ * under `payment_ref` = `keccak256(utf8("repay:" + id))`, and the ledger moves
+ * only when that job is confirmed: a `minting` payment holds nothing yet, but
+ * a manual one counts against the borrower's available balance.
+ */
+export const repayments = pgTable(
+  "repayments",
+  {
+    id: id(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id),
+    source: text("source").notNull(),
+    amount: bigint("amount", { mode: "number" }).notNull(),
+    paymentRef: text("payment_ref").notNull().unique(),
+    status: text("status").notNull().default("minting"),
+    relayerJobId: uuid("relayer_job_id").references(() => relayerJobs.id),
+    simDay: integer("sim_day"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check("repayments_source_check", inList("source", REPAYMENT_SOURCES)),
+    check("repayments_status_check", inList("status", REPAYMENT_STATUSES)),
+    check("repayments_amount_check", sql`${t.amount} > 0`),
+    check(
+      "repayments_sim_day_check",
+      sql`(${t.source} = 'qris_split') = (${t.simDay} is not null)`,
+    ),
+    // One live split per loan and day: a rejected one is replaced, not blocked.
+    uniqueIndex("repayments_qris_day_key")
+      .on(t.applicationId, t.source, t.simDay)
+      .where(sql`${t.source} = 'qris_split' and ${t.status} <> 'rejected'`),
+    index("repayments_application_idx").on(t.applicationId, t.status),
+  ],
+);
+
+/** Where a loan stands in collections, by its days past due. */
+export const COLLECTION_STAGES = [
+  "current",
+  "reminder",
+  "field_visit",
+  "restructure_option",
+  "late",
+  "default_ready",
+  "written_off",
+] as const;
+
+/** What a notification tells its recipient. */
+export const NOTIFICATION_KINDS = [
+  "reminder_due_tomorrow",
+  "reminder_overdue",
+  "field_visit_task",
+  "restructure_option",
+  "default_ready",
+] as const;
+
+/**
+ * Where each loan stands in collections: one row per application, moved by the
+ * simulated day. Its history is `collection_case_events`.
+ */
+export const collectionCases = pgTable(
+  "collection_cases",
+  {
+    id: id(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .unique()
+      .references(() => applications.id),
+    stage: text("stage").notNull(),
+    daysPastDue: integer("days_past_due").notNull(),
+    /** The simulated day the case entered its stage. */
+    stageEnteredOn: date("stage_entered_on", { mode: "string" }).notNull(),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    check("collection_cases_stage_check", inList("stage", COLLECTION_STAGES)),
+    check("collection_cases_dpd_check", sql`${t.daysPastDue} >= 0`),
+  ],
+);
+
+/** A case changing stage: append-only (the app role may only insert and read). */
+export const collectionCaseEvents = pgTable(
+  "collection_case_events",
+  {
+    id: id(),
+    caseId: uuid("case_id")
+      .notNull()
+      .references(() => collectionCases.id),
+    simDay: date("sim_day", { mode: "string" }).notNull(),
+    /** Null for the first stage a case is opened at. */
+    fromStage: text("from_stage"),
+    toStage: text("to_stage").notNull(),
+    daysPastDue: integer("days_past_due").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("collection_case_events_case_idx").on(t.caseId, t.createdAt),
+    check(
+      "collection_case_events_to_check",
+      inList("to_stage", COLLECTION_STAGES),
+    ),
+    check(
+      "collection_case_events_from_check",
+      sql`${t.fromStage} is null or ${inList("from_stage", COLLECTION_STAGES)}`,
+    ),
+  ],
+);
+
+/**
+ * What the simulated day tells people, for a front end to show. `payload`
+ * holds the loan's id, its days past due, its stage and a short message: no
+ * names, amounts or other personal data. One row per recipient, loan, kind and
+ * day, so running a day again writes nothing twice.
+ */
+export const notificationsOutbox = pgTable(
+  "notifications_outbox",
+  {
+    id: id(),
+    recipientUserId: uuid("recipient_user_id")
+      .notNull()
+      .references(() => users.id),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id),
+    kind: text("kind").notNull(),
+    simDay: date("sim_day", { mode: "string" }).notNull(),
+    payload: jsonb("payload").notNull(),
+    createdAt: createdAt(),
+    readAt: timestamp("read_at", { withTimezone: true }),
+  },
+  (t) => [
+    unique("notifications_outbox_recipient_loan_kind_day_key").on(
+      t.recipientUserId,
+      t.applicationId,
+      t.kind,
+      t.simDay,
+    ),
+    index("notifications_outbox_recipient_idx").on(
+      t.recipientUserId,
+      t.createdAt,
+    ),
+    check(
+      "notifications_outbox_kind_check",
+      inList("kind", NOTIFICATION_KINDS),
+    ),
   ],
 );

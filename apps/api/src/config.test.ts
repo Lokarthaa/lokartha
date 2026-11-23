@@ -124,6 +124,39 @@ describe("loadConfig", () => {
     ).toBe(expected);
   });
 
+  it.each([
+    [undefined, false],
+    ["", false],
+    ["true", true],
+    ["false", false],
+    ["1", false],
+    ["TRUE", false],
+  ])("reads ALLOW_SIM_CLOCK=%s as %s", (value, expected) => {
+    expect(
+      loadConfig({ ...VALID_ENV, ALLOW_SIM_CLOCK: value }).allowSimClock,
+    ).toBe(expected);
+  });
+
+  it("accepts ALLOW_SIM_CLOCK=true only on the local chain", () => {
+    const sepolia = {
+      ...VALID_ENV,
+      CHAIN_ID: "84532",
+      DEPLOYMENTS_FILE: SEPOLIA_DEPLOYMENTS_FILE,
+    };
+    expect(() => loadConfig({ ...sepolia, ALLOW_SIM_CLOCK: "true" })).toThrow(
+      /ALLOW_SIM_CLOCK/,
+    );
+    expect(loadConfig({ ...sepolia, ALLOW_SIM_CLOCK: "" }).allowSimClock).toBe(
+      false,
+    );
+    expect(
+      loadConfig({ ...sepolia, ALLOW_SIM_CLOCK: "false" }).allowSimClock,
+    ).toBe(false);
+    expect(
+      loadConfig({ ...VALID_ENV, ALLOW_SIM_CLOCK: "true" }).allowSimClock,
+    ).toBe(true);
+  });
+
   it("decodes 32-byte keys from base64 as well as hex", () => {
     const base64 = Buffer.alloc(32, 7).toString("base64");
     const config = loadConfig({ ...VALID_ENV, COLUMN_ENCRYPTION_KEY: base64 });

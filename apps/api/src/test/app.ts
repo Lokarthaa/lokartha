@@ -15,10 +15,11 @@ import { FixtureEkyc } from "../adapters/ekyc";
 import { createApp } from "../app";
 import type { AppEnv } from "../auth/context";
 import { PrivyAuthVerifier } from "../auth/verifier";
-import { fixedClock } from "../clock";
+import { type Clock, fixedClock } from "../clock";
 import type { ApiConfig } from "../config";
 import type { Db } from "../db/client";
 import { koperasi, koperasiMembers, users } from "../db/schema";
+import { createSimClock, type SimClock } from "../services/sim-clock";
 import {
   signTestToken,
   TEST_APP_ID,
@@ -51,6 +52,7 @@ export const testConfig: ApiConfig = {
   },
   corsOrigins: [],
   allowUnsafeDbLogin: false,
+  allowSimClock: false,
   // Inert: route tests that touch the chain override this with `testChain()`.
   chain: {
     rpcUrl: "http://127.0.0.1:1",
@@ -89,6 +91,8 @@ export interface TestApp {
   db: Db;
   /** The connecting superuser, for fixtures the app role may not write. */
   admin: Db;
+  /** The app's clock: the frozen test time plus the simulated offset. */
+  clock: SimClock;
   /** Empty every table. */
   reset(): Promise<void>;
   close(): Promise<void>;
@@ -113,23 +117,30 @@ export interface TestApp {
 /**
  * The app wired to a fresh test database and a test-key Privy verifier.
  * `overrides` replace fields of `testConfig`, for example `devWitnesses`.
- * The clock is frozen at `nowMs`, and the tokens the helpers sign match it.
+ * The clock is frozen at `now` (a time, or a clock to follow), and the tokens
+ * the helpers sign match it.
  * `icsDb`, when given, is the connection the ICS store uses.
+ * `options.simClock: false` starts the app as it runs with the simulated clock
+ * off (`ALLOW_SIM_CLOCK` unset): it is handed none.
  */
 export async function testApp(
   overrides: Partial<ApiConfig> = {},
-  nowMs: number = TEST_NOW_MS,
+  now: number | Clock = TEST_NOW_MS,
   icsDb?: Db,
+  options: { simClock?: boolean } = {},
 ): Promise<TestApp> {
   const t: TestDb = await testDb();
-  const clock = fixedClock(nowMs);
-  const nowS = Math.floor(nowMs / 1000);
+  const frozen = typeof now === "number" ? fixedClock(now) : now;
+  const clock = await createSimClock(t.db, frozen);
+  const nowSeconds = (): number => Math.floor(frozen.nowMs() / 1000);
   const app = createApp({
     config: { ...testConfig, ...overrides },
     clock,
+    ...(options.simClock === false ? {} : { simClock: clock }),
     db: t.db,
     ...(icsDb ? { icsDb } : {}),
-    auth: new PrivyAuthVerifier(TEST_APP_ID, testVerificationKeyPem, clock),
+    // Tokens are signed at real test time, so the verifier ignores the offset.
+    auth: new PrivyAuthVerifier(TEST_APP_ID, testVerificationKeyPem, frozen),
     ekyc: new FixtureEkyc(),
   });
 
@@ -141,7 +152,7 @@ export async function testApp(
   ): Promise<Response> {
     const headers: Record<string, string> = {};
     if (did)
-      headers.Authorization = `Bearer ${await signTestToken(did, { nowS })}`;
+      headers.Authorization = `Bearer ${await signTestToken(did, { nowS: nowSeconds() })}`;
     if (body !== undefined) headers["Content-Type"] = "application/json";
     return app.request(path, {
       method,
@@ -159,7 +170,7 @@ export async function testApp(
     // No Content-Type: the runtime adds the multipart boundary itself.
     const headers: Record<string, string> = {};
     if (did)
-      headers.Authorization = `Bearer ${await signTestToken(did, { nowS })}`;
+      headers.Authorization = `Bearer ${await signTestToken(did, { nowS: nowSeconds() })}`;
     return app.request(path, { method, headers, body: form });
   }
 
@@ -167,7 +178,11 @@ export async function testApp(
     app,
     db: t.db,
     admin: t.admin,
-    reset: t.reset,
+    clock,
+    async reset() {
+      await t.reset();
+      clock.resetForTests();
+    },
     close: t.close,
     call,
     callForm,

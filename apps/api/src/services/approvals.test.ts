@@ -35,6 +35,9 @@ describe("approvalTypedData", () => {
       Reject: 2,
       Reverify: 3,
       Cancel: 4,
+      Restructure: 5,
+      MarkDefault: 6,
+      WriteDown: 7,
     };
     for (const [action, code] of Object.entries(codes)) {
       const { typedData } = approvalTypedData(
@@ -113,24 +116,30 @@ describe("approvalTypedData", () => {
 });
 
 describe("actions", () => {
-  it("knows the five actions of this milestone, and no other", () => {
+  it("knows the eight actions, and no other", () => {
     for (const name of [
       "StartReview",
       "Approve",
       "Reject",
       "Reverify",
       "Cancel",
+      "Restructure",
+      "MarkDefault",
+      "WriteDown",
     ]) {
       expect(isApprovalAction(name)).toBe(true);
     }
-    for (const name of ["approve", "startreview", "", "WriteDown"]) {
+    for (const name of ["approve", "startreview", "", "writedown"]) {
       expect(isApprovalAction(name)).toBe(false);
     }
   });
 
-  it("asks for a reason only on reject and reverify", () => {
+  it("asks for a reason only on reject, reverify and restructure", () => {
     expect(needsReason("Reject")).toBe(true);
     expect(needsReason("Reverify")).toBe(true);
+    expect(needsReason("Restructure")).toBe(true);
+    expect(needsReason("MarkDefault")).toBe(false);
+    expect(needsReason("WriteDown")).toBe(false);
     expect(needsReason("StartReview")).toBe(false);
     expect(needsReason("Cancel")).toBe(false);
   });

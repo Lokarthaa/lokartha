@@ -16,16 +16,37 @@ export type AccountOwner =
   | { kind: "koperasi"; koperasiId: string }
   | { kind: "koperasi_escrow"; koperasiId: string };
 
-export interface Entry {
+/**
+ * What justifies an entry: the confirmed relayer job whose receipt carries
+ * its event, or, for the kinds whose money the chain never sees, the record
+ * of where it came from: the day's sales a `sales_income` credits, or the
+ * rejected split a `sales_refund` gives back.
+ */
+export type Citation =
+  | {
+      relayerJobId: string;
+      qrisSalesId?: undefined;
+      repaymentId?: undefined;
+    }
+  | {
+      qrisSalesId: string;
+      relayerJobId?: undefined;
+      repaymentId?: undefined;
+    }
+  | {
+      repaymentId: string;
+      relayerJobId?: undefined;
+      qrisSalesId?: undefined;
+    };
+
+export type Entry = Citation & {
   owner: AccountOwner;
   kind: LedgerKind;
   /** Rupiah, whole and not zero: positive credits the account, negative debits it. */
   amount: number;
-  /** The confirmed relayer job whose receipt justifies the entry. */
-  relayerJobId: string;
   /** A repeated key returns the row it first made and changes nothing. */
   idempotencyKey: string;
-}
+};
 
 /**
  * The account of `owner`, created on first use. Entries to one account are
@@ -69,7 +90,7 @@ async function lockedAccount(
  * `FiatBridge`) have already checked the chain. A debit that would take the
  * balance below zero is refused. Posting the same entry twice (same
  * `idempotencyKey`) returns the first row and moves nothing; the same key for
- * a different account, amount or job is a bug and throws.
+ * a different account, amount or citation is a bug and throws.
  */
 export async function postEntry(tx: Db, entry: Entry): Promise<LedgerRow> {
   if (!Number.isSafeInteger(entry.amount) || entry.amount === 0) {
@@ -84,7 +105,9 @@ export async function postEntry(tx: Db, entry: Entry): Promise<LedgerRow> {
     if (
       existing.accountId !== account.id ||
       existing.amount !== entry.amount ||
-      existing.relayerJobId !== entry.relayerJobId
+      existing.relayerJobId !== (entry.relayerJobId ?? null) ||
+      existing.qrisSalesId !== (entry.qrisSalesId ?? null) ||
+      existing.repaymentId !== (entry.repaymentId ?? null)
     ) {
       throw new Error("a ledger key was used for another entry");
     }
@@ -100,7 +123,9 @@ export async function postEntry(tx: Db, entry: Entry): Promise<LedgerRow> {
       kind: entry.kind,
       amount: entry.amount,
       balanceAfter: account.balance + entry.amount,
-      relayerJobId: entry.relayerJobId,
+      relayerJobId: entry.relayerJobId ?? null,
+      qrisSalesId: entry.qrisSalesId ?? null,
+      repaymentId: entry.repaymentId ?? null,
       idempotencyKey: entry.idempotencyKey,
     })
     .returning();
@@ -111,10 +136,15 @@ export async function postEntry(tx: Db, entry: Entry): Promise<LedgerRow> {
 /**
  * Throws unless every account's balance is the sum of its ledger and the
  * `balance_after` of its latest row (an account with no rows has balance 0),
- * and the legs of every relayer job sum to zero. The one exception is a
- * deposit (`koperasi_deposit`): its cash comes from the bank, which the ledger
- * does not hold an account for (the deposit row records the receipt), so it is
- * a single credit to the escrow.
+ * and the legs of every relayer job sum to zero. The exceptions are the kinds
+ * whose cash comes from outside (the bank, the shop's sales), which the ledger
+ * does not hold an account for (their own rows record the receipt): a deposit
+ * (`koperasi_deposit`) and a QRIS split (`repayment_qris`), each a single credit
+ * to the escrow, and the rest of the day's sales (`sales_income`) and a
+ * rejected split given back (`sales_refund`), each a single credit to the
+ * borrower. Which account a kind may credit is
+ * `fiat_ledger_exempt_owner`; on any other account the kind is not exempt, and
+ * the database refuses it there.
  * Reconciliation (M7) will start from the same check.
  */
 export async function assertLedgerConsistent(db: Db): Promise<void> {
@@ -143,13 +173,16 @@ export async function assertLedgerConsistent(db: Db): Promise<void> {
       `fiat ledger is inconsistent for accounts ${bad.map((row) => row.id).join(", ")}`,
     );
   }
+  // Only a single credit to the account its kind belongs to may stand without
+  // a balancing leg (`fiat_ledger_exempt_owner` maps the kinds; see above).
   const unbalanced = rowsOf<{ job: string }>(
     await db.execute(sql`
-      select relayer_job_id::text as job
-      from fiat_ledger
-      where kind <> 'koperasi_deposit'
-      group by relayer_job_id
-      having sum(amount) <> 0
+      select l.relayer_job_id::text as job
+      from fiat_ledger l
+      join fiat_accounts a on a.id = l.account_id
+      where a.owner_kind is distinct from fiat_ledger_exempt_owner(l.kind)
+      group by l.relayer_job_id
+      having sum(l.amount) <> 0
     `),
   );
   if (unbalanced.length > 0) {

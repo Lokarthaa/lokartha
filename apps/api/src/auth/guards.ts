@@ -17,6 +17,13 @@ export type ApplicationRow = typeof applications.$inferSelect;
 
 const Uuid = z.uuid();
 
+/** The staff of a koperasi who may read its loans, collections and jobs. */
+export const STAFF_ROLES = [
+  "koperasi_officer",
+  "koperasi_manager",
+  "koperasi_supervisor",
+] as const satisfies readonly Role[];
+
 /**
  * Per-object guards. Each returns the row the caller may act on, or throws
  * `NotFound`: a missing object, a malformed id and a forbidden object all look

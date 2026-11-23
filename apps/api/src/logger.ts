@@ -17,6 +17,9 @@ export const logger = {
   info(event: string, fields: LogFields = {}): void {
     console.log(line("info", event, fields));
   },
+  warn(event: string, fields: LogFields = {}): void {
+    console.error(line("warn", event, fields));
+  },
   error(event: string, fields: LogFields = {}): void {
     console.error(line("error", event, fields));
   },

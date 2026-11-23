@@ -16,6 +16,11 @@ import {
   prepareApproval,
   verifyApproval,
 } from "../services/approvals";
+import {
+  MAX_RESTRUCTURE_WEEKS,
+  MAX_WRITE_DOWN,
+  MIN_RESTRUCTURE_WEEKS,
+} from "../services/loan-recovery";
 
 const MAX_PER_MINUTE = 30;
 const ONE_MINUTE_MS = 60_000;
@@ -27,6 +32,14 @@ const Prepare = z.strictObject({
     .min(MIN_REASON_LENGTH)
     .max(MAX_REASON_LENGTH)
     .optional(),
+  // A restructure's new term, and a write-down's amount in Rupiah.
+  newWeeks: z
+    .number()
+    .int()
+    .min(MIN_RESTRUCTURE_WEEKS)
+    .max(MAX_RESTRUCTURE_WEEKS)
+    .optional(),
+  amount: z.number().int().positive().max(MAX_WRITE_DOWN).optional(),
 });
 const Signed = z.strictObject({
   nonce: z.string().max(80),
@@ -53,7 +66,8 @@ function requireSignerOf(
 }
 
 /**
- * The koperasi officer's approvals (start review, reject, reverify, cancel):
+ * The koperasi officer's approvals (start review, reject, reverify, cancel,
+ * restructure, mark default, write down):
  * the API prepares what to sign, the officer's wallet signs it, and the
  * server checks the signature against the officer's bound wallet and role
  * before the pool call is queued.
@@ -95,6 +109,14 @@ export function approvalRoutes(deps: {
           ...("reason" in body && body.reason !== undefined
             ? { reason: body.reason }
             : {}),
+          params: {
+            ...("newWeeks" in body && body.newWeeks !== undefined
+              ? { newWeeks: body.newWeeks }
+              : {}),
+            ...("amount" in body && body.amount !== undefined
+              ? { amount: body.amount }
+              : {}),
+          },
         });
         return c.json(prepared);
       },

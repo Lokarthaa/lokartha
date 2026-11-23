@@ -1,9 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { logger } from "./logger";
-
-afterEach(() => {
-  vi.restoreAllMocks();
-});
 
 describe("logger.info", () => {
   it("writes one JSON line with the event and fields", () => {
@@ -23,6 +19,19 @@ describe("logger.info", () => {
     const line = JSON.parse(String(log.mock.calls[0]?.[0]));
     expect(line.event).toBe("real_event");
     expect(line.level).toBe("info");
+  });
+});
+
+describe("logger.warn", () => {
+  it("writes one JSON line to stderr", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    logger.warn("thing_odd", { reason: "x" });
+    const line = JSON.parse(String(log.mock.calls[0]?.[0]));
+    expect(line).toMatchObject({
+      level: "warn",
+      event: "thing_odd",
+      reason: "x",
+    });
   });
 });
 

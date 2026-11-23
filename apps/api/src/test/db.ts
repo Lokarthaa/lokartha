@@ -63,6 +63,8 @@ async function truncateAll(admin: Db): Promise<void> {
     await tx.execute(
       sql.raw(`truncate table ${tables.join(", ")} restart identity cascade`),
     );
+    // The migration seeds the single simulated-clock row; keep it present.
+    await tx.execute(sql`insert into sim_clock (id, offset_ms) values (1, 0)`);
   });
 }
 
