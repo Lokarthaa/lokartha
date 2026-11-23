@@ -231,6 +231,7 @@ describe("lokartha_app role", () => {
     expect(await privilege("pool_recoveries", "UPDATE")).toBe(false);
     expect(await columnPrivilege("pool_recoveries", "status")).toBe(true);
     expect(await columnPrivilege("pool_recoveries", "old_signers")).toBe(true);
+    expect(await columnPrivilege("pool_recoveries", "retry_after")).toBe(true);
     for (const column of [
       "koperasi_id",
       "new_signers",

@@ -1222,23 +1222,43 @@ describe.skipIf(skip)("emergency pool recovery", () => {
           executeReverts: expected,
         });
       }
-      const before = (await reload(stored.id)).executableAt;
       await strike();
       const after = await reload(stored.id);
-      // Not given up on, and not tried again until the hour is over.
+      const block = await flow.clients.public.getBlock();
+      // Not given up on, and not tried again until the hour is over; the governance's own time stands.
       expect(after).toMatchObject({
         status: "pending",
         executeReverts: 3,
         lastError: "Panic(0x11)",
       });
-      expect(after.executableAt?.getTime()).toBeGreaterThan(
-        before?.getTime() ?? 0,
+      expect(after.executableAt).toEqual(stored.executableAt);
+      expect(after.retryAfter?.getTime()).toBeGreaterThan(
+        Number(block.timestamp) * 1000,
       );
       expect(await sweep()).toMatchObject({ recovery_executions: 0 });
       expect(await statusOf(s)).toBe("pending");
       await flow.advanceDays(1);
       expect(await sweep()).toMatchObject({ recovery_executions: 1 });
       expect(await statusOf(s)).toBe("executing");
+    });
+
+    it("labels a recovery executed outside the API during the back-off as such", async () => {
+      const s = await funded();
+      const stored = await held(s);
+      const reverted = await revertedJob(s, "executeRecovery", "Panic(0x11)");
+      await waitingOn(stored, "executing", reverted.id);
+      await flow.t.admin
+        .update(poolRecoveries)
+        .set({ executeReverts: 2 })
+        .where(eq(poolRecoveries.id, stored.id));
+      await sweep();
+      expect((await reload(stored.id)).retryAfter).not.toBeNull();
+      await relayerExecutes(s);
+      expect(await sweep()).toMatchObject({ recovery_executions: 0 });
+      expect(await reload(stored.id)).toMatchObject({
+        status: "rejected",
+        lastError: "ExecutedOutOfBand",
+      });
     });
 
     it("rejects a recovery after the third unexplained revert when the chain holds none", async () => {
@@ -1408,6 +1428,20 @@ describe.skipIf(skip)("emergency pool recovery", () => {
       expect(await noticesOf(s, "recovery_executed")).toHaveLength(0);
       // The chain has the new signers; what the API does about it is for an operator.
       expect(await roleOf(s, manager.address)).toBe(2);
+    });
+
+    it("shows a cancellation only while the recovery waits or was cancelled", async () => {
+      const s = await funded();
+      const stored = await held(s, false);
+      expect((await cancel(s)).status).toBe(202);
+      await flow.t.admin
+        .update(poolRecoveries)
+        .set({ status: "rejected" })
+        .where(eq(poolRecoveries.id, stored.id));
+      const view = await flow.t.call(s.officerDid, "GET", path(s));
+      expect(await json(view)).toMatchObject({
+        recovery: { status: "rejected", cancel: "pending" },
+      });
     });
 
     it("rejects a recovery that was cancelled outside the API", async () => {

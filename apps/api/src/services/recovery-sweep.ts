@@ -47,7 +47,7 @@ interface Outcome {
  * Where a reverted job leaves its recovery. `held` says whether the governance
  * still holds a recovery: the third unexplained execution revert in a row
  * rejects it only when it does not (a recovery the chain still holds is not
- * given up on; it waits `RETRY_BACKOFF_S` and is tried again). Undefined for a
+ * given up on; `retry_after` moves out by `RETRY_BACKOFF_S`). Undefined for a
  * recovery that moves nowhere.
  */
 async function outcomeOf(
@@ -92,6 +92,19 @@ const WAITING_JOB = {
   cancelling: "cancelJobId",
 } as const;
 
+/** What the chain says when an execution failed unexplained: whether the governance still holds a recovery, and its clock (seconds). */
+async function readChain(
+  deps: Pick<SweepDeps, "db" | "client">,
+  recovery: RecoveryRow,
+): Promise<{ held: boolean; nowS: number }> {
+  const { governance } = await poolOf(deps.db, recovery.koperasiId);
+  const [held, block] = await Promise.all([
+    pendingOnChain(deps.client, governance),
+    deps.client.getBlock({ blockTag: "latest" }),
+  ]);
+  return { held: held.id !== zeroHash, nowS: Number(block.timestamp) };
+}
+
 /** A recovery waiting on a call, and that call, as they were read together. */
 export interface StuckRecovery {
   recovery: RecoveryRow;
@@ -115,6 +128,12 @@ export async function settleStuckRecovery(
   if (status !== "executing" && status !== "cancelling") return false;
   const column = WAITING_JOB[status];
   const error = job.lastError ?? "";
+  // The chain is asked before the lock is taken, and only when the answer can matter (an execution that failed for no reason the governance names).
+  const asksChain =
+    status === "executing" &&
+    !FINAL_REVERTS.includes(error) &&
+    !RETRY_REVERTS.includes(error);
+  const chain = asksChain ? await readChain(deps, stuck.recovery) : undefined;
   return deps.db.transaction(async (tx) => {
     await tx.execute(recoveryLockOf(stuck.recovery.id));
     const [current] = await tx
@@ -122,30 +141,23 @@ export async function settleStuckRecovery(
       .from(poolRecoveries)
       .where(eq(poolRecoveries.id, stuck.recovery.id));
     if (current?.status !== status || current[column] !== job.id) return false;
-    const outcome = await outcomeOf(current, error, async () => {
-      const { governance } = await poolOf(tx, current.koperasiId);
-      return (await pendingOnChain(deps.client, governance)).id !== zeroHash;
-    });
+    const outcome = await outcomeOf(
+      current,
+      error,
+      async () => chain?.held ?? false,
+    );
     if (!outcome) return false;
-    const retryAt =
-      outcome.retryAfterS === undefined
+    const retryAfter =
+      outcome.retryAfterS === undefined || !chain
         ? undefined
-        : new Date(
-            (Number(
-              (await deps.client.getBlock({ blockTag: "latest" })).timestamp,
-            ) +
-              outcome.retryAfterS) *
-              1000,
-          );
+        : new Date((chain.nowS + outcome.retryAfterS) * 1000);
     const [row] = await tx
       .update(poolRecoveries)
       .set({
         status: outcome.status,
         executeReverts: outcome.executeReverts,
-        // Later than it was, never earlier: the governance's own time still stands.
-        ...(retryAt && current.executableAt && retryAt > current.executableAt
-          ? { executableAt: retryAt }
-          : {}),
+        // When it is tried again; the governance's own due time (`executable_at`) is not touched.
+        ...(retryAfter ? { retryAfter } : {}),
         statusBeforeCancel: null,
         lastError: error || null,
         updatedAt: sql`now()`,
@@ -184,7 +196,7 @@ export async function settleStuckRecovery(
  *   any other reason: back to `pending` the same way, but the third such revert
  *   in a row makes it `rejected` (error kept) only if the governance holds no
  *   recovery any more; if it still holds it, the recovery stays `pending`, is
- *   not tried again for an hour (`executable_at` moves out), and the error is kept.
+ *   not tried again for an hour (`retry_after`), and the error is kept.
  * - `cancelRecovery` reverted: back to `pending`, to be signed and queued under
  *   a key of its own (`rejected` when the governance holds no recovery).
  *
@@ -291,8 +303,9 @@ async function noteMismatch(
  * Queues `executeRecovery` for each `pending` recovery that the governance
  * holds (its id is the recovery's own, read from the chain: one that holds none,
  * or another, is settled or noted instead, see `settleGone` and `noteMismatch`)
- * and that the chain's own clock says may run now, by the governance's time and
- * the recovery's own (which a failing recovery moves out), unless its pool is
+ * and that the chain's own clock says may run now (by the governance's time,
+ * the recovery's own `executable_at`, and its `retry_after`, which a failing
+ * recovery moves out), unless its pool is
  * paused (the call would revert). The recovery is `executing`; running again
  * queues nothing twice: the key is the recovery's, and a call that reverted and
  * was undone gets a key of its own from the job it follows. Returns how many
@@ -332,6 +345,7 @@ export async function executeDueRecoveries(deps: SweepDeps): Promise<number> {
     if (
       !recovery.executableAt ||
       recovery.executableAt.getTime() > chainNowMs ||
+      (recovery.retryAfter?.getTime() ?? 0) > chainNowMs ||
       Number(held.executableAt) * 1000 > chainNowMs
     ) {
       return false;

@@ -1551,6 +1551,8 @@ export const poolRecoveries = pgTable(
     executeJobId: uuid("execute_job_id").references(() => relayerJobs.id),
     cancelJobId: uuid("cancel_job_id").references(() => relayerJobs.id),
     lastError: text("last_error"),
+    /** Not tried again before this (the chain's clock): set when executions keep failing for no reason the governance names while it still holds the recovery. `executable_at` stays the governance's own time. */
+    retryAfter: timestamp("retry_after", { withTimezone: true }),
     /** Executions that reverted for no reason the governance names, in a row: three reject the recovery. */
     executeReverts: integer("execute_reverts").notNull().default(0),
     /** The status a cancellation started from (always `pending`), which a cancel that reverted goes back to. */

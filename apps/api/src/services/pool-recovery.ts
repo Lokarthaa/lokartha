@@ -602,6 +602,10 @@ export async function cancelSigned(
   recovery: Pick<RecoveryRow, "id" | "status" | "cancelJobId">,
   nowMs: number,
 ): Promise<boolean> {
+  // Only a recovery that is waiting or was cancelled has a cancellation that counts.
+  if (!["pending", "cancelling", "cancelled"].includes(recovery.status)) {
+    return false;
+  }
   const carried =
     recovery.cancelJobId !== null &&
     (recovery.status === "cancelling" || recovery.status === "cancelled")
