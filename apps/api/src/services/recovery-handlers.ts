@@ -116,11 +116,12 @@ async function supersedeChanges(
 
 /**
  * A withdrawal that is still being signed is not on chain, and what was signed
- * for it is void: it is cancelled here. One the pool already holds is the
- * pool's, and is left as it is.
+ * for it is void: it is cancelled here, and the signers are told. One the pool
+ * already holds is the pool's, and is left as it is.
  */
 async function cancelSigningWithdrawals(
   tx: Db,
+  clock: Clock,
   koperasiId: string,
 ): Promise<void> {
   const open = await tx
@@ -138,7 +139,11 @@ async function cancelSigningWithdrawals(
       .update(withdrawals)
       .set({ status: "cancelled", updatedAt: sql`now()` })
       .where(and(eq(withdrawals.id, id), eq(withdrawals.status, "signing")))
-      .returning({ id: withdrawals.id });
+      .returning({
+        id: withdrawals.id,
+        koperasiId: withdrawals.koperasiId,
+        amount: withdrawals.amount,
+      });
     if (!row) continue;
     await audit(tx, {
       actorUserId: null,
@@ -147,6 +152,7 @@ async function cancelSigningWithdrawals(
       objectId: row.id,
       meta: { koperasiId, reason: "recovery" },
     });
+    await tell(tx, clock, row, "withdrawal_cancelled", { amount: row.amount });
   }
 }
 
@@ -176,7 +182,7 @@ async function notify(
  * cancelled, and whatever they signed that no job carries yet is marked as
  * carried by this job so it can never be sent. Membership roles in the
  * database are not touched: the chain says who signs. The new signers and the
- * old ones (as recorded when the proposal was) are told.
+ * staff the koperasi had when the proposal was recorded are told.
  */
 export const recoveryExecutedConfirmed =
   (clock: Clock): JobHandler =>
@@ -190,7 +196,7 @@ export const recoveryExecutedConfirmed =
     );
     if (!event) throw new Error("no matching RecoveryExecuted event");
     await moveRecovery(tx, row.id, "executing", "executed");
-    await cancelSigningWithdrawals(tx, row.koperasiId);
+    await cancelSigningWithdrawals(tx, clock, row.koperasiId);
     await supersedeChanges(tx, clock, row.koperasiId);
     await tx
       .update(poolSignedApprovals)

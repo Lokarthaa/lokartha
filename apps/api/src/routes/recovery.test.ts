@@ -40,7 +40,6 @@ import { ADMIN_DID, bindTestWallet } from "../test/app";
 import { type TestChain, testChain } from "../test/chain";
 import {
   createLoanFlow,
-  FLOW_NOW_MS,
   json,
   type LoanFlow,
   type PoolSetup,
@@ -258,6 +257,50 @@ describe.skipIf(skip)("emergency pool recovery", () => {
       })
     )[0];
   const addressOf = (key: Hex): Address => privateKeyToAccount(key).address;
+  const walletFor = (key: Hex) =>
+    createWalletClient({
+      account: privateKeyToAccount(key),
+      chain: defineChain({
+        id: chain.deployments.chainId,
+        name: "test",
+        nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+        rpcUrls: { default: { http: [chain.rpcUrl] } },
+      }),
+      transport: http(chain.rpcUrl),
+    });
+  /** The relayer's wallet calls `executeRecovery` itself, outside the API. */
+  async function relayerExecutes(s: PoolSetup): Promise<void> {
+    const hash = await walletFor(chain.keys.relayer).writeContract({
+      address: s.governance,
+      abi: poolGovernanceAbi,
+      functionName: "executeRecovery",
+    });
+    await flow.clients.public.waitForTransactionReceipt({ hash });
+  }
+  /** A manager signs the cancellation and anyone sends it to the governance directly, so the API never sees it. */
+  async function cancelDirectly(s: PoolSetup): Promise<void> {
+    const prepared = await flow.t.call(
+      s.managerDid,
+      "POST",
+      path(s, "/cancel/prepare"),
+    );
+    expect(prepared.status).toBe(200);
+    const body = await json<PreparedBody>(prepared);
+    const hash = await walletFor(chain.keys.admin).writeContract({
+      address: s.governance,
+      abi: poolGovernanceAbi,
+      functionName: "cancelRecovery",
+      args: [
+        {
+          signer: addressOf(s.managerKey),
+          nonce: BigInt(body.nonce),
+          deadline: BigInt(body.typedData.message.deadline),
+          signature: await signRaw(s.managerKey, body),
+        },
+      ],
+    });
+    await flow.clients.public.waitForTransactionReceipt({ hash });
+  }
 
   async function noticesOf(s: PoolSetup, kind: string) {
     return flow.t.db
@@ -332,6 +375,39 @@ describe.skipIf(skip)("emergency pool recovery", () => {
         .from(withdrawals)
         .where(eq(withdrawals.id, id))
     )[0]?.status;
+
+  /** A recovery the governance really holds and the API recorded; made due (7 days on) unless `due` is false. */
+  async function held(s: PoolSetup, due = true) {
+    const manager = await newMember(s, "manager");
+    await proposed(s, await withManager(s, manager));
+    if (due) await flow.advanceDays(7);
+    return row(s);
+  }
+  /** Puts the recovery in `status`, waiting on `job` for its call, as the sweeper or a signature would have. */
+  async function waitingOn(
+    stored: { id: string },
+    status: "executing" | "cancelling",
+    jobId: string,
+  ) {
+    await flow.t.admin
+      .update(poolRecoveries)
+      .set({
+        status,
+        statusBeforeCancel: status === "cancelling" ? "pending" : null,
+        ...(status === "executing"
+          ? { executeJobId: jobId }
+          : { cancelJobId: jobId }),
+      })
+      .where(eq(poolRecoveries.id, stored.id));
+  }
+  const reload = async (id: string) => {
+    const [found] = await flow.t.db
+      .select()
+      .from(poolRecoveries)
+      .where(eq(poolRecoveries.id, id));
+    if (!found) throw new Error("no recovery");
+    return found;
+  };
 
   describe("preparing the transaction", () => {
     it("builds the governance call from the users, stores it, and audits it", async () => {
@@ -444,16 +520,59 @@ describe.skipIf(skip)("emergency pool recovery", () => {
       expect(await flow.t.db.select().from(poolRecoveries)).toHaveLength(0);
     });
 
-    it("refuses while a recovery is open, in the database or on chain", async () => {
+    it("refuses while a recorded recovery is open", async () => {
       const s = await funded();
       const manager = await newMember(s, "manager");
       const group = await withManager(s, manager);
-      await prepared(s, group);
-      // Prepared and not yet sent: still open.
+      await proposed(s, group);
       const again = await prepare(s, group);
       expect(again.status).toBe(409);
       expect(await json(again)).toEqual({ error: "RECOVERY_PENDING" });
       expect(await flow.t.db.select().from(poolRecoveries)).toHaveLength(1);
+    });
+
+    it("replaces a call prepared and never sent, while the chain holds nothing", async () => {
+      const s = await funded();
+      const manager = await newMember(s, "manager");
+      const first = await prepared(s, await withManager(s, manager));
+      const second = await prepared(s, await current(s));
+      expect(second.data).not.toBe(first.data);
+      const rows = await flow.t.db
+        .select()
+        .from(poolRecoveries)
+        .where(eq(poolRecoveries.koperasiId, s.koperasiId));
+      expect(rows.map((r) => r.status).sort()).toEqual([
+        "discarded",
+        "proposed",
+      ]);
+      // A discarded recovery is not what the koperasi reads.
+      const read = await flow.t.call(s.officerDid, "GET", path(s));
+      expect(await json(read)).toMatchObject({
+        recovery: { status: "proposed" },
+      });
+    });
+
+    it("records a transaction of a call that was replaced and mined later, and discards the newer one", async () => {
+      const s = await funded();
+      const manager = await newMember(s, "manager");
+      const old = await prepared(s, await withManager(s, manager));
+      await prepared(s, await current(s));
+      // The first call reaches the chain after all.
+      const hash = await sent(old);
+      const response = await confirm(s, hash);
+      expect(response.status).toBe(200);
+      const rows = await flow.t.db
+        .select()
+        .from(poolRecoveries)
+        .where(eq(poolRecoveries.koperasiId, s.koperasiId));
+      expect(rows.map((r) => r.status).sort()).toEqual([
+        "discarded",
+        "pending",
+      ]);
+      expect(rows.find((r) => r.status === "pending")?.txHash).toBe(hash);
+      expect(
+        rows.find((r) => r.status === "pending")?.newSigners.managers,
+      ).toEqual([manager.userId]);
     });
 
     it("refuses when the chain holds a pending recovery the API did not record", async () => {
@@ -596,6 +715,20 @@ describe.skipIf(skip)("emergency pool recovery", () => {
       expect(await json(response)).toEqual({
         error: "NO_MATCHING_ONCHAIN_EVENT",
       });
+      expect(await row(s)).toMatchObject({ status: "proposed", txHash: null });
+    });
+
+    it("refuses a transaction whose proposal the governance no longer holds", async () => {
+      const s = await funded();
+      const manager = await newMember(s, "manager");
+      const tx = await prepared(s, await withManager(s, manager));
+      const hash = await sent(tx);
+      // The delay passes and the operator's wallet executes it by itself.
+      await flow.advanceDays(7);
+      await relayerExecutes(s);
+      const response = await confirm(s, hash);
+      expect(response.status).toBe(409);
+      expect(await json(response)).toEqual({ error: "STALE_DATA" });
       expect(await row(s)).toMatchObject({ status: "proposed", txHash: null });
     });
 
@@ -862,6 +995,10 @@ describe.skipIf(skip)("emergency pool recovery", () => {
       );
       // The withdrawal still being signed is cancelled in the database; the one on chain is the pool's.
       expect(await withdrawalStatus(drafting)).toBe("cancelled");
+      const told = await noticesOf(s, "withdrawal_cancelled");
+      expect(told).toHaveLength(4);
+      expect(told.every((n) => n.subjectId === drafting)).toBe(true);
+      expect(told[0]?.payload).toMatchObject({ amount: AMOUNT });
       expect(await withdrawalStatus(requested)).toBe("pending");
 
       // Nothing the old signers signed can be carried any more.
@@ -1022,59 +1159,21 @@ describe.skipIf(skip)("emergency pool recovery", () => {
         .where(eq(relayerJobs.id, job.id));
       return job;
     }
-    /** A recovery made to look like one that is `status`, waiting on `job` for its call; due unless it is `pending` far ahead. */
-    async function stubbed(
-      s: PoolSetup,
-      status: "pending" | "executing" | "cancelling",
-      column?: "executeJobId" | "cancelJobId",
-      jobId?: string,
-      due = true,
-    ) {
-      const group = await current(s);
-      const [made] = await flow.t.admin
-        .insert(poolRecoveries)
-        .values({
-          koperasiId: s.koperasiId,
-          newSigners: group,
-          oldSigners: [group.managers[0] as string],
-          calldataHash: keccak256(stringToBytes(`stub:${crypto.randomUUID()}`)),
-          recoveryId: keccak256(stringToBytes(`stub:${crypto.randomUUID()}`)),
-          txHash: keccak256(stringToBytes(`stub:${crypto.randomUUID()}`)),
-          status,
-          statusBeforeCancel: status === "cancelling" ? "pending" : null,
-          executableAt: new Date(
-            due ? FLOW_NOW_MS - 60_000 : FLOW_NOW_MS + 30 * 86_400_000,
-          ),
-          proposedBy: await flow.t.userId(ADMIN_DID),
-          ...(column && jobId ? { [column]: jobId } : {}),
-        })
-        .returning();
-      if (!made) throw new Error("no stub recovery");
-      return made;
-    }
-    const reload = async (id: string) => {
-      const [found] = await flow.t.db
-        .select()
-        .from(poolRecoveries)
-        .where(eq(poolRecoveries.id, id));
-      if (!found) throw new Error("no recovery");
-      return found;
-    };
-
     it("queues the execution again after a call that was early or found the pool paused", async () => {
-      const s = await funded();
       for (const error of ["TimelockNotElapsed", "PoolPaused"]) {
+        const s = await funded();
+        const stored = await held(s);
         const reverted = await revertedJob(s, "executeRecovery", error);
-        const stub = await stubbed(s, "executing", "executeJobId", reverted.id);
+        await waitingOn(stored, "executing", reverted.id);
         await flow.t.admin
           .update(poolRecoveries)
           .set({ executeReverts: 2 })
-          .where(eq(poolRecoveries.id, stub.id));
+          .where(eq(poolRecoveries.id, stored.id));
         const result = await sweep();
         expect(result).toMatchObject({ recovery_reverts: 1 });
         // Due, so the sweeper took it back to the chain at once.
         expect(result).toMatchObject({ recovery_executions: 1 });
-        const next = await reload(stub.id);
+        const next = await reload(stored.id);
         expect(next).toMatchObject({ status: "executing", executeReverts: 0 });
         expect(next.executeJobId).not.toBe(reverted.id);
         const [job] = await flow.t.db
@@ -1082,25 +1181,22 @@ describe.skipIf(skip)("emergency pool recovery", () => {
           .from(relayerJobs)
           .where(eq(relayerJobs.id, next.executeJobId ?? ""));
         expect(job?.idempotencyKey).toBe(
-          `recovery-exec:${stub.id}:${reverted.id}`,
+          `recovery-exec:${stored.id}:${reverted.id}`,
         );
-        await flow.t.admin
-          .update(poolRecoveries)
-          .set({ status: "executed" })
-          .where(eq(poolRecoveries.id, stub.id));
       }
     });
 
-    it("rejects a recovery the governance no longer holds, with the error kept", async () => {
+    it("rejects a recovery the governance says it does not hold, with the error kept", async () => {
       const s = await funded();
+      const stored = await held(s);
       const reverted = await revertedJob(
         s,
         "executeRecovery",
         "NoPendingRecovery",
       );
-      const stub = await stubbed(s, "executing", "executeJobId", reverted.id);
+      await waitingOn(stored, "executing", reverted.id);
       expect(await sweep()).toMatchObject({ recovery_reverts: 1 });
-      expect(await reload(stub.id)).toMatchObject({
+      expect(await reload(stored.id)).toMatchObject({
         status: "rejected",
         lastError: "NoPendingRecovery",
       });
@@ -1112,28 +1208,52 @@ describe.skipIf(skip)("emergency pool recovery", () => {
       });
     });
 
-    it("rejects a recovery after the third unexplained revert in a row", async () => {
+    it("keeps a recovery the chain still holds after the third unexplained revert, and waits an hour", async () => {
       const s = await funded();
-      const stub = await stubbed(s, "pending", undefined, undefined, false);
-      for (const expected of [1, 2]) {
+      const stored = await held(s);
+      const strike = async (): Promise<void> => {
         const reverted = await revertedJob(s, "executeRecovery", "Panic(0x11)");
-        await flow.t.admin
-          .update(poolRecoveries)
-          .set({ status: "executing", executeJobId: reverted.id })
-          .where(eq(poolRecoveries.id, stub.id));
+        await waitingOn(stored, "executing", reverted.id);
         expect(await sweep()).toMatchObject({ recovery_reverts: 1 });
-        expect(await reload(stub.id)).toMatchObject({
-          status: "pending",
+      };
+      for (const expected of [1, 2]) {
+        await strike();
+        expect(await reload(stored.id)).toMatchObject({
           executeReverts: expected,
         });
       }
-      const last = await revertedJob(s, "executeRecovery", "Panic(0x11)");
+      const before = (await reload(stored.id)).executableAt;
+      await strike();
+      const after = await reload(stored.id);
+      // Not given up on, and not tried again until the hour is over.
+      expect(after).toMatchObject({
+        status: "pending",
+        executeReverts: 3,
+        lastError: "Panic(0x11)",
+      });
+      expect(after.executableAt?.getTime()).toBeGreaterThan(
+        before?.getTime() ?? 0,
+      );
+      expect(await sweep()).toMatchObject({ recovery_executions: 0 });
+      expect(await statusOf(s)).toBe("pending");
+      await flow.advanceDays(1);
+      expect(await sweep()).toMatchObject({ recovery_executions: 1 });
+      expect(await statusOf(s)).toBe("executing");
+    });
+
+    it("rejects a recovery after the third unexplained revert when the chain holds none", async () => {
+      const s = await funded();
+      const stored = await held(s);
+      // Someone else's call ran it: the governance holds nothing now.
+      await relayerExecutes(s);
+      const reverted = await revertedJob(s, "executeRecovery", "Panic(0x11)");
+      await waitingOn(stored, "executing", reverted.id);
       await flow.t.admin
         .update(poolRecoveries)
-        .set({ status: "executing", executeJobId: last.id })
-        .where(eq(poolRecoveries.id, stub.id));
-      await sweep();
-      expect(await reload(stub.id)).toMatchObject({
+        .set({ executeReverts: 2 })
+        .where(eq(poolRecoveries.id, stored.id));
+      expect(await sweep()).toMatchObject({ recovery_reverts: 1 });
+      expect(await reload(stored.id)).toMatchObject({
         status: "rejected",
         executeReverts: 3,
         lastError: "Panic(0x11)",
@@ -1142,36 +1262,62 @@ describe.skipIf(skip)("emergency pool recovery", () => {
 
     it("puts a cancellation that reverted back to pending, to be signed again under a key of its own", async () => {
       const s = await funded();
-      const reverted = await revertedJob(
-        s,
-        "cancelRecovery",
-        "InvalidSignature",
-      );
-      const stub = await stubbed(
-        s,
-        "cancelling",
-        "cancelJobId",
-        reverted.id,
-        false,
-      );
+      const stored = await held(s, false);
+      const first = await cancel(s);
+      expect(first.status).toBe(202);
+      const { jobId } = await json<{ jobId: string }>(first);
+      const read = async () =>
+        json<{ recovery: { cancel: string; status: string } }>(
+          await flow.t.call(s.officerDid, "GET", path(s)),
+        );
+      expect((await read()).recovery).toMatchObject({
+        status: "cancelling",
+        cancel: "signed",
+      });
+      // The call reverted before it reached the chain.
+      await flow.t.admin
+        .update(relayerJobs)
+        .set({ status: "reverted", lastError: "WrongSignerRole" })
+        .where(eq(relayerJobs.id, jobId));
       expect(await sweep()).toMatchObject({ recovery_reverts: 1 });
-      expect(await reload(stub.id)).toMatchObject({
+      expect(await reload(stored.id)).toMatchObject({
         status: "pending",
         statusBeforeCancel: null,
-        lastError: "InvalidSignature",
+        lastError: "WrongSignerRole",
+      });
+      // The signature went with the call that failed: it no longer counts.
+      expect((await read()).recovery).toMatchObject({
+        status: "pending",
+        cancel: "pending",
+      });
+
+      const second = await cancel(s, "supervisor");
+      expect(second.status).toBe(202);
+      const next = await json<{ jobId: string }>(second);
+      const [job] = await flow.t.db
+        .select()
+        .from(relayerJobs)
+        .where(eq(relayerJobs.id, next.jobId));
+      expect(job?.idempotencyKey).toBe(`recovery-cancel:${stored.id}:${jobId}`);
+      await flow.drainAll();
+      expect(await statusOf(s)).toBe("cancelled");
+      expect((await read()).recovery).toMatchObject({
+        status: "cancelled",
+        cancel: "signed",
       });
     });
 
     it("moves a recovery only against the call it still waits on", async () => {
       const s = await funded();
+      const stored = await held(s);
       const reverted = await revertedJob(
         s,
         "executeRecovery",
         "NoPendingRecovery",
       );
-      const stub = await stubbed(s, "executing", "executeJobId", reverted.id);
+      await waitingOn(stored, "executing", reverted.id);
       // The snapshot the sweeper read, before a retry gave the recovery a live job.
-      const snapshot = { recovery: await reload(stub.id), job: reverted };
+      const snapshot = { recovery: await reload(stored.id), job: reverted };
       const live = await enqueue(flow.t.db, {
         kind: "executeRecovery",
         idempotencyKey: `stub:${crypto.randomUUID()}`,
@@ -1185,10 +1331,10 @@ describe.skipIf(skip)("emergency pool recovery", () => {
       await flow.t.admin
         .update(poolRecoveries)
         .set({ executeJobId: live.id, executeReverts: 0 })
-        .where(eq(poolRecoveries.id, stub.id));
-      const deps = { db: flow.t.db, clock: flow.t.clock };
+        .where(eq(poolRecoveries.id, stored.id));
+      const deps = { db: flow.t.db, client: flow.clients.public };
       expect(await settleStuckRecovery(deps, snapshot)).toBe(false);
-      expect(await reload(stub.id)).toMatchObject({
+      expect(await reload(stored.id)).toMatchObject({
         status: "executing",
         executeJobId: live.id,
       });
@@ -1196,9 +1342,85 @@ describe.skipIf(skip)("emergency pool recovery", () => {
       await flow.t.admin
         .update(poolRecoveries)
         .set({ status: "pending" })
-        .where(eq(poolRecoveries.id, stub.id));
+        .where(eq(poolRecoveries.id, stored.id));
       expect(await settleStuckRecovery(deps, snapshot)).toBe(false);
-      expect(await reload(stub.id)).toMatchObject({ status: "pending" });
+      expect(await reload(stored.id)).toMatchObject({ status: "pending" });
+    });
+  });
+
+  describe("holding to the recovery the chain holds", () => {
+    it("queues nothing for a recovery the governance replaced, and refuses to cancel it", async () => {
+      const s = await funded();
+      const stored = await held(s, false);
+      // The first is cancelled and another proposed, both outside the API.
+      await cancelDirectly(s);
+      await sendAsAdmin(
+        s.governance,
+        encodeFunctionData({
+          abi: poolGovernanceAbi,
+          functionName: "proposeRecovery",
+          args: [
+            {
+              officers: [addressOf(s.officerKey)],
+              managers: [addressOf(s.managerKey)],
+              supervisors: [addressOf(s.supervisorKey)],
+            },
+          ],
+        }),
+      );
+      await flow.advanceDays(7);
+      expect(await sweep()).toMatchObject({ recovery_executions: 0 });
+      expect(await reload(stored.id)).toMatchObject({
+        status: "pending",
+        lastError: "RecoveryMismatch",
+      });
+      const view = await flow.t.call(s.officerDid, "GET", path(s));
+      expect(await json(view)).toMatchObject({
+        recovery: { status: "pending", lastError: "RecoveryMismatch" },
+      });
+      for (const rest of ["prepare", "sign"]) {
+        const response = await flow.t.call(
+          s.managerDid,
+          "POST",
+          path(s, `/cancel/${rest}`),
+          { nonce: "1", signature: "0x00" },
+        );
+        expect(response.status, rest).toBe(409);
+        expect(await json(response)).toEqual({ error: "STALE_DATA" });
+      }
+      // Still nothing queued, and nothing to say again.
+      expect(await sweep()).toMatchObject({ recovery_executions: 0 });
+      expect(await noticesOf(s, "recovery_executed")).toHaveLength(0);
+    });
+
+    it("rejects a recovery that was executed outside the API, and applies none of what execution does", async () => {
+      const s = await funded();
+      const manager = await newMember(s, "manager");
+      await proposed(s, await withManager(s, manager));
+      await flow.advanceDays(7);
+      const stored = await row(s);
+      await relayerExecutes(s);
+      expect(await sweep()).toMatchObject({ recovery_executions: 0 });
+      expect(await reload(stored.id)).toMatchObject({
+        status: "rejected",
+        lastError: "ExecutedOutOfBand",
+      });
+      expect(await noticesOf(s, "recovery_executed")).toHaveLength(0);
+      // The chain has the new signers; what the API does about it is for an operator.
+      expect(await roleOf(s, manager.address)).toBe(2);
+    });
+
+    it("rejects a recovery that was cancelled outside the API", async () => {
+      const s = await funded();
+      const stored = await held(s, false);
+      await cancelDirectly(s);
+      expect(await sweep()).toMatchObject({ recovery_executions: 0 });
+      expect(await reload(stored.id)).toMatchObject({
+        status: "rejected",
+        lastError: "NoPendingRecovery",
+      });
+      // A new one can be prepared.
+      expect((await prepare(s, await current(s))).status).toBe(200);
     });
   });
 

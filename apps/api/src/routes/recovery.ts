@@ -124,7 +124,9 @@ export function recoveryRoutes(deps: {
         status: row.status,
         executableAt: row.executableAt?.toISOString() ?? null,
         newSigners: row.newSigners,
-        cancel: (await cancelSigned(c.var.db, row.id)) ? "signed" : "pending",
+        cancel: (await cancelSigned(c.var.db, row, clock.nowMs()))
+          ? "signed"
+          : "pending",
         lastError: row.lastError,
         createdAt: row.createdAt.toISOString(),
       },

@@ -1505,14 +1505,8 @@ export const RECOVERY_STATUSES = [
   "cancelling",
   "cancelled",
   "rejected",
-] as const;
-
-/** The statuses in which a recovery is still open: a koperasi has at most one. */
-export const OPEN_RECOVERY_STATUSES = [
-  "proposed",
-  "pending",
-  "executing",
-  "cancelling",
+  /** Prepared, never recorded, and replaced by a later preparation. */
+  "discarded",
 ] as const;
 
 /** The users a recovery names for each role, as the admin chose them. */
@@ -1541,11 +1535,12 @@ export const poolRecoveries = pgTable(
       .notNull()
       .references(() => koperasi.id),
     newSigners: jsonb("new_signers").$type<RecoverySigners>().notNull(),
+    /** The users who were staff (officers, managers, supervisors) of the koperasi when the proposal was recorded: who is told when the recovery runs. Not the signers on chain, which the chain alone knows. */
     oldSigners: jsonb("old_signers").$type<string[]>(),
     /** keccak256 of the `proposeRecovery` calldata the API prepared: the admin's transaction must carry exactly it. */
     calldataHash: text("calldata_hash").notNull(),
-    /** From the governance's `RecoveryProposed`. */
-    recoveryId: text("recovery_id").unique(),
+    /** From the governance's `RecoveryProposed`; the governance's own, so unique per koperasi. */
+    recoveryId: text("recovery_id"),
     status: text("status").notNull().default("proposed"),
     executableAt: timestamp("executable_at", { withTimezone: true }),
     proposedBy: uuid("proposed_by")
@@ -1577,7 +1572,11 @@ export const poolRecoveries = pgTable(
     ),
     check(
       "pool_recoveries_recorded_check",
-      sql`${t.status} = 'proposed' or (${t.recoveryId} is not null and ${t.txHash} is not null and ${t.executableAt} is not null and ${t.oldSigners} is not null)`,
+      sql`${t.status} in ('proposed', 'discarded') or (${t.recoveryId} is not null and ${t.txHash} is not null and ${t.executableAt} is not null and ${t.oldSigners} is not null)`,
+    ),
+    unique("pool_recoveries_koperasi_recovery_key").on(
+      t.koperasiId,
+      t.recoveryId,
     ),
     // One open recovery per koperasi, whatever two requests race to do.
     uniqueIndex("pool_recoveries_open_key")

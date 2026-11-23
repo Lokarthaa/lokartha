@@ -1,11 +1,12 @@
 import { poolGovernanceAbi } from "@lokartha/shared";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import {
   type Address,
   encodeFunctionData,
   getAddress,
   type Hex,
   keccak256,
+  type PublicClient,
   parseEventLogs,
   TransactionNotFoundError,
   TransactionReceiptNotFoundError,
@@ -16,7 +17,6 @@ import type { Db } from "../db/client";
 import { isUniqueViolation } from "../db/errors";
 import {
   koperasiMembers,
-  OPEN_RECOVERY_STATUSES,
   poolRecoveries,
   poolSignedApprovals,
   type RecoverySigners,
@@ -150,38 +150,59 @@ async function resolveSigners(
   return resolved;
 }
 
-/** Refuses 409 `RECOVERY_PENDING` while the chain or the database holds a recovery that is open. */
+/** The recovery the governance holds now: its id (zero when it holds none) and the time it lets it run, in seconds. */
+export async function pendingOnChain(
+  client: PublicClient,
+  governance: Address,
+): Promise<{ id: Hex; executableAt: bigint }> {
+  const [id, executableAt] = await client.readContract({
+    address: governance,
+    abi: poolGovernanceAbi,
+    functionName: "pendingRecovery",
+  });
+  return { id, executableAt };
+}
+
+/**
+ * Refuses 409 `RECOVERY_PENDING` while the chain holds a recovery or the
+ * database has one that is recorded and open (pending, executing, cancelling).
+ * A `proposed` one is no obstacle: it was prepared and never recorded, and a
+ * new preparation replaces it.
+ */
 async function requireNoOpenRecovery(
   ctx: Pick<RecoveryContext, "db" | "client">,
   koperasiId: string,
   governance: Address,
 ): Promise<void> {
-  const [onChain] = await ctx.client.readContract({
-    address: governance,
-    abi: poolGovernanceAbi,
-    functionName: "pendingRecovery",
-  });
-  if (onChain !== zeroHash) throw new ApiError(409, "RECOVERY_PENDING");
+  if ((await pendingOnChain(ctx.client, governance)).id !== zeroHash) {
+    throw new ApiError(409, "RECOVERY_PENDING");
+  }
   const [open] = await ctx.db
     .select({ id: poolRecoveries.id })
     .from(poolRecoveries)
     .where(
       and(
         eq(poolRecoveries.koperasiId, koperasiId),
-        inArray(poolRecoveries.status, [...OPEN_RECOVERY_STATUSES]),
+        inArray(poolRecoveries.status, ["pending", "executing", "cancelling"]),
       ),
     )
     .limit(1);
   if (open) throw new ApiError(409, "RECOVERY_PENDING");
 }
 
+/** Serialises the preparation and the recording of a koperasi's recoveries, which retire each other's rows. */
+const koperasiLockOf = (koperasiId: string): ReturnType<typeof sql> =>
+  recoveryLockOf(`koperasi:${koperasiId}`);
+
 /**
  * Builds the governance's `proposeRecovery` call for the Lokartha admin's own
  * wallet to send, from users the koperasi has (never wallets from the
  * request), and remembers the users and the hash of the call: only a
- * transaction with exactly this input is accepted afterwards. 409
- * `RECOVERY_PENDING` while another recovery is open (the chain's, or one
- * prepared or running here); see `resolveSigners` for the refusals about the
+ * transaction with exactly this input is accepted afterwards. A call
+ * prepared earlier and never recorded is discarded (it may still be adopted
+ * if its transaction mines later, see `confirmRecoveryTransaction`). 409
+ * `RECOVERY_PENDING` while the chain holds a recovery, or one recorded here is
+ * open; see `resolveSigners` for the refusals about the
  * signers.
  */
 export async function prepareRecoveryTransaction(
@@ -204,6 +225,16 @@ export async function prepareRecoveryTransaction(
   });
   try {
     await ctx.db.transaction(async (tx) => {
+      await tx.execute(koperasiLockOf(target.id));
+      await tx
+        .update(poolRecoveries)
+        .set({ status: "discarded", updatedAt: sql`now()` })
+        .where(
+          and(
+            eq(poolRecoveries.koperasiId, target.id),
+            eq(poolRecoveries.status, "proposed"),
+          ),
+        );
       const [row] = await tx
         .insert(poolRecoveries)
         .values({
@@ -260,9 +291,15 @@ async function recordedBy(
  * Accepts the admin's own `proposeRecovery` transaction: it must have
  * succeeded, been sent to this koperasi's governance with exactly the input
  * prepared for it (which binds the new signers to what was prepared), and the
- * governance itself must have announced the proposal. The recovery is then
- * `pending`, with the id and the time the event gives, the users who signed for
- * the koperasi then kept for the notices, and every current signer told.
+ * governance itself must have announced the proposal, and still hold exactly
+ * that recovery now (409 `STALE_DATA` for one that was cancelled, executed or
+ * replaced since). The recovery is then `pending`, with the id and the time the
+ * event gives, the staff of the koperasi at that moment kept for the notices,
+ * and every current signer told.
+ *
+ * The row is the prepared call that matches, `proposed` or `discarded` (the
+ * transaction of a call replaced by a later preparation may still mine; the
+ * newer ones prepared since are then discarded).
  *
  * The same transaction again returns the recovery it recorded; one recorded
  * for another koperasi is 409 `RECOVERY_TX_USED`. Any other mismatch is 422
@@ -316,10 +353,12 @@ export async function confirmRecoveryTransaction(
     .where(
       and(
         eq(poolRecoveries.koperasiId, target.id),
-        eq(poolRecoveries.status, "proposed"),
+        inArray(poolRecoveries.status, ["proposed", "discarded"]),
         eq(poolRecoveries.calldataHash, keccak256(transaction.input)),
       ),
-    );
+    )
+    .orderBy(desc(poolRecoveries.createdAt), desc(poolRecoveries.id))
+    .limit(1);
   if (!prepared) throw NoMatchingEvent();
   // Only what the governance itself emitted counts: another contract can log any event.
   const event = parseEventLogs({
@@ -328,10 +367,29 @@ export async function confirmRecoveryTransaction(
     logs: receipt.logs.filter((log) => getAddress(log.address) === governance),
   })[0];
   if (!event) throw NoMatchingEvent();
+  // The transaction may be old: the governance must still hold what it proposed.
+  const onChain = await pendingOnChain(client, governance);
+  if (
+    lower(onChain.id) !== lower(event.args.recoveryId) ||
+    onChain.executableAt !== event.args.executableAt
+  ) {
+    throw new ApiError(409, "STALE_DATA");
+  }
 
   try {
     return await db.transaction(async (tx) => {
-      await tx.execute(recoveryLockOf(prepared.id));
+      await tx.execute(koperasiLockOf(target.id));
+      // Only one is open: any other call prepared and not recorded is out of the way.
+      await tx
+        .update(poolRecoveries)
+        .set({ status: "discarded", updatedAt: sql`now()` })
+        .where(
+          and(
+            eq(poolRecoveries.koperasiId, target.id),
+            eq(poolRecoveries.status, "proposed"),
+            ne(poolRecoveries.id, prepared.id),
+          ),
+        );
       const [moved] = await tx
         .update(poolRecoveries)
         .set({
@@ -345,7 +403,7 @@ export async function confirmRecoveryTransaction(
         .where(
           and(
             eq(poolRecoveries.id, prepared.id),
-            eq(poolRecoveries.status, "proposed"),
+            inArray(poolRecoveries.status, ["proposed", "discarded"]),
           ),
         )
         .returning();
@@ -372,8 +430,17 @@ export async function confirmRecoveryTransaction(
       return moved;
     });
   } catch (error) {
-    if (isUniqueViolation(error)) {
+    if (isUniqueViolation(error, ["pool_recoveries_tx_hash_unique"])) {
       throw new ApiError(409, "RECOVERY_TX_USED");
+    }
+    // Another recovery of the koperasi is open or has this id: what the chain holds is not what this row would say.
+    if (
+      isUniqueViolation(error, [
+        "pool_recoveries_open_key",
+        "pool_recoveries_koperasi_recovery_key",
+      ])
+    ) {
+      throw new ApiError(409, "STALE_DATA");
     }
     throw error;
   }
@@ -390,6 +457,18 @@ function cancelApproval(row: Pick<RecoveryRow, "recoveryId">): {
   return { subjectHex: row.recoveryId as Hex, paramsHash: zeroHash };
 }
 
+/** 409 `STALE_DATA` unless the governance holds exactly this recovery now: what is signed to cancel it names the id the governance has, and would be void (or, worse, aimed at another recovery) otherwise. */
+async function requireHeldOnChain(
+  ctx: Pick<RecoveryContext, "db" | "client">,
+  recovery: RecoveryRow,
+): Promise<void> {
+  const { governance } = await poolOf(ctx.db, recovery.koperasiId);
+  const held = await pendingOnChain(ctx.client, governance);
+  if (held.id === zeroHash || lower(held.id) !== lower(recovery.recoveryId)) {
+    throw new ApiError(409, "STALE_DATA");
+  }
+}
+
 /** What a manager or a supervisor is asked to sign to cancel a recovery that waits. */
 export async function prepareRecoveryCancel(
   ctx: RecoveryContext,
@@ -397,6 +476,7 @@ export async function prepareRecoveryCancel(
 ): ReturnType<typeof preparePoolApproval> {
   const { recovery } = input;
   requirePending(recovery);
+  await requireHeldOnChain(ctx, recovery);
   return preparePoolApproval(ctx, {
     koperasiId: recovery.koperasiId,
     userId: input.userId,
@@ -428,6 +508,8 @@ export async function signRecoveryCancel(
 ): Promise<{ jobId: string }> {
   const { recovery } = input;
   requirePending(recovery);
+  // Before the signature is taken, so a signer is not left holding one the governance cannot use.
+  await requireHeldOnChain(ctx, recovery);
   const { approval } = await signPoolApproval(ctx, {
     koperasiId: recovery.koperasiId,
     userId: input.userId,
@@ -490,7 +572,7 @@ export async function signRecoveryCancel(
   });
 }
 
-/** A koperasi's latest recovery, or undefined when it has had none. */
+/** A koperasi's latest recovery that was not discarded, or undefined when it has had none. */
 export async function latestRecovery(
   db: Db,
   koperasiId: string,
@@ -498,27 +580,49 @@ export async function latestRecovery(
   const [found] = await db
     .select()
     .from(poolRecoveries)
-    .where(eq(poolRecoveries.koperasiId, koperasiId))
+    .where(
+      and(
+        eq(poolRecoveries.koperasiId, koperasiId),
+        ne(poolRecoveries.status, "discarded"),
+      ),
+    )
     .orderBy(desc(poolRecoveries.createdAt), desc(poolRecoveries.id))
     .limit(1);
   return found;
 }
 
-/** Whether a manager or a supervisor has signed the cancellation of the recovery (whether or not a job carries it yet). */
+/**
+ * Whether a cancellation of the recovery is signed and counts: a signature no
+ * job carries yet that has time left, or the one the cancellation now running
+ * (or done) carries. The signature of a cancellation that reverted and was
+ * undone does not count.
+ */
 export async function cancelSigned(
   db: Db,
-  recoveryId: string,
+  recovery: Pick<RecoveryRow, "id" | "status" | "cancelJobId">,
+  nowMs: number,
 ): Promise<boolean> {
+  const carried =
+    recovery.cancelJobId !== null &&
+    (recovery.status === "cancelling" || recovery.status === "cancelled")
+      ? eq(poolSignedApprovals.consumedByJobId, recovery.cancelJobId)
+      : undefined;
   const [found] = await db
     .select({ id: poolSignedApprovals.id })
     .from(poolSignedApprovals)
     .where(
       and(
-        eq(poolSignedApprovals.subjectId, recoveryId),
+        eq(poolSignedApprovals.subjectId, recovery.id),
         eq(poolSignedApprovals.action, "CancelRecovery"),
+        or(
+          and(
+            isNull(poolSignedApprovals.consumedByJobId),
+            gt(poolSignedApprovals.deadline, new Date(nowMs)),
+          ),
+          carried,
+        ),
       ),
     )
-    .orderBy(asc(poolSignedApprovals.createdAt))
     .limit(1);
   return found !== undefined;
 }
