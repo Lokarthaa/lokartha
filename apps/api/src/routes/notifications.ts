@@ -20,12 +20,37 @@ const Unread = z.literal("true").optional();
 const columns = {
   id: notificationsOutbox.id,
   applicationId: notificationsOutbox.applicationId,
+  koperasiId: notificationsOutbox.koperasiId,
+  subjectId: notificationsOutbox.subjectId,
   kind: notificationsOutbox.kind,
   simDay: notificationsOutbox.simDay,
   payload: notificationsOutbox.payload,
   createdAt: notificationsOutbox.createdAt,
   readAt: notificationsOutbox.readAt,
 };
+
+type NotificationRow = {
+  applicationId: string | null;
+  koperasiId: string | null;
+  subjectId: string | null;
+};
+
+/**
+ * A notification as the API shows it: the loan, koperasi and subject ids only
+ * when it has them, since a loan notice is not about a koperasi's subject and
+ * a pool notice is not about a loan.
+ */
+function present<T extends NotificationRow>(
+  row: T,
+): Omit<T, keyof NotificationRow> & Partial<NotificationRow> {
+  const { applicationId, koperasiId, subjectId, ...rest } = row;
+  return {
+    ...rest,
+    ...(applicationId === null ? {} : { applicationId }),
+    ...(koperasiId === null ? {} : { koperasiId }),
+    ...(subjectId === null ? {} : { subjectId }),
+  };
+}
 
 /**
  * A user's own notifications: the 100 of the latest simulated days (the
@@ -62,7 +87,7 @@ export function notificationRoutes(deps: { clock: Clock }): Hono<AppEnv> {
           desc(notificationsOutbox.id),
         )
         .limit(PAGE);
-      return c.json({ notifications });
+      return c.json({ notifications: notifications.map(present) });
     })
     .post("/me/notifications/:id/read", limitBody(), limiter, async (c) => {
       const id = c.req.param("id");
@@ -94,6 +119,6 @@ export function notificationRoutes(deps: { clock: Clock }): Hono<AppEnv> {
         });
         return read;
       });
-      return c.json(row);
+      return c.json(present(row));
     });
 }

@@ -1,0 +1,202 @@
+import { and, eq } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { notificationsOutbox } from "../db/schema";
+import {
+  seedBorrowerMember,
+  seedKoperasi,
+  type TestApp,
+  testApp,
+} from "../test/app";
+import { errorChain } from "../test/db";
+import { notifyPoolSigners, POOL_MESSAGES } from "./notifier";
+
+interface NotificationBody {
+  id: string;
+  applicationId?: string;
+  koperasiId?: string;
+  subjectId?: string;
+  kind: string;
+  simDay: string;
+  payload: Record<string, unknown>;
+  readAt: string | null;
+}
+
+describe("pool notices", () => {
+  let t: TestApp;
+
+  beforeAll(async () => {
+    t = await testApp();
+  });
+  afterAll(async () => {
+    await t.close();
+  });
+  beforeEach(async () => {
+    await t.reset();
+  });
+
+  const notify = (
+    koperasiId: string,
+    subjectId: string,
+    kind: "withdrawal_requested" | "pool_paused" = "withdrawal_requested",
+    payload: { executableAt?: string; amount?: number } = {},
+  ): Promise<number> =>
+    t.db.transaction((tx) =>
+      notifyPoolSigners(tx, {
+        koperasiId,
+        kind,
+        subjectId,
+        simDay: "2026-11-01",
+        payload,
+      }),
+    );
+
+  it("tells every active officer, manager and supervisor, and no one else", async () => {
+    const seeded = await seedKoperasi(t, "notice-all", 1);
+    await seedBorrowerMember(
+      t,
+      seeded.koperasiId,
+      seeded.managerDid,
+      "did:privy:notice-all-borrower",
+    );
+    const subjectId = crypto.randomUUID();
+    expect(await notify(seeded.koperasiId, subjectId)).toBe(4);
+    const rows = await t.db.select().from(notificationsOutbox);
+    expect(rows).toHaveLength(4);
+    const recipients = new Set(rows.map((row) => row.recipientUserId));
+    for (const did of [
+      seeded.officerDid,
+      seeded.managerDid,
+      seeded.supervisorDid,
+      ...seeded.extraOfficerDids,
+    ]) {
+      expect(recipients.has(await t.userId(did))).toBe(true);
+    }
+    expect(
+      recipients.has(await t.userId("did:privy:notice-all-borrower")),
+    ).toBe(false);
+  });
+
+  it("writes a pool notice once per recipient, kind and subject", async () => {
+    const seeded = await seedKoperasi(t, "notice-dedupe");
+    const subjectId = crypto.randomUUID();
+    expect(await notify(seeded.koperasiId, subjectId)).toBe(3);
+    expect(await notify(seeded.koperasiId, subjectId)).toBe(0);
+    // Another kind of the same subject, or another subject, is news.
+    expect(await notify(seeded.koperasiId, subjectId, "pool_paused")).toBe(3);
+    expect(await notify(seeded.koperasiId, crypto.randomUUID())).toBe(3);
+    expect(await t.db.select().from(notificationsOutbox)).toHaveLength(9);
+  });
+
+  it("carries only ids, the kind, a plain message and the optional time and amount", async () => {
+    const seeded = await seedKoperasi(t, "notice-payload");
+    const subjectId = crypto.randomUUID();
+    await notify(seeded.koperasiId, subjectId);
+    await notify(seeded.koperasiId, crypto.randomUUID(), "pool_paused", {
+      executableAt: "2026-11-04T00:00:00.000Z",
+      amount: 5_000_000,
+    });
+    const rows = await t.db.select().from(notificationsOutbox);
+    const plain = rows.find((row) => row.subjectId === subjectId);
+    expect(plain?.payload).toEqual({
+      koperasiId: seeded.koperasiId,
+      subjectId,
+      kind: "withdrawal_requested",
+      message: POOL_MESSAGES.withdrawal_requested,
+    });
+    const timed = rows.find((row) => row.kind === "pool_paused");
+    expect(Object.keys(timed?.payload ?? {}).sort()).toEqual([
+      "amount",
+      "executableAt",
+      "kind",
+      "koperasiId",
+      "message",
+      "subjectId",
+    ]);
+    expect(timed?.payload).toMatchObject({
+      executableAt: "2026-11-04T00:00:00.000Z",
+      amount: 5_000_000,
+    });
+    for (const row of rows) {
+      const text = JSON.stringify(row.payload);
+      expect(text).not.toMatch(/did:privy|@|wallet|0x[0-9a-f]{40}/i);
+      expect(row.applicationId).toBeNull();
+      expect(row.koperasiId).toBe(seeded.koperasiId);
+    }
+    for (const message of Object.values(POOL_MESSAGES)) {
+      expect(message).not.toMatch(/wallet|token|gas|blockchain|nonce/i);
+    }
+  });
+
+  it("writes nothing for a koperasi with no one to tell", async () => {
+    expect(await notify(crypto.randomUUID(), crypto.randomUUID())).toBe(0);
+  });
+
+  it("needs a loan or a koperasi behind every notice", async () => {
+    const seeded = await seedKoperasi(t, "notice-check");
+    const recipientUserId = await t.userId(seeded.officerDid);
+    await expect(
+      t.admin.insert(notificationsOutbox).values({
+        recipientUserId,
+        kind: "pool_paused",
+        simDay: "2026-11-01",
+        payload: {},
+      }),
+    ).rejects.toSatisfy((error: unknown) =>
+      errorChain(error).includes("notifications_outbox_subject_check"),
+    );
+  });
+
+  it("lists pool notices with their koperasi and subject, and loan ones as before", async () => {
+    const seeded = await seedKoperasi(t, "notice-route");
+    const subjectId = crypto.randomUUID();
+    await notify(seeded.koperasiId, subjectId);
+    const response = await t.call(
+      seeded.officerDid,
+      "GET",
+      "/me/notifications",
+    );
+    expect(response.status).toBe(200);
+    const { notifications } = (await response.json()) as {
+      notifications: NotificationBody[];
+    };
+    expect(notifications).toHaveLength(1);
+    const [notice] = notifications;
+    expect(notice).toMatchObject({
+      koperasiId: seeded.koperasiId,
+      subjectId,
+      kind: "withdrawal_requested",
+      simDay: "2026-11-01",
+      readAt: null,
+    });
+    expect(Object.keys(notice ?? {}).sort()).toEqual([
+      "createdAt",
+      "id",
+      "kind",
+      "koperasiId",
+      "payload",
+      "readAt",
+      "simDay",
+      "subjectId",
+    ]);
+
+    const read = await t.call(
+      seeded.officerDid,
+      "POST",
+      `/me/notifications/${notice?.id}/read`,
+    );
+    expect(read.status).toBe(200);
+    const body = (await read.json()) as NotificationBody;
+    expect(body.koperasiId).toBe(seeded.koperasiId);
+    expect(body.readAt).not.toBeNull();
+    const [row] = await t.db
+      .select()
+      .from(notificationsOutbox)
+      .where(
+        and(
+          eq(notificationsOutbox.id, notice?.id ?? ""),
+          eq(notificationsOutbox.subjectId, subjectId),
+        ),
+      );
+    expect(row?.readAt).not.toBeNull();
+  });
+});

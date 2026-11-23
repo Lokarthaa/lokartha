@@ -759,6 +759,131 @@ export const signedApprovals = pgTable(
   ],
 );
 
+/** The pool-level actions the manager, supervisor and any signer approve (the contract's `Action` names). */
+export const POOL_APPROVAL_ACTIONS = [
+  "Withdraw",
+  "CancelWithdrawal",
+  "ProposeChange",
+  "CancelChange",
+  "CancelRecovery",
+] as const;
+/** What a pool-level approval is about: a withdrawal, a pending change or a recovery. */
+export const POOL_SUBJECT_KINDS = ["withdrawal", "change", "recovery"] as const;
+/** Who may sign a pool-level action: one role, any signer role, or a manager or a supervisor. */
+export const POOL_REQUIRED_ROLES = [
+  "manager",
+  "supervisor",
+  "any_signer",
+  "manager_or_supervisor",
+] as const;
+/** The pool governance's signer roles, as a signature records the one its wallet holds. */
+export const POOL_SIGNER_ROLES = ["officer", "manager", "supervisor"] as const;
+
+/**
+ * A pool-level approval the API prepared for a signer: the exact values the
+ * typed data holds. `subject_id` names the withdrawal, change or recovery row
+ * (kept without a foreign key: the three tables are different ones). `signer_role`
+ * is the role the signer was asked to sign as. The only column the app role may
+ * change afterwards is `used_at`.
+ */
+export const poolPreparedApprovals = pgTable(
+  "pool_prepared_approvals",
+  {
+    id: id(),
+    koperasiId: uuid("koperasi_id")
+      .notNull()
+      .references(() => koperasi.id),
+    subjectKind: text("subject_kind").notNull(),
+    subjectId: uuid("subject_id").notNull(),
+    action: text("action").notNull(),
+    signerUserId: uuid("signer_user_id")
+      .notNull()
+      .references(() => users.id),
+    signerRole: text("signer_role").notNull(),
+    // The typed data's `subject` and `paramsHash`, as built from the subject's row.
+    subjectHex: text("subject_hex").notNull(),
+    paramsHash: text("params_hash").notNull(),
+    // The random uint256 of the typed data, as a decimal string.
+    nonce: text("nonce").notNull(),
+    deadline: timestamp("deadline", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("pool_prepared_approvals_user_nonce_key").on(
+      t.signerUserId,
+      t.nonce,
+    ),
+    index("pool_prepared_approvals_subject_idx").on(t.subjectId, t.action),
+    check(
+      "pool_prepared_approvals_action_check",
+      inList("action", POOL_APPROVAL_ACTIONS),
+    ),
+    check(
+      "pool_prepared_approvals_subject_kind_check",
+      inList("subject_kind", POOL_SUBJECT_KINDS),
+    ),
+    check(
+      "pool_prepared_approvals_signer_role_check",
+      inList("signer_role", POOL_REQUIRED_ROLES),
+    ),
+  ],
+);
+
+/**
+ * A pool-level approval whose signature the server verified against the
+ * signer's bound wallet and their role on chain. `signer_role` is the role the
+ * wallet holds on chain. A signer's nonce is used once, here as on chain;
+ * `consumed_by_job_id` is the only column that changes, when the pool call that
+ * carries the signature is queued.
+ */
+export const poolSignedApprovals = pgTable(
+  "pool_signed_approvals",
+  {
+    id: id(),
+    koperasiId: uuid("koperasi_id")
+      .notNull()
+      .references(() => koperasi.id),
+    subjectKind: text("subject_kind").notNull(),
+    subjectId: uuid("subject_id").notNull(),
+    action: text("action").notNull(),
+    signerUserId: uuid("signer_user_id")
+      .notNull()
+      .references(() => users.id),
+    // EIP-55 checksummed.
+    signerAddress: text("signer_address").notNull(),
+    signerRole: text("signer_role").notNull(),
+    subjectHex: text("subject_hex").notNull(),
+    paramsHash: text("params_hash").notNull(),
+    nonce: text("nonce").notNull(),
+    deadline: timestamp("deadline", { withTimezone: true }).notNull(),
+    signature: text("signature").notNull(),
+    consumedByJobId: uuid("consumed_by_job_id").references(
+      () => relayerJobs.id,
+    ),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("pool_signed_approvals_signer_nonce_key").on(
+      t.signerAddress,
+      t.nonce,
+    ),
+    index("pool_signed_approvals_subject_idx").on(t.subjectId, t.action),
+    check(
+      "pool_signed_approvals_action_check",
+      inList("action", POOL_APPROVAL_ACTIONS),
+    ),
+    check(
+      "pool_signed_approvals_subject_kind_check",
+      inList("subject_kind", POOL_SUBJECT_KINDS),
+    ),
+    check(
+      "pool_signed_approvals_signer_role_check",
+      inList("signer_role", POOL_SIGNER_ROLES),
+    ),
+  ],
+);
+
 /**
  * An officer's decision on an application. Only one is open at a time: a new
  * decision, a new signed score or a reverification supersedes the open one,
@@ -1077,13 +1202,36 @@ export const COLLECTION_STAGES = [
   "written_off",
 ] as const;
 
-/** What a notification tells its recipient. */
+/** What a loan notification tells its borrower or officer. */
 export const NOTIFICATION_KINDS = [
   "reminder_due_tomorrow",
   "reminder_overdue",
   "field_visit_task",
   "restructure_option",
   "default_ready",
+] as const;
+
+/** What a pool notification tells the signers of a koperasi. */
+export const POOL_NOTIFICATION_KINDS = [
+  "withdrawal_requested",
+  "withdrawal_paid",
+  "withdrawal_blocked",
+  "withdrawal_cancelled",
+  "change_proposed",
+  "change_executed",
+  "change_cancelled",
+  "change_superseded",
+  "recovery_proposed",
+  "recovery_executed",
+  "recovery_cancelled",
+  "pool_paused",
+  "pool_unpaused",
+] as const;
+
+/** Every kind a notification can have, loan and pool. */
+export const ALL_NOTIFICATION_KINDS = [
+  ...NOTIFICATION_KINDS,
+  ...POOL_NOTIFICATION_KINDS,
 ] as const;
 
 /**
@@ -1142,10 +1290,13 @@ export const collectionCaseEvents = pgTable(
 );
 
 /**
- * What the simulated day tells people, for a front end to show. `payload`
- * holds the loan's id, its days past due, its stage and a short message: no
- * names, amounts or other personal data. One row per recipient, loan, kind and
- * day, so running a day again writes nothing twice.
+ * What the simulated day, and the pool, tell people, for a front end to show.
+ * A loan notice (`application_id`) holds the loan's id, its days past due, its
+ * stage and a short message; one row per recipient, loan, kind and day, so
+ * running a day again writes nothing twice. A pool notice (`koperasi_id`,
+ * `subject_id`) holds the koperasi and subject ids, the kind, a short message
+ * and optionally the time it can run and its amount; one row per recipient,
+ * kind and subject. Neither holds names or other personal data.
  */
 export const notificationsOutbox = pgTable(
   "notifications_outbox",
@@ -1154,9 +1305,10 @@ export const notificationsOutbox = pgTable(
     recipientUserId: uuid("recipient_user_id")
       .notNull()
       .references(() => users.id),
-    applicationId: uuid("application_id")
-      .notNull()
-      .references(() => applications.id),
+    applicationId: uuid("application_id").references(() => applications.id),
+    koperasiId: uuid("koperasi_id").references(() => koperasi.id),
+    // The withdrawal, change or recovery a pool notice is about.
+    subjectId: uuid("subject_id"),
     kind: text("kind").notNull(),
     simDay: date("sim_day", { mode: "string" }).notNull(),
     payload: jsonb("payload").notNull(),
@@ -1174,9 +1326,16 @@ export const notificationsOutbox = pgTable(
       t.recipientUserId,
       t.createdAt,
     ),
+    uniqueIndex("notifications_outbox_pool_notice_key")
+      .on(t.recipientUserId, t.kind, t.subjectId)
+      .where(sql`${t.subjectId} is not null`),
     check(
       "notifications_outbox_kind_check",
-      inList("kind", NOTIFICATION_KINDS),
+      inList("kind", ALL_NOTIFICATION_KINDS),
+    ),
+    check(
+      "notifications_outbox_subject_check",
+      sql`${t.applicationId} is not null or ${t.koperasiId} is not null`,
     ),
   ],
 );
