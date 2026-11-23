@@ -439,8 +439,8 @@ describe.skipIf(skip)("the simulated day of a loan", () => {
       (row) => row.status === "minting",
     );
     expect(live?.amount).toBe(installment - half);
-    const [refund] = await ledgerOf("sales_refund");
-    expect(refund).toMatchObject({
+    const [credit] = await ledgerOf("sales_refund");
+    expect(credit).toMatchObject({
       amount: half,
       relayerJobId: null,
       qrisSalesId: null,
@@ -486,8 +486,8 @@ describe.skipIf(skip)("the simulated day of a loan", () => {
       refunded: installment,
       failed: [],
     });
-    const [refund] = await ledgerOf("sales_refund");
-    expect(refund?.amount).toBe(installment);
+    const [credit] = await ledgerOf("sales_refund");
+    expect(credit?.amount).toBe(installment);
     const [sales] = await flow.t.db.select().from(qrisSales);
     expect(await balanceOf(applied)).toBe(
       principal + (sales?.income ?? 0) - due + installment,
@@ -501,39 +501,61 @@ describe.skipIf(skip)("the simulated day of a loan", () => {
       ),
     ).toHaveLength(0);
     await assertLedgerConsistent(flow.t.db);
+
+    // Settled: a paid-off loan is not looked at again, so no chain read is made for it.
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    const broken = {
+      ...flow.clients.public,
+      readContract: async () => {
+        throw new Error("rpc down");
+      },
+    } as unknown as PublicClient;
+    expect(await runSimDay({ ...deps(), client: broken })).toMatchObject({
+      loans: 0,
+      refunded: 0,
+      failed: [],
+    });
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 
-  it("takes a sales_refund only for a rejected split, as much as no live split took over", async () => {
+  /** A `sales_refund` entry put straight to the ledger, for what the database lets through. */
+  const refund = async (
+    amount: number,
+    repaymentId: string | undefined,
+  ): Promise<string> => {
+    const [account] = (await flow.t.db.select().from(fiatAccounts)).filter(
+      (row) => row.ownerKind === "borrower",
+    );
+    if (!account) throw new Error("no borrower account");
+    return flow.t.db
+      .insert(fiatLedger)
+      .values({
+        accountId: account.id,
+        kind: "sales_refund",
+        amount,
+        balanceAfter: account.balance + amount,
+        repaymentId,
+        idempotencyKey: `refund:${Math.random()}`,
+      })
+      .then(
+        () => "accepted",
+        (error: unknown) => errorChain(error),
+      );
+  };
+  const NOT_OWED = "a sales_refund entry must give the borrower back";
+
+  it("takes a sales_refund only for a reverted split, as much as no live split took over", async () => {
     const { applied } = await flow.activeLoan("day-refund-guard");
     await setSplitBps(10_000, applied);
     const installment = fromUnits(
       (await flow.loanOf(applied)).weeklyInstallment,
     );
     await runDay();
-    const [account] = (await flow.t.db.select().from(fiatAccounts)).filter(
-      (row) => row.ownerKind === "borrower",
-    );
     const [split] = await flow.t.db.select().from(repayments);
-    if (!account || !split) throw new Error("no split");
-    const refund = (amount: number, repaymentId: string | undefined) =>
-      flow.t.db
-        .insert(fiatLedger)
-        .values({
-          accountId: account.id,
-          kind: "sales_refund",
-          amount,
-          balanceAfter: account.balance + amount,
-          repaymentId,
-          idempotencyKey: `refund:${Math.random()}`,
-        })
-        .then(
-          () => "accepted",
-          (error: unknown) => errorChain(error),
-        );
+    if (!split) throw new Error("no split");
     // The split is still on its way: nothing is owed back.
-    expect(await refund(installment, split.id)).toContain(
-      "a sales_refund entry must give the borrower back",
-    );
+    expect(await refund(installment, split.id)).toContain(NOT_OWED);
     expect(await refund(installment, undefined)).toContain(
       "fiat_ledger_refund_check",
     );
@@ -543,16 +565,75 @@ describe.skipIf(skip)("the simulated day of a loan", () => {
       .update(repayments)
       .set({ status: "rejected" })
       .where(eq(repayments.id, split.id));
-    expect(await refund(installment + 1, split.id)).toContain(
-      "a sales_refund entry must give the borrower back",
-    );
-    expect(await refund(installment - 1, split.id)).toContain(
-      "a sales_refund entry must give the borrower back",
-    );
+    expect(await refund(installment + 1, split.id)).toContain(NOT_OWED);
+    expect(await refund(installment - 1, split.id)).toContain(NOT_OWED);
     expect(await refund(installment, split.id)).toBe("accepted");
     expect(await refund(installment, split.id)).toContain(
       "fiat_ledger_repayment_id_unique",
     );
+  });
+
+  it("refuses a refund of a split the chain took, though it is marked rejected", async () => {
+    const { applied } = await flow.activeLoan("day-refund-relabel");
+    await setSplitBps(10_000, applied);
+    const installment = fromUnits(
+      (await flow.loanOf(applied)).weeklyInstallment,
+    );
+    await runDay();
+    await flow.drainAll();
+    const [split] = await flow.t.db.select().from(repayments);
+    if (!split) throw new Error("no split");
+    expect(split.status).toBe("settled");
+    await flow.t.admin
+      .update(repayments)
+      .set({ status: "rejected" })
+      .where(eq(repayments.id, split.id));
+    expect(await refund(installment, split.id)).toContain(NOT_OWED);
+    expect(await refund(1, split.id)).toContain(NOT_OWED);
+    expect(await ledgerOf("sales_refund")).toHaveLength(0);
+  });
+
+  it("never gives back more of a day's split than it took, whichever of its rejected splits is cited", async () => {
+    const { applied } = await flow.activeLoan("day-refund-chain");
+    await setSplitBps(10_000, applied);
+    const installment = fromUnits(
+      (await flow.loanOf(applied)).weeklyInstallment,
+    );
+    const half = Math.floor(installment / 2);
+    // S1 is rejected; the borrower pays half the week; S2 takes the other half over.
+    await runDay();
+    await rejectSplit();
+    expect((await pay(applied, half)).status).toBe(202);
+    await flow.drainAll();
+    expect(await json<SimDayResult>(await runDay())).toMatchObject({
+      repaymentsQueued: 1,
+      refunded: half,
+    });
+    // S2 is rejected too, and S3 takes all of it over: nothing more is owed.
+    await rejectSplit();
+    expect(await json<SimDayResult>(await runDay())).toMatchObject({
+      repaymentsQueued: 1,
+      refunded: 0,
+    });
+    const rejected = await rejectedOf();
+    const first = rejected.find((row) => row.amount === installment);
+    const second = rejected.find((row) => row.amount === installment - half);
+    if (!first || !second) throw new Error("no rejected splits");
+
+    expect(await ledgerOf("sales_refund")).toHaveLength(1);
+    // S1 was refunded once; S2 cannot be claimed for what S1 already gave back or S3 holds.
+    expect(await refund(half, first.id)).toContain(
+      "fiat_ledger_repayment_id_unique",
+    );
+    expect(await refund(1, second.id)).toContain(NOT_OWED);
+    expect(await refund(installment - half, second.id)).toContain(NOT_OWED);
+
+    await flow.drainAll();
+    expect((await flow.loanOf(applied)).paid).toBe(toUnits(installment));
+    expect(await escrowOf(applied)).toBe(
+      fromUnits(await flow.idleCash(applied.pool)),
+    );
+    await assertLedgerConsistent(flow.t.db);
   });
 
   it("goes on with the other loans when one loan's day fails", async () => {
@@ -576,11 +657,56 @@ describe.skipIf(skip)("the simulated day of a loan", () => {
     expect(warn).toHaveBeenCalledWith("sim_day_loan_failed", {
       applicationId: applied.applicationId,
       reason: "Error",
+      message: "rpc down",
     });
     warn.mockRestore();
     // Nothing was booked, so the next run sells the day.
     expect(await flow.t.db.select().from(qrisSales)).toHaveLength(0);
     expect(await runSimDay(deps())).toMatchObject({ loans: 1, failed: [] });
+  });
+
+  it("sells the day even when settling a rejected split fails, and settles it on the next run", async () => {
+    const { applied } = await flow.activeLoan("day-refund-failure");
+    await setSplitBps(10_000, applied);
+    await runDay();
+    await rejectSplit();
+    const next = await flow.t.call(ADMIN_DID, "POST", "/admin/sim/advance", {
+      days: 1,
+    });
+    expect(next.status).toBe(200);
+
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    // The chain answers the settling's read with an error, and every read after it.
+    const real = flow.clients.public;
+    let reads = 0;
+    const flaky = {
+      ...real,
+      readContract: async (args: unknown) => {
+        reads += 1;
+        if (reads === 1) throw new Error("rpc down");
+        return (
+          real.readContract as unknown as (args: unknown) => Promise<unknown>
+        )(args);
+      },
+    } as unknown as PublicClient;
+    const result = await runSimDay({ ...deps(), client: flaky });
+    expect(result).toMatchObject({ loans: 1, refunded: 0, failed: [] });
+    expect(warn).toHaveBeenCalledWith("sim_day_refund_failed", {
+      applicationId: applied.applicationId,
+      reason: "Error",
+      message: "rpc down",
+    });
+    warn.mockRestore();
+    expect(await flow.t.db.select().from(qrisSales)).toHaveLength(2);
+    expect(await ledgerOf("sales_refund")).toHaveLength(0);
+
+    // The next run settles it.
+    expect(await runSimDay(deps())).toMatchObject({
+      loans: 0,
+      failed: [],
+    });
+    await flow.drainAll();
+    await assertLedgerConsistent(flow.t.db);
   });
 
   it("sells every day of an advance that runs the days", async () => {
