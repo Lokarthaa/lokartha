@@ -112,6 +112,7 @@ export {
   generatePersona,
   mulberry32,
   PERSONA_APPLICATION_DATE,
+  PERSONA_CATALOG,
   PERSONA_IDS,
   type PersonaData,
   type PersonaId,

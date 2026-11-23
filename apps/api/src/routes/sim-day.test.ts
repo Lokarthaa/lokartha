@@ -9,6 +9,7 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from "vitest";
 import { loanIdOf } from "../chain/ids";
 import {
@@ -21,6 +22,7 @@ import {
   repayments,
 } from "../db/schema";
 import { assertLedgerConsistent } from "../fiat/ledger";
+import { logger } from "../logger";
 import { qrisSalesFor } from "../services/qris-split";
 import { runSimDay, type SimDayResult } from "../services/sim-day";
 import { ADMIN_DID } from "../test/app";
@@ -42,7 +44,7 @@ const DEFAULTED = 9;
 
 interface Advanced {
   nowMs: number;
-  day: SimDayResult;
+  days: SimDayResult[];
 }
 
 describe.skipIf(skip)("the simulated day of a loan", () => {
@@ -88,7 +90,10 @@ describe.skipIf(skip)("the simulated day of a loan", () => {
       { days: 1 },
     );
     expect(response.status).toBe(200);
-    return (await json<Advanced>(response)).day;
+    const [day, ...more] = (await json<Advanced>(response)).days;
+    expect(more).toEqual([]);
+    if (!day) throw new Error("no day ran");
+    return day;
   };
   const setSplitBps = (bps: number, applied: Applied) =>
     flow.t.admin
@@ -113,7 +118,7 @@ describe.skipIf(skip)("the simulated day of a loan", () => {
           ),
         )
     )[0]?.balance;
-  const ledgerOf = (kind: "sales_income" | "repayment_qris") =>
+  const ledgerOf = (kind: "sales_income" | "sales_refund" | "repayment_qris") =>
     flow.t.db.select().from(fiatLedger).where(eq(fiatLedger.kind, kind));
   const pay = (applied: Applied, amount: number) =>
     flow.t.call(
@@ -145,6 +150,8 @@ describe.skipIf(skip)("the simulated day of a loan", () => {
       loans: 1,
       repaymentsQueued: 1,
       incomeCredited: income,
+      refunded: 0,
+      failed: [],
     });
 
     const [sales] = await flow.t.db.select().from(qrisSales);
@@ -210,6 +217,8 @@ describe.skipIf(skip)("the simulated day of a loan", () => {
       loans: 1,
       repaymentsQueued: 1,
       incomeCredited: income,
+      refunded: 0,
+      failed: [],
     });
   });
 
@@ -239,6 +248,8 @@ describe.skipIf(skip)("the simulated day of a loan", () => {
       loans: 1,
       repaymentsQueued: 0,
       incomeCredited: gross,
+      refunded: 0,
+      failed: [],
     });
     expect(await flow.t.db.select().from(repayments)).toHaveLength(1);
     const days = await flow.t.db.select().from(qrisSales);
@@ -283,6 +294,8 @@ describe.skipIf(skip)("the simulated day of a loan", () => {
       loans: 0,
       repaymentsQueued: 0,
       incomeCredited: 0,
+      refunded: 0,
+      failed: [],
     });
     expect(await count()).toEqual(before);
   });
@@ -329,13 +342,278 @@ describe.skipIf(skip)("the simulated day of a loan", () => {
       loans: 1,
       repaymentsQueued: 0,
       incomeCredited: sales?.gross,
+      refunded: 0,
+      failed: [],
     });
     expect(sales?.split).toBe(0);
     expect(await flow.t.db.select().from(repayments)).toHaveLength(0);
     expect(await ledgerOf("sales_income")).toHaveLength(1);
   });
 
-  it("repays a whole loan from splits and manual payments out of the sales income", async () => {
+  /**
+   * The chain refuses the split's mint: its job is marked reverted, as the
+   * relayer does for a transaction that reverted, and nothing reaches the chain.
+   */
+  async function rejectSplit(): Promise<void> {
+    const split = (await flow.t.db.select().from(repayments)).find(
+      (row) => row.source === "qris_split" && row.status === "minting",
+    );
+    if (!split?.relayerJobId) throw new Error("no split on its way");
+    await flow.t.admin
+      .update(relayerJobs)
+      .set({ status: "reverted" })
+      .where(eq(relayerJobs.id, split.relayerJobId));
+  }
+  const rejectedOf = async () =>
+    (await flow.t.db.select().from(repayments)).filter(
+      (row) => row.status === "rejected",
+    );
+
+  it("queues a rejected split again, for the same day, on the next run", async () => {
+    const { applied, principal } = await flow.activeLoan("day-requeue");
+    await setSplitBps(10_000, applied);
+    const installment = fromUnits(
+      (await flow.loanOf(applied)).weeklyInstallment,
+    );
+    const first = await json<SimDayResult>(await runDay());
+    await rejectSplit();
+    // The chain took nothing; the run settles the rejected split, though the day is booked.
+
+    const again = await json<SimDayResult>(await runDay());
+    expect(again).toEqual({
+      day: first.day,
+      loans: 0,
+      repaymentsQueued: 1,
+      incomeCredited: 0,
+      refunded: 0,
+      failed: [],
+    });
+    const rows = await flow.t.db.select().from(repayments);
+    expect(rows.map((row) => row.status).sort()).toEqual([
+      "minting",
+      "rejected",
+    ]);
+    const [live] = rows.filter((row) => row.status === "minting");
+    expect(live).toMatchObject({
+      source: "qris_split",
+      amount: installment,
+      simDay: (await rejectedOf())[0]?.simDay,
+    });
+    // Run again: the replacement is live, nothing more is done.
+    expect(await json<SimDayResult>(await runDay())).toMatchObject({
+      repaymentsQueued: 0,
+      refunded: 0,
+    });
+
+    await flow.drainAll();
+    expect((await flow.loanOf(applied)).paid).toBe(toUnits(installment));
+    expect(await ledgerOf("sales_refund")).toHaveLength(0);
+    const [sales] = await flow.t.db.select().from(qrisSales);
+    expect(await balanceOf(applied)).toBe(principal + (sales?.income ?? 0));
+    expect(await escrowOf(applied)).toBe(
+      fromUnits(await flow.idleCash(applied.pool)),
+    );
+    await assertLedgerConsistent(flow.t.db);
+  });
+
+  it("gives back to the borrower the part of a rejected split the loan no longer takes", async () => {
+    const { applied, principal } = await flow.activeLoan("day-refund-part");
+    await setSplitBps(10_000, applied);
+    const installment = fromUnits(
+      (await flow.loanOf(applied)).weeklyInstallment,
+    );
+    await runDay();
+    await rejectSplit();
+    // The borrower pays half of the week themselves meanwhile.
+    const half = Math.floor(installment / 2);
+    expect((await pay(applied, half)).status).toBe(202);
+    await flow.drainAll();
+
+    const result = await json<SimDayResult>(await runDay());
+    expect(result).toMatchObject({
+      repaymentsQueued: 1,
+      refunded: half,
+      failed: [],
+    });
+    const [live] = (await flow.t.db.select().from(repayments)).filter(
+      (row) => row.status === "minting",
+    );
+    expect(live?.amount).toBe(installment - half);
+    const [refund] = await ledgerOf("sales_refund");
+    expect(refund).toMatchObject({
+      amount: half,
+      relayerJobId: null,
+      qrisSalesId: null,
+      repaymentId: (await rejectedOf())[0]?.id,
+    });
+    await flow.drainAll();
+    expect((await flow.loanOf(applied)).paid).toBe(toUnits(installment));
+    const [sales] = await flow.t.db.select().from(qrisSales);
+    expect(await balanceOf(applied)).toBe(
+      principal + (sales?.income ?? 0) - half + half,
+    );
+    expect(await escrowOf(applied)).toBe(
+      fromUnits(await flow.idleCash(applied.pool)),
+    );
+    // A second run refunds nothing more.
+    expect(await json<SimDayResult>(await runDay())).toMatchObject({
+      repaymentsQueued: 0,
+      refunded: 0,
+    });
+    expect(await ledgerOf("sales_refund")).toHaveLength(1);
+    await assertLedgerConsistent(flow.t.db);
+  });
+
+  it("refunds a rejected split whole when the loan was paid off meanwhile", async () => {
+    const { applied, principal } = await flow.activeLoan("day-refund-whole");
+    await setSplitBps(10_000, applied);
+    const installment = fromUnits(
+      (await flow.loanOf(applied)).weeklyInstallment,
+    );
+    await runDay();
+    await rejectSplit();
+    // The borrower pays the whole loan off.
+    const due = fromUnits((await flow.loanOf(applied)).totalDue);
+    expect((await pay(applied, due)).status).toBe(202);
+    await flow.drainAll();
+    expect((await flow.loanOf(applied)).status).toBe(REPAID);
+    expect(await flow.dbStatus(applied)).toBe("repaid");
+
+    const result = await json<SimDayResult>(await runDay());
+    expect(result).toMatchObject({
+      loans: 0,
+      repaymentsQueued: 0,
+      refunded: installment,
+      failed: [],
+    });
+    const [refund] = await ledgerOf("sales_refund");
+    expect(refund?.amount).toBe(installment);
+    const [sales] = await flow.t.db.select().from(qrisSales);
+    expect(await balanceOf(applied)).toBe(
+      principal + (sales?.income ?? 0) - due + installment,
+    );
+    expect(await escrowOf(applied)).toBe(
+      fromUnits(await flow.idleCash(applied.pool)),
+    );
+    expect(
+      (await flow.t.db.select().from(repayments)).filter(
+        (row) => row.status === "minting",
+      ),
+    ).toHaveLength(0);
+    await assertLedgerConsistent(flow.t.db);
+  });
+
+  it("takes a sales_refund only for a rejected split, as much as no live split took over", async () => {
+    const { applied } = await flow.activeLoan("day-refund-guard");
+    await setSplitBps(10_000, applied);
+    const installment = fromUnits(
+      (await flow.loanOf(applied)).weeklyInstallment,
+    );
+    await runDay();
+    const [account] = (await flow.t.db.select().from(fiatAccounts)).filter(
+      (row) => row.ownerKind === "borrower",
+    );
+    const [split] = await flow.t.db.select().from(repayments);
+    if (!account || !split) throw new Error("no split");
+    const refund = (amount: number, repaymentId: string | undefined) =>
+      flow.t.db
+        .insert(fiatLedger)
+        .values({
+          accountId: account.id,
+          kind: "sales_refund",
+          amount,
+          balanceAfter: account.balance + amount,
+          repaymentId,
+          idempotencyKey: `refund:${Math.random()}`,
+        })
+        .then(
+          () => "accepted",
+          (error: unknown) => errorChain(error),
+        );
+    // The split is still on its way: nothing is owed back.
+    expect(await refund(installment, split.id)).toContain(
+      "a sales_refund entry must give the borrower back",
+    );
+    expect(await refund(installment, undefined)).toContain(
+      "fiat_ledger_refund_check",
+    );
+    // Rejected, only the whole of it is owed, never more or less.
+    await rejectSplit();
+    await flow.t.admin
+      .update(repayments)
+      .set({ status: "rejected" })
+      .where(eq(repayments.id, split.id));
+    expect(await refund(installment + 1, split.id)).toContain(
+      "a sales_refund entry must give the borrower back",
+    );
+    expect(await refund(installment - 1, split.id)).toContain(
+      "a sales_refund entry must give the borrower back",
+    );
+    expect(await refund(installment, split.id)).toBe("accepted");
+    expect(await refund(installment, split.id)).toContain(
+      "fiat_ledger_repayment_id_unique",
+    );
+  });
+
+  it("goes on with the other loans when one loan's day fails", async () => {
+    const { applied } = await flow.activeLoan("day-failure");
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    const broken = {
+      ...flow.clients.public,
+      readContract: async () => {
+        throw new Error("rpc down");
+      },
+    } as unknown as PublicClient;
+    const result = await runSimDay({ ...deps(), client: broken });
+    expect(result).toEqual({
+      day: today(),
+      loans: 0,
+      repaymentsQueued: 0,
+      incomeCredited: 0,
+      refunded: 0,
+      failed: [applied.applicationId],
+    });
+    expect(warn).toHaveBeenCalledWith("sim_day_loan_failed", {
+      applicationId: applied.applicationId,
+      reason: "Error",
+    });
+    warn.mockRestore();
+    // Nothing was booked, so the next run sells the day.
+    expect(await flow.t.db.select().from(qrisSales)).toHaveLength(0);
+    expect(await runSimDay(deps())).toMatchObject({ loans: 1, failed: [] });
+  });
+
+  it("sells every day of an advance that runs the days", async () => {
+    const { applied } = await flow.activeLoan("day-span");
+    const response = await flow.t.call(
+      ADMIN_DID,
+      "POST",
+      "/admin/sim/advance?runDay=true",
+      { days: 7 },
+    );
+    expect(response.status).toBe(200);
+    const { days } = await json<Advanced>(response);
+    expect(days).toHaveLength(7);
+    expect(days.every((run) => run.loans === 1)).toBe(true);
+    const sold = await flow.t.db.select().from(qrisSales);
+    expect(sold).toHaveLength(7);
+    expect(new Set(sold.map((row) => row.simDay)).size).toBe(7);
+    expect(
+      sold.every((row) => row.applicationId === applied.applicationId),
+    ).toBe(true);
+    const runs = await flow.t.db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.action, "sim.day_run"));
+    expect(runs).toHaveLength(7);
+    await flow.drainAll();
+    expect(await escrowOf(applied)).toBe(
+      fromUnits(await flow.idleCash(applied.pool)),
+    );
+    await assertLedgerConsistent(flow.t.db);
+  });
+
+  it("repays a whole loan from splits and manual payments funded by the principal and the sales income", async () => {
     const { applied, principal } = await flow.activeLoan("day-e2e");
     // A small share: the weeks' installments need the borrower's own payments too.
     await setSplitBps(300, applied);
@@ -365,6 +643,8 @@ describe.skipIf(skip)("the simulated day of a loan", () => {
     expect(loan.paid).toBe(loan.totalDue);
     expect(await flow.dbStatus(applied)).toBe("repaid");
     expect(manual).toBeGreaterThan(0);
+    // Everything the borrower paid came out of the account the principal and the income filled.
+    expect(manual).toBeLessThanOrEqual(principal + income);
 
     const payments = await flow.t.db.select().from(repayments);
     expect(payments.every((row) => row.status === "settled")).toBe(true);

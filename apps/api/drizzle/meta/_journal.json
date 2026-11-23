@@ -232,6 +232,13 @@
       "when": 1795398189305,
       "tag": "0032_qris_sales",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1795400420788,
+      "tag": "0033_qris_refunds",
+      "breakpoints": true
     }
   ]
 }

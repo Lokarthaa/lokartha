@@ -117,6 +117,8 @@ describe("POST /admin/sim/advance", () => {
       loans: 0,
       repaymentsQueued: 0,
       incomeCredited: 0,
+      refunded: 0,
+      failed: [],
     });
     const rows = await t.db
       .select()
@@ -128,6 +130,8 @@ describe("POST /admin/sim/advance", () => {
       loans: 0,
       repaymentsQueued: 0,
       incomeCredited: 0,
+      refunded: 0,
+      failed: [],
     });
   });
 
@@ -137,26 +141,43 @@ describe("POST /admin/sim/advance", () => {
       "nowMs",
       "offsetMs",
     ]);
+    // A span is walked a day at a time, the hours left over as a last step.
     const response = await t.call(
       ADMIN_DID,
       "POST",
       "/admin/sim/advance?runDay=true",
-      { days: 1 },
+      { days: 2, hours: 5 },
     );
     expect(response.status).toBe(200);
-    expect(
-      ((await response.json()) as Advanced & { day: unknown }).day,
-    ).toEqual({
+    const { days, offsetMs } = (await response.json()) as Advanced & {
+      days: { day: string }[];
+    };
+    expect(days.map((run) => run.day)).toEqual([
+      "2026-11-23",
+      "2026-11-24",
+      "2026-11-24",
+    ]);
+    expect(offsetMs).toBe(DAY_MS + 2 * DAY_MS + 5 * HOUR_MS);
+    expect(days[0]).toEqual({
       day: "2026-11-23",
       loans: 0,
       repaymentsQueued: 0,
       incomeCredited: 0,
+      refunded: 0,
+      failed: [],
     });
+    const advances = await t.db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.action, "sim.clock_advanced"));
+    expect(
+      advances.map((row) => (row.meta as { ms: number }).ms).sort(),
+    ).toEqual([DAY_MS, DAY_MS, DAY_MS, 5 * HOUR_MS].sort());
     const rows = await t.db
       .select()
       .from(auditLog)
       .where(eq(auditLog.action, "sim.day_run"));
-    expect(rows).toHaveLength(1);
+    expect(rows).toHaveLength(3);
 
     const bad = await t.call(
       ADMIN_DID,

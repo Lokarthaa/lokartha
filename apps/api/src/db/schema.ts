@@ -837,6 +837,7 @@ export const FIAT_LEDGER_KINDS = [
   "repayment_va",
   "repayment_qris",
   "sales_income",
+  "sales_refund",
 ] as const;
 export const REPAYMENT_SOURCES = ["va_manual", "qris_split"] as const;
 export const REPAYMENT_STATUSES = ["minting", "settled", "rejected"] as const;
@@ -886,8 +887,9 @@ export const fiatAccounts = pgTable(
  * event that justifies it, and an idempotency key that makes it happen once.
  * The legs of one job sum to zero, except the single credits whose cash
  * arrives from outside the ledger: a deposit (the bank, recorded in
- * `fiat_deposits`), a QRIS split (the shop's sales) and `sales_income` (the
- * rest of those sales, credited to the borrower and recorded in `qris_sales`).
+ * `fiat_deposits`), a QRIS split (the shop's sales), `sales_income` (the rest
+ * of those sales, credited to the borrower and recorded in `qris_sales`) and
+ * `sales_refund` (a split the chain rejected, given back to the borrower).
  */
 export const fiatLedger = pgTable(
   "fiat_ledger",
@@ -901,12 +903,16 @@ export const fiatLedger = pgTable(
     kind: text("kind").notNull(),
     amount: bigint("amount", { mode: "number" }).notNull(),
     balanceAfter: bigint("balance_after", { mode: "number" }).notNull(),
-    /** The confirmed job that justifies the entry; none for `sales_income`, which cites `qrisSalesId`. */
+    /** The confirmed job that justifies the entry; none for `sales_income` and `sales_refund`, which cite their own source. */
     relayerJobId: uuid("relayer_job_id").references(() => relayerJobs.id),
     /** The day's sales that `sales_income` credits; set for that kind only. */
     qrisSalesId: uuid("qris_sales_id")
       .unique()
       .references(() => qrisSales.id),
+    /** The rejected split that `sales_refund` gives back to the borrower; set for that kind only, once per split. */
+    repaymentId: uuid("repayment_id")
+      .unique()
+      .references(() => repayments.id),
     idempotencyKey: text("idempotency_key").notNull().unique(),
     createdAt: createdAt(),
   },
@@ -915,11 +921,15 @@ export const fiatLedger = pgTable(
     check("fiat_ledger_amount_check", sql`${t.amount} <> 0`),
     check(
       "fiat_ledger_job_check",
-      sql`(${t.kind} = 'sales_income') = (${t.relayerJobId} is null)`,
+      sql`(${t.kind} in ('sales_income', 'sales_refund')) = (${t.relayerJobId} is null)`,
     ),
     check(
       "fiat_ledger_sales_check",
       sql`(${t.kind} = 'sales_income') = (${t.qrisSalesId} is not null)`,
+    ),
+    check(
+      "fiat_ledger_refund_check",
+      sql`(${t.kind} = 'sales_refund') = (${t.repaymentId} is not null)`,
     ),
     // One leg per account for a job: a job moves each account once.
     unique("fiat_ledger_job_account_key").on(t.relayerJobId, t.accountId),
@@ -931,7 +941,8 @@ export const fiatLedger = pgTable(
  * One simulated day of a loan's QRIS sales (`gross`, whole rupiah): `split`
  * goes to the pool as a repayment and `income` is credited to the borrower's
  * account (`sales_income`). At most one row per loan and day, which is what
- * makes running a day twice change nothing.
+ * makes running a day twice change nothing. This path exists only on
+ * simulation deployments: the sales are synthetic, so `gross` is bounded.
  */
 export const qrisSales = pgTable(
   "qris_sales",
@@ -952,6 +963,7 @@ export const qrisSales = pgTable(
       "qris_sales_amounts_check",
       sql`${t.split} >= 0 and ${t.income} >= 0 and ${t.gross} = ${t.split} + ${t.income}`,
     ),
+    check("qris_sales_gross_check", sql`${t.gross} between 0 and 100000000`),
   ],
 );
 
@@ -1009,7 +1021,7 @@ export const simClock = pgTable(
 /**
  * A payment towards a loan. `va_manual` is the borrower paying from their
  * Rupiah account; `qris_split` is the share of a simulated day's QRIS sales
- * (at most one per loan and simulated day). Either one is minted to the pool
+ * (at most one live one per loan and simulated day). Either one is minted to the pool
  * under `payment_ref` = `keccak256(utf8("repay:" + id))`, and the ledger moves
  * only when that job is confirmed: a `minting` payment holds nothing yet, but
  * a manual one counts against the borrower's available balance.
@@ -1037,9 +1049,10 @@ export const repayments = pgTable(
       "repayments_sim_day_check",
       sql`(${t.source} = 'qris_split') = (${t.simDay} is not null)`,
     ),
+    // One live split per loan and day: a rejected one is replaced, not blocked.
     uniqueIndex("repayments_qris_day_key")
       .on(t.applicationId, t.source, t.simDay)
-      .where(sql`${t.source} = 'qris_split'`),
+      .where(sql`${t.source} = 'qris_split' and ${t.status} <> 'rejected'`),
     index("repayments_application_idx").on(t.applicationId, t.status),
   ],
 );

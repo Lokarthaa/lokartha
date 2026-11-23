@@ -93,10 +93,36 @@ export function simRoutes(deps: {
         loans: result.loans,
         repaymentsQueued: result.repaymentsQueued,
         incomeCredited: result.incomeCredited,
+        refunded: result.refunded,
+        failed: result.failed,
       },
     });
     return result;
   }
+
+  /** Moves the clock, and on a local chain its block time, forward by `ms`. */
+  async function step(c: Context<AppEnv>, ms: number): Promise<number> {
+    const db = c.var.db;
+    const offsetMs = await db.transaction(async (tx) => {
+      const offset = await clock.advance(tx, ms);
+      await audit(tx, {
+        actorUserId: c.var.user.id,
+        action: "sim.clock_advanced",
+        objectType: "sim_clock",
+        objectId: "1",
+        meta: { ms },
+      });
+      return offset;
+    });
+    await clock.refresh();
+    if (local) await onChain(() => increaseChainTime(client, ms / 1000));
+    return offsetMs;
+  }
+
+  const reconcile = (c: Context<AppEnv>): Promise<void> =>
+    local
+      ? onChain(() => reconcileSimChain({ db: c.var.db, clock, client }))
+      : Promise.resolve();
 
   return new Hono<AppEnv>()
     .post("/admin/sim/advance", limitBody(), limiter, async (c) => {
@@ -106,33 +132,30 @@ export function simRoutes(deps: {
       const body = await parseBody(c, Advance);
       const ms = (body.days ?? 0) * DAY_MS + (body.hours ?? 0) * HOUR_MS;
       if (ms <= 0) throw new InvalidRequest();
-      const db = c.var.db;
       return serialized(async () => {
-        if (local)
-          await onChain(() => reconcileSimChain({ db, clock, client }));
-        const offsetMs = await db.transaction(async (tx) => {
-          const offset = await clock.advance(tx, ms);
-          await audit(tx, {
-            actorUserId: c.var.user.id,
-            action: "sim.clock_advanced",
-            objectType: "sim_clock",
-            objectId: "1",
-            meta: { ms },
-          });
-          return offset;
-        });
-        await clock.refresh();
-        if (local) await onChain(() => increaseChainTime(client, ms / 1000));
-        const day = runDay.data === "true" ? await dayRun(c) : undefined;
-        return c.json({
-          nowMs: clock.nowMs(),
-          offsetMs,
-          ...(day ? { day } : {}),
-        });
+        await reconcile(c);
+        if (runDay.data !== "true") {
+          const offsetMs = await step(c, ms);
+          return c.json({ nowMs: clock.nowMs(), offsetMs });
+        }
+        // One day at a time, so no day of the span goes unsold; the hours
+        // left over make a last, shorter step.
+        const days: SimDayResult[] = [];
+        let offsetMs = 0;
+        for (let left = ms; left > 0; left -= DAY_MS) {
+          offsetMs = await step(c, Math.min(DAY_MS, left));
+          days.push(await dayRun(c));
+        }
+        return c.json({ nowMs: clock.nowMs(), offsetMs, days });
       });
     })
     .post("/admin/sim/day", limitBody(), limiter, async (c) => {
       requireSimAdmin(c);
-      return c.json(await serialized(() => dayRun(c)));
+      return c.json(
+        await serialized(async () => {
+          await reconcile(c);
+          return dayRun(c);
+        }),
+      );
     });
 }

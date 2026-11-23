@@ -18,12 +18,26 @@ export type AccountOwner =
 
 /**
  * What justifies an entry: the confirmed relayer job whose receipt carries
- * its event, or, for `sales_income` alone (money from the shop's own
- * customers, which the chain never sees), the day's sales it credits.
+ * its event, or, for the kinds whose money the chain never sees, the record
+ * of where it came from: the day's sales a `sales_income` credits, or the
+ * rejected split a `sales_refund` gives back.
  */
 export type Citation =
-  | { relayerJobId: string; qrisSalesId?: undefined }
-  | { qrisSalesId: string; relayerJobId?: undefined };
+  | {
+      relayerJobId: string;
+      qrisSalesId?: undefined;
+      repaymentId?: undefined;
+    }
+  | {
+      qrisSalesId: string;
+      relayerJobId?: undefined;
+      repaymentId?: undefined;
+    }
+  | {
+      repaymentId: string;
+      relayerJobId?: undefined;
+      qrisSalesId?: undefined;
+    };
 
 export type Entry = Citation & {
   owner: AccountOwner;
@@ -92,7 +106,8 @@ export async function postEntry(tx: Db, entry: Entry): Promise<LedgerRow> {
       existing.accountId !== account.id ||
       existing.amount !== entry.amount ||
       existing.relayerJobId !== (entry.relayerJobId ?? null) ||
-      existing.qrisSalesId !== (entry.qrisSalesId ?? null)
+      existing.qrisSalesId !== (entry.qrisSalesId ?? null) ||
+      existing.repaymentId !== (entry.repaymentId ?? null)
     ) {
       throw new Error("a ledger key was used for another entry");
     }
@@ -110,6 +125,7 @@ export async function postEntry(tx: Db, entry: Entry): Promise<LedgerRow> {
       balanceAfter: account.balance + entry.amount,
       relayerJobId: entry.relayerJobId ?? null,
       qrisSalesId: entry.qrisSalesId ?? null,
+      repaymentId: entry.repaymentId ?? null,
       idempotencyKey: entry.idempotencyKey,
     })
     .returning();
@@ -124,8 +140,9 @@ export async function postEntry(tx: Db, entry: Entry): Promise<LedgerRow> {
  * whose cash comes from outside (the bank, the shop's sales), which the ledger
  * does not hold an account for (their own rows record the receipt): a deposit
  * (`koperasi_deposit`) and a QRIS split (`repayment_qris`), each a single credit
- * to the escrow, and the rest of the day's sales (`sales_income`), a single
- * credit to the borrower. Which account a kind may credit is
+ * to the escrow, and the rest of the day's sales (`sales_income`) and a
+ * rejected split given back (`sales_refund`), each a single credit to the
+ * borrower. Which account a kind may credit is
  * `fiat_ledger_exempt_owner`; on any other account the kind is not exempt, and
  * the database refuses it there.
  * Reconciliation (M7) will start from the same check.

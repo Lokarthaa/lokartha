@@ -1,11 +1,18 @@
 import { fromUnits, koperasiPoolAbi } from "@lokartha/shared";
-import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import { type Address, getAddress, type PublicClient } from "viem";
 import { loanIdOf } from "../chain/ids";
 import type { Clock } from "../clock";
 import type { Db } from "../db/client";
-import { applications, koperasi, qrisSales } from "../db/schema";
+import {
+  applications,
+  fiatLedger,
+  koperasi,
+  qrisSales,
+  repayments,
+} from "../db/schema";
 import { postEntry } from "../fiat/ledger";
+import { logger } from "../logger";
 import { qrisSalesFor, splitCut, weekShortfall } from "./qris-split";
 import {
   inFlightAmount,
@@ -19,14 +26,15 @@ import {
 const DAY_MS = 86_400_000;
 
 /**
- * The applications whose loans are out: those the API has paid out and the
- * chain has not closed. The chain has the last word on each (see below).
+ * The applications whose loans are out, or were and may still owe their
+ * borrower a refund (`repaid`). The chain has the last word on each.
  */
 const OUTSTANDING_STATUSES = [
   "active",
   "restructured",
   "defaulted",
   "written_off",
+  "repaid",
 ] as const;
 
 export interface SimDayDeps {
@@ -43,11 +51,24 @@ export interface SimDayResult {
   day: string;
   /** Loans whose sales were recorded by this run (none that already had the day's). */
   loans: number;
-  /** Splits queued for the pool. */
+  /** Splits queued for the pool, including the ones that took over from a rejected split. */
   repaymentsQueued: number;
   /** Rupiah credited to the borrowers' accounts as `sales_income`. */
   incomeCredited: number;
+  /** Rupiah given back to the borrowers as `sales_refund`, for splits the chain rejected. */
+  refunded: number;
+  /** Applications whose day failed and was left for the next run. */
+  failed: string[];
 }
+
+interface LoanOutcome {
+  loans: number;
+  queued: number;
+  income: number;
+  refunded: number;
+}
+
+const NOTHING: LoanOutcome = { loans: 0, queued: 0, income: 0, refunded: 0 };
 
 /**
  * Runs one simulated day, the one the clock is on, for every loan that is out.
@@ -59,17 +80,23 @@ export interface SimDayResult {
  * more than the week's shortfall nor what the loan still owes (what is already
  * on its way counts as paid); a Defaulted or WrittenOff loan keeps all of it.
  *
- * Running the same day again records nothing and changes nothing.
+ * A split the chain rejected (its mint reverted) is settled on the next run,
+ * whether or not that run books a day for the loan: it is queued again for as
+ * much as the loan still takes, and what it no longer takes goes back to the
+ * borrower as `sales_refund`.
+ *
+ * Running the same day again records nothing and changes nothing. A loan whose
+ * day fails is logged and left for the next run; the others go on.
  */
 export async function runSimDay(deps: SimDayDeps): Promise<SimDayResult> {
   const { db, client, clock, token } = deps;
-  const now = clock.nowMs();
-  const dayNumber = Math.floor(now / DAY_MS);
+  const dayNumber = Math.floor(clock.nowMs() / DAY_MS);
   const day = new Date(dayNumber * DAY_MS).toISOString().slice(0, 10);
 
   const outstanding = await db
     .select({
       id: applications.id,
+      status: applications.status,
       borrowerId: applications.borrowerId,
       applicationRef: applications.applicationRef,
       pool: koperasi.poolAddress,
@@ -96,79 +123,187 @@ export async function runSimDay(deps: SimDayDeps): Promise<SimDayResult> {
     loans: 0,
     repaymentsQueued: 0,
     incomeCredited: 0,
+    refunded: 0,
+    failed: [],
   };
   for (const loan of outstanding) {
     if (!loan.pool) continue;
     const pool = getAddress(loan.pool);
     const loanId = loanIdOf(loan.applicationRef);
-    await db.transaction(async (tx) => {
-      // The lock every payment of the borrower takes, so a split and a manual
-      // payment never count the same owed amount twice.
-      await lockBorrowerAccount(tx, loan.borrowerId);
-      const [booked] = await tx
-        .select({ id: qrisSales.id })
-        .from(qrisSales)
-        .where(
-          and(eq(qrisSales.applicationId, loan.id), eq(qrisSales.simDay, day)),
-        );
-      if (booked) return;
-
-      const onChain = await client.readContract({
-        address: pool,
-        abi: koperasiPoolAbi,
-        functionName: "getLoan",
-        args: [loanId],
-      });
-      // A loan the chain has closed (or never opened) sells nothing here.
-      if (!PAYABLE_CHAIN_STATUSES.includes(onChain.status)) return;
-
-      const gross = qrisSalesFor(loanId, day);
-      let split = 0;
-      if (LIVE_CHAIN_STATUSES.includes(onChain.status)) {
+    const application = { id: loan.id, applicationRef: loan.applicationRef };
+    try {
+      const outcome = await db.transaction(async (tx) => {
+        // The lock every payment of the borrower takes, so a split and a manual
+        // payment never count the same owed amount twice.
+        await lockBorrowerAccount(tx, loan.borrowerId);
         await rejectReverted(tx, loan.borrowerId);
-        const onItsWay = await inFlightAmount(tx, loan.id);
-        split = splitCut({
-          gross,
-          bps: loan.splitBps,
-          shortfall: weekShortfall(onChain, await chainNow()) - onItsWay,
-          due: fromUnits(onChain.totalDue - onChain.paid) - onItsWay,
-        });
-      }
 
-      const income = gross - split;
-      const [sales] = await tx
-        .insert(qrisSales)
-        .values({
-          applicationId: loan.id,
-          simDay: day,
-          gross,
-          split,
-          income,
-        })
-        .returning({ id: qrisSales.id });
-      if (!sales) throw new Error("qris sales insert returned no row");
-      if (income > 0) {
-        await postEntry(tx, {
-          owner: { kind: "borrower", borrowerId: loan.borrowerId },
-          kind: "sales_income",
-          amount: income,
-          qrisSalesId: sales.id,
-          idempotencyKey: `sales-income:${sales.id}`,
+        const [booked] = await tx
+          .select({ id: qrisSales.id })
+          .from(qrisSales)
+          .where(
+            and(
+              eq(qrisSales.applicationId, loan.id),
+              eq(qrisSales.simDay, day),
+            ),
+          );
+        const rejected = await rejectedSplits(tx, loan.id);
+        const sells = loan.status !== "repaid" && !booked;
+        if (!sells && rejected.length === 0) return NOTHING;
+
+        // What is on its way is read before the chain, like a manual payment
+        // does: a payment that confirms in between is then counted twice (the
+        // split is smaller), never missed (the loan paid past what it owes).
+        let onItsWay = await inFlightAmount(tx, loan.id);
+        const onChain = await client.readContract({
+          address: pool,
+          abi: koperasiPoolAbi,
+          functionName: "getLoan",
+          args: [loanId],
         });
-      }
-      if (split > 0) {
-        await queueRepayment(tx, {
-          application: { id: loan.id, applicationRef: loan.applicationRef },
-          pool,
-          token,
-          amount: split,
-          origin: { source: "qris_split", simDay: dayNumber },
+        const live = LIVE_CHAIN_STATUSES.includes(onChain.status);
+        /** What the loan takes now: the week's shortfall and what it owes, less what is on its way. */
+        const room = async (): Promise<{ shortfall: number; due: number }> => ({
+          shortfall: live
+            ? weekShortfall(onChain, await chainNow()) - onItsWay
+            : 0,
+          due: live ? fromUnits(onChain.totalDue - onChain.paid) - onItsWay : 0,
         });
-        result.repaymentsQueued += 1;
-      }
-      result.loans += 1;
-      result.incomeCredited += income;
-    });
+        const outcome: LoanOutcome = { ...NOTHING };
+
+        for (const split of rejected) {
+          const { shortfall, due } = await room();
+          const again = Math.max(0, Math.min(split.amount, shortfall, due));
+          if (again > 0) {
+            await queueRepayment(tx, {
+              application,
+              pool,
+              token,
+              amount: again,
+              origin: { source: "qris_split", simDay: split.simDay },
+            });
+            onItsWay += again;
+            outcome.queued += 1;
+          }
+          if (split.amount > again) {
+            await postEntry(tx, {
+              owner: { kind: "borrower", borrowerId: loan.borrowerId },
+              kind: "sales_refund",
+              amount: split.amount - again,
+              repaymentId: split.id,
+              idempotencyKey: `sales-refund:${split.id}`,
+            });
+            outcome.refunded += split.amount - again;
+          }
+        }
+
+        // A loan the chain has closed (or never opened) sells nothing here.
+        if (!sells || !PAYABLE_CHAIN_STATUSES.includes(onChain.status)) {
+          return outcome;
+        }
+        const gross = qrisSalesFor(loanId, day);
+        const { shortfall, due } = await room();
+        const cut = live
+          ? splitCut({ gross, bps: loan.splitBps, shortfall, due })
+          : 0;
+        const income = gross - cut;
+        const [sales] = await tx
+          .insert(qrisSales)
+          .values({
+            applicationId: loan.id,
+            simDay: day,
+            gross,
+            split: cut,
+            income,
+          })
+          .returning({ id: qrisSales.id });
+        if (!sales) throw new Error("qris sales insert returned no row");
+        if (income > 0) {
+          await postEntry(tx, {
+            owner: { kind: "borrower", borrowerId: loan.borrowerId },
+            kind: "sales_income",
+            amount: income,
+            qrisSalesId: sales.id,
+            idempotencyKey: `sales-income:${sales.id}`,
+          });
+        }
+        if (cut > 0) {
+          await queueRepayment(tx, {
+            application,
+            pool,
+            token,
+            amount: cut,
+            origin: { source: "qris_split", simDay: dayNumber },
+          });
+          outcome.queued += 1;
+        }
+        outcome.loans = 1;
+        outcome.income = income;
+        return outcome;
+      });
+      result.loans += outcome.loans;
+      result.repaymentsQueued += outcome.queued;
+      result.incomeCredited += outcome.income;
+      result.refunded += outcome.refunded;
+    } catch (error) {
+      logger.warn("sim_day_loan_failed", {
+        applicationId: loan.id,
+        reason: error instanceof Error ? error.name : "unknown",
+      });
+      result.failed.push(loan.id);
+    }
   }
   return result;
+}
+
+/**
+ * The splits of a loan the chain rejected that nothing has taken over from:
+ * for each simulated day, the last split is rejected, no split of the day is
+ * live, and it was not refunded yet.
+ */
+async function rejectedSplits(
+  tx: Db,
+  applicationId: string,
+): Promise<{ id: string; simDay: number; amount: number }[]> {
+  const rows = await tx
+    .select({
+      id: repayments.id,
+      simDay: repayments.simDay,
+      amount: repayments.amount,
+      status: repayments.status,
+    })
+    .from(repayments)
+    .where(
+      and(
+        eq(repayments.applicationId, applicationId),
+        eq(repayments.source, "qris_split"),
+      ),
+    )
+    .orderBy(asc(repayments.simDay), desc(repayments.createdAt));
+  const lastOfDay = new Map<number, (typeof rows)[number]>();
+  const live = new Set<number>();
+  for (const row of rows) {
+    if (row.simDay === null) continue;
+    if (row.status !== "rejected") live.add(row.simDay);
+    if (!lastOfDay.has(row.simDay)) lastOfDay.set(row.simDay, row);
+  }
+  if (lastOfDay.size === 0) return [];
+  const refunded = new Set(
+    (
+      await tx
+        .select({ repaymentId: fiatLedger.repaymentId })
+        .from(fiatLedger)
+        .where(
+          inArray(
+            fiatLedger.repaymentId,
+            [...lastOfDay.values()].map((row) => row.id),
+          ),
+        )
+    ).map((row) => row.repaymentId),
+  );
+  return [...lastOfDay.values()].flatMap((row) =>
+    row.simDay !== null && !live.has(row.simDay) && !refunded.has(row.id)
+      ? [{ id: row.id, simDay: row.simDay, amount: row.amount }]
+      : [],
+  );
 }

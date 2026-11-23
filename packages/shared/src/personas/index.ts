@@ -1,4 +1,8 @@
-export { PERSONA_IDS, type PersonaId } from "./catalog";
+export {
+  PERSONA_CATALOG,
+  PERSONA_IDS,
+  type PersonaId,
+} from "./catalog";
 export {
   APPLICATION_DATE as PERSONA_APPLICATION_DATE,
   generatePersona,

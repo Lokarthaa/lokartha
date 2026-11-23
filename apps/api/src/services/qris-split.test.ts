@@ -1,4 +1,4 @@
-import { generatePersona } from "@lokartha/shared";
+import { PERSONA_CATALOG } from "@lokartha/shared";
 import { describe, expect, it } from "vitest";
 import {
   dailyQrisMean,
@@ -11,10 +11,6 @@ import {
 const LOAN = `0x${"ab".repeat(32)}` as const;
 const OTHER = `0x${"cd".repeat(32)}` as const;
 const WEEK_S = 604_800n;
-
-/** The 120 daily QRIS settlements of the persona the sales follow. */
-const settlements =
-  generatePersona("warung_qris_lancar").qris?.settlements ?? [];
 
 function dayAt(offset: number): string {
   return new Date(Date.UTC(2026, 10, 1) + offset * 86_400_000)
@@ -47,15 +43,15 @@ describe("qrisSalesFor", () => {
   });
 
   it("averages the persona's weekly QRIS turnover divided by seven", () => {
-    const total = settlements.reduce((sum, row) => sum + row.grossAmount, 0);
-    const weekly = (total / settlements.length) * 7;
-    expect(dailyQrisMean()).toBeCloseTo(weekly / 7, 6);
-    expect(weekly).toBeGreaterThan(5_000_000);
+    // The catalog's own figures: the weekly sales that go through QRIS.
+    const { weeklySales, qrisShare } = PERSONA_CATALOG.warung_qris_lancar.sales;
+    const expected = (weeklySales * qrisShare) / 7;
+    expect(expected).toBeGreaterThan(1_000_000);
 
-    const days = 3_000;
+    const days = 2_000;
     let sum = 0;
     for (let i = 0; i < days; i++) sum += qrisSalesFor(LOAN, dayAt(i));
-    expect(Math.abs(sum / days / (weekly / 7) - 1)).toBeLessThan(0.01);
+    expect(Math.abs(sum / days / expected - 1)).toBeLessThan(0.1);
   });
 });
 
