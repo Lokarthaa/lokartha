@@ -121,7 +121,7 @@ const isSender = (value: string): value is Sender =>
  * The contract error name when `error` is a revert, so it is never retried.
  * Anything else (transport, timeout, node errors) is undefined and retried.
  */
-function revertName(error: unknown): string | undefined {
+export function revertName(error: unknown): string | undefined {
   if (!(error instanceof BaseError)) return undefined;
   const reverted = error.walk(
     (e) => e instanceof ContractFunctionRevertedError,

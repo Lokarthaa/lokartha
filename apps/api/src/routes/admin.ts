@@ -1,14 +1,16 @@
 import { JobQueued } from "@lokartha/shared";
 import { and, desc, eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
-import type { PublicClient } from "viem";
+import { getAddress, type PublicClient } from "viem";
 import { z } from "zod";
 import type { AppEnv } from "../auth/context";
 import type { Clock } from "../clock";
+import type { ApiConfig } from "../config";
 import { RELAYER_JOB_STATUSES, relayerJobs } from "../db/schema";
 import { ApiError, InvalidRequest, NotFound } from "../errors";
 import { limitBody, parseBody, rateLimit } from "../http";
 import { JOB_KINDS, requeueJob } from "../relayer/jobs";
+import { readKoperasiOverview } from "../services/admin-overview";
 import { audit } from "../services/audit";
 import { retryDisbursement } from "../services/disbursement-retry";
 import { retryWithdrawalBurn } from "../services/withdrawals";
@@ -32,17 +34,20 @@ export function requireAdmin(c: Context<AppEnv>): void {
 }
 
 /**
- * What an admin does about a stuck loan: see the relayer's jobs (never their
+ * What an admin does about a stuck loan: see every koperasi at a glance (its
+ * pool, loans, alarms and last reconciliation), see the relayer's jobs (never their
  * arguments or receipts), put a stuck job back in the queue, and queue a
  * reverted disbursement or burn (a loan's, or a koperasi's withdrawal) again once
  * its cause is gone. Each change is
  * audited.
  */
 export function adminRoutes(deps: {
+  config: Pick<ApiConfig, "chain">;
   clock: Clock;
   client: PublicClient;
 }): Hono<AppEnv> {
-  const { clock, client } = deps;
+  const { config, clock, client } = deps;
+  const factory = getAddress(config.chain.deployments.factory);
   const limiter = rateLimit({
     key: (c) => c.var.user.id,
     max: MAX_PER_MINUTE,
@@ -51,6 +56,12 @@ export function adminRoutes(deps: {
   });
 
   return new Hono<AppEnv>()
+    .get("/admin/koperasi/overview", limitBody(), limiter, async (c) => {
+      requireAdmin(c);
+      return c.json(
+        await readKoperasiOverview({ db: c.var.db, client, factory }),
+      );
+    })
     .get("/admin/relayer-jobs", limitBody(), limiter, async (c) => {
       requireAdmin(c);
       const query = ListQuery.safeParse(c.req.query());

@@ -1,3 +1,4 @@
+export * from "./admin";
 export * from "./changes";
 export * from "./collections";
 export * from "./common";
@@ -11,5 +12,7 @@ export * from "./pool-recovery";
 export * from "./pools";
 export * from "./reconciliation";
 export * from "./recovery-approvals";
+export * from "./scenarios";
 export * from "./sim";
+export * from "./simulator";
 export * from "./withdrawals";
