@@ -4,6 +4,7 @@ import {
   type Address,
   createWalletClient,
   defineChain,
+  encodeFunctionData,
   getAddress,
   type Hex,
   http,
@@ -423,11 +424,13 @@ describe.skipIf(skip)("emergency pause", { timeout: 120_000 }, () => {
       expect(await noticesOf(a.koperasiId, "pool_unpaused")).toHaveLength(3);
     });
 
-    it("refuses a transaction mined before the call it would be recorded for was prepared (STALE_DATA)", async () => {
+    it("refuses a transaction mined before any call it matches was prepared (STALE_DATA)", async () => {
       const s = await flow.provision("ps-old");
-      const first = await json<Tx>(await prepare(poolBase(s, "pause")));
-      const hash = await sendAsAdmin(first.to, first.data);
-      // A day passes on the chain, and the call is prepared again.
+      // The wallet sends a pause nobody prepared; a day later one is prepared.
+      const hash = await sendAsAdmin(
+        s.pool,
+        encodeFunctionData({ abi: koperasiPoolAbi, functionName: "pause" }),
+      );
       await flow.advanceDays(1);
       await flow.mine(1);
       await prepare(poolBase(s, "pause"));
@@ -438,9 +441,27 @@ describe.skipIf(skip)("emergency pause", { timeout: 120_000 }, () => {
         [],
       );
       // A transaction sent after the preparation is fine.
-      const second = await json<Tx>(await prepare(poolBase(s, "pause")));
-      const fresh = await sendAsAdmin(second.to, second.data);
+      const tx = await json<Tx>(await prepare(poolBase(s, "pause")));
+      const fresh = await sendAsAdmin(tx.to, tx.data);
       expect((await confirm(poolBase(s, "pause"), fresh)).status).toBe(200);
+    });
+
+    it("adopts the first call for a transaction mined between two preparations", async () => {
+      const s = await flow.provision("ps-between");
+      const first = await json<Tx>(await prepare(poolBase(s, "pause")));
+      const [firstRow] = await eventsOf(
+        eq(poolPauseEvents.koperasiId, s.koperasiId),
+      );
+      const hash = await sendAsAdmin(first.to, first.data);
+      await flow.advanceDays(1);
+      await flow.mine(1);
+      await prepare(poolBase(s, "pause"));
+      const response = await confirm(poolBase(s, "pause"), hash);
+      expect(response.status).toBe(200);
+      expect(await json<Confirmed>(response)).toMatchObject({
+        id: firstRow?.id,
+        status: "confirmed",
+      });
     });
 
     it("answers 404 to everyone but the admin, on every route", async () => {

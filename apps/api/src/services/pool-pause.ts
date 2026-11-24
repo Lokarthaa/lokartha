@@ -288,19 +288,32 @@ async function resumeDisbursements(
   koperasiIds: readonly string[],
 ): Promise<void> {
   if (koperasiIds.length === 0) return;
-  const stuck = await ctx.db
-    .selectDistinct({ id: applications.id })
-    .from(applications)
-    .innerJoin(relayerJobs, eq(relayerJobs.applicationId, applications.id))
+  const jobs = await ctx.db
+    .select({
+      applicationId: relayerJobs.applicationId,
+      status: relayerJobs.status,
+      lastError: relayerJobs.lastError,
+    })
+    .from(relayerJobs)
+    .innerJoin(applications, eq(applications.id, relayerJobs.applicationId))
     .where(
       and(
         inArray(applications.koperasiId, [...koperasiIds]),
         eq(applications.status, "approved"),
         eq(relayerJobs.kind, "disburse"),
-        eq(relayerJobs.status, "reverted"),
-        eq(relayerJobs.lastError, "Paused"),
       ),
-    );
+    )
+    .orderBy(desc(relayerJobs.createdAt), desc(relayerJobs.id));
+  // Only a loan whose latest disbursement is the one that reverted for the pause.
+  const latest = new Map<string, (typeof jobs)[number]>();
+  for (const job of jobs) {
+    if (job.applicationId && !latest.has(job.applicationId)) {
+      latest.set(job.applicationId, job);
+    }
+  }
+  const stuck = [...latest.values()]
+    .filter((job) => job.status === "reverted" && job.lastError === "Paused")
+    .map((job) => ({ id: job.applicationId as string }));
   for (const { id } of stuck) {
     try {
       await retryDisbursement(ctx, { applicationId: id, adminUserId: null });
@@ -379,7 +392,12 @@ export async function confirmPause(
   ) {
     throw NoMatchingEvent();
   }
-  const [prepared] = await db
+  if (!announced(target.scope, action, address, receipt.logs)) {
+    throw NoMatchingEvent();
+  }
+  const mined = await client.getBlock({ blockNumber: receipt.blockNumber });
+  const minedMs = Number(mined.timestamp) * 1000;
+  const matching = await db
     .select()
     .from(poolPauseEvents)
     .where(
@@ -389,22 +407,16 @@ export async function confirmPause(
         eq(poolPauseEvents.calldataHash, keccak256(transaction.input)),
       ),
     )
-    .orderBy(desc(poolPauseEvents.createdAt), desc(poolPauseEvents.id))
-    .limit(1);
-  if (!prepared) throw NoMatchingEvent();
-  if (!announced(target.scope, action, address, receipt.logs)) {
-    throw NoMatchingEvent();
-  }
-  // One mined well before this call was prepared is an older call's: it is not recorded now.
-  if (prepared.preparedAtChain) {
-    const mined = await client.getBlock({ blockNumber: receipt.blockNumber });
-    if (
-      Number(mined.timestamp) * 1000 <
-      prepared.preparedAtChain.getTime() - PREPARE_TOLERANCE_MS
-    ) {
-      throw new ApiError(409, "STALE_DATA");
-    }
-  }
+    .orderBy(desc(poolPauseEvents.createdAt), desc(poolPauseEvents.id));
+  if (matching.length === 0) throw NoMatchingEvent();
+  // The call prepared before the transaction was mined (a little leeway for the clocks): the newest of those.
+  // One mined well before every matching preparation is an older call's, and is not recorded now.
+  const prepared = matching.find(
+    (row) =>
+      !row.preparedAtChain ||
+      row.preparedAtChain.getTime() <= minedMs + PREPARE_TOLERANCE_MS,
+  );
+  if (!prepared) throw new ApiError(409, "STALE_DATA");
   // The transaction may be old: what it did must still show.
   if (!(await effectHolds(ctx, target, action, address))) {
     throw new ApiError(409, "STALE_DATA");
