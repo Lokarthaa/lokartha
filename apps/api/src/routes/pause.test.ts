@@ -27,10 +27,12 @@ import {
 } from "vitest";
 import {
   auditLog,
+  fiatAccounts,
   notificationsOutbox,
   poolPauseEvents,
   relayerJobs,
 } from "../db/schema";
+import { assertLedgerConsistent } from "../fiat/ledger";
 import { sweepDeadlines } from "../services/deadline-sweeper";
 import { ADMIN_DID, seedKoperasi } from "../test/app";
 import { type TestChain, testChain } from "../test/chain";
@@ -119,6 +121,23 @@ describe.skipIf(skip)("emergency pause", { timeout: 120_000 }, () => {
     const setup = await flow.provision(`ps-${++counter}`);
     await flow.deposit(setup, CASH, `ps-cash-${counter}`);
     return setup;
+  }
+
+  /** Rupiah in the koperasi's escrow or withdrawal account, or undefined when it has none yet. */
+  async function escrowOf(
+    s: PoolSetup,
+    kind: "koperasi_escrow" | "koperasi",
+  ): Promise<number | undefined> {
+    const [account] = await flow.t.db
+      .select()
+      .from(fiatAccounts)
+      .where(
+        and(
+          eq(fiatAccounts.ownerKind, kind),
+          eq(fiatAccounts.koperasiId, s.koperasiId),
+        ),
+      );
+    return account?.balance;
   }
 
   const poolBase = (s: PoolSetup, action: Action): string =>
@@ -688,6 +707,14 @@ describe.skipIf(skip)("emergency pause", { timeout: 120_000 }, () => {
       expect((await request(b)).status).toBe(201);
       expect(await sweep()).toMatchObject({ withdrawal_executions: 1 });
       await flow.drainAll();
+      // The withdrawal that waited went through once the pause lifted: the books follow the pool.
+      expect(await escrowOf(a, "koperasi_escrow")).toBe(
+        fromUnits(await flow.idleCash(a.pool)),
+      );
+      expect(await escrowOf(a, "koperasi_escrow")).toBe(CASH - AMOUNT);
+      expect(await escrowOf(a, "koperasi")).toBe(AMOUNT);
+      expect(await escrowOf(b, "koperasi_escrow")).toBe(CASH);
+      await assertLedgerConsistent(flow.t.db);
     });
 
     it("queues a disbursement that reverted for the pause again once the pool is unpaused", async () => {
@@ -725,6 +752,11 @@ describe.skipIf(skip)("emergency pause", { timeout: 120_000 }, () => {
       });
       await flow.drainAll();
       expect(await flow.dbStatus(applied)).toBe("active");
+      // Paid out once the pool ran again: the escrow mirrors the pool's cash.
+      expect(await escrowOf(applied, "koperasi_escrow")).toBe(
+        fromUnits(await flow.idleCash(applied.pool)),
+      );
+      await assertLedgerConsistent(flow.t.db);
     });
 
     it("keeps a manual payment and the QRIS split going while the pool is paused", async () => {
@@ -758,6 +790,7 @@ describe.skipIf(skip)("emergency pause", { timeout: 120_000 }, () => {
       );
 
       expect(await isPaused(applied.pool)).toBe(true);
+      await assertLedgerConsistent(flow.t.db);
     });
   });
 });

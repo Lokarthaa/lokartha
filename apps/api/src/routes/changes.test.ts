@@ -41,6 +41,7 @@ import {
   relayerJobs,
   withdrawals,
 } from "../db/schema";
+import { assertLedgerConsistent } from "../fiat/ledger";
 import { drain } from "../relayer/drain";
 import { createHandlerRegistry } from "../relayer/handlers";
 import { enqueue, type JobKind } from "../relayer/jobs";
@@ -730,6 +731,12 @@ describe.skipIf(skip)("pool changes", () => {
       .where(eq(poolChanges.id, change.id));
     expect(await sweep()).toMatchObject({ withdrawal_executions: 1 });
     expect(await withdrawalStatus(asked)).toBe("executing");
+    // Once the relayer sends it, the cash moves from the escrow to the koperasi's account.
+    await flow.drainAll();
+    expect(await withdrawalStatus(asked)).toBe("paid");
+    expect(await escrowOf(s)).toBe(fromUnits(await flow.idleCash(s.pool)));
+    expect(await escrowOf(s)).toBe(CASH - AMOUNT);
+    await assertLedgerConsistent(flow.t.db);
   });
 
   it("voids what a removed signer signed and no job carries", async () => {
@@ -897,6 +904,9 @@ describe.skipIf(skip)("pool changes", () => {
     await flow.drainAll();
     expect(await statusOf(offRamp.id)).toBe("executed");
     expect(await onChainOffRamp(s)).toBe(getAddress(target));
+    // The stubbed withdrawals moved no cash: the escrow still mirrors the pool.
+    expect(await escrowOf(s)).toBe(fromUnits(await flow.idleCash(s.pool)));
+    await assertLedgerConsistent(flow.t.db);
   });
 
   /** The borrower agrees to the terms of the application, which queues the disbursement. */
@@ -967,6 +977,11 @@ describe.skipIf(skip)("pool changes", () => {
     await flow.drainAll();
     expect(await statusOf(change.id)).toBe("executed");
     expect(await onChainOffRamp(applied)).toBe(getAddress(target));
+    // The loan was paid out and burned before the change: the books follow the pool.
+    expect(await escrowOf(applied)).toBe(
+      fromUnits(await flow.idleCash(applied.pool)),
+    );
+    await assertLedgerConsistent(flow.t.db);
   });
 
   it("answers a disbursement retry with 409 while an off-ramp change executes", async () => {
@@ -1009,6 +1024,8 @@ describe.skipIf(skip)("pool changes", () => {
     expect(await statusOf(account.id)).toBe("pending");
     await setWithdrawal(executing, "paid");
     expect(await sweep()).toMatchObject({ change_executions: 1 });
+    expect(await escrowOf(s)).toBe(fromUnits(await flow.idleCash(s.pool)));
+    await assertLedgerConsistent(flow.t.db);
   });
 
   it("makes a new withdrawal account version that turns active only when the change runs, and blocks a withdrawal asked for before it", async () => {
