@@ -576,8 +576,9 @@ async function loadSignatures(
 
 /**
  * Marks the signatures as carried by the pool call `jobId`. Call it with the
- * transaction that queues the job. Throws when one is already carried: a
- * signature goes into one call only.
+ * transaction that queues the job. Fails with 409 `STALE_DATA` when one is
+ * already carried (or voided since it was read): a signature goes into one
+ * call only.
  */
 export async function consumeSignatures(
   tx: Db,
@@ -596,6 +597,7 @@ export async function consumeSignatures(
     )
     .returning({ id: poolSignedApprovals.id });
   if (marked.length !== ids.length) {
-    throw new Error("a pool signature is already carried by a job");
+    // Another request voided or used the signature first: the caller signs again.
+    throw new ApiError(409, "STALE_DATA");
   }
 }

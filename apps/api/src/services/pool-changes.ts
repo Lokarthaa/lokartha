@@ -642,6 +642,17 @@ export async function signChangeCancel(
   const { change } = input;
   requireStatus(change, ["pending"]);
   await refuseTarget(ctx.db, change, input.userId);
+  // Under the lock and before the signature is kept: a refused cancellation leaves none behind.
+  await ctx.db.transaction(async (tx) => {
+    await tx.execute(changeLockOf(change.id));
+    const [current] = await tx
+      .select({ status: poolChanges.status })
+      .from(poolChanges)
+      .where(eq(poolChanges.id, change.id));
+    if (current?.status !== "pending") {
+      throw new ApiError(409, "INVALID_STATUS");
+    }
+  });
   const { approval } = await signPoolApproval(ctx, {
     koperasiId: change.koperasiId,
     userId: input.userId,

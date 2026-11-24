@@ -549,7 +549,7 @@ describe.skipIf(skip)("pool approvals", () => {
       t.db.transaction((tx) =>
         consumeSignatures(tx, [first.approval.id], job.id),
       ),
-    ).rejects.toThrow(/already carried/);
+    ).rejects.toMatchObject({ status: 409, code: "STALE_DATA" });
   });
 
   it("serves the new signature, not the one that ran out, when a signer signs again", async () => {

@@ -42,6 +42,7 @@ import {
 } from "../db/schema";
 import { enqueue } from "../relayer/jobs";
 import { sweepDeadlines } from "../services/deadline-sweeper";
+import { signRecoveryCancel } from "../services/pool-recovery";
 import { settleStuckRecovery } from "../services/recovery-sweep";
 import { ADMIN_DID, bindTestWallet } from "../test/app";
 import { type TestChain, testChain } from "../test/chain";
@@ -1514,6 +1515,49 @@ describe.skipIf(skip)("emergency pool recovery", () => {
       expect(pendingReads()).toBe(2);
       await sweepDeadlines(deps);
       expect(pendingReads()).toBe(2);
+    });
+
+    it("keeps no signature of a cancellation refused because the recovery moved on", async () => {
+      const s = await funded();
+      const stored = await held(s, false);
+      const prepared = await flow.t.call(
+        s.managerDid,
+        "POST",
+        path(s, "/cancel/prepare"),
+      );
+      expect(prepared.status).toBe(200);
+      const body = await json<PreparedBody>(prepared);
+      await flow.t.admin
+        .update(poolRecoveries)
+        .set({ status: "executing" })
+        .where(eq(poolRecoveries.id, stored.id));
+      await expect(
+        signRecoveryCancel(
+          {
+            db: flow.t.db,
+            config: { chain: flow.chainConfig },
+            clock: flow.t.clock,
+            client: flow.clients.public,
+          },
+          {
+            recovery: { ...stored, status: "pending" },
+            userId: await flow.t.userId(s.managerDid),
+            nonce: body.nonce,
+            signature: await signRaw(s.managerKey, body),
+          },
+        ),
+      ).rejects.toMatchObject({ status: 409, code: "INVALID_STATUS" });
+      expect(
+        await flow.t.db
+          .select()
+          .from(poolSignedApprovals)
+          .where(
+            and(
+              eq(poolSignedApprovals.subjectId, stored.id),
+              eq(poolSignedApprovals.action, "CancelRecovery"),
+            ),
+          ),
+      ).toHaveLength(0);
     });
 
     it("shows a cancellation only while the recovery waits or was cancelled", async () => {

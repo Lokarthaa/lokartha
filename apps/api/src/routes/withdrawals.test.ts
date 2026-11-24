@@ -42,7 +42,7 @@ import {
   settleRevertedWithdrawals,
   settleStuckWithdrawal,
 } from "../services/withdrawal-sweep";
-import { withdrawalApproval } from "../services/withdrawals";
+import { signCancel, withdrawalApproval } from "../services/withdrawals";
 import { ADMIN_DID, bindTestWallet } from "../test/app";
 import { type TestChain, testChain } from "../test/chain";
 import {
@@ -1107,6 +1107,51 @@ describe.skipIf(skip)("pool withdrawals", () => {
       .where(eq(withdrawals.id, created.id));
     expect(await settleStuckWithdrawal(deps, stuck)).toBe(false);
     expect(await statusOf(created.id)).toBe("pending");
+  });
+
+  it("keeps no signature of a cancellation refused because the withdrawal moved on", async () => {
+    const s = await funded();
+    const created = await pending(s);
+    const prepared = await flow.t.call(
+      s.officerDid,
+      "POST",
+      `${base(s)}/${created.id}/cancel/prepare`,
+    );
+    expect(prepared.status).toBe(200);
+    const body = await json<PreparedBody>(prepared);
+    // The snapshot the request holds says pending; by the time it signs, the sweeper has taken the withdrawal on.
+    const snapshot = await row(created.id);
+    await flow.t.admin
+      .update(withdrawals)
+      .set({ status: "executing" })
+      .where(eq(withdrawals.id, created.id));
+    await expect(
+      signCancel(
+        {
+          db: flow.t.db,
+          config: { chain: flow.chainConfig },
+          clock: flow.t.clock,
+          client: flow.clients.public,
+        },
+        {
+          withdrawal: snapshot,
+          userId: await flow.t.userId(s.officerDid),
+          nonce: body.nonce,
+          signature: await signRaw(s.officerKey, body),
+        },
+      ),
+    ).rejects.toMatchObject({ status: 409, code: "INVALID_STATUS" });
+    expect(
+      await flow.t.db
+        .select()
+        .from(poolSignedApprovals)
+        .where(
+          and(
+            eq(poolSignedApprovals.subjectId, created.id),
+            eq(poolSignedApprovals.action, "CancelWithdrawal"),
+          ),
+        ),
+    ).toHaveLength(0);
   });
 
   it("asks the pool what became of a cancellation that reverted as not pending", async () => {

@@ -48,6 +48,7 @@ import { registerJobHandlers } from "../relayer/register";
 import { changeApproval } from "../services/change-payloads";
 import { settleStuckChange } from "../services/change-sweep";
 import { sweepDeadlines } from "../services/deadline-sweeper";
+import { type ChangeContext, signChangeCancel } from "../services/pool-changes";
 import { ADMIN_DID, bindTestWallet } from "../test/app";
 import { type TestChain, testChain } from "../test/chain";
 import {
@@ -1251,6 +1252,47 @@ describe.skipIf(skip)("pool changes", () => {
     expect(await sweep()).toMatchObject({ change_executions: 1 });
     await flow.drainAll();
     expect(await statusOf(first.id)).toBe("executed");
+  });
+
+  it("keeps no signature of a cancellation refused because the change moved on", async () => {
+    const s = await funded();
+    const change = await proposed(s, { kind: "SetWithdrawalAccount" });
+    const path = `${base(s)}/${change.id}/cancel`;
+    const prepared = await flow.t.call(s.officerDid, "POST", `${path}/prepare`);
+    expect(prepared.status).toBe(200);
+    const body = await json<PreparedBody>(prepared);
+    const snapshot = await row(change.id);
+    await flow.t.admin
+      .update(poolChanges)
+      .set({ status: "executing" })
+      .where(eq(poolChanges.id, change.id));
+    await expect(
+      signChangeCancel(
+        {
+          db: flow.t.db,
+          config: { chain: flow.chainConfig } as ChangeContext["config"],
+          clock: flow.t.clock,
+          client: flow.clients.public,
+        },
+        {
+          change: snapshot,
+          userId: await flow.t.userId(s.officerDid),
+          nonce: body.nonce,
+          signature: await signRaw(s.officerKey, body),
+        },
+      ),
+    ).rejects.toMatchObject({ status: 409, code: "INVALID_STATUS" });
+    expect(
+      await flow.t.db
+        .select()
+        .from(poolSignedApprovals)
+        .where(
+          and(
+            eq(poolSignedApprovals.subjectId, change.id),
+            eq(poolSignedApprovals.action, "CancelChange"),
+          ),
+        ),
+    ).toHaveLength(0);
   });
 
   it("cancels only a pending change", async () => {

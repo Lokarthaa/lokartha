@@ -507,6 +507,17 @@ export async function signRecoveryCancel(
   requirePending(recovery);
   // Before the signature is taken, so a signer is not left holding one the governance cannot use.
   await requireHeldOnChain(ctx, recovery);
+  // Under the lock and before the signature is kept: a refused cancellation leaves none behind.
+  await ctx.db.transaction(async (tx) => {
+    await tx.execute(recoveryLockOf(recovery.id));
+    const [current] = await tx
+      .select({ status: poolRecoveries.status })
+      .from(poolRecoveries)
+      .where(eq(poolRecoveries.id, recovery.id));
+    if (current?.status !== "pending") {
+      throw new ApiError(409, "INVALID_STATUS");
+    }
+  });
   const { approval } = await signPoolApproval(ctx, {
     koperasiId: recovery.koperasiId,
     userId: input.userId,

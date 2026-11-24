@@ -370,6 +370,17 @@ export async function signCancel(
 ): Promise<{ jobId: string }> {
   const { withdrawal } = input;
   requireStatus(withdrawal, ["pending", "blocked"]);
+  // Under the lock and before the signature is kept: a refused cancellation leaves none behind.
+  await ctx.db.transaction(async (tx) => {
+    await tx.execute(lockOf(withdrawal.id));
+    const [current] = await tx
+      .select({ status: withdrawals.status })
+      .from(withdrawals)
+      .where(eq(withdrawals.id, withdrawal.id));
+    if (current?.status !== "pending" && current?.status !== "blocked") {
+      throw new ApiError(409, "INVALID_STATUS");
+    }
+  });
   const { approval } = await signPoolApproval(ctx, {
     koperasiId: withdrawal.koperasiId,
     userId: input.userId,
