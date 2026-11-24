@@ -8,6 +8,7 @@ import {
   fiatAccounts,
   fiatDeposits,
   fiatLedger,
+  loanTerms,
   qrisSales,
   relayerJobs,
   repayments,
@@ -20,6 +21,18 @@ import { type Applied, createLoanFlow, type LoanFlow } from "../test/loan-flow";
 
 const skip = process.env.LOKARTHA_SKIP_CHAIN === "1";
 
+/** Every kind the ledger knows; a kind added to its check must be bound by the trigger and listed here. */
+const LEDGER_KINDS = [
+  "disbursement",
+  "disbursement_escrow",
+  "koperasi_deposit",
+  "repayment_va",
+  "repayment_qris",
+  "sales_income",
+  "sales_refund",
+  "withdrawal",
+  "withdrawal_escrow",
+];
 const UNBOUND = "entry does not match the relayer job it cites";
 const AMOUNT = 1_000;
 
@@ -47,6 +60,8 @@ describe.skipIf(skip)(
     let depositA: Job;
     let repayA: Job;
     let managerId: string;
+    /** The principal of A's loan, and of B's (a copy of it). */
+    let principal: number;
 
     beforeAll(async () => {
       chain = await testChain();
@@ -77,7 +92,18 @@ describe.skipIf(skip)(
         return row;
       };
       burnA = jobOf("burnFrom", (job) => job.applicationId === a.applicationId);
-      // The burn of B's loan, as the chain would have it had B been paid out.
+      // B's loan has the terms of A's, and its burn is a copy of A's, as the
+      // chain would have them had B been paid out.
+      const [terms] = await flow.t.admin
+        .select()
+        .from(loanTerms)
+        .where(eq(loanTerms.applicationId, a.applicationId));
+      if (!terms) throw new Error("no loan terms");
+      const { id: _termsId, ...termsColumns } = terms;
+      await flow.t.admin
+        .insert(loanTerms)
+        .values({ ...termsColumns, applicationId: b.applicationId });
+      principal = terms.principal;
       burnB = await copyOf(burnA, {
         applicationId: b.applicationId,
         koperasiId: b.koperasiId,
@@ -149,20 +175,28 @@ describe.skipIf(skip)(
       await Promise.all([chain.stop(), flow.t.close()]);
     });
 
-    /** A fresh confirmed copy of a real job: no ledger row cites it yet. */
+    /** A fresh copy of a real job (as confirmed as it was): no ledger row cites it yet. */
     const copyOf = async (
       job: Job,
       change: Partial<typeof relayerJobs.$inferInsert> = {},
     ): Promise<Job> => {
       const { id: _id, createdAt: _createdAt, ...rest } = job;
-      const [row] = await flow.t.admin
+      // A job is enqueued queued; the superuser then puts it where the original was.
+      const [queued] = await flow.t.admin
         .insert(relayerJobs)
         .values({
           ...rest,
           idempotencyKey: `copy:${randomUUID()}`,
           txHash: null,
           ...change,
+          status: "queued",
         })
+        .returning();
+      if (!queued) throw new Error("no job copy");
+      const [row] = await flow.t.admin
+        .update(relayerJobs)
+        .set({ status: change.status ?? job.status })
+        .where(eq(relayerJobs.id, queued.id))
         .returning();
       if (!row) throw new Error("no job copy");
       return row;
@@ -215,23 +249,23 @@ describe.skipIf(skip)(
       job: Job,
       applied: Applied,
       source: "va_manual" | "qris_split",
-      amount = AMOUNT,
+      status: "settled" | "rejected" = "settled",
     ): Promise<void> => {
       await flow.t.admin.insert(repayments).values({
         applicationId: applied.applicationId,
         source,
-        amount,
+        amount: AMOUNT,
         paymentRef: `0x${randomBytes(32).toString("hex")}`,
-        status: "settled",
+        status,
         relayerJobId: job.id,
         simDay: source === "qris_split" ? 20_000 : null,
       });
     };
 
-    it("takes a disbursement only from the burn of its own loan", async () => {
+    it("takes a disbursement only from the burn of its own loan, for its principal, once", async () => {
       // A mint, the loan's own disburse job, and another borrower's burn: none is its burn.
       for (const job of [depositA, repayA, disburseA, burnB]) {
-        expect(await post(borrowerA, "disbursement", AMOUNT, job)).toContain(
+        expect(await post(borrowerA, "disbursement", principal, job)).toContain(
           UNBOUND,
         );
       }
@@ -244,12 +278,56 @@ describe.skipIf(skip)(
         [borrowerA, burnB],
       ] as const) {
         expect(
-          await post(account, "disbursement_escrow", -AMOUNT, job),
+          await post(account, "disbursement_escrow", -principal, job),
         ).toContain(UNBOUND);
       }
       // A burn of the loan on an account of the other kind.
-      expect(await post(escrowB, "disbursement", AMOUNT, burnA)).toContain(
+      expect(await post(escrowB, "disbursement", principal, burnA)).toContain(
         UNBOUND,
+      );
+      // Not the principal, nor the principal the other way round.
+      for (const amount of [principal + 1, principal - 1, -principal]) {
+        expect(
+          await post(borrowerA, "disbursement", amount, await copyOf(burnA)),
+        ).toContain(UNBOUND);
+      }
+      for (const amount of [-(principal + 1), principal, -principal + 1]) {
+        expect(
+          await post(
+            escrowA,
+            "disbursement_escrow",
+            amount,
+            await copyOf(burnA),
+          ),
+        ).toContain(UNBOUND);
+      }
+      // A second burn of the loan, for the right amount, credits it a second time.
+      expect(
+        await post(borrowerA, "disbursement", principal, await copyOf(burnA)),
+      ).toContain(UNBOUND);
+      expect(
+        await post(
+          escrowA,
+          "disbursement_escrow",
+          -principal,
+          await copyOf(burnA),
+        ),
+      ).toContain(UNBOUND);
+      // A job whose kind is not its function.
+      expect(
+        await post(
+          borrowerB,
+          "disbursement",
+          principal,
+          await copyOf(burnB, { kind: "disburse" }),
+        ),
+      ).toContain(UNBOUND);
+      // The burn of B's loan, for B's principal, once, on B's accounts.
+      expect(
+        await post(escrowB, "disbursement_escrow", -principal, burnB),
+      ).toBe("accepted");
+      expect(await post(borrowerB, "disbursement", principal, burnB)).toBe(
+        "accepted",
       );
     });
 
@@ -279,7 +357,20 @@ describe.skipIf(skip)(
       expect(
         await post(escrowA, "koperasi_deposit", AMOUNT, wrongKind),
       ).toContain(UNBOUND);
-      // The mint of a deposit of A credits A's escrow.
+      // A deposit the bank rejected, and one of another amount.
+      const rejected = await copyOf(depositA);
+      await flow.t.admin.insert(fiatDeposits).values({
+        koperasiId: a.koperasiId,
+        amount: AMOUNT,
+        ref: `ref:${randomUUID()}`,
+        status: "rejected",
+        recordedBy: managerId,
+        settleJobId: rejected.id,
+      });
+      expect(
+        await post(escrowA, "koperasi_deposit", AMOUNT, rejected),
+      ).toContain(UNBOUND);
+      // The mint of a deposit of A credits A's escrow, for that deposit's amount.
       const right = await copyOf(depositA);
       await flow.t.admin.insert(fiatDeposits).values({
         koperasiId: a.koperasiId,
@@ -291,6 +382,15 @@ describe.skipIf(skip)(
       });
       expect(await post(escrowB, "koperasi_deposit", AMOUNT, right)).toContain(
         UNBOUND,
+      );
+      for (const amount of [AMOUNT + 1, AMOUNT - 1]) {
+        expect(
+          await post(escrowA, "koperasi_deposit", amount, right),
+        ).toContain(UNBOUND);
+      }
+      // A deposit is a credit.
+      expect(await post(escrowA, "koperasi_deposit", -AMOUNT, right)).toContain(
+        "must credit a koperasi_escrow account",
       );
       expect(await post(escrowA, "koperasi_deposit", AMOUNT, right)).toBe(
         "accepted",
@@ -312,6 +412,22 @@ describe.skipIf(skip)(
         UNBOUND,
       );
       expect(await post(escrowB, "repayment_va", AMOUNT, va)).toContain(
+        UNBOUND,
+      );
+      // Each leg the other way round.
+      expect(await post(borrowerA, "repayment_va", AMOUNT, va)).toContain(
+        UNBOUND,
+      );
+      expect(await post(escrowA, "repayment_va", -AMOUNT, va)).toContain(
+        UNBOUND,
+      );
+      // A payment the chain rejected moves nothing.
+      const reverted = await copyOf(repayA);
+      await repaymentOf(reverted, a, "va_manual", "rejected");
+      expect(
+        await post(borrowerA, "repayment_va", -AMOUNT, reverted),
+      ).toContain(UNBOUND);
+      expect(await post(escrowA, "repayment_va", AMOUNT, reverted)).toContain(
         UNBOUND,
       );
       // A manual payment is not a split.
@@ -356,6 +472,15 @@ describe.skipIf(skip)(
       expect(await post(escrowA, "repayment_qris", AMOUNT, burnA)).toContain(
         UNBOUND,
       );
+      // A split is a credit, and one the chain rejected moves nothing.
+      expect(await post(escrowA, "repayment_qris", -AMOUNT, split)).toContain(
+        "must credit a koperasi_escrow account",
+      );
+      const rejectedSplit = await copyOf(repayA);
+      await repaymentOf(rejectedSplit, a, "qris_split", "rejected");
+      expect(
+        await post(escrowA, "repayment_qris", AMOUNT, rejectedSplit),
+      ).toContain(UNBOUND);
       expect(await post(escrowA, "repayment_qris", AMOUNT, split)).toBe(
         "accepted",
       );
@@ -382,6 +507,9 @@ describe.skipIf(skip)(
         [escrowA, "withdrawal_escrow", -AMOUNT, burnA],
         [koperasiA, "withdrawal", AMOUNT, depositA],
         [escrowA, "withdrawal_escrow", -AMOUNT, repayA],
+        // Each leg the other way round.
+        [koperasiA, "withdrawal", -AMOUNT, burn],
+        [escrowA, "withdrawal_escrow", AMOUNT, burn],
         // An account of the wrong kind.
         [borrowerA, "withdrawal", AMOUNT, burn],
         [koperasiA, "withdrawal_escrow", -AMOUNT, burn],
@@ -425,6 +553,87 @@ describe.skipIf(skip)(
       expect(stillThere?.n).toBe("1");
     });
 
+    it("knows a binding for every kind the ledger takes", async () => {
+      const [row] = rowsOf<{ def: string }>(
+        await flow.t.admin.execute(
+          sql`select pg_get_constraintdef(oid) as def from pg_constraint where conname = 'fiat_ledger_kind_check'`,
+        ),
+      );
+      const kinds = [...(row?.def ?? "").matchAll(/'([a-z_]+)'/g)]
+        .map((match) => match[1])
+        .sort();
+      expect(kinds).toEqual([...LEDGER_KINDS].sort());
+    });
+
+    describe("the relayer's jobs", () => {
+      const update = (
+        values: Partial<typeof relayerJobs.$inferInsert>,
+      ): Promise<string> =>
+        flow.t.db
+          .update(relayerJobs)
+          .set(values)
+          .where(eq(relayerJobs.id, burnA.id))
+          .then(
+            () => "accepted",
+            (error: unknown) => errorChain(error),
+          );
+
+      it("cannot be rewritten by the application role", async () => {
+        for (const values of [
+          { kind: "mintToPool" },
+          { functionName: "mintToPool" },
+          { args: [] },
+          { applicationId: b.applicationId },
+          { koperasiId: b.koperasiId },
+          { sender: "relayer" },
+          { toAddress: "0x0000000000000000000000000000000000000001" },
+          { idempotencyKey: "another" },
+        ]) {
+          expect(await update(values)).toContain("permission denied");
+        }
+        const [after] = await flow.t.admin
+          .select()
+          .from(relayerJobs)
+          .where(eq(relayerJobs.id, burnA.id));
+        expect(after).toMatchObject({
+          kind: burnA.kind,
+          functionName: burnA.functionName,
+          applicationId: burnA.applicationId,
+          args: burnA.args,
+        });
+      });
+
+      it("moves along its lifecycle under the application role", async () => {
+        const copy = await copyOf(burnA);
+        const lifecycle = await flow.t.db
+          .update(relayerJobs)
+          .set({ status: "failed", lastError: "x", attempts: 1 })
+          .where(eq(relayerJobs.id, copy.id))
+          .returning({ status: relayerJobs.status });
+        expect(lifecycle).toEqual([{ status: "failed" }]);
+      });
+
+      it("starts queued", async () => {
+        const { id: _id, createdAt: _createdAt, ...rest } = burnA;
+        const insert = (status: string): Promise<string> =>
+          flow.t.db
+            .insert(relayerJobs)
+            .values({
+              ...rest,
+              idempotencyKey: `new:${randomUUID()}`,
+              txHash: null,
+              status,
+            })
+            .then(
+              () => "accepted",
+              (error: unknown) => errorChain(error),
+            );
+        expect(await insert("confirmed")).toContain("starts queued");
+        expect(await insert("sent")).toContain("starts queued");
+        expect(await insert("queued")).toBe("accepted");
+      });
+    });
+
     describe("a day's sales", () => {
       const sale = (applied: Applied, simDay: string): Promise<string> =>
         flow.t.db
@@ -443,8 +652,12 @@ describe.skipIf(skip)(
       const days = async (): Promise<{ today: string; tomorrow: string }> => {
         const [row] = rowsOf<{ today: string; tomorrow: string }>(
           await flow.t.admin.execute(sql`
-            select ((now() at time zone 'utc')::date)::text as today,
-                   ((now() at time zone 'utc')::date + 1)::text as tomorrow
+            with clock as (
+              select now() + coalesce((select max(offset_ms) from sim_clock), 0) * interval '1 millisecond' as now
+            )
+            select ((now at time zone 'utc')::date)::text as today,
+                   ((now at time zone 'utc')::date + 1)::text as tomorrow
+            from clock
           `),
         );
         if (!row) throw new Error("no date");

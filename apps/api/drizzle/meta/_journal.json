@@ -337,6 +337,13 @@
       "when": 1795511283537,
       "tag": "0047_bind_ledger_entries",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1795513680906,
+      "tag": "0048_bind_ledger_amounts",
+      "breakpoints": true
     }
   ]
 }

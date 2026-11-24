@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { toUnits } from "@lokartha/shared";
 import { eq, sql } from "drizzle-orm";
 import {
@@ -10,7 +11,13 @@ import {
   it,
 } from "vitest";
 import { rowsOf } from "../db/rows";
-import { fiatAccounts, fiatLedger, koperasi, relayerJobs } from "../db/schema";
+import {
+  fiatAccounts,
+  fiatLedger,
+  koperasi,
+  relayerJobs,
+  repayments,
+} from "../db/schema";
 import { ApiError } from "../errors";
 import { type TestChain, testChain } from "../test/chain";
 import { errorChain } from "../test/db";
@@ -48,6 +55,32 @@ describe.skipIf(skip)("MockFiatBridge", () => {
     await assertLedgerConsistent(flow.t.db);
   });
 
+  /** A fresh job like `job`: enqueued queued, then put where `job` is by the superuser. */
+  async function copyJob(
+    job: typeof relayerJobs.$inferSelect,
+    change: Partial<typeof relayerJobs.$inferInsert> = {},
+  ): Promise<typeof relayerJobs.$inferSelect> {
+    const { id: _id, createdAt: _createdAt, ...columns } = job;
+    const [queued] = await flow.t.admin
+      .insert(relayerJobs)
+      .values({
+        ...columns,
+        idempotencyKey: `copy:${randomUUID()}`,
+        txHash: null,
+        ...change,
+        status: "queued",
+      })
+      .returning();
+    if (!queued) throw new Error("no copy of the job");
+    const [copy] = await flow.t.admin
+      .update(relayerJobs)
+      .set({ status: change.status ?? job.status })
+      .where(eq(relayerJobs.id, queued.id))
+      .returning();
+    if (!copy) throw new Error("no copy of the job");
+    return copy;
+  }
+
   /** A loan paid out end to end: the jobs are real, confirmed and credited. */
   async function disbursed(slug: string): Promise<{
     applied: Applied;
@@ -75,13 +108,8 @@ describe.skipIf(skip)("MockFiatBridge", () => {
       .from(fiatLedger)
       .where(eq(fiatLedger.kind, "disbursement"));
     if (!burn || !ledger) throw new Error("the loan was not paid out");
-    // A copy of the burn: the ledger takes a `disbursement` only from a burn of its loan.
-    const { id: _id, createdAt: _createdAt, ...columns } = burn;
-    const [other] = await flow.t.admin
-      .insert(relayerJobs)
-      .values({ ...columns, idempotencyKey: `copy:${burn.id}`, txHash: null })
-      .returning();
-    if (!other) throw new Error("no copy of the burn");
+    // A confirmed copy of the burn that no ledger row cites.
+    const other = await copyJob(burn);
     return {
       applied,
       principal,
@@ -415,36 +443,35 @@ describe.skipIf(skip)("MockFiatBridge", () => {
     });
 
     it("moves a balance only with a row that follows it", async () => {
-      const { otherJobId: burnJobId } = await disbursed("fb-balance");
+      const { burnJobId, principal } = await disbursed("fb-balance");
+      // The loan's own disbursement is written again, by hand, on an empty ledger.
+      await wipeLedger();
       const account = await borrowerAccount();
-      const row = (amount: number, balanceAfter: number, key: string) =>
+      const row = (balanceAfter: number, key: string) =>
         flow.t.db.insert(fiatLedger).values({
           accountId: account.id,
           kind: "disbursement",
-          amount,
+          amount: principal,
           balanceAfter,
           relayerJobId: burnJobId,
           idempotencyKey: key,
         });
-      for (const [amount, balanceAfter] of [
-        [5, account.balance + 6],
-        [5, account.balance + 4],
-        [5, 5],
-      ] as const) {
-        const message = await row(amount, balanceAfter, `bad:${balanceAfter}`)
+      for (const balanceAfter of [principal + 1, principal - 1, 5]) {
+        const message = await row(balanceAfter, `bad:${balanceAfter}`)
           .then(() => "accepted")
           .catch((error: unknown) => errorChain(error));
         expect(message).toContain("does not follow the account balance");
       }
-      expect(await balances()).toEqual([account.balance]);
+      expect(await balances()).toEqual([0]);
       // One that follows is applied by the trigger.
-      await row(5, account.balance + 5, "good");
-      expect(await balances()).toEqual([account.balance + 5]);
+      await row(principal, "good");
+      expect(await balances()).toEqual([principal]);
       await wipeLedger();
     });
 
     it("applies to the real accounts even when the caller shadows them with a temp table", async () => {
-      const { otherJobId: burnJobId } = await disbursed("fb-shadow");
+      const { burnJobId, principal } = await disbursed("fb-shadow");
+      await wipeLedger();
       const account = await borrowerAccount();
       await flow.t.db.transaction(async (tx) => {
         // The application role may create temp tables, and a temp table is
@@ -458,14 +485,16 @@ describe.skipIf(skip)("MockFiatBridge", () => {
         await tx.execute(sql`
           insert into public.fiat_ledger
             (account_id, kind, amount, balance_after, relayer_job_id, idempotency_key)
-          values (${account.id}, 'disbursement', 5, ${account.balance + 5}, ${burnJobId}, 'shadow')
+          values (${account.id}, 'disbursement', ${principal}, ${account.balance + principal}, ${burnJobId}, 'shadow')
         `);
         const [shadow] = rowsOf<{ balance: string | number }>(
           await tx.execute(sql`select balance from pg_temp.fiat_accounts`),
         );
         expect(Number(shadow?.balance)).toBe(account.balance);
       });
-      expect((await borrowerAccount()).balance).toBe(account.balance + 5);
+      expect((await borrowerAccount()).balance).toBe(
+        account.balance + principal,
+      );
       await wipeLedger();
     });
 
@@ -513,7 +542,7 @@ describe.skipIf(skip)("MockFiatBridge", () => {
     });
 
     it("refuses a debit below zero, in the service and in the database", async () => {
-      const { otherJobId: burnJobId } = await disbursed("fb-below");
+      const { applied, burnJobId } = await disbursed("fb-below");
       const account = await borrowerAccount();
       await expect(
         flow.t.db.transaction((tx) =>
@@ -526,15 +555,35 @@ describe.skipIf(skip)("MockFiatBridge", () => {
           }),
         ),
       ).rejects.toThrow("a fiat account balance cannot go below zero");
-      // The trigger refuses it as well, whoever writes the row.
+      // The trigger refuses it as well, whoever writes the row: a manual payment
+      // of the loan, for more than the borrower holds, is the debit.
+      const [burn] = await flow.t.db
+        .select()
+        .from(relayerJobs)
+        .where(eq(relayerJobs.id, burnJobId));
+      if (!burn) throw new Error("no burn");
+      const amount = account.balance + 1;
+      const mint = await copyJob(burn, {
+        kind: "mintToPool",
+        functionName: "mintToPool",
+        args: [(burn.args as unknown[])[0], toUnits(amount).toString(), 1],
+      });
+      await flow.t.admin.insert(repayments).values({
+        applicationId: applied.applicationId,
+        source: "va_manual",
+        amount,
+        paymentRef: `0x${randomUUID().replaceAll("-", "").padEnd(64, "0")}`,
+        status: "settled",
+        relayerJobId: mint.id,
+      });
       const message = await flow.t.db
         .insert(fiatLedger)
         .values({
           accountId: account.id,
-          kind: "disbursement",
-          amount: -(account.balance + 1),
+          kind: "repayment_va",
+          amount: -amount,
           balanceAfter: -1,
-          relayerJobId: burnJobId,
+          relayerJobId: mint.id,
           idempotencyKey: "overdraw-raw",
         })
         .then(() => "accepted")
@@ -578,7 +627,7 @@ describe.skipIf(skip)("MockFiatBridge", () => {
     });
 
     it("balances the legs of every job to zero", async () => {
-      const { burnJobId, otherJobId } = await disbursed("fb-legs");
+      const { burnJobId, principal } = await disbursed("fb-legs");
       const legs = await flow.t.db
         .select()
         .from(fiatLedger)
@@ -586,17 +635,18 @@ describe.skipIf(skip)("MockFiatBridge", () => {
       expect(legs).toHaveLength(2);
       expect(legs.reduce((sum, leg) => sum + leg.amount, 0)).toBe(0);
       // A lone leg of a job is caught by the consistency check.
+      await wipeLedger();
       const account = await borrowerAccount();
       await flow.t.db.insert(fiatLedger).values({
         accountId: account.id,
         kind: "disbursement",
-        amount: 5,
-        balanceAfter: account.balance + 5,
-        relayerJobId: otherJobId,
+        amount: principal,
+        balanceAfter: account.balance + principal,
+        relayerJobId: burnJobId,
         idempotencyKey: "lone-leg",
       });
       await expect(assertLedgerConsistent(flow.t.db)).rejects.toThrow(
-        `do not sum to zero for jobs ${otherJobId}`,
+        `do not sum to zero for jobs ${burnJobId}`,
       );
       await wipeLedger();
     });
