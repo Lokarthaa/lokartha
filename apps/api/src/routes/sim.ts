@@ -116,6 +116,8 @@ export function simRoutes(deps: {
         casesUpdated: result.casesUpdated,
         notificationsWritten: result.notificationsWritten,
         failed: result.failed,
+        reconciled: result.reconciled,
+        alarmsOpened: result.alarmsOpened,
       },
     });
     return result;

@@ -31,6 +31,10 @@ export const SimDayResult = z.object({
   notificationsWritten: z.number().int().nonnegative(),
   /** Applications whose day failed and was left for the next run. */
   failed: z.array(z.string()),
+  /** Koperasi whose pool was reconciled at the end of the day. */
+  reconciled: z.number().int().nonnegative(),
+  /** Reconciliation alarms this day opened. */
+  alarmsOpened: z.number().int().nonnegative(),
 });
 export type SimDayResult = z.infer<typeof SimDayResult>;
 

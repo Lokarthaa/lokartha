@@ -8,6 +8,7 @@ export * from "./pause";
 export * from "./payments";
 export * from "./pool";
 export * from "./pool-recovery";
+export * from "./reconciliation";
 export * from "./recovery-approvals";
 export * from "./sim";
 export * from "./withdrawals";

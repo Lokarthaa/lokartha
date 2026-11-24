@@ -29,6 +29,7 @@ import { runCollections } from "./collections";
 import { sweepDeadlines } from "./deadline-sweeper";
 import { logFailure } from "./log-failure";
 import { qrisSalesFor, splitCut, weekShortfall } from "./qris-split";
+import { reconcileAll } from "./reconciliation";
 import {
   inFlightAmount,
   LIVE_CHAIN_STATUSES,
@@ -72,6 +73,10 @@ export interface SimDayResult {
   notificationsWritten: number;
   /** Applications whose day failed and was left for the next run. */
   failed: string[];
+  /** Koperasi whose pool was reconciled at the end of the day (see `reconcileAll`). */
+  reconciled: number;
+  /** Reconciliation alarms this run opened. */
+  alarmsOpened: number;
 }
 
 interface LoanOutcome {
@@ -101,7 +106,11 @@ const NOTHING: LoanOutcome = { loans: 0, queued: 0, income: 0, refunded: 0 };
  * After the sales, every loan's collection case is brought up to the day (see
  * `runCollections`), in a transaction of its own.
  *
- * Running the same day again records nothing and changes nothing. A loan whose
+ * Last, every koperasi with a pool is reconciled for the day (see
+ * `reconcileAll`).
+ *
+ * Running the same day again records nothing and changes nothing (the day's
+ * reconciliation is brought up to date). A loan whose
  * day fails is logged and left for the next run; the others go on.
  */
 export async function runSimDay(deps: SimDayDeps): Promise<SimDayResult> {
@@ -148,6 +157,8 @@ export async function runSimDay(deps: SimDayDeps): Promise<SimDayResult> {
     casesUpdated: 0,
     notificationsWritten: 0,
     failed: [],
+    reconciled: 0,
+    alarmsOpened: 0,
   };
   for (const loan of outstanding) {
     if (!loan.pool) continue;
@@ -308,6 +319,11 @@ export async function runSimDay(deps: SimDayDeps): Promise<SimDayResult> {
   }
   // The day moved the clocks on: queue the delays that ran out with it.
   await sweepDeadlines({ db, client, clock });
+  // The books are checked last, with everything the day queued and collected.
+  // A koperasi that cannot be reconciled is logged and does not stop the day.
+  const reconciled = await reconcileAll({ db, client, token }, day);
+  result.reconciled = reconciled.runs.length;
+  result.alarmsOpened = reconciled.opened.length;
   return result;
 }
 

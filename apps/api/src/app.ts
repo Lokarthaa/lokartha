@@ -30,6 +30,7 @@ import { notificationRoutes } from "./routes/notifications";
 import { pauseRoutes } from "./routes/pause";
 import { poolRoutes } from "./routes/pool";
 import { proofRoutes } from "./routes/proofs";
+import { reconciliationRoutes } from "./routes/reconciliation";
 import { recoveryRoutes } from "./routes/recovery";
 import { relayerJobRoutes } from "./routes/relayer-jobs";
 import { simDisabledRoutes, simRoutes } from "./routes/sim";
@@ -123,6 +124,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", pauseRoutes({ ...deps, client: publicClient }));
   app.route("/", poolRoutes({ ...deps, client: publicClient }));
   app.route("/", adminRoutes({ ...deps, client: publicClient }));
+  app.route("/", reconciliationRoutes({ ...deps, client: publicClient }));
   app.route(
     "/",
     deps.simClock
