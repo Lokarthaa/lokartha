@@ -53,7 +53,7 @@ describe.skipIf(skip)("MockFiatBridge", () => {
     applied: Applied;
     principal: number;
     burnJobId: string;
-    /** A confirmed job no ledger row cites yet: the tests' hand-written rows cite it. */
+    /** A confirmed burn of the loan, no ledger row cites it yet: the tests' hand-written rows cite it. */
     otherJobId: string;
     ledgerId: string;
   }> {
@@ -74,13 +74,14 @@ describe.skipIf(skip)("MockFiatBridge", () => {
       .select()
       .from(fiatLedger)
       .where(eq(fiatLedger.kind, "disbursement"));
-    const [other] = await flow.t.db
-      .select()
-      .from(relayerJobs)
-      .where(eq(relayerJobs.kind, "disburse"));
-    if (!burn || !ledger || !other) {
-      throw new Error("the loan was not paid out");
-    }
+    if (!burn || !ledger) throw new Error("the loan was not paid out");
+    // A copy of the burn: the ledger takes a `disbursement` only from a burn of its loan.
+    const { id: _id, createdAt: _createdAt, ...columns } = burn;
+    const [other] = await flow.t.admin
+      .insert(relayerJobs)
+      .values({ ...columns, idempotencyKey: `copy:${burn.id}`, txHash: null })
+      .returning();
+    if (!other) throw new Error("no copy of the burn");
     return {
       applied,
       principal,

@@ -330,6 +330,13 @@
       "when": 1795445904071,
       "tag": "0046_pause_event_chain_time",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1795511283537,
+      "tag": "0047_bind_ledger_entries",
+      "breakpoints": true
     }
   ]
 }

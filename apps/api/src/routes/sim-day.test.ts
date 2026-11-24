@@ -1002,7 +1002,7 @@ describe.skipIf(skip)(
         .insert(qrisSales)
         .values({
           applicationId: applied.applicationId,
-          simDay: "2030-01-01",
+          simDay: "2026-01-01",
           gross: 1_000,
           split: 0,
           income: 1_000,
