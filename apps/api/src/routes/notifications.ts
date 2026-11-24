@@ -1,6 +1,12 @@
+import {
+  NOTIFICATION_PAGE,
+  NotificationList,
+  NotificationView,
+  UnreadQuery,
+  Uuid,
+} from "@lokartha/shared";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { Hono } from "hono";
-import { z } from "zod";
 import type { AppEnv } from "../auth/context";
 import type { Clock } from "../clock";
 import { notificationsOutbox } from "../db/schema";
@@ -10,12 +16,6 @@ import { audit } from "../services/audit";
 
 const MAX_PER_MINUTE = 60;
 const ONE_MINUTE_MS = 60_000;
-/** The most notifications a list answers with. */
-const PAGE = 100;
-
-const Uuid = z.uuid();
-/** `?unread=true` is the only filter there is: nothing else is a value of it. */
-const Unread = z.literal("true").optional();
 
 const columns = {
   id: notificationsOutbox.id,
@@ -30,9 +30,15 @@ const columns = {
 };
 
 type NotificationRow = {
+  id: string;
   applicationId: string | null;
   koperasiId: string | null;
   subjectId: string | null;
+  kind: string;
+  simDay: string;
+  payload: unknown;
+  createdAt: Date;
+  readAt: Date | null;
 };
 
 /**
@@ -40,16 +46,17 @@ type NotificationRow = {
  * when it has them, since a loan notice is not about a koperasi's subject and
  * a pool notice is not about a loan.
  */
-function present<T extends NotificationRow>(
-  row: T,
-): Omit<T, keyof NotificationRow> & Partial<NotificationRow> {
-  const { applicationId, koperasiId, subjectId, ...rest } = row;
-  return {
+function present(row: NotificationRow): NotificationView {
+  const { applicationId, koperasiId, subjectId, createdAt, readAt, ...rest } =
+    row;
+  return NotificationView.parse({
     ...rest,
     ...(applicationId === null ? {} : { applicationId }),
     ...(koperasiId === null ? {} : { koperasiId }),
     ...(subjectId === null ? {} : { subjectId }),
-  };
+    createdAt: createdAt.toISOString(),
+    readAt: readAt === null ? null : readAt.toISOString(),
+  });
 }
 
 /**
@@ -68,7 +75,7 @@ export function notificationRoutes(deps: { clock: Clock }): Hono<AppEnv> {
 
   return new Hono<AppEnv>()
     .get("/me/notifications", limitBody(), limiter, async (c) => {
-      const unread = Unread.safeParse(c.req.query("unread"));
+      const unread = UnreadQuery.safeParse(c.req.query("unread"));
       if (!unread.success) throw new InvalidRequest();
       const notifications = await c.var.db
         .select(columns)
@@ -86,8 +93,10 @@ export function notificationRoutes(deps: { clock: Clock }): Hono<AppEnv> {
           desc(notificationsOutbox.createdAt),
           desc(notificationsOutbox.id),
         )
-        .limit(PAGE);
-      return c.json({ notifications: notifications.map(present) });
+        .limit(NOTIFICATION_PAGE);
+      return c.json(
+        NotificationList.parse({ notifications: notifications.map(present) }),
+      );
     })
     .post("/me/notifications/:id/read", limitBody(), limiter, async (c) => {
       const id = c.req.param("id");

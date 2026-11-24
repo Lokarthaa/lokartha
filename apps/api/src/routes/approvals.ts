@@ -1,6 +1,11 @@
+import {
+  ApprovalPrepareBody,
+  ApprovalSigned,
+  PreparedApproval,
+  SignedBody,
+} from "@lokartha/shared";
 import { type Context, Hono } from "hono";
 import type { PublicClient } from "viem";
-import { z } from "zod";
 import type { AppEnv } from "../auth/context";
 import { requireApproverOf, requireReviewerOf } from "../auth/guards";
 import type { Clock } from "../clock";
@@ -11,40 +16,12 @@ import {
   type ApprovalAction,
   type ApprovalContext,
   isApprovalAction,
-  MAX_REASON_LENGTH,
-  MIN_REASON_LENGTH,
   prepareApproval,
   verifyApproval,
 } from "../services/approvals";
-import {
-  MAX_RESTRUCTURE_WEEKS,
-  MAX_WRITE_DOWN,
-  MIN_RESTRUCTURE_WEEKS,
-} from "../services/loan-recovery";
 
 const MAX_PER_MINUTE = 30;
 const ONE_MINUTE_MS = 60_000;
-
-const Prepare = z.strictObject({
-  reason: z
-    .string()
-    .trim()
-    .min(MIN_REASON_LENGTH)
-    .max(MAX_REASON_LENGTH)
-    .optional(),
-  // A restructure's new term, and a write-down's amount in Rupiah.
-  newWeeks: z
-    .number()
-    .int()
-    .min(MIN_RESTRUCTURE_WEEKS)
-    .max(MAX_RESTRUCTURE_WEEKS)
-    .optional(),
-  amount: z.number().int().positive().max(MAX_WRITE_DOWN).optional(),
-});
-const Signed = z.strictObject({
-  nonce: z.string().max(80),
-  signature: z.string().max(200),
-});
 
 /** The action named in the path; an unknown one is a missing route. */
 function actionOf(c: Context<AppEnv>): ApprovalAction {
@@ -101,7 +78,9 @@ export function approvalRoutes(deps: {
         const application = await requireSignerOf(c, action);
         // The actions without a reason may send no body at all.
         const body =
-          (await c.req.text()) === "" ? {} : await parseBody(c, Prepare);
+          (await c.req.text()) === ""
+            ? {}
+            : await parseBody(c, ApprovalPrepareBody);
         const prepared = await prepareApproval(contextOf(c), {
           applicationId: application.id,
           userId: c.var.user.id,
@@ -118,7 +97,7 @@ export function approvalRoutes(deps: {
               : {}),
           },
         });
-        return c.json(prepared);
+        return c.json(PreparedApproval.parse(prepared));
       },
     )
     .post(
@@ -128,7 +107,7 @@ export function approvalRoutes(deps: {
       async (c) => {
         const action = actionOf(c);
         const application = await requireSignerOf(c, action);
-        const body = await parseBody(c, Signed);
+        const body = await parseBody(c, SignedBody);
         const verified = await verifyApproval(contextOf(c), {
           applicationId: application.id,
           userId: c.var.user.id,
@@ -138,9 +117,11 @@ export function approvalRoutes(deps: {
         });
         // An approve with a signer still missing has no job yet.
         return c.json(
-          verified.jobId === null
-            ? { pending: verified.pending }
-            : { jobId: verified.jobId },
+          ApprovalSigned.parse(
+            verified.jobId === null
+              ? { pending: verified.pending }
+              : { jobId: verified.jobId },
+          ),
           202,
         );
       },

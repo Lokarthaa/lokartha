@@ -1,4 +1,14 @@
-import { fromUnits, poolGovernanceAbi, toUnits } from "@lokartha/shared";
+import {
+  ChangeCreated,
+  ChangeDetail,
+  ChangeList,
+  fromUnits,
+  JobQueued,
+  JobQueuedWhenSigned,
+  PreparedApproval,
+  poolGovernanceAbi,
+  toUnits,
+} from "@lokartha/shared";
 import { and, eq } from "drizzle-orm";
 import {
   type Address,
@@ -119,6 +129,7 @@ describe.skipIf(skip)("pool changes", () => {
   const created = async (s: PoolSetup, body: unknown): Promise<Created> => {
     const response = await create(s, body);
     expect(response.status, JSON.stringify(body)).toBe(201);
+    ChangeCreated.parse(await response.clone().json());
     return json<Created>(response);
   };
 
@@ -130,11 +141,18 @@ describe.skipIf(skip)("pool changes", () => {
   ): Promise<Response> {
     const prepared = await flow.t.call(did, "POST", `${path}/prepare`);
     expect(prepared.status).toBe(200);
+    PreparedApproval.parse(await prepared.clone().json());
     const body = await json<PreparedBody>(prepared);
-    return flow.t.call(did, "POST", `${path}/sign`, {
+    const signed = await flow.t.call(did, "POST", `${path}/sign`, {
       nonce: body.nonce,
       signature: await signRaw(key, body),
     });
+    if (signed.status === 202) {
+      (path.endsWith("/cancel") ? JobQueued : JobQueuedWhenSigned).parse(
+        await signed.clone().json(),
+      );
+    }
+    return signed;
   }
   const signProposal = (
     s: PoolSetup,
@@ -491,7 +509,7 @@ describe.skipIf(skip)("pool changes", () => {
       expect(read.status).toBe(200);
       const text = await read.text();
       expect(text.toLowerCase()).not.toContain(member.address.toLowerCase());
-      expect(JSON.parse(text)).toMatchObject({
+      expect(ChangeDetail.parse(JSON.parse(text))).toMatchObject({
         id: change.id,
         kind: "AddSigner",
         params: { userId: member.userId, role: "manager" },
@@ -1344,6 +1362,7 @@ describe.skipIf(skip)("pool changes", () => {
     const newer = await created(s, { kind: "SetWithdrawalAccount" });
     const response = await flow.t.call(s.officerDid, "GET", base(s));
     expect(response.status).toBe(200);
+    ChangeList.parse(await response.clone().json());
     const { changes } = await json<{ changes: { id: string }[] }>(response);
     expect(changes.map((x) => x.id)).toEqual([newer.id, older.id]);
   });

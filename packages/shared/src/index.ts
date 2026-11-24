@@ -5,6 +5,7 @@ export {
   mockIdrxAbi,
   poolGovernanceAbi,
 } from "./abi";
+export * from "./api";
 export { canonicalJson, hashCanonical } from "./canonical";
 export { BASE_SEPOLIA_CHAIN_ID } from "./chain";
 export {

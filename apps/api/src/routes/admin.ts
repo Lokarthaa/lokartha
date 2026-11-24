@@ -1,3 +1,4 @@
+import { JobQueued } from "@lokartha/shared";
 import { and, desc, eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import type { PublicClient } from "viem";
@@ -145,7 +146,7 @@ export function adminRoutes(deps: {
           withdrawalId: id,
           adminUserId: c.var.user.id,
         });
-        return c.json(queued, 202);
+        return c.json(JobQueued.parse(queued), 202);
       },
     );
 }

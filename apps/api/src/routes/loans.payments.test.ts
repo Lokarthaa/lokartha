@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { fromUnits, mockIdrxAbi, toUnits } from "@lokartha/shared";
+import {
+  fromUnits,
+  mockIdrxAbi,
+  PaymentQueued,
+  PaymentView,
+  toUnits,
+} from "@lokartha/shared";
 import { and, eq } from "drizzle-orm";
 import { zeroHash } from "viem";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -76,6 +82,7 @@ describe.skipIf(skip)("manual repayments", () => {
 
     const response = await pay(applied, installment);
     expect(response.status).toBe(202);
+    PaymentQueued.parse(await response.clone().json());
     const { repaymentId, jobId } = await json<Queued>(response);
 
     const [job] = await flow.t.db
@@ -221,7 +228,7 @@ describe.skipIf(skip)("manual repayments", () => {
       `${payPath(applied)}/${repaymentId}`,
     );
     expect(read.status).toBe(200);
-    expect(await json(read)).toMatchObject({
+    expect(PaymentView.parse(await read.clone().json())).toMatchObject({
       id: repaymentId,
       status: "rejected",
       amount,

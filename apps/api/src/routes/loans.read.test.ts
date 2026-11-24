@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { fromUnits, koperasiPoolAbi, toUnits } from "@lokartha/shared";
+import {
+  fromUnits,
+  koperasiPoolAbi,
+  type LoanRead,
+  LoanReadSchema,
+  toUnits,
+} from "@lokartha/shared";
 import { eq } from "drizzle-orm";
 import {
   afterAll,
@@ -25,7 +31,6 @@ import {
   json,
   type LoanFlow,
 } from "../test/loan-flow";
-import { type LoanRead, LoanReadSchema } from "./loans";
 
 const skip = process.env.LOKARTHA_SKIP_CHAIN === "1";
 const REASON = "Usaha terdampak banjir, butuh jadwal yang lebih ringan";

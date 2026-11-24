@@ -1,4 +1,4 @@
-import { poolGovernanceAbi } from "@lokartha/shared";
+import { MAX_SIGNERS_PER_ROLE, poolGovernanceAbi } from "@lokartha/shared";
 import { and, desc, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import {
   type Address,
@@ -43,9 +43,6 @@ export type RecoveryRow = typeof poolRecoveries.$inferSelect;
 export interface RecoveryContext extends Omit<PoolApprovalContext, "config"> {
   config: Pick<ApiConfig, "chain">;
 }
-
-/** The most signers a role can have on chain (the contract's `MAX_SIGNERS_PER_ROLE`). */
-export const MAX_SIGNERS_PER_ROLE = 10;
 
 const GROUPS = {
   officers: "koperasi_officer",

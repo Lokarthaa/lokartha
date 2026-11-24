@@ -1,6 +1,6 @@
+import { PauseTransaction, PauseView, TxHashBody } from "@lokartha/shared";
 import { type Context, Hono } from "hono";
-import { type Hex, isHex, type PublicClient } from "viem";
-import { z } from "zod";
+import type { Hex, PublicClient } from "viem";
 import type { AppEnv } from "../auth/context";
 import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
@@ -18,35 +18,6 @@ import { adminTarget } from "./koperasi";
 
 const MAX_PER_MINUTE = 30;
 const ONE_MINUTE_MS = 60_000;
-
-/** The call the admin's wallet sends to pause or unpause. */
-export const PauseTransaction = z.object({
-  to: z.string(),
-  data: z.string(),
-  chainId: z.number().int(),
-  /** Plain Indonesian. */
-  summary: z.string(),
-});
-export type PauseTransaction = z.infer<typeof PauseTransaction>;
-
-/** The body of a confirmation: the transaction the admin's wallet sent. */
-export const ConfirmPauseBody = z.strictObject({
-  txHash: z
-    .string()
-    .refine((value) => isHex(value, { strict: true }) && value.length === 66),
-});
-
-/** A pause or unpause that was recorded from its receipt. */
-export const PauseView = z.object({
-  id: z.uuid(),
-  scope: z.enum(["pool", "global"]),
-  koperasiId: z.uuid().nullable(),
-  action: z.enum(["pause", "unpause"]),
-  status: z.literal("confirmed"),
-  txHash: z.string(),
-  confirmedAt: z.iso.datetime(),
-});
-export type PauseView = z.infer<typeof PauseView>;
 
 const ACTIONS: readonly PauseAction[] = ["pause", "unpause"];
 
@@ -114,7 +85,7 @@ export function pauseRoutes(deps: {
       });
       app.post(path, limitBody(), limiter, async (c) => {
         const target = await targetOf(c);
-        const { txHash } = await parseBody(c, ConfirmPauseBody);
+        const { txHash } = await parseBody(c, TxHashBody);
         return c.json(
           viewOf(
             await confirmPause(

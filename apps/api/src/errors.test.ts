@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { API_ERROR_CODES } from "@lokartha/shared";
 import { describe, expect, it } from "vitest";
-import { API_ERROR_CODES } from "./errors";
 
 const SRC = fileURLToPath(new URL(".", import.meta.url));
 
@@ -221,7 +221,7 @@ function f(error: Error, c: Context): void {}`);
 });
 
 describe("API_ERROR_CODES", () => {
-  const listed: readonly string[] = API_ERROR_CODES;
+  const listed: readonly string[] = Object.keys(API_ERROR_CODES);
 
   it("lists every code the sources throw or answer with", () => {
     const { codes } = scanApi();
@@ -256,6 +256,24 @@ describe("API_ERROR_CODES", () => {
 
   it("has no duplicates", () => {
     expect(new Set(listed).size).toBe(listed.length);
+  });
+
+  it("lists the status of every literal ApiError the sources throw", () => {
+    const codes = API_ERROR_CODES as Readonly<
+      Record<string, readonly number[]>
+    >;
+    const unlisted: string[] = [];
+    for (const [file, text] of sources()) {
+      for (const match of withoutComments(text).matchAll(
+        /\b(?:new\s+ApiError|super)\(\s*(\d{3}),\s*"([A-Z][A-Z_]+)"/g,
+      )) {
+        const [, status, code] = match;
+        if (!codes[code ?? ""]?.includes(Number(status))) {
+          unlisted.push(`${file}: ${status} ${code}`);
+        }
+      }
+    }
+    expect(unlisted).toEqual([]);
   });
 
   it("allows a non-literal code only where it forwards a stored code or a verifier reason", () => {

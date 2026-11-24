@@ -1,4 +1,10 @@
-import { fromUnits, koperasiPoolAbi, toUnits } from "@lokartha/shared";
+import {
+  fromUnits,
+  koperasiPoolAbi,
+  PauseTransaction,
+  PauseView,
+  toUnits,
+} from "@lokartha/shared";
 import { and, eq, inArray } from "drizzle-orm";
 import {
   type Address,
@@ -127,10 +133,12 @@ describe.skipIf(skip)("emergency pause", { timeout: 120_000 }, () => {
   async function done(base: string): Promise<Confirmed> {
     const prepared = await prepare(base);
     expect(prepared.status).toBe(200);
+    PauseTransaction.parse(await prepared.clone().json());
     const tx = await json<Tx>(prepared);
     const hash = await sendAsAdmin(tx.to, tx.data);
     const confirmed = await confirm(base, hash);
     expect(confirmed.status).toBe(200);
+    PauseView.parse(await confirmed.clone().json());
     return json<Confirmed>(confirmed);
   }
   const pausePool = (s: PoolSetup) => done(poolBase(s, "pause"));

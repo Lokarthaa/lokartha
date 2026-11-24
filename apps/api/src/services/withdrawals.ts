@@ -3,6 +3,7 @@ import {
   koperasiPoolAbi,
   poolGovernanceAbi,
   toUnits,
+  WITHDRAWAL_PAGE,
 } from "@lokartha/shared";
 import { and, desc, eq, inArray, like, sql } from "drizzle-orm";
 import {
@@ -463,9 +464,6 @@ export async function signingOf(
   }
   return view;
 }
-
-/** The most withdrawals a list answers with. */
-export const WITHDRAWAL_PAGE = 100;
 
 /** A koperasi's withdrawals, the newest first. */
 export function listWithdrawals(

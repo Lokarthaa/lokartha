@@ -1,4 +1,10 @@
-import { koperasiPoolFactoryAbi, poolGovernanceAbi } from "@lokartha/shared";
+import {
+  CHANGE_PAGE,
+  type ChangeInput,
+  koperasiPoolFactoryAbi,
+  MAX_SIGNERS_PER_ROLE,
+  poolGovernanceAbi,
+} from "@lokartha/shared";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { type Address, getAddress, type Hex } from "viem";
 import type { ApiConfig } from "../config";
@@ -11,7 +17,6 @@ import { signerMismatch } from "./approval-signing";
 import { audit } from "./audit";
 import {
   addressPayload,
-  type ChangeInput,
   type ChangeKind,
   type ChangeSignerRole,
   cancelChangeApproval,
@@ -99,8 +104,6 @@ function subjectOf(row: ChangeRow): Subject {
   };
 }
 
-/** The most signers a role can have on chain (the contract's `MAX_SIGNERS_PER_ROLE`). */
-const MAX_SIGNERS_PER_ROLE = 10;
 const ROLE_OF_CODE: Record<number, ChangeSignerRole> = {
   1: "officer",
   2: "manager",
@@ -676,7 +679,6 @@ export async function signChangeCancel(
 }
 
 /** The most changes a list answers with. */
-export const CHANGE_PAGE = 100;
 
 /** A koperasi's changes, the newest first. */
 export function listChanges(db: Db, koperasiId: string): Promise<ChangeRow[]> {

@@ -1,17 +1,26 @@
+import {
+  ChangeCreated,
+  ChangeDetail,
+  ChangeInput,
+  ChangeList,
+  ChangeSummary,
+  JobQueued,
+  JobQueuedWhenSigned,
+  PreparedApproval,
+  SignedBody,
+  Uuid,
+} from "@lokartha/shared";
 import { and, eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import type { PublicClient } from "viem";
-import { z } from "zod";
 import type { AppEnv } from "../auth/context";
 import { requireKoperasiRole, STAFF_ROLES } from "../auth/guards";
 import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
-import { CHANGE_STATUSES, poolChanges } from "../db/schema";
+import { poolChanges } from "../db/schema";
 import { NotFound } from "../errors";
 import { limitBody, parseBody, rateLimit } from "../http";
-import { ChangeInput, PoolParamsInput } from "../services/change-payloads";
 import {
-  CHANGE_PAGE,
   type ChangeContext,
   type ChangeRole,
   type ChangeRow,
@@ -27,97 +36,6 @@ import { signingOf } from "../services/withdrawals";
 
 const MAX_PER_MINUTE = 30;
 const ONE_MINUTE_MS = 60_000;
-
-const Uuid = z.uuid();
-
-const Signed = z.strictObject({
-  nonce: z.string().max(80),
-  signature: z.string().max(200),
-});
-
-const Signing = z.enum(["signed", "pending"]);
-
-const SignerRoleName = z.enum(["officer", "manager", "supervisor"]);
-
-const summaryBase = {
-  id: z.uuid(),
-  status: z.enum(CHANGE_STATUSES),
-  /** When the governance lets it run, as an ISO time; null until it has taken the proposal. */
-  executableAt: z.iso.datetime().nullable(),
-  /** The governance's error name when a call of the change reverted. */
-  lastError: z.string().nullable(),
-  createdAt: z.iso.datetime(),
-};
-
-/**
- * A change as a staff member reads it. `params` is what was asked for:
- * rupiah for amounts, the user (never the wallet) for a signer.
- */
-export const ChangeSummary = z.discriminatedUnion("kind", [
-  z.object({
-    ...summaryBase,
-    kind: z.literal("AddSigner"),
-    params: z.object({ userId: z.uuid(), role: SignerRoleName }),
-  }),
-  z.object({
-    ...summaryBase,
-    kind: z.literal("RemoveSigner"),
-    params: z.object({ userId: z.uuid() }),
-  }),
-  z.object({
-    ...summaryBase,
-    kind: z.literal("SetParams"),
-    params: PoolParamsInput,
-  }),
-  z.object({
-    ...summaryBase,
-    kind: z.literal("SetWithdrawalAccount"),
-    params: z.object({}),
-  }),
-  z.object({
-    ...summaryBase,
-    kind: z.literal("SetOffRamp"),
-    params: z.object({ address: z.string() }),
-  }),
-]);
-export type ChangeSummary = z.infer<typeof ChangeSummary>;
-
-/** One change, with what each signer has done. */
-export const ChangeDetail = z.intersection(
-  ChangeSummary,
-  z.object({
-    signing: z.object({
-      manager: Signing,
-      supervisor: Signing,
-      /** A signer has signed the cancellation. */
-      cancel: Signing,
-    }),
-  }),
-);
-export type ChangeDetail = z.infer<typeof ChangeDetail>;
-
-export const ChangeList = z.object({
-  changes: z.array(ChangeSummary).max(CHANGE_PAGE),
-});
-export type ChangeList = z.infer<typeof ChangeList>;
-
-/** The answer to `POST /koperasi/:id/changes`, and to a signature: what became of the change. */
-export const ChangeCreated = z.object({
-  id: z.uuid(),
-  kind: z.enum([
-    "AddSigner",
-    "RemoveSigner",
-    "SetParams",
-    "SetWithdrawalAccount",
-    "SetOffRamp",
-  ]),
-  status: z.literal("signing"),
-});
-export const ChangeSigned = z.object({
-  /** The queued governance call; null while the other signer has not signed. */
-  jobId: z.uuid().nullable(),
-});
-export const ChangeCancelQueued = z.object({ jobId: z.uuid() });
 
 const summaryOf = (row: ChangeRow): ChangeSummary =>
   ChangeSummary.parse({
@@ -221,11 +139,13 @@ export function changeRoutes(deps: {
         const role = await proposalRole(c);
         const change = await changeOf(c);
         return c.json(
-          await prepareChange(contextOf(c), {
-            change,
-            userId: c.var.user.id,
-            role,
-          }),
+          PreparedApproval.parse(
+            await prepareChange(contextOf(c), {
+              change,
+              userId: c.var.user.id,
+              role,
+            }),
+          ),
         );
       },
     )
@@ -236,9 +156,9 @@ export function changeRoutes(deps: {
       async (c) => {
         const role = await proposalRole(c);
         const change = await changeOf(c);
-        const body = await parseBody(c, Signed);
+        const body = await parseBody(c, SignedBody);
         return c.json(
-          ChangeSigned.parse(
+          JobQueuedWhenSigned.parse(
             await signChange(contextOf(c), {
               change,
               userId: c.var.user.id,
@@ -259,10 +179,12 @@ export function changeRoutes(deps: {
         await requireSigner(c);
         const change = await changeOf(c);
         return c.json(
-          await prepareChangeCancel(contextOf(c), {
-            change,
-            userId: c.var.user.id,
-          }),
+          PreparedApproval.parse(
+            await prepareChangeCancel(contextOf(c), {
+              change,
+              userId: c.var.user.id,
+            }),
+          ),
         );
       },
     )
@@ -273,9 +195,9 @@ export function changeRoutes(deps: {
       async (c) => {
         await requireSigner(c);
         const change = await changeOf(c);
-        const body = await parseBody(c, Signed);
+        const body = await parseBody(c, SignedBody);
         return c.json(
-          ChangeCancelQueued.parse(
+          JobQueued.parse(
             await signChangeCancel(contextOf(c), {
               change,
               userId: c.var.user.id,

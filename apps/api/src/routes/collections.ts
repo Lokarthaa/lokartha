@@ -1,3 +1,4 @@
+import { CollectionList, MAX_COLLECTION_CASES } from "@lokartha/shared";
 import { and, desc, eq, notInArray } from "drizzle-orm";
 import { Hono } from "hono";
 import type { AppEnv } from "../auth/context";
@@ -8,8 +9,6 @@ import { limitBody, rateLimit } from "../http";
 
 const MAX_PER_MINUTE = 60;
 const ONE_MINUTE_MS = 60_000;
-/** The most cases a list answers with: the ones the longest past due. */
-const MAX_CASES = 200;
 
 /**
  * The collection cases of a koperasi that are past due (not current, and not
@@ -57,8 +56,8 @@ export function collectionRoutes(deps: { clock: Clock }): Hono<AppEnv> {
           desc(collectionCases.daysPastDue),
           collectionCases.applicationId,
         )
-        .limit(MAX_CASES);
-      return c.json({ cases });
+        .limit(MAX_COLLECTION_CASES);
+      return c.json(CollectionList.parse({ cases }));
     },
   );
 }

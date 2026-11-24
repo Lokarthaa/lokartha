@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { SimAdvanced, SimDayResult } from "@lokartha/shared";
 import { eq } from "drizzle-orm";
 import { createPublicClient, http, type PublicClient } from "viem";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -41,6 +42,7 @@ describe("POST /admin/sim/advance", () => {
     const response = await advance(ADMIN_DID, { days: 2, hours: 3 });
     expect(response.status).toBe(200);
     const offsetMs = 2 * DAY_MS + 3 * HOUR_MS;
+    SimAdvanced.parse(await response.clone().json());
     expect(await response.json()).toEqual({
       nowMs: TEST_NOW_MS + offsetMs,
       offsetMs,
@@ -112,6 +114,7 @@ describe("POST /admin/sim/advance", () => {
   it("runs the day the clock is on, with nothing to sell and nothing to do", async () => {
     const response = await t.call(ADMIN_DID, "POST", "/admin/sim/day");
     expect(response.status).toBe(200);
+    SimDayResult.parse(await response.clone().json());
     expect(await response.json()).toEqual({
       day: "2026-11-21",
       loans: 0,

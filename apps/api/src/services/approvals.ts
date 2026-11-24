@@ -71,8 +71,6 @@ export type ApprovalAction = (typeof APPROVAL_ACTIONS)[number];
 export type SignedApprovalRow = typeof signedApprovals.$inferSelect;
 
 export { APPROVAL_REUSE_MARGIN_S, APPROVAL_TTL_S };
-export const MIN_REASON_LENGTH = 10;
-export const MAX_REASON_LENGTH = 500;
 
 /** The pool governance's `SignerRole` values of the two signers of an approve. */
 const SIGNER_ROLE: Record<SignerKind, number> = { officer: 1, manager: 2 };

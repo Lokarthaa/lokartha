@@ -1,4 +1,11 @@
-import { poolGovernanceAbi } from "@lokartha/shared";
+import {
+  JobQueued,
+  JobQueuedWhenSigned,
+  PreparedApproval,
+  poolGovernanceAbi,
+  RecoveryRead,
+  RecoveryTransaction,
+} from "@lokartha/shared";
 import { and, eq } from "drizzle-orm";
 import {
   type Address,
@@ -181,6 +188,7 @@ describe.skipIf(skip)("emergency pool recovery", () => {
   async function prepared(s: PoolSetup, group: Group): Promise<Tx> {
     const response = await prepare(s, group);
     expect(response.status, JSON.stringify(group)).toBe(200);
+    RecoveryTransaction.parse(await response.clone().json());
     return json<Tx>(response);
   }
   /** The admin's wallet sends what was prepared. */
@@ -228,11 +236,18 @@ describe.skipIf(skip)("emergency pool recovery", () => {
   ): Promise<Response> {
     const response = await flow.t.call(did, "POST", `${base}/prepare`);
     if (response.status !== 200) return response;
+    PreparedApproval.parse(await response.clone().json());
     const body = await json<PreparedBody>(response);
-    return flow.t.call(did, "POST", `${base}/sign`, {
+    const signed = await flow.t.call(did, "POST", `${base}/sign`, {
       nonce: body.nonce,
       signature: await signRaw(key, body),
     });
+    if (signed.status === 202) {
+      (base.endsWith("/cancel") ? JobQueued : JobQueuedWhenSigned).parse(
+        await signed.clone().json(),
+      );
+    }
+    return signed;
   }
   const cancel = (
     s: PoolSetup,
@@ -547,7 +562,7 @@ describe.skipIf(skip)("emergency pool recovery", () => {
       ]);
       // A discarded recovery is not what the koperasi reads.
       const read = await flow.t.call(s.officerDid, "GET", path(s));
-      expect(await json(read)).toMatchObject({
+      expect(RecoveryRead.parse(await read.clone().json())).toMatchObject({
         recovery: { status: "proposed" },
       });
     });

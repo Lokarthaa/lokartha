@@ -1,4 +1,14 @@
-import { fromUnits, koperasiPoolAbi, toUnits } from "@lokartha/shared";
+import {
+  fromUnits,
+  JobQueued,
+  JobQueuedWhenSigned,
+  koperasiPoolAbi,
+  PreparedApproval,
+  toUnits,
+  WithdrawalCreated,
+  WithdrawalDetail,
+  WithdrawalList,
+} from "@lokartha/shared";
 import { and, eq } from "drizzle-orm";
 import { type Hex, keccak256, stringToBytes } from "viem";
 import { generatePrivateKey } from "viem/accounts";
@@ -95,6 +105,7 @@ describe.skipIf(skip)("pool withdrawals", () => {
   const requested = async (s: PoolSetup, amount = AMOUNT): Promise<Created> => {
     const response = await request(s, amount);
     expect(response.status).toBe(201);
+    WithdrawalCreated.parse(await response.clone().json());
     return json<Created>(response);
   };
 
@@ -106,11 +117,18 @@ describe.skipIf(skip)("pool withdrawals", () => {
   ): Promise<Response> {
     const prepared = await flow.t.call(did, "POST", `${path}/prepare`);
     expect(prepared.status).toBe(200);
+    PreparedApproval.parse(await prepared.clone().json());
     const body = await json<PreparedBody>(prepared);
-    return flow.t.call(did, "POST", `${path}/sign`, {
+    const signed = await flow.t.call(did, "POST", `${path}/sign`, {
       nonce: body.nonce,
       signature: await signRaw(key, body),
     });
+    if (signed.status === 202) {
+      (path.endsWith("/cancel") ? JobQueued : JobQueuedWhenSigned).parse(
+        await signed.clone().json(),
+      );
+    }
+    return signed;
   }
   const signRequest = (
     s: PoolSetup,
@@ -366,7 +384,7 @@ describe.skipIf(skip)("pool withdrawals", () => {
     for (const did of [s.officerDid, s.managerDid, s.supervisorDid]) {
       const read = await flow.t.call(did, "GET", `${base(s)}/${created.id}`);
       expect(read.status).toBe(200);
-      expect(await json(read)).toMatchObject({
+      expect(WithdrawalDetail.parse(await read.clone().json())).toMatchObject({
         id: created.id,
         amount: AMOUNT,
         status: "paid",
@@ -744,6 +762,7 @@ describe.skipIf(skip)("pool withdrawals", () => {
     const newer = await requested(s, 2_000_000);
     const response = await flow.t.call(s.officerDid, "GET", base(s));
     expect(response.status).toBe(200);
+    WithdrawalList.parse(await response.clone().json());
     const { withdrawals: listed } = await json<{
       withdrawals: { id: string; status: string }[];
     }>(response);
