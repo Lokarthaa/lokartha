@@ -1,6 +1,7 @@
 import { mockIdrxAbi, toUnits } from "@lokartha/shared";
 import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { type Address, getAddress, type PublicClient } from "viem";
+import type { Clock } from "../clock";
 import type { Db } from "../db/client";
 import { rowsOf } from "../db/rows";
 import {
@@ -10,11 +11,12 @@ import {
   type RECONCILIATION_ALARM_KINDS,
   reconciliationAlarms,
   reconciliationRuns,
+  users,
 } from "../db/schema";
 import { ApiError, NotFound } from "../errors";
 import { DAY_MS } from "../util/time";
 import { logFailure } from "./log-failure";
-import { notifyPoolSigners } from "./notifier";
+import { notifyPoolSigners, signersOf } from "./notifier";
 
 export type AlarmKind = (typeof RECONCILIATION_ALARM_KINDS)[number];
 export type RunRow = typeof reconciliationRuns.$inferSelect;
@@ -26,6 +28,8 @@ export interface ReconcileDeps {
   client: PublicClient;
   /** The `MockIDRX` whose balance the pools hold. */
   token: Address;
+  /** The app's clock (the simulated one when the app runs it): it stamps when an alarm opens and closes. */
+  clock: Clock;
 }
 
 export interface Reconciled {
@@ -55,6 +59,12 @@ const ALARM_MESSAGES: Record<AlarmKind, string> = {
 
 /** Closes an alarm a run found gone: no admin, and this note. */
 const AUTO_NOTE = "auto";
+
+/** The calls that move tokens into or out of a pool, which the chain and the ledger see at different times. */
+const POOL_MOVING_KINDS = ["disburse", "executeWithdrawal", "mintToPool"];
+
+/** A pool-moving call that has not changed for this long is not "on its way" any more: a mismatch behind it is real. */
+const STUCK_JOB_MS = 15 * 60_000;
 
 const dayNumberOf = (day: string): number =>
   Math.floor(Date.parse(day) / DAY_MS);
@@ -102,11 +112,14 @@ async function inFlightUnitsOf(tx: Db, koperasiId: string): Promise<bigint> {
     await tx.execute(sql`
       select
         (select coalesce(sum(t.principal), 0)
-           from relayer_jobs j
-           join applications a on a.id = j.application_id
+           from applications a
            join loan_terms t on t.application_id = a.id
           where a.koperasi_id = ${koperasiId}
-            and j.kind = 'disburse' and j.status = 'confirmed'
+            and exists (
+              select 1 from relayer_jobs j
+               where j.application_id = a.id and j.kind = 'disburse'
+                 and j.status = 'confirmed'
+            )
             and not exists (
               select 1 from relayer_jobs b
                where b.application_id = a.id and b.kind = 'burnFrom'
@@ -121,9 +134,44 @@ async function inFlightUnitsOf(tx: Db, koperasiId: string): Promise<bigint> {
   return toUnits(rupiah(row.loans)) + toUnits(rupiah(row.withdrawals));
 }
 
+/**
+ * The koperasi's pool-moving calls the chain and the ledger may not agree on
+ * yet: the ones broadcast and not confirmed (the chain may have them already),
+ * and the ones confirmed in a block after the one the balance was read at (the
+ * ledger has them already). `stuck` is whether the oldest has not changed for
+ * longer than `STUCK_JOB_MS`.
+ */
+async function pendingPoolJobsOf(
+  tx: Db,
+  koperasiId: string,
+  blockNumber: bigint,
+): Promise<{ count: number; stuck: boolean }> {
+  const [row] = rowsOf<{ count: string; stuck: boolean | null }>(
+    await tx.execute(sql`
+      select count(*)::text as count,
+             coalesce(bool_or(j.updated_at < now() - ${STUCK_JOB_MS / 1000} * interval '1 second'), false) as stuck
+        from relayer_jobs j
+        left join applications a on a.id = j.application_id
+       where coalesce(j.koperasi_id, a.koperasi_id) = ${koperasiId}
+         and j.kind in (${sql.join(
+           POOL_MOVING_KINDS.map((kind) => sql`${kind}`),
+           sql`, `,
+         )})
+         and (
+           j.status in ('sending', 'sent')
+           or (j.status = 'confirmed'
+               and (j.receipt ->> 'blockNumber')::bigint > ${blockNumber.toString()}::bigint)
+         )
+    `),
+  );
+  return { count: Number(row?.count ?? 0), stuck: row?.stuck ?? false };
+}
+
 interface Findings {
   escrowRupiah: number;
   inFlightUnits: bigint;
+  /** Pool-moving calls the chain and the ledger may not agree on yet. */
+  pendingJobs: { count: number; stuck: boolean };
   /** Pending deposits older than a simulated day. */
   held: { id: string; amount: number }[];
   qrisGap: number;
@@ -140,6 +188,7 @@ async function readFindings(
   db: Db,
   koperasiId: string,
   simDay: string,
+  blockNumber: bigint,
 ): Promise<Findings> {
   const heldBefore = new Date(Date.parse(simDay) - DAY_MS);
   return db.transaction(
@@ -160,10 +209,10 @@ async function readFindings(
           and(
             eq(fiatDeposits.koperasiId, koperasiId),
             eq(fiatDeposits.status, "pending"),
-            sql`${fiatDeposits.createdAt} < ${heldBefore.toISOString()}::timestamptz`,
+            sql`${fiatDeposits.recordedSimAt} < ${heldBefore.toISOString()}::timestamptz`,
           ),
         )
-        .orderBy(asc(fiatDeposits.createdAt), asc(fiatDeposits.id));
+        .orderBy(asc(fiatDeposits.recordedSimAt), asc(fiatDeposits.id));
       const open = await tx
         .select()
         .from(reconciliationAlarms)
@@ -196,6 +245,7 @@ async function readFindings(
       return {
         escrowRupiah: escrow?.balance ?? 0,
         inFlightUnits: await inFlightUnitsOf(tx, koperasiId),
+        pendingJobs: await pendingPoolJobsOf(tx, koperasiId, blockNumber),
         held,
         qrisGap: await qrisGapOf(tx, koperasiId, simDay),
         open,
@@ -207,6 +257,20 @@ async function readFindings(
   );
 }
 
+/** The users who are told of an alarm of a koperasi: its signers and the admins. */
+async function recipientsOf(tx: Db, koperasiId: string): Promise<string[]> {
+  const admins = await tx
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.isAdmin, true));
+  return [
+    ...new Set([
+      ...(await signersOf(tx, koperasiId)),
+      ...admins.map((a) => a.id),
+    ]),
+  ];
+}
+
 /**
  * Reconciles one koperasi's pool for one simulated day (`YYYY-MM-DD`), and
  * writes what it finds. It only reads: no balance is ever corrected.
@@ -215,14 +279,22 @@ async function readFindings(
  *   left the pool but are not burned yet (a disbursement or a withdrawal whose
  *   burn the bridge has not confirmed) must equal the escrow account in token
  *   units. Otherwise `escrow_mismatch`.
- * - Held deposits: a deposit still `pending` from before the start of the
- *   previous simulated day is `deposit_held`, one alarm for each deposit.
+ *   While a call that moves tokens of the pool is on its way (broadcast and
+ *   not confirmed, or confirmed after the block read), a difference may only
+ *   be the two sides seeing it at different times: it is recorded in the run
+ *   (`details.pendingJobs`) and no alarm is opened, unless the oldest such call
+ *   has not changed for fifteen minutes.
+ * - Held deposits: a deposit still `pending` that was recorded (by the app's
+ *   clock) before the start of the previous simulated day is `deposit_held`,
+ *   one alarm for each deposit.
  * - QRIS: the day's splits against the splits the pool took (settled or on
  *   their way) and the ones given back. Otherwise `qris_gap`, for that day.
  *
  * The day's row is made once and updated by a run of the same day. An alarm
  * that is open already is not opened again; one whose cause is gone is closed
- * (note `auto`), and a new alarm tells the koperasi's signers once.
+ * (note `auto`), and a new alarm tells the koperasi's signers and the admins
+ * once. Runs of one koperasi are serialized, and one that read an older block
+ * than the run already stored for the day writes nothing.
  *
  * 404 for an unknown koperasi, 409 `POOL_NOT_READY` while it has no pool.
  */
@@ -231,7 +303,7 @@ export async function reconcileKoperasi(
   koperasiId: string,
   simDay: string,
 ): Promise<Reconciled> {
-  const { db, client, token } = deps;
+  const { db, client, token, clock } = deps;
   const [row] = await db
     .select({ pool: koperasi.poolAddress })
     .from(koperasi)
@@ -248,15 +320,40 @@ export async function reconcileKoperasi(
     args: [getAddress(row.pool)],
     blockNumber,
   });
-  const found = await readFindings(db, koperasiId, simDay);
+  const found = await readFindings(db, koperasiId, simDay, blockNumber);
 
   const escrowUnits = toUnits(found.escrowRupiah);
   const differenceUnits = escrowUnits - poolUnits - found.inFlightUnits;
   const qrisGapUnits = toUnits(found.qrisGap);
   const escrowOk = differenceUnits === 0n;
   const ok = escrowOk && found.held.length === 0 && found.qrisGap === 0;
+  // A difference with calls on their way may be only a difference of timing.
+  const escrowAlarms =
+    !escrowOk && (found.pendingJobs.count === 0 || found.pendingJobs.stuck);
+  const now = new Date(clock.nowMs());
 
   return db.transaction(async (tx) => {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${`reconcile:${koperasiId}`}))`,
+    );
+    const [stored] = await tx
+      .select()
+      .from(reconciliationRuns)
+      .where(
+        and(
+          eq(reconciliationRuns.koperasiId, koperasiId),
+          eq(reconciliationRuns.simDay, simDay),
+        ),
+      );
+    const storedBlock = (stored?.details as { blockNumber?: string } | null)
+      ?.blockNumber;
+    if (
+      stored &&
+      storedBlock !== undefined &&
+      BigInt(storedBlock) > blockNumber
+    ) {
+      return { run: stored, opened: [], resolved: 0 };
+    }
     const figures = {
       status: ok ? ("ok" as const) : ("mismatch" as const),
       poolUnits: poolUnits.toString(),
@@ -268,6 +365,7 @@ export async function reconcileKoperasi(
       details: {
         blockNumber: blockNumber.toString(),
         heldDepositIds: found.held.map((deposit) => deposit.id),
+        pendingJobs: found.pendingJobs.count,
       },
       updatedAt: sql`now()`,
     };
@@ -287,7 +385,7 @@ export async function reconcileKoperasi(
       amount: number;
       details: Record<string, string | number>;
     }[] = [];
-    if (!escrowOk) {
+    if (escrowAlarms) {
       const gap = differenceUnits < 0n ? -differenceUnits : differenceUnits;
       drafts.push({
         kind: "escrow_mismatch",
@@ -324,7 +422,7 @@ export async function reconcileKoperasi(
     for (const draft of drafts) {
       const [alarm] = await tx
         .insert(reconciliationAlarms)
-        .values({ koperasiId, runId: run.id, ...draft })
+        .values({ koperasiId, runId: run.id, openedAt: now, ...draft })
         .onConflictDoNothing({
           target: [
             reconciliationAlarms.koperasiId,
@@ -336,9 +434,12 @@ export async function reconcileKoperasi(
         .returning();
       if (alarm) opened.push(alarm);
     }
+    const recipients =
+      opened.length > 0 ? await recipientsOf(tx, koperasiId) : [];
     for (const alarm of opened) {
       await notifyPoolSigners(tx, {
         koperasiId,
+        recipients,
         kind: "reconciliation_alarm",
         subjectId: alarm.id,
         simDay,
@@ -351,6 +452,7 @@ export async function reconcileKoperasi(
     // is no longer pending, the day's splits add up.
     const gone = found.open
       .filter((alarm) => {
+        // With calls on their way, a difference neither opens nor closes the alarm.
         if (alarm.kind === "escrow_mismatch") return escrowOk;
         if (alarm.kind === "deposit_held") {
           const status = found.depositStatuses.get(alarm.dedupeKey);
@@ -367,7 +469,7 @@ export async function reconcileKoperasi(
     if (gone.length > 0) {
       const closed = await tx
         .update(reconciliationAlarms)
-        .set({ resolvedAt: sql`now()`, resolvedBy: null, note: AUTO_NOTE })
+        .set({ resolvedAt: now, resolvedBy: null, note: AUTO_NOTE })
         .where(
           and(
             inArray(reconciliationAlarms.id, gone),

@@ -104,7 +104,7 @@ export function reconciliationRoutes(deps: {
       const simDay = new Date(Math.floor(clock.nowMs() / DAY_MS) * DAY_MS)
         .toISOString()
         .slice(0, 10);
-      const runDeps = { db, client, token };
+      const runDeps = { db, client, token, clock };
 
       let runs: RunRow[];
       let opened: AlarmRow[];
@@ -144,7 +144,7 @@ export function reconciliationRoutes(deps: {
       requireAdmin(c);
       const query = ReconciliationQuery.safeParse(c.req.query());
       if (!query.success) throw new InvalidRequest();
-      const { koperasiId, status, limit } = query.data;
+      const { koperasiId, status, alarms: scope, limit } = query.data;
       const db = c.var.db;
       const runs = await db
         .select()
@@ -164,7 +164,9 @@ export function reconciliationRoutes(deps: {
         .from(reconciliationAlarms)
         .where(
           and(
-            isNull(reconciliationAlarms.resolvedAt),
+            scope === "all"
+              ? undefined
+              : isNull(reconciliationAlarms.resolvedAt),
             koperasiId
               ? eq(reconciliationAlarms.koperasiId, koperasiId)
               : undefined,
@@ -173,7 +175,8 @@ export function reconciliationRoutes(deps: {
         .orderBy(
           desc(reconciliationAlarms.openedAt),
           desc(reconciliationAlarms.id),
-        );
+        )
+        .limit(limit ?? DEFAULT_LIMIT);
       return c.json(
         ReconciliationList.parse({
           runs: runs.map(runView),

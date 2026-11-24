@@ -213,6 +213,7 @@ describe.skipIf(skip)(
         failed: [],
         reconciled: 1,
         alarmsOpened: 0,
+        reconcileFailed: [],
       });
 
       const [sales] = await salesOf(applied);
@@ -282,6 +283,7 @@ describe.skipIf(skip)(
         failed: [],
         reconciled: 1,
         alarmsOpened: 0,
+        reconcileFailed: [],
       });
     });
 
@@ -317,6 +319,7 @@ describe.skipIf(skip)(
         failed: [],
         reconciled: 1,
         alarmsOpened: 0,
+        reconcileFailed: [],
       });
       expect(await repaymentsOf(applied)).toHaveLength(1);
       const days = await salesOf(applied);
@@ -367,6 +370,7 @@ describe.skipIf(skip)(
         failed: [],
         reconciled: 1,
         alarmsOpened: 0,
+        reconcileFailed: [],
       });
       expect(await count()).toEqual(before);
     });
@@ -423,6 +427,7 @@ describe.skipIf(skip)(
         failed: [],
         reconciled: 1,
         alarmsOpened: 0,
+        reconcileFailed: [],
       });
       expect(sales?.split).toBe(0);
       expect(await repaymentsOf(applied)).toHaveLength(0);
@@ -468,6 +473,7 @@ describe.skipIf(skip)(
         failed: [],
         reconciled: 1,
         alarmsOpened: 0,
+        reconcileFailed: [],
       });
       const rows = await repaymentsOf(applied);
       expect(rows.map((row) => row.status).sort()).toEqual([
@@ -795,6 +801,7 @@ describe.skipIf(skip)(
         failed: [applied.applicationId],
         reconciled: 0,
         alarmsOpened: 0,
+        reconcileFailed: [applied.koperasiId],
       });
       expect(warn).toHaveBeenCalledWith("sim_day_loan_failed", {
         subjectKind: "loan",

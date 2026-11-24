@@ -77,6 +77,8 @@ export interface SimDayResult {
   reconciled: number;
   /** Reconciliation alarms this run opened. */
   alarmsOpened: number;
+  /** Koperasi whose reconciliation failed and was left for the next run. */
+  reconcileFailed: string[];
 }
 
 interface LoanOutcome {
@@ -159,6 +161,7 @@ export async function runSimDay(deps: SimDayDeps): Promise<SimDayResult> {
     failed: [],
     reconciled: 0,
     alarmsOpened: 0,
+    reconcileFailed: [],
   };
   for (const loan of outstanding) {
     if (!loan.pool) continue;
@@ -321,9 +324,15 @@ export async function runSimDay(deps: SimDayDeps): Promise<SimDayResult> {
   await sweepDeadlines({ db, client, clock });
   // The books are checked last, with everything the day queued and collected.
   // A koperasi that cannot be reconciled is logged and does not stop the day.
-  const reconciled = await reconcileAll({ db, client, token }, day);
-  result.reconciled = reconciled.runs.length;
-  result.alarmsOpened = reconciled.opened.length;
+  try {
+    const reconciled = await reconcileAll({ db, client, token, clock }, day);
+    result.reconciled = reconciled.runs.length;
+    result.alarmsOpened = reconciled.opened.length;
+    result.reconcileFailed = reconciled.failed;
+  } catch (error) {
+    // The koperasi could not even be listed.
+    logFailure("reconcile_failed", { kind: "koperasi", id: "all" }, error);
+  }
   return result;
 }
 

@@ -29,7 +29,14 @@ export interface RecordedDeposit {
  */
 export async function recordDeposit(
   db: Db,
-  input: { koperasiId: string; userId: string; amount: number; ref: string },
+  input: {
+    koperasiId: string;
+    userId: string;
+    amount: number;
+    ref: string;
+    /** Now by the app's clock, which is the simulated one when the app runs it. */
+    at: Date;
+  },
 ): Promise<RecordedDeposit> {
   try {
     return await db.transaction(async (tx) => {
@@ -40,6 +47,7 @@ export async function recordDeposit(
           amount: input.amount,
           ref: input.ref,
           recordedBy: input.userId,
+          recordedSimAt: input.at,
         })
         .returning({
           id: fiatDeposits.id,

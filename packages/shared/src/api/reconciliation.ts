@@ -20,10 +20,11 @@ export const ReconciliationRunBody = z.strictObject({
 });
 export type ReconciliationRunBody = z.infer<typeof ReconciliationRunBody>;
 
-/** `GET /admin/reconciliation?koperasiId&status&limit`. */
+/** `GET /admin/reconciliation?koperasiId&status&alarms&limit`: `alarms` is `open` (the default) or `all`, the resolved ones too. */
 export const ReconciliationQuery = z.strictObject({
   koperasiId: Uuid.optional(),
   status: z.enum(RECONCILIATION_RUN_STATUSES).optional(),
+  alarms: z.enum(["open", "all"]).optional(),
   limit: z.coerce.number().int().min(1).max(RECONCILIATION_PAGE).optional(),
 });
 export type ReconciliationQuery = z.infer<typeof ReconciliationQuery>;
@@ -83,9 +84,9 @@ export const ReconciliationRunResult = z.strictObject({
 });
 export type ReconciliationRunResult = z.infer<typeof ReconciliationRunResult>;
 
-/** What `GET /admin/reconciliation` returns: the runs, newest day first, and the alarms still open. */
+/** What `GET /admin/reconciliation` returns: the runs, newest day first, and the alarms (the open ones, or all, newest first). */
 export const ReconciliationList = z.strictObject({
   runs: z.array(ReconciliationRunView).max(RECONCILIATION_PAGE),
-  alarms: z.array(ReconciliationAlarmView),
+  alarms: z.array(ReconciliationAlarmView).max(RECONCILIATION_PAGE),
 });
 export type ReconciliationList = z.infer<typeof ReconciliationList>;

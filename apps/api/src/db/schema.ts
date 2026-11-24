@@ -1137,6 +1137,10 @@ export const fiatDeposits = pgTable(
     settleJobId: uuid("settle_job_id").references(() => relayerJobs.id),
     settledAt: timestamp("settled_at", { withTimezone: true }),
     createdAt: createdAt(),
+    /** When it was recorded by the app's clock (the simulated one, when the app runs it): what "held for a simulated day" counts from. Never changes. */
+    recordedSimAt: timestamp("recorded_sim_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
   },
   (t) => [
     check(

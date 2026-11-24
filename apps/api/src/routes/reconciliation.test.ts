@@ -6,7 +6,7 @@ import {
   type SimDayResult,
   toUnits,
 } from "@lokartha/shared";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import {
   type Hex,
   keccak256,
@@ -376,12 +376,13 @@ describe.skipIf(skip)(
           resolvedBy: null,
         });
         const notices = await noticesOf(s);
-        expect(notices).toHaveLength(3);
-        expect(notices.map((n) => n.subjectId)).toEqual([
-          alarm?.id,
-          alarm?.id,
-          alarm?.id,
-        ]);
+        // The three signers, and the admin.
+        expect(notices).toHaveLength(4);
+        expect(new Set(notices.map((n) => n.subjectId))).toEqual(
+          new Set([alarm?.id]),
+        );
+        // The app's clock stamps the alarm.
+        expect(alarm?.openedAt.getTime()).toBe(flow.t.clock.nowMs());
         expect(notices[0]?.payload).toEqual({
           koperasiId: s.koperasiId,
           subjectId: alarm?.id,
@@ -389,14 +390,13 @@ describe.skipIf(skip)(
           amount: STRAY,
           message: MISMATCH_MESSAGE,
         });
-        // The admin has no membership: the admin's view is the listing.
         const admin = await flow.t.userId(ADMIN_DID);
-        expect(notices.map((n) => n.recipientUserId)).not.toContain(admin);
+        expect(notices.map((n) => n.recipientUserId)).toContain(admin);
 
         const again = await runOf(s);
         expect(again.id).toBe(first.id);
         expect(await alarmsOf(s)).toHaveLength(1);
-        expect(await noticesOf(s)).toHaveLength(3);
+        expect(await noticesOf(s)).toHaveLength(4);
         expect(await runRows(s)).toHaveLength(1);
         const listed = ReconciliationList.parse(
           await (
@@ -418,6 +418,9 @@ describe.skipIf(skip)(
         expect((await runOf(s)).status).toBe("mismatch");
         // The stray tokens are gone, as if the mint never happened.
         await chainRpc("evm_revert", [before]);
+        // A run that reads an older block than the day's stored run writes nothing.
+        expect((await runOf(s)).status).toBe("mismatch");
+        await flow.mine(2);
 
         expect((await runOf(s)).status).toBe("ok");
         const [alarm] = await alarmsOf(s);
@@ -429,6 +432,139 @@ describe.skipIf(skip)(
           ).json(),
         );
         expect(listed.alarms).toEqual([]);
+        // All of them: the resolved one shows how it was closed.
+        const all = ReconciliationList.parse(
+          await (
+            await flow.t.call(
+              ADMIN_DID,
+              "GET",
+              `/admin/reconciliation?alarms=all&koperasiId=${s.koperasiId}&limit=10`,
+            )
+          ).json(),
+        );
+        expect(all.alarms).toHaveLength(1);
+        expect(all.alarms[0]).toMatchObject({
+          id: alarm?.id,
+          kind: "escrow_mismatch",
+          resolvedBy: null,
+          note: "auto",
+          resolvedAt: new Date(flow.t.clock.nowMs()).toISOString(),
+        });
+        expect(
+          (
+            await flow.t.call(
+              ADMIN_DID,
+              "GET",
+              "/admin/reconciliation?alarms=some",
+            )
+          ).status,
+        ).toBe(400);
+      });
+
+      it("opens an escrow_mismatch when the escrow is ahead of the pool", async () => {
+        const s = await funded();
+        const AHEAD = 5_000_000;
+        // The ledger credited the escrow with nothing behind it on chain: the
+        // balanced rows a mismatch needs are written as the superuser, with the
+        // triggers off for this one transaction.
+        await flow.t.admin.transaction(async (tx) => {
+          await tx.execute(sql`set local session_replication_role = replica`);
+          await tx.execute(
+            sql`update fiat_accounts set balance = balance + ${AHEAD}
+                 where owner_kind = 'koperasi_escrow' and koperasi_id = ${s.koperasiId}`,
+          );
+        });
+        const run = await runOf(s);
+        expect(run).toMatchObject({
+          status: "mismatch",
+          poolUnits: toUnits(CASH).toString(),
+          escrowUnits: toUnits(CASH + AHEAD).toString(),
+          differenceUnits: toUnits(AHEAD).toString(),
+        });
+        const [alarm] = await alarmsOf(s);
+        expect(alarm).toMatchObject({
+          kind: "escrow_mismatch",
+          amount: AHEAD,
+          resolvedAt: null,
+        });
+      });
+
+      /** A call of the pool of `s` that the relayer has broadcast, as the relayer leaves it. */
+      async function broadcast(
+        s: PoolSetup,
+        status: "sent" | "confirmed",
+        receipt?: { blockNumber: number },
+      ): Promise<string> {
+        const job = await enqueue(flow.t.db, {
+          kind: "mintToPool",
+          idempotencyKey: `rec-pending-${crypto.randomUUID()}`,
+          sender: "bridge",
+          address: chain.deployments.mockIdrx,
+          abi: "mockIdrx",
+          functionName: "mintToPool",
+          args: [s.pool, 1n, 0, keccak256(stringToBytes("p")), zeroHash],
+          koperasiId: s.koperasiId,
+        });
+        await flow.t.admin
+          .update(relayerJobs)
+          .set({ status, ...(receipt ? { receipt } : {}) })
+          .where(eq(relayerJobs.id, job.id));
+        return job.id;
+      }
+
+      it("does not open an escrow_mismatch while a call that moves the pool is on its way", async () => {
+        const s = await funded();
+        await stray(s);
+        await broadcast(s, "sent");
+
+        const waiting = await runOf(s);
+        expect(waiting).toMatchObject({
+          status: "mismatch",
+          differenceUnits: `-${toUnits(STRAY)}`,
+        });
+        const stored = await runRows(s);
+        expect(stored[0]?.details).toMatchObject({ pendingJobs: 1 });
+        expect(await alarmsOf(s)).toEqual([]);
+        expect(await noticesOf(s)).toEqual([]);
+
+        // Confirmed in a block after the one the pool was read at counts the same.
+        await flow.t.admin
+          .update(relayerJobs)
+          .set({ status: "confirmed", receipt: { blockNumber: 999_999_999 } })
+          .where(eq(relayerJobs.status, "sent"));
+        await runOf(s);
+        expect((await runRows(s))[0]?.details).toMatchObject({
+          pendingJobs: 1,
+        });
+        expect(await alarmsOf(s)).toEqual([]);
+
+        // Confirmed in a block the balance already includes: nothing is waiting for.
+        await flow.t.admin
+          .update(relayerJobs)
+          .set({ receipt: { blockNumber: 1 } })
+          .where(eq(relayerJobs.status, "confirmed"));
+        await runOf(s);
+        expect((await runRows(s))[0]?.details).toMatchObject({
+          pendingJobs: 0,
+        });
+        expect(await alarmsOf(s)).toHaveLength(1);
+      });
+
+      it("opens it all the same once the oldest such call has not changed for fifteen minutes", async () => {
+        const s = await funded();
+        await stray(s);
+        const job = await broadcast(s, "sent");
+        await runOf(s);
+        expect(await alarmsOf(s)).toEqual([]);
+
+        await flow.t.admin
+          .update(relayerJobs)
+          .set({ updatedAt: new Date(Date.now() - 16 * 60_000) })
+          .where(eq(relayerJobs.id, job));
+        await runOf(s);
+        const [alarm] = await alarmsOf(s);
+        expect(alarm).toMatchObject({ kind: "escrow_mismatch", amount: STRAY });
+        expect(await noticesOf(s)).toHaveLength(4);
       });
     });
 
@@ -446,8 +582,25 @@ describe.skipIf(skip)(
       const backdate = (id: string, ms: number) =>
         flow.t.admin
           .update(fiatDeposits)
-          .set({ createdAt: new Date(Date.parse(`${today()}T00:00:00Z`) - ms) })
+          .set({
+            recordedSimAt: new Date(Date.parse(`${today()}T00:00:00Z`) - ms),
+          })
           .where(eq(fiatDeposits.id, id));
+
+      it("counts a deposit's age by the simulated clock it was recorded at", async () => {
+        const s = await funded();
+        await flow.advanceDays(3);
+        await record(s, "held-late");
+        // Its row was made by the real clock, days before the simulated day.
+        expect(await runOf(s)).toMatchObject({ heldDeposits: 0 });
+        await flow.advanceDays(1);
+        expect(await runOf(s)).toMatchObject({ heldDeposits: 0 });
+        expect(await alarmsOf(s)).toEqual([]);
+        // More than a simulated day pending.
+        await flow.advanceDays(1);
+        expect(await runOf(s)).toMatchObject({ heldDeposits: 1 });
+        expect(await alarmsOf(s)).toHaveLength(1);
+      });
 
       it("opens deposit_held for a deposit pending more than a simulated day, once, and closes it when it settles", async () => {
         const s = await funded();
@@ -466,11 +619,11 @@ describe.skipIf(skip)(
           amount: 2_000_000,
           details: { depositId: old },
         });
-        expect(await noticesOf(s)).toHaveLength(3);
+        expect(await noticesOf(s)).toHaveLength(4);
 
         await runOf(s);
         expect(await alarmsOf(s)).toHaveLength(1);
-        expect(await noticesOf(s)).toHaveLength(3);
+        expect(await noticesOf(s)).toHaveLength(4);
 
         const settled = await flow.t.call(
           ADMIN_DID,
@@ -537,7 +690,7 @@ describe.skipIf(skip)(
           amount: split.amount,
           resolvedAt: null,
         });
-        expect(await noticesOf(applied)).toHaveLength(3);
+        expect(await noticesOf(applied)).toHaveLength(4);
 
         // The next run queues the split again; its own reconciliation closes the alarm.
         const next = await runDay();
@@ -680,7 +833,7 @@ describe.skipIf(skip)(
         // The mismatch is still there: the next run opens a new alarm and tells the signers of it.
         await runOf(s);
         expect(await alarmsOf(s)).toHaveLength(2);
-        expect(await noticesOf(s)).toHaveLength(6);
+        expect(await noticesOf(s)).toHaveLength(8);
       });
     });
 

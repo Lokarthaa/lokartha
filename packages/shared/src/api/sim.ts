@@ -35,6 +35,8 @@ export const SimDayResult = z.object({
   reconciled: z.number().int().nonnegative(),
   /** Reconciliation alarms this day opened. */
   alarmsOpened: z.number().int().nonnegative(),
+  /** Koperasi whose reconciliation failed and was left for the next run. */
+  reconcileFailed: z.array(z.string()),
 });
 export type SimDayResult = z.infer<typeof SimDayResult>;
 

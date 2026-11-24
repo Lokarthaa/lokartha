@@ -85,6 +85,7 @@ export function fiatRoutes(deps: {
         userId: c.var.user.id,
         amount: body.amount,
         ref: body.ref,
+        at: new Date(clock.nowMs()),
       });
       return c.json(recorded, 201);
     })
