@@ -1,4 +1,5 @@
 import {
+  CHANGE_KINDS,
   fromUnits,
   koperasiPoolAbi,
   koperasiPoolFactoryAbi,
@@ -15,23 +16,27 @@ import {
   count,
   desc,
   eq,
+  gte,
   inArray,
   isNotNull,
   isNull,
-  lt,
   or,
   type SQL,
+  sql,
 } from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
+import { type AnyPgColumn, alias } from "drizzle-orm/pg-core";
 import { type Address, getAddress, type PublicClient } from "viem";
+import { z } from "zod";
 import { loanIdOf } from "../chain/ids";
 import type { Db } from "../db/client";
 import {
   applications,
   fiatDeposits,
+  koperasi,
   loanTerms,
   poolChanges,
   poolPauseEvents,
+  poolProvisioning,
   poolRecoveries,
   reconciliationAlarms,
   reconciliationRuns,
@@ -39,6 +44,7 @@ import {
   repayments,
   withdrawals,
 } from "../db/schema";
+import { InvalidRequest } from "../errors";
 import { poolOf } from "./pool-gate";
 
 /** The application statuses of a loan that has been paid out. */
@@ -86,7 +92,7 @@ export interface TransparencyDeps {
 export async function readPoolTransparency(
   deps: TransparencyDeps,
   koperasiId: string,
-  before: Date | undefined,
+  before: Place | undefined,
 ): Promise<PoolTransparency> {
   const { db, client, factory } = deps;
   const { pool } = await poolOf(db, koperasiId);
@@ -104,7 +110,7 @@ export async function readPoolTransparency(
     .orderBy(desc(applications.createdAt), desc(applications.id));
   // One block for every figure, so they describe the same moment (never a cached block number).
   const blockNumber = await client.getBlockNumber({ cacheTime: 0 });
-  const [chainLoans, counters, history, reconciliation] = await Promise.all([
+  const [chainLoans, counters, page, reconciliation] = await Promise.all([
     readLoans(client, pool, blockNumber, disbursed),
     readCounters(client, pool, factory, blockNumber),
     readHistory(db, koperasiId, before),
@@ -116,6 +122,9 @@ export async function readPoolTransparency(
     (sum, l) => sum + (l.interest > 0n ? l.interest : 0n),
     0n,
   );
+  // Interest is what was paid beyond the principal repaid, all of it the
+  // pool's: the API only lets a pool's parameters be set with a service fee of
+  // 0 (`SetParams` pins `serviceFeeBps` to 0), so there is no fee to take out.
   const figures: PoolFigures = {
     idleCash: floorRupiah(counters.idleCash),
     idleCashUnits: counters.idleCash.toString(),
@@ -134,7 +143,8 @@ export async function readPoolTransparency(
   return {
     figures,
     loans: chainLoans.map((l) => l.loan),
-    history,
+    history: page.history,
+    nextCursor: page.nextCursor,
     reconciliation,
   };
 }
@@ -240,13 +250,6 @@ const hashOf = (
 ): string | undefined =>
   job?.status === "confirmed" && job.txHash ? job.txHash : undefined;
 
-const item = (
-  fields: Omit<PoolHistoryItem, "at"> & { at: Date },
-): PoolHistoryItem => ({
-  ...fields,
-  at: fields.at.toISOString(),
-});
-
 /** What a withdrawal that is on chain is called, by its status; others are not on chain yet. */
 const WITHDRAWAL_STATUS: Readonly<
   Record<string, "requested" | "paid" | "cancelled">
@@ -260,37 +263,162 @@ const WITHDRAWAL_STATUS: Readonly<
   cancelled: "cancelled",
 };
 
-/** What a change or a recovery that is on chain is called, by its status. */
+/** What a change or a recovery that was on chain is called, by its status, whatever became of it since. */
 const PROPOSAL_STATUS: Readonly<
-  Record<string, "proposed" | "executed" | "cancelled">
+  Record<
+    string,
+    "proposed" | "executed" | "cancelled" | "superseded" | "rejected"
+  >
 > = {
   pending: "proposed",
   executing: "proposed",
   cancelling: "proposed",
   executed: "executed",
   cancelled: "cancelled",
+  superseded: "superseded",
+  rejected: "rejected",
 };
 
 /**
- * The newest events of a pool: each kind is read newest first with its own
- * limit, and the lot is merged, so a page never holds more than the page size
- * and never skips an event inside it. Only events the chain confirmed are
- * listed, with the hash of that transaction.
+ * The place of an event in the history: the time on the database's clock (to
+ * the millisecond, which is what a page can name), the kind it comes from
+ * and its id in that kind's table. Events are ordered by time, newest first,
+ * then by kind, then by id, so two events of the same millisecond still have
+ * one order and a page never cuts between them unseen.
+ */
+export interface Place {
+  atMs: number;
+  kind: number;
+  id: string | null;
+}
+
+/** The kinds' order within the same instant, as `Place.kind`. */
+const KIND = {
+  deposit: 0,
+  disbursement: 1,
+  repayment: 2,
+  withdrawal: 3,
+  change: 4,
+  recovery: 5,
+  pause: 6,
+} as const;
+
+/** The `kind` of a place named by a bare time: nothing at that very millisecond comes after it. */
+const AFTER_ALL_KINDS = 7;
+
+const PlaceSchema = z.tuple([
+  z.number().int().nonnegative(),
+  z.number().int().min(0).max(AFTER_ALL_KINDS),
+  z.uuid().nullable(),
+]);
+
+const encodePlace = (place: Place): string =>
+  Buffer.from(JSON.stringify([place.atMs, place.kind, place.id])).toString(
+    "base64url",
+  );
+
+/**
+ * The place a `before` names: the `nextCursor` of an earlier page, or a time
+ * (ISO 8601) for everything strictly older. Anything else is a 400.
+ */
+export function parseBefore(raw: string): Place {
+  if (z.iso.datetime().safeParse(raw).success) {
+    return { atMs: Date.parse(raw), kind: AFTER_ALL_KINDS, id: null };
+  }
+  try {
+    const parsed = PlaceSchema.safeParse(
+      JSON.parse(Buffer.from(raw, "base64url").toString("utf8")),
+    );
+    if (parsed.success) {
+      const [atMs, kind, id] = parsed.data;
+      return { atMs, kind, id };
+    }
+  } catch {
+    // Not a cursor: the same answer as any other bad value.
+  }
+  throw new InvalidRequest();
+}
+
+/** A timestamp to the millisecond, as the places are. */
+const msOf = (column: AnyPgColumn): SQL =>
+  sql`date_trunc('milliseconds', ${column})`;
+
+/** The rows of `kind` that come after `place` in the order of the history. */
+function after(
+  place: Place | undefined,
+  kind: number,
+  at: AnyPgColumn,
+  id: AnyPgColumn,
+): SQL | undefined {
+  if (!place) return undefined;
+  const when = sql`${new Date(place.atMs).toISOString()}::timestamptz`;
+  if (kind > place.kind) return sql`${msOf(at)} <= ${when}`;
+  if (kind === place.kind && place.id !== null) {
+    return sql`(${msOf(at)} < ${when} or (${msOf(at)} = ${when} and ${id} < ${place.id}::uuid))`;
+  }
+  return sql`${msOf(at)} < ${when}`;
+}
+
+/** One event on its way into the history, with the place it is ordered by. */
+interface Entry {
+  atMs: number;
+  kind: number;
+  id: string;
+  item: PoolHistoryItem;
+}
+
+const entry = (
+  kind: number,
+  id: string,
+  at: Date,
+  fields: Omit<PoolHistoryItem, "at">,
+): Entry => ({
+  atMs: at.getTime(),
+  kind,
+  id,
+  item: { ...fields, at: at.toISOString() },
+});
+
+/** Newest first, then by kind, then by id: the order `after` seeks in (ids compare as the database compares them, as lowercase hex). */
+const byPlace = (a: Entry, b: Entry): number =>
+  b.atMs - a.atMs ||
+  a.kind - b.kind ||
+  (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+
+/**
+ * The newest events of a pool, all on one timeline (the database's clock; the
+ * simulated clock moves the app's time but not the order things happened in):
+ * each kind is read newest first with its own limit, and the lot is merged, so
+ * a page never holds more than the page size and never skips an event inside
+ * it. Only events the chain confirmed are listed, with the hash of that
+ * transaction. A change or a recovery that was on chain stays, with how it
+ * ended. `nextCursor` names the place after the last event, when there may be
+ * more.
  */
 async function readHistory(
   db: Db,
   koperasiId: string,
-  before: Date | undefined,
-): Promise<PoolHistoryItem[]> {
-  const olderThan = (column: Parameters<typeof lt>[0]): SQL | undefined =>
-    before ? lt(column, before) : undefined;
+  before: Place | undefined,
+): Promise<{ history: PoolHistoryItem[]; nextCursor: string | null }> {
   const requestJob = alias(relayerJobs, "request_job");
   const executeJob = alias(relayerJobs, "execute_job");
   const cancelJob = alias(relayerJobs, "cancel_job");
   const proposeJob = alias(relayerJobs, "propose_job");
 
+  // A global pause from before the pool existed is not the pool's history.
+  const [born] = await db
+    .select({
+      created: koperasi.createdAt,
+      provisioned: poolProvisioning.createdAt,
+    })
+    .from(koperasi)
+    .leftJoin(poolProvisioning, eq(poolProvisioning.koperasiId, koperasi.id))
+    .where(eq(koperasi.id, koperasiId));
+  const since = born ? (born.provisioned ?? born.created) : new Date(0);
+
   const deposits = db
     .select({
+      id: fiatDeposits.id,
       amount: fiatDeposits.amount,
       at: fiatDeposits.settledAt,
       status: relayerJobs.status,
@@ -303,14 +431,15 @@ async function readHistory(
         eq(fiatDeposits.koperasiId, koperasiId),
         eq(fiatDeposits.status, "settled"),
         isNotNull(fiatDeposits.settledAt),
-        olderThan(fiatDeposits.settledAt),
+        after(before, KIND.deposit, fiatDeposits.settledAt, fiatDeposits.id),
       ),
     )
-    .orderBy(desc(fiatDeposits.settledAt))
+    .orderBy(desc(msOf(fiatDeposits.settledAt)), desc(fiatDeposits.id))
     .limit(POOL_HISTORY_PAGE);
 
   const disbursements = db
     .select({
+      id: relayerJobs.id,
       amount: loanTerms.principal,
       at: relayerJobs.updatedAt,
       status: relayerJobs.status,
@@ -324,14 +453,15 @@ async function readHistory(
         eq(applications.koperasiId, koperasiId),
         eq(relayerJobs.kind, "disburse"),
         eq(relayerJobs.status, "confirmed"),
-        olderThan(relayerJobs.updatedAt),
+        after(before, KIND.disbursement, relayerJobs.updatedAt, relayerJobs.id),
       ),
     )
-    .orderBy(desc(relayerJobs.updatedAt))
+    .orderBy(desc(msOf(relayerJobs.updatedAt)), desc(relayerJobs.id))
     .limit(POOL_HISTORY_PAGE);
 
   const payments = db
     .select({
+      id: repayments.id,
       amount: repayments.amount,
       source: repayments.source,
       at: relayerJobs.updatedAt,
@@ -346,14 +476,15 @@ async function readHistory(
         eq(applications.koperasiId, koperasiId),
         eq(repayments.status, "settled"),
         eq(relayerJobs.status, "confirmed"),
-        olderThan(relayerJobs.updatedAt),
+        after(before, KIND.repayment, relayerJobs.updatedAt, repayments.id),
       ),
     )
-    .orderBy(desc(relayerJobs.updatedAt))
+    .orderBy(desc(msOf(relayerJobs.updatedAt)), desc(repayments.id))
     .limit(POOL_HISTORY_PAGE);
 
   const withdrawn = db
     .select({
+      id: withdrawals.id,
       amount: withdrawals.amount,
       state: withdrawals.status,
       at: withdrawals.updatedAt,
@@ -369,14 +500,16 @@ async function readHistory(
       and(
         eq(withdrawals.koperasiId, koperasiId),
         inArray(withdrawals.status, Object.keys(WITHDRAWAL_STATUS)),
-        olderThan(withdrawals.updatedAt),
+        after(before, KIND.withdrawal, withdrawals.updatedAt, withdrawals.id),
       ),
     )
-    .orderBy(desc(withdrawals.updatedAt))
+    .orderBy(desc(msOf(withdrawals.updatedAt)), desc(withdrawals.id))
     .limit(POOL_HISTORY_PAGE);
 
+  // A change is on chain from the moment the governance named it.
   const changed = db
     .select({
+      id: poolChanges.id,
       kind: poolChanges.kind,
       state: poolChanges.status,
       at: poolChanges.updatedAt,
@@ -391,15 +524,18 @@ async function readHistory(
     .where(
       and(
         eq(poolChanges.koperasiId, koperasiId),
+        isNotNull(poolChanges.changeId),
         inArray(poolChanges.status, Object.keys(PROPOSAL_STATUS)),
-        olderThan(poolChanges.updatedAt),
+        after(before, KIND.change, poolChanges.updatedAt, poolChanges.id),
       ),
     )
-    .orderBy(desc(poolChanges.updatedAt))
+    .orderBy(desc(msOf(poolChanges.updatedAt)), desc(poolChanges.id))
     .limit(POOL_HISTORY_PAGE);
 
+  // A recovery is on chain from the moment the governance named it.
   const recovered = db
     .select({
+      id: poolRecoveries.id,
       state: poolRecoveries.status,
       at: poolRecoveries.updatedAt,
       proposedTx: poolRecoveries.txHash,
@@ -412,33 +548,48 @@ async function readHistory(
     .where(
       and(
         eq(poolRecoveries.koperasiId, koperasiId),
+        isNotNull(poolRecoveries.recoveryId),
         inArray(poolRecoveries.status, Object.keys(PROPOSAL_STATUS)),
-        olderThan(poolRecoveries.updatedAt),
+        after(
+          before,
+          KIND.recovery,
+          poolRecoveries.updatedAt,
+          poolRecoveries.id,
+        ),
       ),
     )
-    .orderBy(desc(poolRecoveries.updatedAt))
+    .orderBy(desc(msOf(poolRecoveries.updatedAt)), desc(poolRecoveries.id))
     .limit(POOL_HISTORY_PAGE);
 
   const paused = db
     .select({
+      id: poolPauseEvents.id,
       action: poolPauseEvents.action,
       scope: poolPauseEvents.scope,
-      at: poolPauseEvents.confirmedAt,
+      at: poolPauseEvents.recordedAt,
       txHash: poolPauseEvents.txHash,
     })
     .from(poolPauseEvents)
     .where(
       and(
         eq(poolPauseEvents.status, "confirmed"),
-        isNotNull(poolPauseEvents.confirmedAt),
+        isNotNull(poolPauseEvents.recordedAt),
         or(
           eq(poolPauseEvents.koperasiId, koperasiId),
-          isNull(poolPauseEvents.koperasiId),
+          and(
+            isNull(poolPauseEvents.koperasiId),
+            gte(poolPauseEvents.recordedAt, since),
+          ),
         ),
-        olderThan(poolPauseEvents.confirmedAt),
+        after(
+          before,
+          KIND.pause,
+          poolPauseEvents.recordedAt,
+          poolPauseEvents.id,
+        ),
       ),
     )
-    .orderBy(desc(poolPauseEvents.confirmedAt))
+    .orderBy(desc(msOf(poolPauseEvents.recordedAt)), desc(poolPauseEvents.id))
     .limit(POOL_HISTORY_PAGE);
 
   const [
@@ -459,40 +610,37 @@ async function readHistory(
     paused,
   ]);
 
-  const items: PoolHistoryItem[] = [];
+  const entries: Entry[] = [];
   for (const row of depositRows) {
     if (!row.at) continue;
     const txHash = hashOf(row);
-    items.push(
-      item({
+    entries.push(
+      entry(KIND.deposit, row.id, row.at, {
         kind: "deposit",
         amount: row.amount,
         status: "settled",
-        at: row.at,
         ...(txHash ? { txHash } : {}),
       }),
     );
   }
   for (const row of disbursementRows) {
     const txHash = hashOf(row);
-    items.push(
-      item({
+    entries.push(
+      entry(KIND.disbursement, row.id, row.at, {
         kind: "disbursement",
         amount: row.amount,
         status: "confirmed",
-        at: row.at,
         ...(txHash ? { txHash } : {}),
       }),
     );
   }
   for (const row of paymentRows) {
     const txHash = hashOf(row);
-    items.push(
-      item({
+    entries.push(
+      entry(KIND.repayment, row.id, row.at, {
         kind: "repayment",
         amount: row.amount,
         status: "settled",
-        at: row.at,
         detail: row.source === "qris_split" ? "qris" : "va",
         ...(txHash ? { txHash } : {}),
       }),
@@ -508,12 +656,11 @@ async function readHistory(
           ? row.cancel
           : row.request;
     const txHash = hashOf(job);
-    items.push(
-      item({
+    entries.push(
+      entry(KIND.withdrawal, row.id, row.at, {
         kind: "withdrawal",
         amount: row.amount,
         status,
-        at: row.at,
         ...(txHash ? { txHash } : {}),
       }),
     );
@@ -528,12 +675,12 @@ async function readHistory(
           ? row.cancel
           : row.propose;
     const txHash = hashOf(job);
-    items.push(
-      item({
+    const detail = CHANGE_KINDS.find((kind) => kind === row.kind);
+    entries.push(
+      entry(KIND.change, row.id, row.at, {
         kind: "change",
         status,
-        at: row.at,
-        detail: row.kind,
+        ...(detail ? { detail } : {}),
         ...(txHash ? { txHash } : {}),
       }),
     );
@@ -547,30 +694,48 @@ async function readHistory(
         : status === "cancelled"
           ? hashOf(row.cancel)
           : (row.proposedTx ?? undefined);
-    items.push(
-      item({
+    entries.push(
+      entry(KIND.recovery, row.id, row.at, {
         kind: "recovery",
         status,
-        at: row.at,
         ...(txHash ? { txHash } : {}),
       }),
     );
   }
   for (const row of pauseRows) {
     if (!row.at) continue;
-    items.push(
-      item({
+    entries.push(
+      entry(KIND.pause, row.id, row.at, {
         kind: row.action === "pause" ? "pause" : "unpause",
         status: "confirmed",
-        at: row.at,
-        detail: row.scope,
+        detail: row.scope === "global" ? "global" : "pool",
         ...(row.txHash ? { txHash: row.txHash } : {}),
       }),
     );
   }
-  return items
-    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
-    .slice(0, POOL_HISTORY_PAGE);
+
+  entries.sort(byPlace);
+  const page = entries.slice(0, POOL_HISTORY_PAGE);
+  // A kind that filled its own limit may hold more than it showed.
+  const more =
+    entries.length > POOL_HISTORY_PAGE ||
+    [
+      depositRows,
+      disbursementRows,
+      paymentRows,
+      withdrawalRows,
+      changeRows,
+      recoveryRows,
+      pauseRows,
+    ].some((rows) => rows.length >= POOL_HISTORY_PAGE);
+  const last = page.at(-1);
+  return {
+    history: page.map((e) => e.item),
+    nextCursor:
+      more && last
+        ? encodePlace({ atMs: last.atMs, kind: last.kind, id: last.id })
+        : null,
+  };
 }
 
 /** The pool's latest reconciliation run and its open alarms; null before the first run. */

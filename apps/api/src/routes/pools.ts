@@ -8,7 +8,10 @@ import type { ApiConfig } from "../config";
 import { KOPERASI_ROLES } from "../db/schema";
 import { InvalidRequest } from "../errors";
 import { limitBody, rateLimit } from "../http";
-import { readPoolTransparency } from "../services/pool-transparency";
+import {
+  parseBefore,
+  readPoolTransparency,
+} from "../services/pool-transparency";
 
 const MAX_PER_MINUTE = 30;
 const ONE_MINUTE_MS = 60_000;
@@ -52,7 +55,7 @@ export function poolsRoutes(deps: {
           await readPoolTransparency(
             { db: c.var.db, client, factory },
             membership.koperasiId,
-            before ? new Date(before) : undefined,
+            before === undefined ? undefined : parseBefore(before),
           ),
         ),
       );

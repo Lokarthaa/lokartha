@@ -358,6 +358,13 @@
       "when": 1795521479610,
       "tag": "0050_deposit_recorded_sim_at",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1795524120342,
+      "tag": "0051_pause_event_recorded_at",
+      "breakpoints": true
     }
   ]
 }

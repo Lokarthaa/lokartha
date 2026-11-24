@@ -11,7 +11,15 @@ import {
   toUnits,
 } from "@lokartha/shared";
 import { eq } from "drizzle-orm";
-import { type Hex, keccak256, stringToBytes } from "viem";
+import {
+  type Address,
+  createWalletClient,
+  defineChain,
+  type Hex,
+  http,
+  keccak256,
+  stringToBytes,
+} from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import {
   afterAll,
@@ -323,6 +331,7 @@ describe.skipIf(skip)("GET /pools/:koperasiId", { timeout: 180_000 }, () => {
       const at = (seconds: number): Date => new Date(now + seconds * 1000);
       const executed = await confirmedJob(applied, "executeChange", "tp-ch-x");
       const proposed = await confirmedJob(applied, "proposeChange", "tp-ch-p");
+      const replaced = await confirmedJob(applied, "proposeChange", "tp-ch-r");
       await flow.t.admin.insert(poolChanges).values([
         {
           koperasiId: applied.koperasiId,
@@ -336,7 +345,7 @@ describe.skipIf(skip)("GET /pools/:koperasiId", { timeout: 180_000 }, () => {
           executeJobId: executed.id,
           updatedAt: at(10),
         },
-        // Not on chain yet, or replaced: never listed.
+        // Not on chain yet, or replaced before it was: never listed.
         {
           koperasiId: applied.koperasiId,
           kind: "SetParams",
@@ -351,9 +360,20 @@ describe.skipIf(skip)("GET /pools/:koperasiId", { timeout: 180_000 }, () => {
           kind: "SetParams",
           params: {},
           payload: "0x",
+          status: "superseded",
+          proposedBy: manager,
+          updatedAt: at(11),
+        },
+        // On chain and replaced since: listed with how it ended.
+        {
+          koperasiId: applied.koperasiId,
+          kind: "SetOffRamp",
+          params: {},
+          payload: "0x",
           changeId: hashOf("tp-change-2"),
           status: "superseded",
           proposedBy: manager,
+          proposeJobId: replaced.id,
           updatedAt: at(12),
         },
       ]);
@@ -371,6 +391,18 @@ describe.skipIf(skip)("GET /pools/:koperasiId", { timeout: 180_000 }, () => {
         cancelJobId: cancel.id,
         updatedAt: at(20),
       });
+      await flow.t.admin.insert(poolRecoveries).values({
+        koperasiId: applied.koperasiId,
+        newSigners: { officers: [], managers: [], supervisors: [] },
+        oldSigners: [],
+        calldataHash: hashOf("tp-rec2-calldata"),
+        recoveryId: hashOf("tp-rec-2"),
+        status: "rejected",
+        executableAt: at(100),
+        proposedBy: manager,
+        txHash: hashOf("tp-rec-2-tx"),
+        updatedAt: at(21),
+      });
       await flow.t.admin.insert(poolPauseEvents).values([
         {
           scope: "pool",
@@ -380,7 +412,9 @@ describe.skipIf(skip)("GET /pools/:koperasiId", { timeout: 180_000 }, () => {
           status: "confirmed",
           txHash: hashOf("tp-pause-1"),
           preparedBy: manager,
-          confirmedAt: at(30),
+          // The simulated clock may run far ahead: it is not the timeline.
+          confirmedAt: at(30 + 14 * 86_400),
+          recordedAt: at(30),
         },
         {
           scope: "global",
@@ -390,6 +424,18 @@ describe.skipIf(skip)("GET /pools/:koperasiId", { timeout: 180_000 }, () => {
           txHash: hashOf("tp-pause-2"),
           preparedBy: manager,
           confirmedAt: at(40),
+          recordedAt: at(40),
+        },
+        // A global pause from before the pool existed is not its history.
+        {
+          scope: "global",
+          action: "pause",
+          calldataHash: hashOf("tp-p4-calldata"),
+          status: "confirmed",
+          txHash: hashOf("tp-pause-0"),
+          preparedBy: manager,
+          confirmedAt: at(-86_400),
+          recordedAt: at(-86_400),
         },
         // Prepared and never confirmed: not an event.
         {
@@ -405,7 +451,11 @@ describe.skipIf(skip)("GET /pools/:koperasiId", { timeout: 180_000 }, () => {
         applied,
         installment,
         principal,
-        jobs: { change: executed.txHash, recovery: cancel.txHash },
+        jobs: {
+          change: executed.txHash,
+          replaced: replaced.txHash,
+          recovery: cancel.txHash,
+        },
       };
     }
 
@@ -444,13 +494,15 @@ describe.skipIf(skip)("GET /pools/:koperasiId", { timeout: 180_000 }, () => {
           "repayment:settled",
           "withdrawal:requested",
           "change:executed",
+          "change:superseded",
           "recovery:cancelled",
+          "recovery:rejected",
           "pause:confirmed",
           "unpause:confirmed",
         ]),
       );
-      // Only what happened is listed: no signing change, no superseded one, no prepared pause.
-      expect(history).toHaveLength(8);
+      // Only what was on chain is listed: no signing change, none replaced before it was proposed, no prepared pause, no global pause from before the pool.
+      expect(history).toHaveLength(10);
       const times = history.map((entry) => Date.parse(entry.at));
       expect(times).toEqual([...times].sort((a, b) => b - a));
 
@@ -465,12 +517,19 @@ describe.skipIf(skip)("GET /pools/:koperasiId", { timeout: 180_000 }, () => {
       expect(find(history, "withdrawal")).toMatchObject({
         amount: WITHDRAWAL,
       });
-      expect(find(history, "change")).toMatchObject({
+      expect(find(history, "change", "executed")).toMatchObject({
         detail: "SetParams",
         txHash: w.jobs.change,
       });
-      expect(find(history, "recovery")).toMatchObject({
+      expect(find(history, "change", "superseded")).toMatchObject({
+        detail: "SetOffRamp",
+        txHash: w.jobs.replaced,
+      });
+      expect(find(history, "recovery", "cancelled")).toMatchObject({
         txHash: w.jobs.recovery,
+      });
+      expect(find(history, "recovery", "rejected")).toMatchObject({
+        txHash: hashOf("tp-rec-2-tx"),
       });
       expect(find(history, "pause")).toMatchObject({
         detail: "pool",
@@ -492,8 +551,8 @@ describe.skipIf(skip)("GET /pools/:koperasiId", { timeout: 180_000 }, () => {
         expect(hashes.has(txHash as string)).toBe(true);
       }
       // A change or a recovery carries no amount.
-      expect(find(history, "change").amount).toBeUndefined();
-      expect(find(history, "recovery").amount).toBeUndefined();
+      expect(find(history, "change", "executed").amount).toBeUndefined();
+      expect(find(history, "recovery", "cancelled").amount).toBeUndefined();
     });
 
     it("lists a withdrawal by what became of it: requested, paid, cancelled, and not one that is still being signed", async () => {
@@ -576,6 +635,7 @@ describe.skipIf(skip)("GET /pools/:koperasiId", { timeout: 180_000 }, () => {
           preparedBy: manager,
           // Older than the real events, a second apart.
           confirmedAt: new Date(start - i * 1000),
+          recordedAt: new Date(start - i * 1000),
         })),
       );
 
@@ -593,11 +653,11 @@ describe.skipIf(skip)("GET /pools/:koperasiId", { timeout: 180_000 }, () => {
       // Every item of page two is older than the last of page one, newest first.
       expect(Math.max(...secondTimes)).toBeLessThan(Math.min(...firstTimes));
       expect(secondTimes).toEqual([...secondTimes].sort((a, b) => b - a));
-      // 8 real events and 105 pauses in all.
-      expect(first.history.length + second.history.length).toBe(113);
-      expect(second.history).toHaveLength(13);
+      // 10 real events and 105 pauses in all.
+      expect(first.history.length + second.history.length).toBe(115);
+      expect(second.history).toHaveLength(15);
       expect(new Set(second.history.map((entry) => entry.txHash)).size).toBe(
-        13,
+        15,
       );
 
       const empty = await read(
@@ -608,9 +668,95 @@ describe.skipIf(skip)("GET /pools/:koperasiId", { timeout: 180_000 }, () => {
       expect(empty.history).toEqual([]);
     });
 
-    it("refuses a before that is not a time", async () => {
+    it("keeps a pause on the same timeline as everything else, whatever the simulated clock says", async () => {
       const s = await funded();
-      for (const query of ["?before=yesterday", "?before=", "?other=1"]) {
+      await flow.advanceDays(14);
+      const send = async (to: Address, data: Hex): Promise<Hex> => {
+        const wallet = createWalletClient({
+          account: privateKeyToAccount(chain.keys.admin),
+          chain: defineChain({
+            id: chain.deployments.chainId,
+            name: "test",
+            nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+            rpcUrls: { default: { http: [chain.rpcUrl] } },
+          }),
+          transport: http(chain.rpcUrl),
+        });
+        const hash = await wallet.sendTransaction({ to, data });
+        await flow.clients.public.waitForTransactionReceipt({ hash });
+        return hash;
+      };
+      for (const action of ["pause", "unpause"] as const) {
+        const base = `/admin/koperasi/${s.koperasiId}/${action}`;
+        const prepared = await flow.t.call(
+          ADMIN_DID,
+          "POST",
+          `${base}/transaction`,
+          {},
+        );
+        expect(prepared.status).toBe(200);
+        const tx = await json<{ to: Address; data: Hex }>(prepared);
+        const confirmed = await flow.t.call(ADMIN_DID, "POST", base, {
+          txHash: await send(tx.to, tx.data),
+        });
+        expect(confirmed.status).toBe(200);
+      }
+      await flow.deposit(s, 1_000_000, `tp-late-${counter}`);
+
+      const { history } = await read(s.officerDid, s.koperasiId);
+      expect(history.map((entry) => `${entry.kind}:${entry.status}`)).toEqual([
+        "deposit:settled",
+        "unpause:confirmed",
+        "pause:confirmed",
+        "deposit:settled",
+      ]);
+      expect(history[0]?.amount).toBe(1_000_000);
+    });
+
+    it("pages with an opaque cursor without skipping or repeating items that share a time", async () => {
+      const s = await funded();
+      const manager = await flow.t.userId(s.managerDid);
+      // 105 events at the very same time: a cut by time alone would lose some of them.
+      const same = new Date(Date.now() - 3_600_000);
+      await flow.t.admin.insert(poolPauseEvents).values(
+        Array.from({ length: 105 }, (_, i) => ({
+          scope: "pool" as const,
+          koperasiId: s.koperasiId,
+          action: i % 2 === 0 ? ("pause" as const) : ("unpause" as const),
+          calldataHash: hashOf(`tp-same-${i}-calldata`),
+          status: "confirmed" as const,
+          txHash: hashOf(`tp-same-${i}`),
+          preparedBy: manager,
+          confirmedAt: same,
+          recordedAt: same,
+        })),
+      );
+      const seen: string[] = [];
+      let cursor: string | null = null;
+      let pages = 0;
+      do {
+        const query: string =
+          cursor === null ? "" : `?before=${encodeURIComponent(cursor)}`;
+        const page = await read(s.officerDid, s.koperasiId, query);
+        expect(page.history.length).toBeLessThanOrEqual(100);
+        seen.push(...page.history.map((entry) => entry.txHash ?? entry.kind));
+        cursor = page.nextCursor;
+        pages += 1;
+      } while (cursor !== null && pages < 5);
+      expect(pages).toBe(2);
+      // 105 pauses and the deposit, each once.
+      expect(seen).toHaveLength(106);
+      expect(new Set(seen).size).toBe(106);
+    });
+
+    it("refuses a before that is neither a time nor a cursor", async () => {
+      const s = await funded();
+      for (const query of [
+        "?before=yesterday",
+        "?before=",
+        "?before=!!",
+        "?other=1",
+      ]) {
         const response = await call(s.officerDid, s.koperasiId, query);
         expect(response.status).toBe(400);
       }
