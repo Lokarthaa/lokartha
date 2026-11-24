@@ -9,6 +9,7 @@ import {
   requeueSignedRequests,
   type SweepDeps,
   settleRevertedWithdrawals,
+  sweepReads,
 } from "./withdrawal-sweep";
 
 export type { SweepDeps } from "./withdrawal-sweep";
@@ -38,18 +39,20 @@ const STEPS: readonly SweepStep[] = [
 export type SweepResult = Record<string, number>;
 
 /**
- * Runs on every tick of the relayer worker and at the end of every simulated
- * day: queues what the pool's delays have made due (compared with the chain's
- * own latest block time, since the pool does) and settles what reverted. It
- * skips the pools that are paused, and queues idempotently, so running it
- * again changes nothing. A step that fails is logged and does not stop the
- * others: the next run does it again.
+ * Runs on its own cadence in the relayer worker (after a drain) and at the end
+ * of every simulated day: queues what the pool's delays have made due
+ * (compared with the chain's own latest block time, since the pool does) and
+ * settles what reverted. It skips the pools that are paused, and queues
+ * idempotently, so running it again changes nothing. The chain's time and each
+ * pool's pause are read once per sweep and shared by the steps. A step that
+ * fails is logged and does not stop the others: the next run does it again.
  */
 export async function sweepDeadlines(deps: SweepDeps): Promise<SweepResult> {
   const result: SweepResult = {};
+  const shared: SweepDeps = { ...deps, reads: sweepReads(deps.client) };
   for (const step of STEPS) {
     try {
-      result[step.name] = await step.run(deps);
+      result[step.name] = await step.run(shared);
     } catch (error) {
       result[step.name] = 0;
       logger.error("deadline_sweep_failed", {

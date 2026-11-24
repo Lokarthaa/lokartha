@@ -32,12 +32,15 @@ export interface ApiConfig {
   chain: ChainConfig;
   /** How often the relayer looks for queued jobs, in milliseconds. */
   relayerPollMs: number;
+  /** How often the relayer worker runs the deadline sweeper, in milliseconds. */
+  sweepIntervalMs: number;
   /** Blocks a job's transaction must have (itself included) before the relayer confirms it. */
   chainConfirmations: number;
 }
 
 export const DEFAULT_PORT = 4000;
 export const DEFAULT_RELAYER_POLL_MS = 2000;
+export const DEFAULT_SWEEP_INTERVAL_MS = 15_000;
 /** Confirmations on the local chain, which never reorganises, and everywhere else. */
 export const LOCAL_CONFIRMATIONS = 1;
 export const DEFAULT_CONFIRMATIONS = 3;
@@ -151,6 +154,10 @@ const EnvSchema = z.object({
     .number({ message: "must be a positive integer" })
     .int({ message: "must be a positive integer" })
     .positive({ message: "must be a positive integer" }),
+  SWEEP_INTERVAL_MS: z.coerce
+    .number({ message: "must be a positive integer" })
+    .int({ message: "must be a positive integer" })
+    .positive({ message: "must be a positive integer" }),
   CHAIN_CONFIRMATIONS: z.coerce
     .number({ message: "must be a positive integer" })
     .int({ message: "must be a positive integer" })
@@ -208,6 +215,8 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
     SCORER_PRIVATE_KEY: present(env.SCORER_PRIVATE_KEY),
     BRIDGE_PRIVATE_KEY: present(env.BRIDGE_PRIVATE_KEY),
     RELAYER_POLL_MS: present(env.RELAYER_POLL_MS) ?? DEFAULT_RELAYER_POLL_MS,
+    SWEEP_INTERVAL_MS:
+      present(env.SWEEP_INTERVAL_MS) ?? DEFAULT_SWEEP_INTERVAL_MS,
     CHAIN_CONFIRMATIONS: present(env.CHAIN_CONFIRMATIONS),
   });
   const invalid = parsed.success
@@ -317,6 +326,7 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
       deployments,
     },
     relayerPollMs: values.RELAYER_POLL_MS,
+    sweepIntervalMs: values.SWEEP_INTERVAL_MS,
     chainConfirmations:
       values.CHAIN_CONFIRMATIONS ??
       (values.CHAIN_ID === LOCAL_CHAIN_ID

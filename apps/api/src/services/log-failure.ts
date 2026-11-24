@@ -10,6 +10,7 @@ export function logFailure(
   event: string,
   applicationId: string,
   cause: unknown,
+  level: "warn" | "error" = "warn",
 ): void {
   const short = (cause as { shortMessage?: unknown } | null)?.shortMessage;
   const text =
@@ -18,7 +19,7 @@ export function logFailure(
       : cause instanceof Error
         ? (cause.message.split("\n")[0] ?? "")
         : "";
-  logger.warn(event, {
+  logger[level](event, {
     applicationId,
     reason: cause instanceof Error ? cause.name : "unknown",
     message: text.slice(0, MESSAGE_LIMIT),

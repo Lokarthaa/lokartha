@@ -89,6 +89,7 @@ export const testConfig: ApiConfig = {
     },
   },
   relayerPollMs: 2000,
+  sweepIntervalMs: 15_000,
   chainConfirmations: 1,
 };
 

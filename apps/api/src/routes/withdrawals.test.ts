@@ -20,6 +20,7 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from "vitest";
 import {
   auditLog,
@@ -36,7 +37,11 @@ import { assertLedgerConsistent } from "../fiat/ledger";
 import { enqueue } from "../relayer/jobs";
 import { sweepDeadlines } from "../services/deadline-sweeper";
 import { signPoolApproval } from "../services/pool-approvals";
-import { settleStuckWithdrawal } from "../services/withdrawal-sweep";
+import {
+  executeDueWithdrawals,
+  settleRevertedWithdrawals,
+  settleStuckWithdrawal,
+} from "../services/withdrawal-sweep";
 import { withdrawalApproval } from "../services/withdrawals";
 import { ADMIN_DID, bindTestWallet } from "../test/app";
 import { type TestChain, testChain } from "../test/chain";
@@ -1136,12 +1141,67 @@ describe.skipIf(skip)("pool withdrawals", () => {
     expect(await sweep()).toMatchObject({ withdrawal_reverts: 2 });
     // Cancelled on chain already: it is cancelled here too.
     expect(await statusOf(gone.id)).toBe("cancelled");
-    // Executed on chain: left for the execution's own path.
-    expect(await statusOf(paid.id)).toBe("cancelling");
+    // Executed on chain: left for the execution's own path, and marked.
+    expect(await row(paid.id)).toMatchObject({
+      status: "cancelling",
+      lastError: "ExecutedOnChain",
+    });
     // Still pending on chain: back where it was.
     expect(await row(waiting.id)).toMatchObject({
       status: "pending",
       lastError: "WithdrawalNotPending",
     });
+
+    // The mark is made once: the pool is not asked about it again.
+    const reads: string[] = [];
+    const client = {
+      ...flow.clients.public,
+      readContract: (args: { functionName: string }) => {
+        reads.push(args.functionName);
+        return flow.clients.public.readContract(
+          args as Parameters<typeof flow.clients.public.readContract>[0],
+        );
+      },
+    } as typeof flow.clients.public;
+    await settleRevertedWithdrawals({
+      db: flow.t.db,
+      client,
+      clock: flow.t.clock,
+    });
+    expect(reads).not.toContain("getWithdrawal");
+  });
+
+  it("goes on with the other due withdrawals when one cannot be queued", async () => {
+    const first = await funded();
+    const second = await funded();
+    const a = await pending(first);
+    const b = await pending(second);
+    await flow.advanceDays(2);
+    const failing = {
+      ...flow.clients.public,
+      readContract: (args: { address: string; functionName: string }) =>
+        args.functionName === "paused" &&
+        args.address.toLowerCase() === first.pool.toLowerCase()
+          ? Promise.reject(new Error("node timed out"))
+          : flow.clients.public.readContract(
+              args as Parameters<typeof flow.clients.public.readContract>[0],
+            ),
+    } as typeof flow.clients.public;
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(
+      await executeDueWithdrawals({
+        db: flow.t.db,
+        client: failing,
+        clock: flow.t.clock,
+      }),
+    ).toBe(1);
+    expect(await statusOf(a.id)).toBe("pending");
+    expect(await statusOf(b.id)).toBe("executing");
+    expect(
+      log.mock.calls.some((call) =>
+        String(call[0]).includes("withdrawal_execute_failed"),
+      ),
+    ).toBe(true);
+    log.mockRestore();
   });
 });

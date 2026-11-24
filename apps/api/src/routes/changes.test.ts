@@ -9,7 +9,7 @@ import {
   poolGovernanceAbi,
   toUnits,
 } from "@lokartha/shared";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import {
   type Address,
   createWalletClient,
@@ -594,6 +594,38 @@ describe.skipIf(skip)("pool changes", () => {
     });
     await executed(again.id);
     expect(await roleOf(s, officer.address)).toBe(0);
+  });
+
+  it("queues the changes due together in the order the governance made them due, a removal before an addition", async () => {
+    const s = await funded();
+    const leaving = await addedSigner(s, "manager");
+    const joining = await newMember(s, "officer");
+    // The addition is proposed first, and both fall due at the same instant.
+    const addition = await proposed(s, {
+      kind: "AddSigner",
+      userId: joining.userId,
+      role: "officer",
+    });
+    const removal = await proposed(s, {
+      kind: "RemoveSigner",
+      userId: leaving.userId,
+    });
+    await flow.advanceDays(3);
+    const due = new Date(FLOW_NOW_MS - 60_000);
+    await flow.t.admin
+      .update(poolChanges)
+      .set({ executableAt: due })
+      .where(inArray(poolChanges.id, [addition.id, removal.id]));
+    expect(await sweep()).toMatchObject({ change_executions: 2 });
+    const jobTime = async (id: string): Promise<number> => {
+      const { executeJobId } = await row(id);
+      const [job] = await flow.t.db
+        .select()
+        .from(relayerJobs)
+        .where(eq(relayerJobs.id, executeJobId ?? ""));
+      return job?.createdAt.getTime() ?? Number.NaN;
+    };
+    expect(await jobTime(removal.id)).toBeLessThan(await jobTime(addition.id));
   });
 
   it("refuses to remove the last signer of a role with 400, and keeps one that can go", async () => {

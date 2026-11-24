@@ -1,4 +1,3 @@
-import { koperasiPoolAbi } from "@lokartha/shared";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { getAddress } from "viem";
 import type { Db } from "../db/client";
@@ -14,7 +13,7 @@ import { audit } from "./audit";
 import { logFailure } from "./log-failure";
 import { type ChangeRow, changeLockOf } from "./pool-changes";
 import { tell } from "./withdrawal-handlers";
-import type { SweepDeps } from "./withdrawal-sweep";
+import { type SweepDeps, sweepReads } from "./withdrawal-sweep";
 import { payoutLockOf } from "./withdrawals";
 
 /** Executions that revert in a row, for no reason the governance names, before the change is rejected. */
@@ -291,7 +290,8 @@ async function payoutInFlight(tx: Db, change: ChangeRow): Promise<boolean> {
  * from the job it follows. Returns how many were queued.
  */
 export async function executeDueChanges(deps: SweepDeps): Promise<number> {
-  const { db, client } = deps;
+  const { db } = deps;
+  const reads = deps.reads ?? sweepReads(deps.client);
   const waiting = await db
     .select({
       change: poolChanges,
@@ -300,12 +300,17 @@ export async function executeDueChanges(deps: SweepDeps): Promise<number> {
     })
     .from(poolChanges)
     .innerJoin(koperasi, eq(koperasi.id, poolChanges.koperasiId))
-    .where(eq(poolChanges.status, "pending"));
+    .where(eq(poolChanges.status, "pending"))
+    // In the order the governance made them due, which is the order the relayer sends them: a signer is removed before one is added at the same time.
+    .orderBy(
+      poolChanges.executableAt,
+      sql`case ${poolChanges.kind} when 'RemoveSigner' then 0 else 1 end`,
+      poolChanges.createdAt,
+      poolChanges.id,
+    );
   // Nothing waits: no need to ask the chain what time it is.
   if (waiting.length === 0) return 0;
-  const { timestamp } = await client.getBlock({ blockTag: "latest" });
-  const chainNowMs = Number(timestamp) * 1000;
-  const paused = new Map<string, boolean>();
+  const chainNowMs = await reads.chainNowMs();
   let queued = 0;
   const queueOne = async ({
     change,
@@ -316,17 +321,7 @@ export async function executeDueChanges(deps: SweepDeps): Promise<number> {
     if (!change.executableAt || change.executableAt.getTime() > chainNowMs) {
       return false;
     }
-    if (!paused.has(pool)) {
-      paused.set(
-        pool,
-        await client.readContract({
-          address: getAddress(pool),
-          abi: koperasiPoolAbi,
-          functionName: "paused",
-        }),
-      );
-    }
-    if (paused.get(pool)) return false;
+    if (await reads.paused(pool)) return false;
     return db.transaction(async (tx) => {
       // Before the change's own lock, as the withdrawal sweep does: a payout and a change of its destination never pass each other.
       if (MOVES_PAYOUT.includes(change.kind)) {

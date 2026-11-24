@@ -25,15 +25,58 @@ const BLOCKING_REVERTS: readonly string[] = [
 /** The reverts that only say "not now": the same call is queued again. */
 const RETRY_REVERTS: readonly string[] = ["WithdrawalNotReady", "Paused"];
 
+/** What a sweep asks of the chain, each answer read once and shared by the steps. */
+export interface SweepReads {
+  /** The latest block's time, which is the pool's own clock (epoch ms). */
+  chainNowMs(): Promise<number>;
+  /** Whether a pool is paused. */
+  paused(pool: string): Promise<boolean>;
+}
+
+/** Reads that remember their answers: the chain is asked once per sweep for the time, and once per pool for its pause. */
+export function sweepReads(client: PublicClient): SweepReads {
+  let now: Promise<number> | undefined;
+  const paused = new Map<string, Promise<boolean>>();
+  return {
+    chainNowMs() {
+      now ??= client
+        .getBlock({ blockTag: "latest" })
+        .then(({ timestamp }) => Number(timestamp) * 1000);
+      return now;
+    },
+    paused(pool) {
+      let known = paused.get(pool);
+      if (!known) {
+        known = client.readContract({
+          address: getAddress(pool),
+          abi: koperasiPoolAbi,
+          functionName: "paused",
+        });
+        paused.set(pool, known);
+      }
+      return known;
+    },
+  };
+}
+
 export interface SweepDeps {
   db: Db;
   client: PublicClient;
   clock: Clock;
+  /** The reads of one sweep, shared by its steps; a step called alone reads for itself. */
+  reads?: SweepReads;
 }
 
 /** `WithdrawalState.Executed` and `.Cancelled` of the pool. */
 const WITHDRAWAL_EXECUTED = 2;
 const WITHDRAWAL_CANCELLED = 3;
+
+/**
+ * `last_error` of a withdrawal being cancelled that the pool already executed:
+ * the execution's own job settles it, and this mark keeps the sweep from asking
+ * the chain about it again every run.
+ */
+export const EXECUTED_ON_CHAIN = "ExecutedOnChain";
 
 /** Executions that revert in a row, for no reason the pool names, before the withdrawal is blocked. */
 export const MAX_EXECUTE_REVERTS = 3;
@@ -122,6 +165,14 @@ export async function settleStuckWithdrawal(
   }
   const column = WAITING_JOB[status];
   const error = job.lastError ?? "";
+  // Seen to be executed on chain already: nothing to ask again.
+  if (
+    status === "cancelling" &&
+    error === "WithdrawalNotPending" &&
+    stuck.withdrawal.lastError === EXECUTED_ON_CHAIN
+  ) {
+    return false;
+  }
   // Asked before the transaction, which must not wait on the chain.
   const chainState =
     status === "cancelling" && error === "WithdrawalNotPending"
@@ -143,6 +194,26 @@ export async function settleStuckWithdrawal(
       .from(withdrawals)
       .where(eq(withdrawals.id, stuck.withdrawal.id));
     if (current?.status !== status || current[column] !== job.id) return false;
+    if (chainState === WITHDRAWAL_EXECUTED) {
+      // The cancellation lost to the execution: that job tells the rest. Marked once, loudly.
+      await tx
+        .update(withdrawals)
+        .set({ lastError: EXECUTED_ON_CHAIN, updatedAt: sql`now()` })
+        .where(
+          and(
+            eq(withdrawals.id, current.id),
+            eq(withdrawals.status, status),
+            eq(withdrawals[column], job.id),
+          ),
+        );
+      logFailure(
+        "withdrawal_executed_on_chain_while_cancelling",
+        current.id,
+        new Error(EXECUTED_ON_CHAIN),
+        "error",
+      );
+      return false;
+    }
     const outcome = outcomeOf(current, error, chainState);
     if (!outcome) return false;
     const [row] = await tx
@@ -267,7 +338,8 @@ export async function requeueSignedRequests(deps: SweepDeps): Promise<number> {
  * were queued.
  */
 export async function executeDueWithdrawals(deps: SweepDeps): Promise<number> {
-  const { db, client } = deps;
+  const { db } = deps;
+  const reads = deps.reads ?? sweepReads(deps.client);
   const waiting = await db
     .select({ withdrawal: withdrawals, pool: koperasi.poolAddress })
     .from(withdrawals)
@@ -275,71 +347,73 @@ export async function executeDueWithdrawals(deps: SweepDeps): Promise<number> {
     .where(eq(withdrawals.status, "pending"));
   // Nothing waits: no need to ask the chain what time it is.
   if (waiting.length === 0) return 0;
-  const { timestamp } = await client.getBlock({ blockTag: "latest" });
-  const chainNowMs = Number(timestamp) * 1000;
+  const chainNowMs = await reads.chainNowMs();
   const due = waiting.filter(
     ({ withdrawal }) =>
       withdrawal.executableAt !== null &&
       withdrawal.executableAt.getTime() <= chainNowMs,
   );
-  const paused = new Map<string, boolean>();
   let queued = 0;
   for (const { withdrawal, pool } of due) {
     if (!pool) continue;
-    if (!paused.has(pool)) {
-      paused.set(
-        pool,
-        await client.readContract({
-          address: getAddress(pool),
-          abi: koperasiPoolAbi,
-          functionName: "paused",
-        }),
-      );
+    try {
+      if (await queueExecution(deps, reads, withdrawal, pool)) queued += 1;
+    } catch (error) {
+      // One withdrawal that cannot be queued does not stop the others: the next run tries again.
+      logFailure("withdrawal_execute_failed", withdrawal.id, error);
     }
-    if (paused.get(pool)) continue;
-    const moved = await db.transaction(async (tx) => {
-      // Before the withdrawal's own lock, as the change sweep does.
-      await tx.execute(payoutLockOf(withdrawal.koperasiId));
-      await tx.execute(lockOf(withdrawal.id));
-      const [current] = await tx
-        .select()
-        .from(withdrawals)
-        .where(eq(withdrawals.id, withdrawal.id));
-      if (current?.status !== "pending") return false;
-      // A change of where the cash goes is being executed: the execution waits for it, or the burn would miss.
-      if (
-        await changeExecuting(tx, withdrawal.koperasiId, [
-          "SetOffRamp",
-          "SetWithdrawalAccount",
-        ])
-      ) {
-        return false;
-      }
-      const job = await enqueue(tx, {
-        kind: "executeWithdrawal",
-        // A call that reverted and was undone queues a new one, under the key of the one it follows.
-        idempotencyKey: current.executeJobId
-          ? `withdraw-exec:${current.id}:${current.executeJobId}`
-          : `withdraw-exec:${current.id}`,
-        sender: "relayer",
-        address: getAddress(pool),
-        abi: "koperasiPool",
-        functionName: "executeWithdrawal",
-        args: [current.payoutRef],
-        koperasiId: current.koperasiId,
-      });
-      await tx
-        .update(withdrawals)
-        .set({
-          status: "executing",
-          executeJobId: job.id,
-          lastError: null,
-          updatedAt: sql`now()`,
-        })
-        .where(eq(withdrawals.id, current.id));
-      return true;
-    });
-    if (moved) queued += 1;
   }
   return queued;
+}
+
+/** Queues the execution of one due withdrawal, unless its pool is paused or a change of the payout destination is being executed. */
+async function queueExecution(
+  deps: SweepDeps,
+  reads: SweepReads,
+  withdrawal: WithdrawalRow,
+  pool: string,
+): Promise<boolean> {
+  if (await reads.paused(pool)) return false;
+  return deps.db.transaction(async (tx) => {
+    // Before the withdrawal's own lock, as the change sweep does.
+    await tx.execute(payoutLockOf(withdrawal.koperasiId));
+    await tx.execute(lockOf(withdrawal.id));
+    const [current] = await tx
+      .select()
+      .from(withdrawals)
+      .where(eq(withdrawals.id, withdrawal.id));
+    if (current?.status !== "pending") return false;
+    // A change of where the cash goes is being executed: the execution waits for it, or the burn would miss.
+    if (
+      await changeExecuting(tx, withdrawal.koperasiId, [
+        "SetOffRamp",
+        "SetWithdrawalAccount",
+      ])
+    ) {
+      return false;
+    }
+    const job = await enqueue(tx, {
+      kind: "executeWithdrawal",
+      // A call that reverted and was undone queues a new one, under the key of the one it follows.
+      idempotencyKey: current.executeJobId
+        ? `withdraw-exec:${current.id}:${current.executeJobId}`
+        : `withdraw-exec:${current.id}`,
+      sender: "relayer",
+      address: getAddress(pool),
+      abi: "koperasiPool",
+      functionName: "executeWithdrawal",
+      args: [current.payoutRef],
+      koperasiId: current.koperasiId,
+    });
+    await tx
+      .update(withdrawals)
+      .set({
+        status: "executing",
+        executeJobId: job.id,
+        lastError: null,
+        updatedAt: sql`now()`,
+      })
+      .where(eq(withdrawals.id, current.id));
+    return true;
+  });
 }

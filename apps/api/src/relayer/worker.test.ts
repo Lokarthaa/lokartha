@@ -34,7 +34,7 @@ describe("startRelayerWorker", () => {
     expect(drain).toHaveBeenCalledTimes(3);
   });
 
-  it("sweeps the deadlines before each drain", async () => {
+  it("sweeps the deadlines after a drain, and on its own cadence", async () => {
     const order: string[] = [];
     vi.mocked(sweepDeadlines).mockImplementation(async () => {
       order.push("sweep");
@@ -44,10 +44,20 @@ describe("startRelayerWorker", () => {
       order.push("drain");
       return idle;
     });
-    const worker = startRelayerWorker(deps, 1000);
-    await vi.advanceTimersByTimeAsync(2000);
+    // A drain every second, a sweep every 3 seconds.
+    const worker = startRelayerWorker(deps, 1000, 3000);
+    await vi.advanceTimersByTimeAsync(6000);
     await worker.stop();
-    expect(order).toEqual(["sweep", "drain", "sweep", "drain"]);
+    expect(order).toEqual([
+      "drain",
+      "sweep",
+      "drain",
+      "drain",
+      "drain",
+      "sweep",
+      "drain",
+      "drain",
+    ]);
   });
 
   it("never starts a drain while the previous one is running", async () => {

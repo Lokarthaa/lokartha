@@ -104,6 +104,7 @@ async function start(): Promise<void> {
       confirmations: config.chainConfirmations,
     },
     config.relayerPollMs,
+    config.sweepIntervalMs,
   );
   // Let a drain in progress finish before the process goes away.
   const shutdown = (): void => {

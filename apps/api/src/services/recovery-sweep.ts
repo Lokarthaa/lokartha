@@ -1,4 +1,4 @@
-import { koperasiPoolAbi, poolGovernanceAbi } from "@lokartha/shared";
+import { poolGovernanceAbi } from "@lokartha/shared";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { getAddress, zeroHash } from "viem";
 import { koperasi, poolRecoveries, relayerJobs } from "../db/schema";
@@ -12,7 +12,7 @@ import {
   type RecoveryRow,
   recoveryLockOf,
 } from "./pool-recovery";
-import type { SweepDeps } from "./withdrawal-sweep";
+import { type SweepDeps, sweepReads } from "./withdrawal-sweep";
 
 /** Executions that revert in a row, for no reason the governance names, before the recovery is rejected. */
 export const MAX_EXECUTE_REVERTS = 3;
@@ -276,17 +276,33 @@ async function settleGone(
     return true;
   });
   if (moved && error === "ExecutedOutOfBand") {
-    logFailure("recovery_executed_out_of_band", recovery.id, new Error(error));
+    logFailure(
+      "recovery_executed_out_of_band",
+      recovery.id,
+      new Error(error),
+      "error",
+    );
   }
   return moved;
 }
 
-/** Notes that the governance holds another recovery than this one, once: nothing is queued for it. */
+/** How long a recovery the governance does not hold is left alone before the chain is asked about it again (ms, wall clock: it is read from `updated_at`). */
+const MISMATCH_REREAD_MS = 10 * 60_000;
+
+/**
+ * Whether a recovery noted as `RecoveryMismatch` was read less than
+ * `MISMATCH_REREAD_MS` ago. The note is `last_error`, and `updated_at` is the
+ * time it was last read.
+ */
+const readRecently = (recovery: RecoveryRow): boolean =>
+  recovery.lastError === "RecoveryMismatch" &&
+  Date.now() - recovery.updatedAt.getTime() < MISMATCH_REREAD_MS;
+
+/** Notes that the governance holds another recovery than this one: nothing is queued for it. Logged once; `updated_at` marks each read. */
 async function noteMismatch(
   deps: Pick<SweepDeps, "db">,
   recovery: RecoveryRow,
 ): Promise<void> {
-  if (recovery.lastError === "RecoveryMismatch") return;
   await deps.db
     .update(poolRecoveries)
     .set({ lastError: "RecoveryMismatch", updatedAt: sql`now()` })
@@ -296,7 +312,14 @@ async function noteMismatch(
         eq(poolRecoveries.status, "pending"),
       ),
     );
-  logFailure("recovery_mismatch", recovery.id, new Error("RecoveryMismatch"));
+  if (recovery.lastError !== "RecoveryMismatch") {
+    logFailure(
+      "recovery_mismatch",
+      recovery.id,
+      new Error("RecoveryMismatch"),
+      "error",
+    );
+  }
 }
 
 /**
@@ -313,6 +336,7 @@ async function noteMismatch(
  */
 export async function executeDueRecoveries(deps: SweepDeps): Promise<number> {
   const { db, client } = deps;
+  const reads = deps.reads ?? sweepReads(client);
   const waiting = await db
     .select({
       recovery: poolRecoveries,
@@ -324,8 +348,7 @@ export async function executeDueRecoveries(deps: SweepDeps): Promise<number> {
     .where(eq(poolRecoveries.status, "pending"));
   // Nothing waits: no need to ask the chain what time it is.
   if (waiting.length === 0) return 0;
-  const { timestamp } = await client.getBlock({ blockTag: "latest" });
-  const chainNowMs = Number(timestamp) * 1000;
+  const chainNowMs = await reads.chainNowMs();
   let queued = 0;
   const queueOne = async ({
     recovery,
@@ -333,6 +356,14 @@ export async function executeDueRecoveries(deps: SweepDeps): Promise<number> {
     governance,
   }: (typeof waiting)[number]): Promise<boolean> => {
     if (!pool || !governance) return false;
+    // Not due by our own record: the chain is not asked yet.
+    if (
+      !recovery.executableAt ||
+      recovery.executableAt.getTime() > chainNowMs
+    ) {
+      return false;
+    }
+    if (readRecently(recovery)) return false;
     const held = await pendingOnChain(client, getAddress(governance));
     if (held.id === zeroHash) {
       await settleGone(deps, recovery, getAddress(governance));
@@ -342,20 +373,14 @@ export async function executeDueRecoveries(deps: SweepDeps): Promise<number> {
       await noteMismatch(deps, recovery);
       return false;
     }
+    // A recovery that keeps failing waits out its back-off (which the chain was still asked about above, to see it run some other way); and the governance's own due time can be later than ours.
     if (
-      !recovery.executableAt ||
-      recovery.executableAt.getTime() > chainNowMs ||
       (recovery.retryAfter?.getTime() ?? 0) > chainNowMs ||
       Number(held.executableAt) * 1000 > chainNowMs
     ) {
       return false;
     }
-    const paused = await client.readContract({
-      address: getAddress(pool),
-      abi: koperasiPoolAbi,
-      functionName: "paused",
-    });
-    if (paused) return false;
+    if (await reads.paused(pool)) return false;
     return db.transaction(async (tx) => {
       await tx.execute(recoveryLockOf(recovery.id));
       const [current] = await tx

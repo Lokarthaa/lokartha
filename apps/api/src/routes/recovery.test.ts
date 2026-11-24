@@ -1445,6 +1445,77 @@ describe.skipIf(skip)("emergency pool recovery", () => {
       expect(await roleOf(s, manager.address)).toBe(2);
     });
 
+    /** The sweeper's client, counting its reads of the governance's pending recovery. */
+    function countingClient(): {
+      client: typeof flow.clients.public;
+      pendingReads: () => number;
+    } {
+      let count = 0;
+      const client = {
+        ...flow.clients.public,
+        readContract: (args: { functionName: string }) => {
+          if (args.functionName === "pendingRecovery") count += 1;
+          return flow.clients.public.readContract(
+            args as Parameters<typeof flow.clients.public.readContract>[0],
+          );
+        },
+      } as typeof flow.clients.public;
+      return { client, pendingReads: () => count };
+    }
+
+    it("does not read the governance's recovery before the recovery is due", async () => {
+      const s = await funded();
+      await held(s, false);
+      const { client, pendingReads } = countingClient();
+      const deps = { db: flow.t.db, client, clock: flow.t.clock };
+      await sweepDeadlines(deps);
+      expect(pendingReads()).toBe(0);
+      await flow.advanceDays(7);
+      expect(await sweepDeadlines(deps)).toMatchObject({
+        recovery_executions: 1,
+      });
+      expect(pendingReads()).toBe(1);
+    });
+
+    it("reads a recovery it noted as mismatching at most every ten minutes", async () => {
+      const s = await funded();
+      const stored = await held(s, false);
+      await cancelDirectly(s);
+      await sendAsAdmin(
+        s.governance,
+        encodeFunctionData({
+          abi: poolGovernanceAbi,
+          functionName: "proposeRecovery",
+          args: [
+            {
+              officers: [addressOf(s.officerKey)],
+              managers: [addressOf(s.managerKey)],
+              supervisors: [addressOf(s.supervisorKey)],
+            },
+          ],
+        }),
+      );
+      await flow.advanceDays(7);
+      const { client, pendingReads } = countingClient();
+      const deps = { db: flow.t.db, client, clock: flow.t.clock };
+      await sweepDeadlines(deps);
+      expect(pendingReads()).toBe(1);
+      expect((await reload(stored.id)).lastError).toBe("RecoveryMismatch");
+      // Read a moment ago: left alone.
+      await sweepDeadlines(deps);
+      await sweepDeadlines(deps);
+      expect(pendingReads()).toBe(1);
+      // Ten minutes on, it is read again (and noted again).
+      await flow.t.admin
+        .update(poolRecoveries)
+        .set({ updatedAt: new Date(Date.now() - 11 * 60_000) })
+        .where(eq(poolRecoveries.id, stored.id));
+      await sweepDeadlines(deps);
+      expect(pendingReads()).toBe(2);
+      await sweepDeadlines(deps);
+      expect(pendingReads()).toBe(2);
+    });
+
     it("shows a cancellation only while the recovery waits or was cancelled", async () => {
       const s = await funded();
       const stored = await held(s, false);
@@ -1463,6 +1534,7 @@ describe.skipIf(skip)("emergency pool recovery", () => {
       const s = await funded();
       const stored = await held(s, false);
       await cancelDirectly(s);
+      await flow.advanceDays(7);
       expect(await sweep()).toMatchObject({ recovery_executions: 0 });
       expect(await reload(stored.id)).toMatchObject({
         status: "rejected",
