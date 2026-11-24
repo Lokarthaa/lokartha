@@ -756,6 +756,8 @@ describe.skipIf(skip)("GET /pools/:koperasiId", { timeout: 180_000 }, () => {
         "?before=",
         "?before=!!",
         "?other=1",
+        // A well-formed cursor whose time no Date can hold.
+        `?before=${Buffer.from(JSON.stringify([Number.MAX_SAFE_INTEGER, 0, null])).toString("base64url")}`,
       ]) {
         const response = await call(s.officerDid, s.koperasiId, query);
         expect(response.status).toBe(400);

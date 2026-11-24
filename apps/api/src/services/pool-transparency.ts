@@ -306,8 +306,11 @@ const KIND = {
 /** The `kind` of a place named by a bare time: nothing at that very millisecond comes after it. */
 const AFTER_ALL_KINDS = 7;
 
+/** The latest time a JavaScript `Date` can hold: a later cursor would not parse. */
+const MAX_DATE_MS = 8_640_000_000_000_000;
+
 const PlaceSchema = z.tuple([
-  z.number().int().nonnegative(),
+  z.number().int().nonnegative().max(MAX_DATE_MS),
   z.number().int().min(0).max(AFTER_ALL_KINDS),
   z.uuid().nullable(),
 ]);
