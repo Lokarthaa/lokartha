@@ -41,13 +41,17 @@ import {
   relayerJobs,
   withdrawals,
 } from "../db/schema";
-import { enqueue } from "../relayer/jobs";
+import { drain } from "../relayer/drain";
+import { createHandlerRegistry } from "../relayer/handlers";
+import { enqueue, type JobKind } from "../relayer/jobs";
+import { registerJobHandlers } from "../relayer/register";
 import { changeApproval } from "../services/change-payloads";
 import { settleStuckChange } from "../services/change-sweep";
 import { sweepDeadlines } from "../services/deadline-sweeper";
-import { bindTestWallet } from "../test/app";
+import { ADMIN_DID, bindTestWallet } from "../test/app";
 import { type TestChain, testChain } from "../test/chain";
 import {
+  type Applied,
   createLoanFlow,
   FLOW_NOW_MS,
   json,
@@ -859,6 +863,107 @@ describe.skipIf(skip)("pool changes", () => {
     await flow.drainAll();
     expect(await statusOf(offRamp.id)).toBe("executed");
     expect(await onChainOffRamp(s)).toBe(getAddress(target));
+  });
+
+  /** The borrower agrees to the terms of the application, which queues the disbursement. */
+  const agree = (applied: Applied) =>
+    flow.t.call(applied.did, "POST", flow.appPath(applied, "/terms"), {
+      agree: true,
+      askedForOtherFees: false,
+    });
+  const jobStatuses = async (kind: string): Promise<string[]> =>
+    (
+      await flow.t.db
+        .select({ status: relayerJobs.status })
+        .from(relayerJobs)
+        .where(eq(relayerJobs.kind, kind))
+    ).map((job) => job.status);
+  /** Drains until the handler of `stopAfter` has run: the jobs that follow it stay queued. */
+  function drainUntil(stopAfter: JobKind): ReturnType<typeof drain> {
+    const handlers = createHandlerRegistry();
+    registerJobHandlers(handlers, chain.deployments, flow.t.clock);
+    const stop = new AbortController();
+    const inner = handlers.get(stopAfter);
+    if (!inner) throw new Error(`no handler for ${stopAfter}`);
+    handlers.set(stopAfter, async (tx, job, receipt) => {
+      await inner(tx, job, receipt);
+      stop.abort();
+    });
+    return drain({
+      db: flow.t.db,
+      clients: flow.clients,
+      clock: flow.t.clock,
+      handlers,
+      signal: stop.signal,
+      receiptPollMs: 50,
+    });
+  }
+
+  it("holds an off-ramp change until the burn of a loan payout is confirmed", async () => {
+    const { applied } = await flow.approvedLoan("ch-loan-payout", CASH);
+    const target = privateKeyToAccount(generatePrivateKey()).address;
+    const change = await proposed(applied, {
+      kind: "SetOffRamp",
+      address: target,
+    });
+    // Due as far as the database goes: only the loan's payout holds it now.
+    await flow.t.admin
+      .update(poolChanges)
+      .set({ executableAt: new Date(FLOW_NOW_MS - 1) })
+      .where(eq(poolChanges.id, change.id));
+
+    // The disbursement is queued and the loan still approved.
+    expect((await agree(applied)).status).toBe(202);
+    await drainUntil("confirmTerms");
+    expect(await jobStatuses("disburse")).toEqual(["queued"]);
+    expect(await sweep()).toMatchObject({ change_executions: 0 });
+    expect(await statusOf(change.id)).toBe("pending");
+
+    // Disbursed, the burn not yet sent: the tokens sit at the old off-ramp.
+    await drainUntil("disburse");
+    expect(await jobStatuses("burnFrom")).toEqual(["queued"]);
+    expect(await sweep()).toMatchObject({ change_executions: 0 });
+    expect(await statusOf(change.id)).toBe("pending");
+
+    // The burn confirms, and the change runs.
+    await flow.drainAll();
+    expect(await jobStatuses("burnFrom")).toEqual(["confirmed"]);
+    await flow.advanceDays(3);
+    expect(await sweep()).toMatchObject({ change_executions: 1 });
+    await flow.drainAll();
+    expect(await statusOf(change.id)).toBe("executed");
+    expect(await onChainOffRamp(applied)).toBe(getAddress(target));
+  });
+
+  it("answers a disbursement retry with 409 while an off-ramp change executes", async () => {
+    const { applied } = await flow.approvedLoan("ch-loan-retry", CASH);
+    expect((await agree(applied)).status).toBe(202);
+    const pauser = poolPauser(chain, flow.clients.public);
+    await pauser.pause(applied.pool);
+    expect(await flow.drainRaw()).toMatchObject({ reverted: 1 });
+    await pauser.unpause(applied.pool);
+
+    const change = await stubbed(applied, "executing", undefined, undefined, {
+      kind: "SetOffRamp",
+      address: privateKeyToAccount(generatePrivateKey()).address,
+    });
+    const retry = () =>
+      flow.t.call(
+        ADMIN_DID,
+        "POST",
+        `/admin/applications/${applied.applicationId}/retry-disbursement`,
+      );
+    const held = await retry();
+    expect(held.status).toBe(409);
+    expect(await json(held)).toEqual({ error: "INVALID_STATUS" });
+    expect(await jobStatuses("disburse")).toEqual(["reverted"]);
+
+    await flow.t.admin
+      .update(poolChanges)
+      .set({ status: "executed" })
+      .where(eq(poolChanges.id, change.id));
+    expect((await retry()).status).toBe(202);
+    expect(await jobStatuses("disburse")).toHaveLength(2);
   });
 
   it("holds a withdrawal account change while a withdrawal executes", async () => {

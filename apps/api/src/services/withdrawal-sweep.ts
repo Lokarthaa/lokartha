@@ -3,11 +3,12 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { getAddress, type Hex, type PublicClient } from "viem";
 import type { Clock } from "../clock";
 import type { Db } from "../db/client";
-import { koperasi, poolChanges, relayerJobs, withdrawals } from "../db/schema";
+import { koperasi, relayerJobs, withdrawals } from "../db/schema";
 import { ApiError } from "../errors";
 import { enqueue, type JobRow } from "../relayer/jobs";
 import { audit } from "./audit";
 import { logFailure } from "./log-failure";
+import { changeExecuting } from "./pool-changes";
 import { tell } from "./withdrawal-handlers";
 import {
   lockOf,
@@ -306,18 +307,14 @@ export async function executeDueWithdrawals(deps: SweepDeps): Promise<number> {
         .where(eq(withdrawals.id, withdrawal.id));
       if (current?.status !== "pending") return false;
       // A change of where the cash goes is being executed: the execution waits for it, or the burn would miss.
-      const [moving] = await tx
-        .select({ id: poolChanges.id })
-        .from(poolChanges)
-        .where(
-          and(
-            eq(poolChanges.koperasiId, withdrawal.koperasiId),
-            eq(poolChanges.status, "executing"),
-            inArray(poolChanges.kind, ["SetOffRamp", "SetWithdrawalAccount"]),
-          ),
-        )
-        .limit(1);
-      if (moving) return false;
+      if (
+        await changeExecuting(tx, withdrawal.koperasiId, [
+          "SetOffRamp",
+          "SetWithdrawalAccount",
+        ])
+      ) {
+        return false;
+      }
       const job = await enqueue(tx, {
         kind: "executeWithdrawal",
         // A call that reverted and was undone queues a new one, under the key of the one it follows.

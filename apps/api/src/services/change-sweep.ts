@@ -1,8 +1,14 @@
 import { koperasiPoolAbi } from "@lokartha/shared";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { getAddress } from "viem";
 import type { Db } from "../db/client";
-import { koperasi, poolChanges, relayerJobs, withdrawals } from "../db/schema";
+import {
+  applications,
+  koperasi,
+  poolChanges,
+  relayerJobs,
+  withdrawals,
+} from "../db/schema";
 import { enqueue, type JobRow } from "../relayer/jobs";
 import { audit } from "./audit";
 import { logFailure } from "./log-failure";
@@ -197,10 +203,56 @@ export async function settleRevertedChanges(
 const MOVES_PAYOUT: readonly string[] = ["SetOffRamp", "SetWithdrawalAccount"];
 
 /**
+ * Whether a loan of the koperasi has a payout on its way to, or waiting at,
+ * the off-ramp. `disburse` sends the principal to the off-ramp the pool has
+ * then, and the bridge burns it from that very address: an off-ramp that
+ * changes in between leaves the burn reverting for good. So a change waits for
+ *
+ * - an `approved` application whose latest `disburse` job has not reverted for
+ *   good: still queued, sent or awaiting a decision, or reverted only because
+ *   the pool was paused (the pool's resume queues it again). A job that
+ *   reverted for another reason moved no money, and an admin's retry follows
+ *   the change instead of blocking it;
+ * - any application whose latest `burnFrom` job is not `confirmed`.
+ */
+async function loanPayoutInFlight(
+  tx: Db,
+  koperasiId: string,
+): Promise<boolean> {
+  const latest = await tx
+    .selectDistinctOn([relayerJobs.applicationId, relayerJobs.kind], {
+      kind: relayerJobs.kind,
+      status: relayerJobs.status,
+      lastError: relayerJobs.lastError,
+      applicationStatus: applications.status,
+    })
+    .from(relayerJobs)
+    .innerJoin(applications, eq(applications.id, relayerJobs.applicationId))
+    .where(
+      and(
+        eq(applications.koperasiId, koperasiId),
+        inArray(relayerJobs.kind, ["disburse", "burnFrom"]),
+      ),
+    )
+    .orderBy(
+      relayerJobs.applicationId,
+      relayerJobs.kind,
+      desc(relayerJobs.createdAt),
+      desc(relayerJobs.id),
+    );
+  return latest.some((job) =>
+    job.kind === "burnFrom"
+      ? job.status !== "confirmed"
+      : job.applicationStatus === "approved" &&
+        (job.status !== "reverted" || job.lastError === "Paused"),
+  );
+}
+
+/**
  * Whether a payout in flight would be hurt by the change running now. The
- * off-ramp is read by the burn that follows an execution, and the withdrawal
- * account by the execution itself: a change that lands in between would
- * strand the tokens, or pay the wrong account.
+ * off-ramp is read by the burn that follows an execution or a disbursement,
+ * and the withdrawal account by the execution itself: a change that lands in
+ * between would strand the tokens, or pay the wrong account.
  */
 async function payoutInFlight(tx: Db, change: ChangeRow): Promise<boolean> {
   const busy =
@@ -220,7 +272,11 @@ async function payoutInFlight(tx: Db, change: ChangeRow): Promise<boolean> {
       ),
     )
     .limit(1);
-  return found !== undefined;
+  if (found !== undefined) return true;
+  return (
+    change.kind === "SetOffRamp" &&
+    (await loanPayoutInFlight(tx, change.koperasiId))
+  );
 }
 
 /**
@@ -228,7 +284,8 @@ async function payoutInFlight(tx: Db, change: ChangeRow): Promise<boolean> {
  * the governance lets run now, unless its pool is paused (the call would
  * revert), or a payout of the koperasi is in flight that the change would
  * hurt (a change of the off-ramp waits for a withdrawal being executed or
- * paid out, a change of the withdrawal account for one being executed). The
+ * paid out and for a loan whose payout is not burned yet, a change of the
+ * withdrawal account for a withdrawal being executed). The
  * change is `executing`; running again queues nothing twice: the key is the
  * change's, and a call that reverted and was undone gets a key of its own
  * from the job it follows. Returns how many were queued.

@@ -5,7 +5,7 @@ import {
   MAX_SIGNERS_PER_ROLE,
   poolGovernanceAbi,
 } from "@lokartha/shared";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { type Address, getAddress, type Hex } from "viem";
 import type { ApiConfig } from "../config";
 import type { Db } from "../db/client";
@@ -69,6 +69,31 @@ const MEMBER_ROLE: Record<ChangeSignerRole, string> = {
 
 export const changeLockOf = (id: string): ReturnType<typeof sql> =>
   sql`select pg_advisory_xact_lock(hashtext(${`change:${id}`}))`;
+
+/**
+ * Whether a change of the kind `kind` is being executed for the koperasi: its
+ * `executeChange` is queued or sent, and not yet settled. Read under the
+ * koperasi's payout lock, so a payout and a change of its destination never
+ * pass each other.
+ */
+export async function changeExecuting(
+  tx: Db,
+  koperasiId: string,
+  kinds: readonly ChangeKind[],
+): Promise<boolean> {
+  const [found] = await tx
+    .select({ id: poolChanges.id })
+    .from(poolChanges)
+    .where(
+      and(
+        eq(poolChanges.koperasiId, koperasiId),
+        eq(poolChanges.status, "executing"),
+        inArray(poolChanges.kind, [...kinds]),
+      ),
+    )
+    .limit(1);
+  return found !== undefined;
+}
 
 /** The statuses a change is signed, or cancelled, in: 409 `INVALID_STATUS` otherwise. */
 function requireStatus(
