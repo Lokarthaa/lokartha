@@ -29,6 +29,7 @@ import { membershipRoutes } from "./routes/memberships";
 import { notificationRoutes } from "./routes/notifications";
 import { pauseRoutes } from "./routes/pause";
 import { poolRoutes } from "./routes/pool";
+import { poolsRoutes } from "./routes/pools";
 import { proofRoutes } from "./routes/proofs";
 import { reconciliationRoutes } from "./routes/reconciliation";
 import { recoveryRoutes } from "./routes/recovery";
@@ -123,6 +124,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", recoveryRoutes({ ...deps, client: publicClient }));
   app.route("/", pauseRoutes({ ...deps, client: publicClient }));
   app.route("/", poolRoutes({ ...deps, client: publicClient }));
+  app.route("/", poolsRoutes({ ...deps, client: publicClient }));
   app.route("/", adminRoutes({ ...deps, client: publicClient }));
   app.route("/", reconciliationRoutes({ ...deps, client: publicClient }));
   app.route(
