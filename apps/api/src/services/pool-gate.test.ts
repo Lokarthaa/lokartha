@@ -8,11 +8,11 @@ import type { ApiConfig } from "../config";
 import { koperasi } from "../db/schema";
 import { seedKoperasi, seedPool, type TestApp, testApp } from "../test/app";
 import { type TestChain, testChain } from "../test/chain";
-import { requireNotPaused } from "./pool-gate";
+import { assertNotPaused, poolOf } from "./pool-gate";
 
 const skip = process.env.LOKARTHA_SKIP_CHAIN === "1";
 
-describe.skipIf(skip)("requireNotPaused", () => {
+describe.skipIf(skip)("assertNotPaused", () => {
   let chain: TestChain;
   let t: TestApp;
   let clients: ReturnType<typeof chainClients>;
@@ -81,16 +81,17 @@ describe.skipIf(skip)("requireNotPaused", () => {
   it("passes while the pool runs and refuses with 409 POOL_PAUSED once it is paused", async () => {
     const { koperasiId } = await seedKoperasi(t, "gate-pause");
     const { poolAddress } = await seedPool(t, koperasiId, chain);
-    const ctx = { db: t.db, client: clients.public };
+    const gate = async (): Promise<void> =>
+      assertNotPaused(clients.public, (await poolOf(t.db, koperasiId)).pool);
 
-    await expect(requireNotPaused(ctx, koperasiId)).resolves.toBeUndefined();
+    await expect(gate()).resolves.toBeUndefined();
     await asDeployer(poolAddress, "pause");
-    await expect(requireNotPaused(ctx, koperasiId)).rejects.toMatchObject({
+    await expect(gate()).rejects.toMatchObject({
       status: 409,
       code: "POOL_PAUSED",
     });
     await asDeployer(poolAddress, "unpause");
-    await expect(requireNotPaused(ctx, koperasiId)).resolves.toBeUndefined();
+    await expect(gate()).resolves.toBeUndefined();
   });
 
   it("refuses every pool while the global pause is on, and passes again after it is lifted", async () => {
@@ -98,26 +99,28 @@ describe.skipIf(skip)("requireNotPaused", () => {
     const second = await seedKoperasi(t, "gate-global-b");
     await seedPool(t, first.koperasiId, chain);
     await seedPool(t, second.koperasiId, chain);
-    const ctx = { db: t.db, client: clients.public };
+    const gate = async (koperasiId: string): Promise<void> =>
+      assertNotPaused(clients.public, (await poolOf(t.db, koperasiId)).pool);
 
     await globally("pauseAll");
     for (const { koperasiId } of [first, second]) {
-      await expect(requireNotPaused(ctx, koperasiId)).rejects.toMatchObject({
+      await expect(gate(koperasiId)).rejects.toMatchObject({
         status: 409,
         code: "POOL_PAUSED",
       });
     }
     await globally("unpauseAll");
     for (const { koperasiId } of [first, second]) {
-      await expect(requireNotPaused(ctx, koperasiId)).resolves.toBeUndefined();
+      await expect(gate(koperasiId)).resolves.toBeUndefined();
     }
   });
 
   it("answers 409 POOL_NOT_READY for a koperasi without a pool", async () => {
     const { koperasiId } = await seedKoperasi(t, "gate-nopool");
-    await expect(
-      requireNotPaused({ db: t.db, client: clients.public }, koperasiId),
-    ).rejects.toMatchObject({ status: 409, code: "POOL_NOT_READY" });
+    await expect(poolOf(t.db, koperasiId)).rejects.toMatchObject({
+      status: 409,
+      code: "POOL_NOT_READY",
+    });
     const [row] = await t.db
       .select({ pool: koperasi.poolAddress })
       .from(koperasi)

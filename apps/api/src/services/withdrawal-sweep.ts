@@ -208,7 +208,7 @@ export async function settleStuckWithdrawal(
         );
       logFailure(
         "withdrawal_executed_on_chain_while_cancelling",
-        current.id,
+        { kind: "withdrawal", id: current.id },
         new Error(EXECUTED_ON_CHAIN),
         "error",
       );
@@ -294,7 +294,11 @@ export async function settleRevertedWithdrawals(
     try {
       if (await settleStuckWithdrawal(deps, item)) changed += 1;
     } catch (error) {
-      logFailure("withdrawal_settle_failed", item.withdrawal.id, error);
+      logFailure(
+        "withdrawal_settle_failed",
+        { kind: "withdrawal", id: item.withdrawal.id },
+        error,
+      );
     }
   }
   return changed;
@@ -322,7 +326,11 @@ export async function requeueSignedRequests(deps: SweepDeps): Promise<number> {
     } catch (error) {
       // Paused, or the cash is not there: not now. Anything else is logged, and the rest go on.
       if (!(error instanceof ApiError && error.status === 409)) {
-        logFailure("withdrawal_requeue_failed", withdrawal.id, error);
+        logFailure(
+          "withdrawal_requeue_failed",
+          { kind: "withdrawal", id: withdrawal.id },
+          error,
+        );
       }
     }
   }
@@ -360,7 +368,11 @@ export async function executeDueWithdrawals(deps: SweepDeps): Promise<number> {
       if (await queueExecution(deps, reads, withdrawal, pool)) queued += 1;
     } catch (error) {
       // One withdrawal that cannot be queued does not stop the others: the next run tries again.
-      logFailure("withdrawal_execute_failed", withdrawal.id, error);
+      logFailure(
+        "withdrawal_execute_failed",
+        { kind: "withdrawal", id: withdrawal.id },
+        error,
+      );
     }
   }
   return queued;

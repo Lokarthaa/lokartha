@@ -224,7 +224,11 @@ export async function settleRevertedRecoveries(
     try {
       if (await settleStuckRecovery(deps, item)) moved += 1;
     } catch (error) {
-      logFailure("recovery_settle_failed", item.recovery.id, error);
+      logFailure(
+        "recovery_settle_failed",
+        { kind: "recovery", id: item.recovery.id },
+        error,
+      );
     }
   }
   return moved;
@@ -278,7 +282,7 @@ async function settleGone(
   if (moved && error === "ExecutedOutOfBand") {
     logFailure(
       "recovery_executed_out_of_band",
-      recovery.id,
+      { kind: "recovery", id: recovery.id },
       new Error(error),
       "error",
     );
@@ -315,7 +319,7 @@ async function noteMismatch(
   if (recovery.lastError !== "RecoveryMismatch") {
     logFailure(
       "recovery_mismatch",
-      recovery.id,
+      { kind: "recovery", id: recovery.id },
       new Error("RecoveryMismatch"),
       "error",
     );
@@ -418,7 +422,11 @@ export async function executeDueRecoveries(deps: SweepDeps): Promise<number> {
       if (await queueOne(item)) queued += 1;
     } catch (error) {
       // One recovery that cannot be queued does not stop the others: the next run tries again.
-      logFailure("recovery_execute_failed", item.recovery.id, error);
+      logFailure(
+        "recovery_execute_failed",
+        { kind: "recovery", id: item.recovery.id },
+        error,
+      );
     }
   }
   return queued;

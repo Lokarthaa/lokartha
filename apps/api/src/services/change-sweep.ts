@@ -192,7 +192,11 @@ export async function settleRevertedChanges(
     try {
       if (await settleStuckChange(deps, item)) moved += 1;
     } catch (error) {
-      logFailure("change_settle_failed", item.change.id, error);
+      logFailure(
+        "change_settle_failed",
+        { kind: "change", id: item.change.id },
+        error,
+      );
     }
   }
   return moved;
@@ -364,7 +368,11 @@ export async function executeDueChanges(deps: SweepDeps): Promise<number> {
       if (await queueOne(item)) queued += 1;
     } catch (error) {
       // One change that cannot be queued does not stop the others: the next run tries again.
-      logFailure("change_execute_failed", item.change.id, error);
+      logFailure(
+        "change_execute_failed",
+        { kind: "change", id: item.change.id },
+        error,
+      );
     }
   }
   return queued;

@@ -233,7 +233,7 @@ export async function runSimDay(deps: SimDayDeps): Promise<SimDayResult> {
       result.repaymentsQueued += settled.queued;
       result.refunded += settled.refunded;
     } catch (error) {
-      logFailure("sim_day_refund_failed", loan.id, error);
+      logFailure("sim_day_refund_failed", { kind: "loan", id: loan.id }, error);
     }
 
     if (loan.status === "repaid") continue;
@@ -295,7 +295,7 @@ export async function runSimDay(deps: SimDayDeps): Promise<SimDayResult> {
       result.repaymentsQueued += sold.queued;
       result.incomeCredited += sold.income;
     } catch (error) {
-      logFailure("sim_day_loan_failed", loan.id, error);
+      logFailure("sim_day_loan_failed", { kind: "loan", id: loan.id }, error);
       result.failed.push(loan.id);
     }
   }

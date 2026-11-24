@@ -68,6 +68,16 @@ export async function submitApplication(
 }> {
   const { db, config, client } = ctx;
   const { userId, borrowerId, nowMs, application } = input;
+  // The pool refuses a submit while it is paused: say so now, not by a reverted
+  // job. Asked before the transaction, which must not hold its locks while it
+  // waits on the chain; a koperasi without a pool is answered inside it.
+  const [known] = await db
+    .select({ poolAddress: koperasi.poolAddress })
+    .from(koperasi)
+    .where(eq(koperasi.id, application.koperasiId));
+  if (known?.poolAddress) {
+    await assertNotPaused(client, getAddress(known.poolAddress));
+  }
   return db.transaction(async (tx) => {
     if ((await kycStatus(tx, borrowerId)) !== "verified") {
       throw new ApiError(409, "EKYC_REQUIRED");
@@ -80,8 +90,6 @@ export async function submitApplication(
       .from(koperasi)
       .where(eq(koperasi.id, application.koperasiId));
     if (!pool?.poolAddress) throw new ApiError(409, "POOL_NOT_READY");
-    // The pool refuses a submit while it is paused: say so now, not by a reverted job.
-    await assertNotPaused(client, getAddress(pool.poolAddress));
     const [row] = await tx
       .insert(applications)
       .values({

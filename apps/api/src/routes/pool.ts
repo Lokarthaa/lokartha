@@ -45,10 +45,17 @@ export function poolRoutes(deps: {
         c.var.db,
         membership.koperasiId,
       );
-      const fromPool = { address: pool, abi: koperasiPoolAbi } as const;
+      // One block for every figure, so they describe the same moment (never a cached block number).
+      const blockNumber = await client.getBlockNumber({ cacheTime: 0 });
+      const fromPool = {
+        address: pool,
+        abi: koperasiPoolAbi,
+        blockNumber,
+      } as const;
       const fromGovernance = {
         address: governance,
         abi: poolGovernanceAbi,
+        blockNumber,
       } as const;
       const [
         paused,
@@ -66,6 +73,7 @@ export function poolRoutes(deps: {
           address: factory,
           abi: koperasiPoolFactoryAbi,
           functionName: "globalPaused",
+          blockNumber,
         }),
         client.readContract({ ...fromPool, functionName: "idleCash" }),
         client.readContract({
@@ -79,7 +87,7 @@ export function poolRoutes(deps: {
         client.readContract({ ...fromGovernance, functionName: "getParams" }),
         client.readContract({ ...fromGovernance, functionName: "offRamp" }),
         client.readContract({ ...fromGovernance, functionName: "recoveredAt" }),
-        pendingOnChain(client, governance),
+        pendingOnChain(client, governance, blockNumber),
       ]);
       return c.json(
         PoolRead.parse({

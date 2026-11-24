@@ -147,15 +147,17 @@ async function resolveSigners(
   return resolved;
 }
 
-/** The recovery the governance holds now: its id (zero when it holds none) and the time it lets it run, in seconds. */
+/** The recovery the governance holds now (or at `blockNumber`): its id (zero when it holds none) and the time it lets it run, in seconds. */
 export async function pendingOnChain(
   client: PublicClient,
   governance: Address,
+  blockNumber?: bigint,
 ): Promise<{ id: Hex; executableAt: bigint }> {
   const [id, executableAt] = await client.readContract({
     address: governance,
     abi: poolGovernanceAbi,
     functionName: "pendingRecovery",
+    blockNumber,
   });
   return { id, executableAt };
 }

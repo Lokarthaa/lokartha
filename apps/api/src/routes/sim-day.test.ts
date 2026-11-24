@@ -780,12 +780,14 @@ describe.skipIf(skip)(
         failed: [applied.applicationId],
       });
       expect(warn).toHaveBeenCalledWith("sim_day_loan_failed", {
-        applicationId: applied.applicationId,
+        subjectKind: "loan",
+        subjectId: applied.applicationId,
         reason: "Error",
         message: "rpc down",
       });
       expect(warn).toHaveBeenCalledWith("sim_day_collections_failed", {
-        applicationId: applied.applicationId,
+        subjectKind: "loan",
+        subjectId: applied.applicationId,
         reason: "Error",
         message: "rpc down",
       });
@@ -862,7 +864,8 @@ describe.skipIf(skip)(
       const result = await runSimDay({ ...deps(), client: flaky });
       expect(result).toMatchObject({ loans: 1, refunded: 0, failed: [] });
       expect(warn).toHaveBeenCalledWith("sim_day_refund_failed", {
-        applicationId: applied.applicationId,
+        subjectKind: "loan",
+        subjectId: applied.applicationId,
         reason: "Error",
         message: "rpc down",
       });

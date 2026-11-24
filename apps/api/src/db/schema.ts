@@ -1591,6 +1591,8 @@ export const poolRecoveries = pgTable(
   ],
 );
 
+export const POOL_PAUSE_SCOPES = ["pool", "global"] as const;
+export const POOL_PAUSE_ACTIONS = ["pause", "unpause"] as const;
 export const POOL_PAUSE_STATUSES = [
   "prepared",
   "confirmed",
@@ -1628,10 +1630,10 @@ export const poolPauseEvents = pgTable(
     createdAt: createdAt(),
   },
   (t) => [
-    check("pool_pause_events_scope_check", inList("scope", ["pool", "global"])),
+    check("pool_pause_events_scope_check", inList("scope", POOL_PAUSE_SCOPES)),
     check(
       "pool_pause_events_action_check",
-      inList("action", ["pause", "unpause"]),
+      inList("action", POOL_PAUSE_ACTIONS),
     ),
     check(
       "pool_pause_events_status_check",
