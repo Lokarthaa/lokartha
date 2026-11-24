@@ -1,3 +1,4 @@
+import { MAX_SIGNERS_PER_ROLE } from "@lokartha/shared";
 import { eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { type Hex, isHex, type PublicClient } from "viem";
@@ -15,8 +16,6 @@ import {
   preparePoolTransaction,
 } from "../services/pool-provisioning";
 
-/** PoolGovernance allows at most 10 signers per role. */
-const MAX_SIGNERS_PER_ROLE = 10;
 const SignerIds = z.array(z.uuid()).min(1).max(MAX_SIGNERS_PER_ROLE);
 
 const CreateKoperasi = z.object({
@@ -41,7 +40,7 @@ const ConfirmPool = z.object({
 const Uuid = z.uuid();
 
 /** The koperasi named in the path, for an admin only: everyone else, and a missing koperasi, get 404. */
-async function adminTarget(
+export async function adminTarget(
   vars: AppEnv["Variables"],
   id: string,
 ): Promise<typeof koperasi.$inferSelect> {

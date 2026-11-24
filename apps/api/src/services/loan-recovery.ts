@@ -1,4 +1,10 @@
-import { koperasiPoolAbi, toUnits } from "@lokartha/shared";
+import {
+  koperasiPoolAbi,
+  MAX_RESTRUCTURE_WEEKS,
+  MAX_WRITE_DOWN,
+  MIN_RESTRUCTURE_WEEKS,
+  toUnits,
+} from "@lokartha/shared";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import {
   type Address,
@@ -35,11 +41,6 @@ export interface RecoveryParams {
   newWeeks?: number;
   amount?: number;
 }
-
-export const MIN_RESTRUCTURE_WEEKS = 2;
-export const MAX_RESTRUCTURE_WEEKS = 12;
-/** The most Rupiah a write-down may name; far above any loan, below unsafe integers. */
-export const MAX_WRITE_DOWN = 1_000_000_000_000;
 
 const MAX_RESTRUCTURES = 2;
 const DEFAULT_AFTER_DAYS = 90;

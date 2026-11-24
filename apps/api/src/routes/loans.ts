@@ -1,9 +1,18 @@
-import { fromUnits, koperasiPoolAbi, UNITS_PER_RUPIAH } from "@lokartha/shared";
+import {
+  fromUnits,
+  koperasiPoolAbi,
+  type LoanRead,
+  LoanReadSchema,
+  PaymentBody,
+  PaymentQueued,
+  PaymentView,
+  UNITS_PER_RUPIAH,
+  Uuid,
+} from "@lokartha/shared";
 import { desc, eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { getAddress, type PublicClient } from "viem";
-import { z } from "zod";
 import type { AppEnv } from "../auth/context";
 import {
   type ApplicationRow,
@@ -16,31 +25,18 @@ import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
 import type { Db } from "../db/client";
 import {
-  COLLECTION_STAGES,
   collectionCases,
   koperasi,
-  REPAYMENT_SOURCES,
-  REPAYMENT_STATUSES,
   relayerJobs,
   repayments,
 } from "../db/schema";
 import { ApiError, NotFound } from "../errors";
 import { limitBody, parseBody, rateLimit } from "../http";
-import {
-  MAX_REPAYMENT,
-  MIN_REPAYMENT,
-  repaymentOf,
-  requestPayment,
-} from "../services/repayments";
+import { repaymentOf, requestPayment } from "../services/repayments";
 import { DAY_MS } from "../util/time";
 
 const MAX_PER_MINUTE = 30;
 const ONE_MINUTE_MS = 60_000;
-
-const Payment = z.strictObject({
-  amount: z.number().int().min(MIN_REPAYMENT).max(MAX_REPAYMENT),
-});
-const Uuid = z.uuid();
 
 /** The application statuses of a loan that has been paid out. */
 const DISBURSED = [
@@ -59,67 +55,7 @@ const CHAIN_STATUS_NAMES: Readonly<Record<number, ChainLoanStatus>> = {
   9: "Defaulted",
   10: "WrittenOff",
 };
-const CHAIN_LOAN_STATUSES = [
-  "Active",
-  "Restructured",
-  "Repaid",
-  "Defaulted",
-  "WrittenOff",
-] as const;
-type ChainLoanStatus = (typeof CHAIN_LOAN_STATUSES)[number];
-
-const rupiah = z.number().int().nonnegative();
-const units = z.string().regex(/^\d+$/);
-
-/**
- * What `GET /loans/:applicationId` returns: the loan as the pool holds it, in
- * Rupiah, with the payments on record and the stage of its collection case.
- *
- * `paid`, `principal`, `totalDue`, `weeklyInstallment` and `writtenDown` are
- * whole Rupiah on chain. The principal repaid is a pro rata share and can fall
- * between two Rupiah, so it and what remains of the principal are floored to
- * Rupiah and also given exactly, in token units (100 per Rupiah), as strings.
- * `remainingPrincipal` is that floor, which makes it the largest whole-Rupiah
- * write-down the contract accepts; the sub-Rupiah remainder stays on the loan.
- *
- * A payment whose mint the chain reverted shows as `rejected` here even when
- * its row has not been marked yet, and counts for nothing in `remainingDue`.
- */
-export const LoanReadSchema = z.strictObject({
-  applicationId: Uuid,
-  status: z.enum(CHAIN_LOAN_STATUSES),
-  principal: rupiah,
-  totalDue: rupiah,
-  paid: rupiah,
-  weeklyInstallment: rupiah,
-  /** ISO 8601. */
-  scheduleStart: z.iso.datetime(),
-  scheduleWeeks: z.number().int().positive(),
-  daysPastDue: z.number().int().nonnegative(),
-  restructureCount: z.number().int().nonnegative(),
-  principalRepaid: rupiah,
-  principalRepaidUnits: units,
-  writtenDown: rupiah,
-  remainingPrincipal: rupiah,
-  remainingPrincipalUnits: units,
-  /** What the loan still owes, less what the payments on their way will pay. */
-  remainingDue: rupiah,
-  /** Every payment on record, newest first. */
-  payments: z.array(
-    z.strictObject({
-      id: Uuid,
-      source: z.enum(REPAYMENT_SOURCES),
-      amount: rupiah,
-      status: z.enum(REPAYMENT_STATUSES),
-      /** The simulated day (UTC date), for a QRIS split only. */
-      simDay: z.iso.date().optional(),
-      createdAt: z.iso.datetime(),
-    }),
-  ),
-  /** Null until the loan has a collection case. */
-  collectionStage: z.enum(COLLECTION_STAGES).nullable(),
-});
-export type LoanRead = z.infer<typeof LoanReadSchema>;
+type ChainLoanStatus = LoanRead["status"];
 
 const floorRupiah = (u: bigint): number => Number(u / UNITS_PER_RUPIAH);
 /** The UTC date `YYYY-MM-DD` of a day count since the epoch. */
@@ -163,7 +99,7 @@ export function loanRoutes(deps: {
         c,
         c.req.param("applicationId"),
       );
-      const body = await parseBody(c, Payment);
+      const body = await parseBody(c, PaymentBody);
       const queued = await requestPayment(
         {
           db: c.var.db,
@@ -172,7 +108,7 @@ export function loanRoutes(deps: {
         },
         { application, userId: c.var.user.id, amount: body.amount },
       );
-      return c.json(queued, 202);
+      return c.json(PaymentQueued.parse(queued), 202);
     })
     .get("/loans/:applicationId", limitBody(), limiter, async (c) => {
       const application = await requireReaderOf(
@@ -192,7 +128,11 @@ export function loanRoutes(deps: {
         );
         const repaymentId = c.req.param("repaymentId");
         if (!Uuid.safeParse(repaymentId).success) throw new NotFound();
-        return c.json(await repaymentOf(c.var.db, application, repaymentId));
+        return c.json(
+          PaymentView.parse(
+            await repaymentOf(c.var.db, application, repaymentId),
+          ),
+        );
       },
     );
 }

@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { SimAdvanced, SimClockRead, SimDayResult } from "@lokartha/shared";
 import { eq } from "drizzle-orm";
 import { createPublicClient, http, type PublicClient } from "viem";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -41,6 +42,7 @@ describe("POST /admin/sim/advance", () => {
     const response = await advance(ADMIN_DID, { days: 2, hours: 3 });
     expect(response.status).toBe(200);
     const offsetMs = 2 * DAY_MS + 3 * HOUR_MS;
+    SimAdvanced.parse(await response.clone().json());
     expect(await response.json()).toEqual({
       nowMs: TEST_NOW_MS + offsetMs,
       offsetMs,
@@ -48,6 +50,13 @@ describe("POST /admin/sim/advance", () => {
     expect(t.clock.nowMs()).toBe(TEST_NOW_MS + offsetMs);
     const fresh = await createSimClock(t.db, { nowMs: () => TEST_NOW_MS });
     expect(fresh.nowMs()).toBe(TEST_NOW_MS + offsetMs);
+  });
+
+  it("keeps the clock read to admins", async () => {
+    const stranger = await t.call(WARUNG, "GET", "/admin/sim/clock");
+    expect(stranger.status).toBe(404);
+    expect(await stranger.json()).toEqual({ error: "NOT_FOUND" });
+    expect((await t.call(null, "GET", "/admin/sim/clock")).status).toBe(401);
   });
 
   it("adds up over calls and accepts hours or days alone", async () => {
@@ -112,6 +121,7 @@ describe("POST /admin/sim/advance", () => {
   it("runs the day the clock is on, with nothing to sell and nothing to do", async () => {
     const response = await t.call(ADMIN_DID, "POST", "/admin/sim/day");
     expect(response.status).toBe(200);
+    SimDayResult.parse(await response.clone().json());
     expect(await response.json()).toEqual({
       day: "2026-11-21",
       loans: 0,
@@ -246,6 +256,12 @@ describe("POST /admin/sim/advance when the simulated clock is off", () => {
       .from(auditLog)
       .where(eq(auditLog.action, "sim.clock_advanced"));
     expect(rows).toEqual([]);
+  });
+
+  it("answers the clock read with 404 SIM_CLOCK_DISABLED to an admin", async () => {
+    const response = await t.call(ADMIN_DID, "GET", "/admin/sim/clock");
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "SIM_CLOCK_DISABLED" });
   });
 
   it("runs no day either", async () => {
@@ -409,6 +425,33 @@ describe.skipIf(skip)("POST /admin/sim/advance on the local chain", () => {
         params: unknown[];
       }) => Promise<unknown>
     )({ method, params });
+
+  const clockRead = () => t.call(ADMIN_DID, "GET", "/admin/sim/clock");
+
+  it("reads the clock, its offset and the chain's latest block time", async () => {
+    const response = await clockRead();
+    expect(response.status).toBe(200);
+    const read = SimClockRead.parse(await response.json());
+    const latest = await client.getBlock({ blockTag: "latest" });
+    expect(read.offsetMs).toBe(0);
+    expect(Math.abs(read.nowMs - Date.now())).toBeLessThan(TOLERANCE_MS);
+    expect(read.chainTimeMs).toBe(Number(latest.timestamp) * 1000);
+
+    expect((await advance({ days: 2 })).status).toBe(200);
+    const after = SimClockRead.parse(await (await clockRead()).json());
+    expect(after.offsetMs).toBe(2 * DAY_MS);
+    expect(after.nowMs - read.nowMs).toBeGreaterThanOrEqual(2 * DAY_MS);
+    expect(after.chainTimeMs - read.chainTimeMs).toBeGreaterThanOrEqual(
+      2 * DAY_MS,
+    );
+  });
+
+  it("answers 502 when the chain cannot be read for the clock", async () => {
+    proxy.failing.add("eth_getBlockByNumber");
+    const failed = await clockRead();
+    expect(failed.status).toBe(502);
+    expect(await failed.json()).toEqual({ error: "SIM_CHAIN_OUT_OF_SYNC" });
+  });
 
   it("moves the block time by the advance", async () => {
     const before = await client.getBlock();

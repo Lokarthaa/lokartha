@@ -40,6 +40,14 @@ export const JOB_KINDS = [
   "disburse",
   "burnFrom",
   "mintToPool",
+  "requestWithdrawal",
+  "executeWithdrawal",
+  "cancelWithdrawal",
+  "proposeChange",
+  "executeChange",
+  "cancelChange",
+  "executeRecovery",
+  "cancelRecovery",
 ] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 

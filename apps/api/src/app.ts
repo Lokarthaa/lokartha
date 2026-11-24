@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import type { PublicClient } from "viem";
 import type { Ekyc } from "./adapters/ekyc";
 import type { AppEnv } from "./auth/context";
 import { requireAuth } from "./auth/middleware";
@@ -13,6 +14,7 @@ import { adminRoutes } from "./routes/admin";
 import { applicationRoutes } from "./routes/applications";
 import { approvalRoutes } from "./routes/approvals";
 import { assessmentRoutes } from "./routes/assessment";
+import { changeRoutes } from "./routes/changes";
 import { collectionRoutes } from "./routes/collections";
 import { consentRoutes } from "./routes/consents";
 import { creditReviewRoutes } from "./routes/credit-review";
@@ -25,11 +27,15 @@ import { loanRoutes } from "./routes/loans";
 import { meRoutes } from "./routes/me";
 import { membershipRoutes } from "./routes/memberships";
 import { notificationRoutes } from "./routes/notifications";
+import { pauseRoutes } from "./routes/pause";
+import { poolRoutes } from "./routes/pool";
 import { proofRoutes } from "./routes/proofs";
+import { recoveryRoutes } from "./routes/recovery";
 import { relayerJobRoutes } from "./routes/relayer-jobs";
 import { simDisabledRoutes, simRoutes } from "./routes/sim";
 import { termsRoutes } from "./routes/terms";
 import { walletRoutes } from "./routes/wallet";
+import { withdrawalRoutes } from "./routes/withdrawals";
 import type { SimClock } from "./services/sim-clock";
 
 export interface AppDeps {
@@ -45,6 +51,8 @@ export interface AppDeps {
   icsDb?: Db;
   auth: AuthVerifier;
   ekyc: Ekyc;
+  /** Reads the chain; made from the config's chain when absent (tests stand one in). */
+  client?: PublicClient;
 }
 
 export function createApp(deps: AppDeps): Hono<AppEnv> {
@@ -84,7 +92,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
 
   app.route("/", meRoutes);
   app.route("/", walletRoutes(deps));
-  const publicClient = chainClients(deps.config.chain).public;
+  const publicClient = deps.client ?? chainClients(deps.config.chain).public;
   app.route(
     "/",
     koperasiRoutes({
@@ -96,7 +104,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", membershipRoutes(deps));
   app.route("/", consentRoutes);
   app.route("/", kycRoutes(deps));
-  app.route("/", applicationRoutes(deps));
+  app.route("/", applicationRoutes({ ...deps, client: publicClient }));
   app.route("/", proofRoutes(deps));
   app.route("/", assessmentRoutes(deps));
   app.route("/", creditReviewRoutes(deps));
@@ -109,6 +117,11 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", fiatRoutes(deps));
   app.route("/", notificationRoutes(deps));
   app.route("/", collectionRoutes(deps));
+  app.route("/", withdrawalRoutes({ ...deps, client: publicClient }));
+  app.route("/", changeRoutes({ ...deps, client: publicClient }));
+  app.route("/", recoveryRoutes({ ...deps, client: publicClient }));
+  app.route("/", pauseRoutes({ ...deps, client: publicClient }));
+  app.route("/", poolRoutes({ ...deps, client: publicClient }));
   app.route("/", adminRoutes({ ...deps, client: publicClient }));
   app.route(
     "/",

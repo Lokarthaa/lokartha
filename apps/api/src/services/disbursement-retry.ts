@@ -13,7 +13,9 @@ import {
   type JobKind,
 } from "../relayer/jobs";
 import { audit } from "./audit";
+import { changeExecuting } from "./pool-changes";
 import { assertCanDisburse, quote } from "./terms";
+import { payoutLockOf } from "./withdrawals";
 
 export interface RetryContext {
   db: Db;
@@ -53,12 +55,14 @@ async function latestJob(
  * - An `active` application whose latest `burnFrom` job reverted, before the
  *   borrower was credited: the same burn is queued again.
  *
- * Anything else (nothing reverted, a job still on its way, another status) is
+ * A `disburse` retry also waits while a change of the off-ramp is being
+ * executed: 409 `INVALID_STATUS`, and the resume after an unpause skips it the
+ * same way. Anything else (nothing reverted, a job still on its way, another status) is
  * 409 `INVALID_STATUS`; 404 for an unknown application.
  */
 export async function retryDisbursement(
   ctx: RetryContext,
-  input: { applicationId: string; adminUserId: string },
+  input: { applicationId: string; adminUserId: string | null },
 ): Promise<{ jobId: string; kind: JobKind }> {
   const [application] = await ctx.db
     .select()
@@ -88,6 +92,9 @@ export async function retryDisbursement(
   }
 
   return ctx.db.transaction(async (tx) => {
+    // Before the retry's own lock, as the change sweep orders them.
+    if (kind === "disburse")
+      await tx.execute(payoutLockOf(application.koperasiId));
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtext(${`retry:${application.id}`}))`,
     );
@@ -96,6 +103,14 @@ export async function retryDisbursement(
       .from(applications)
       .where(eq(applications.id, application.id));
     if (current?.status !== application.status) {
+      throw new ApiError(409, "INVALID_STATUS");
+    }
+    // A change of the off-ramp is being executed: a retry would pay out to the
+    // old off-ramp or the new one by the luck of the order, so it waits (409).
+    if (
+      kind === "disburse" &&
+      (await changeExecuting(tx, application.koperasiId, ["SetOffRamp"]))
+    ) {
       throw new ApiError(409, "INVALID_STATUS");
     }
     const { job, count } = await latestJob(tx, application.id, kind);

@@ -1,3 +1,4 @@
+import { MAX_REASON_LENGTH, MIN_REASON_LENGTH } from "@lokartha/shared";
 import { type Context, Hono } from "hono";
 import type { PublicClient } from "viem";
 import { z } from "zod";
@@ -6,7 +7,6 @@ import { requireReviewerOf, requireStaffOf } from "../auth/guards";
 import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
 import { limitBody, parseBody, rateLimit } from "../http";
-import { MAX_REASON_LENGTH, MIN_REASON_LENGTH } from "../services/approvals";
 import { createDecision, viewDecision } from "../services/decisions";
 
 const MAX_PER_MINUTE = 30;

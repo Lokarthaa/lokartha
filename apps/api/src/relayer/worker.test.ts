@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { sweepDeadlines } from "../services/deadline-sweeper";
 import { drain, type RelayerDeps } from "./drain";
 import { startRelayerWorker } from "./worker";
 
 vi.mock("./drain");
+vi.mock("../services/deadline-sweeper");
 
-const deps = {} as RelayerDeps;
+const deps = { clients: { public: {} } } as unknown as RelayerDeps;
 const idle = {
   confirmed: 0,
   reverted: 0,
@@ -17,6 +19,8 @@ describe("startRelayerWorker", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.mocked(drain).mockReset();
+    vi.mocked(sweepDeadlines).mockReset();
+    vi.mocked(sweepDeadlines).mockResolvedValue({});
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -28,6 +32,32 @@ describe("startRelayerWorker", () => {
     await vi.advanceTimersByTimeAsync(3000);
     await worker.stop();
     expect(drain).toHaveBeenCalledTimes(3);
+  });
+
+  it("sweeps the deadlines after a drain, and on its own cadence", async () => {
+    const order: string[] = [];
+    vi.mocked(sweepDeadlines).mockImplementation(async () => {
+      order.push("sweep");
+      return {};
+    });
+    vi.mocked(drain).mockImplementation(async () => {
+      order.push("drain");
+      return idle;
+    });
+    // A drain every second, a sweep every 3 seconds.
+    const worker = startRelayerWorker(deps, 1000, 3000);
+    await vi.advanceTimersByTimeAsync(6000);
+    await worker.stop();
+    expect(order).toEqual([
+      "drain",
+      "sweep",
+      "drain",
+      "drain",
+      "drain",
+      "sweep",
+      "drain",
+      "drain",
+    ]);
   });
 
   it("never starts a drain while the previous one is running", async () => {

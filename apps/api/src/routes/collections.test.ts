@@ -1,4 +1,4 @@
-import { fromUnits } from "@lokartha/shared";
+import { CollectionList, fromUnits, NotificationList } from "@lokartha/shared";
 import { and, asc, eq } from "drizzle-orm";
 import {
   afterAll,
@@ -471,6 +471,7 @@ describe.skipIf(skip)("collection cases and notifications", () => {
         `/koperasi/${applied.koperasiId}/collections`,
       );
       expect(response.status).toBe(200);
+      CollectionList.parse(await response.clone().json());
       const { cases } = await json<{ cases: { daysPastDue: number }[] }>(
         response,
       );
@@ -537,6 +538,7 @@ describe.skipIf(skip)("collection cases and notifications", () => {
         "/me/notifications",
       );
       expect(response.status).toBe(200);
+      NotificationList.parse(await response.clone().json());
       const { notifications } = await json<{
         notifications: NotificationBody[];
       }>(response);
@@ -593,7 +595,12 @@ describe.skipIf(skip)("collection cases and notifications", () => {
         applicationId: applied.applicationId,
         kind,
         simDay,
-        payload: { stage: "reminder", daysPastDue: 1 },
+        payload: {
+          applicationId: applied.applicationId,
+          stage: "reminder",
+          daysPastDue: 1,
+          message: "Pengingat cicilan.",
+        },
         createdAt: new Date(now - ageMs),
       });
       // Written in an order that is not the order of the days.

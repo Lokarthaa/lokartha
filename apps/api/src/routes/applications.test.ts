@@ -20,11 +20,13 @@ import {
   type TestApp,
   testApp,
   testConfig,
+  unpausedChain,
 } from "../test/app";
+import { TEST_NOW_MS } from "../test/auth";
 
 let t: TestApp;
 beforeAll(async () => {
-  t = await testApp();
+  t = await testApp({}, TEST_NOW_MS, undefined, { client: unpausedChain });
 });
 afterAll(async () => {
   await t.close();

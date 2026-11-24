@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { poolGovernanceAbi, toUnits, UNITS_PER_RUPIAH } from "@lokartha/shared";
 import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import {
@@ -6,11 +5,8 @@ import {
   encodeAbiParameters,
   getAddress,
   type Hex,
-  isHex,
   keccak256,
   type PublicClient,
-  recoverTypedDataAddress,
-  toHex,
   zeroHash,
 } from "viem";
 import { loanIdOf } from "../chain/ids";
@@ -32,8 +28,19 @@ import {
 } from "../db/schema";
 import { ApiError, NotFound } from "../errors";
 import type { JobHandler } from "../relayer/handlers";
-import { enqueue, type JobKind, toJson } from "../relayer/jobs";
+import { enqueue, type JobKind } from "../relayer/jobs";
 import { isRecord, lower } from "../util/values";
+import {
+  APPROVAL_REUSE_MARGIN_S,
+  APPROVAL_TTL_S,
+  type ApprovalTypedData,
+  buildApprovalTypedData,
+  newNonce,
+  parseSigningInput,
+  recoverSigner,
+  serializableTypedData,
+  signerMismatch,
+} from "./approval-signing";
 import {
   approveParamsHash,
   type DecisionFacts,
@@ -58,36 +65,15 @@ import {
   requireOpenToRecovery,
   validParams,
 } from "./loan-recovery";
+import { assertNotPaused } from "./pool-gate";
 
 export type ApprovalAction = (typeof APPROVAL_ACTIONS)[number];
 export type SignedApprovalRow = typeof signedApprovals.$inferSelect;
 
-/** How long an officer has to sign what the API prepared, and the pool to take it. */
-export const APPROVAL_TTL_S = 15 * 60;
-/** A preparation with less time left than this is not handed out again: the officer could not sign it in time. */
-export const APPROVAL_REUSE_MARGIN_S = 5 * 60;
-export const MIN_REASON_LENGTH = 10;
-export const MAX_REASON_LENGTH = 500;
-const NONCE_BYTES = 32;
-const MAX_UINT256 = 2n ** 256n - 1n;
-const DECIMAL = /^\d{1,78}$/;
+export { APPROVAL_REUSE_MARGIN_S, APPROVAL_TTL_S };
 
 /** The pool governance's `SignerRole` values of the two signers of an approve. */
 const SIGNER_ROLE: Record<SignerKind, number> = { officer: 1, manager: 2 };
-const SIGNATURE_BYTES = 65;
-
-/** The EIP-712 domain name and version of a pool's governance, as the contract defines them. */
-const DOMAIN = { name: "Lokartha Pool Governance", version: "1" } as const;
-const APPROVAL_TYPES = {
-  Approval: [
-    { name: "pool", type: "address" },
-    { name: "action", type: "uint8" },
-    { name: "subject", type: "bytes32" },
-    { name: "paramsHash", type: "bytes32" },
-    { name: "nonce", type: "uint256" },
-    { name: "deadline", type: "uint256" },
-  ],
-} as const;
 
 interface ActionSpec {
   /** The contract's `Action` enum value. */
@@ -182,25 +168,7 @@ export interface ApprovalContext {
   client: PublicClient;
 }
 
-/** The typed data of one approval, as viem signs and recovers it. */
-export interface ApprovalTypedData {
-  domain: {
-    name: string;
-    version: string;
-    chainId: number;
-    verifyingContract: Address;
-  };
-  types: typeof APPROVAL_TYPES;
-  primaryType: "Approval";
-  message: {
-    pool: Address;
-    action: number;
-    subject: Hex;
-    paramsHash: Hex;
-    nonce: bigint;
-    deadline: bigint;
-  };
-}
+export type { ApprovalTypedData };
 
 const rupiah = (amount: number): string =>
   `Rp${amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
@@ -295,23 +263,15 @@ export function approvalTypedData(
   params: ApprovalParams,
 ): { typedData: ApprovalTypedData; summary: string } {
   return {
-    typedData: {
-      domain: {
-        ...DOMAIN,
-        chainId: ctx.config.chain.chainId,
-        verifyingContract: params.governance,
-      },
-      types: APPROVAL_TYPES,
-      primaryType: "Approval",
-      message: {
-        pool: params.pool,
-        action: ACTIONS[action].code,
-        subject: params.loanId,
-        paramsHash: params.paramsHash,
-        nonce: params.nonce,
-        deadline: params.deadline,
-      },
-    },
+    typedData: buildApprovalTypedData(ctx.config.chain.chainId, {
+      pool: params.pool,
+      governance: params.governance,
+      action: ACTIONS[action].code,
+      subject: params.loanId,
+      paramsHash: params.paramsHash,
+      nonce: params.nonce,
+      deadline: params.deadline,
+    }),
     summary: summaryOf(
       action,
       params.application,
@@ -376,20 +336,31 @@ async function factsOf(
   };
 }
 
+/**
+ * The actions whose pool function refuses a paused pool (`whenNotPaused`): a
+ * review start and an approve. Reject, reverify, cancel, restructure, default
+ * and write-down still run while paused.
+ */
+const PAUSE_GATED: readonly ApprovalAction[] = ["StartReview", "Approve"];
+
+/** 409 `POOL_PAUSED` for an action the pool would refuse while paused. */
+async function requireRunnable(
+  client: PublicClient,
+  action: ApprovalAction,
+  pool: Address,
+): Promise<void> {
+  if (PAUSE_GATED.includes(action)) await assertNotPaused(client, pool);
+}
+
 function requireStatus(action: ApprovalAction, status: string): void {
   if (!(ACTIONS[action].from as readonly string[]).includes(status)) {
     throw new ApiError(409, "INVALID_STATUS");
   }
 }
 
-const serializable = (typedData: ApprovalTypedData): unknown =>
-  toJson(typedData);
-
 /** Whether a term or an amount was sent, which only a restructure or a write-down takes. */
 const hasParams = (params: RecoveryParams): boolean =>
   params.newWeeks !== undefined || params.amount !== undefined;
-
-const mismatch = (): ApiError => new ApiError(422, "APPROVAL_SIGNER_MISMATCH");
 
 /**
  * The role `userId` signs a decision as: the first role the decision still
@@ -425,7 +396,7 @@ async function signerRoleOf(
   const eligible = requiredSignersOf(decision.managerRequired).filter((kind) =>
     held.has(kind),
   );
-  if (eligible.length === 0) throw mismatch();
+  if (eligible.length === 0) throw signerMismatch();
   // A role is taken while its live signature has time left; a signature about
   // to run out is not worth waiting for, so its signer signs again.
   const signed = await tx
@@ -494,6 +465,8 @@ export async function prepareApproval(
     );
     const facts = await factsOf(tx, input.applicationId);
     requireStatus(action, facts.status);
+    // Nobody is asked to sign what the pool would refuse.
+    await requireRunnable(ctx.client, action, facts.pool);
     const loanId = loanIdOf(facts.applicationRef);
     // Restructure, default and write-down rest on the loan as the pool has it.
     const recovery = isRecoveryAction(action) ? action : undefined;
@@ -594,7 +567,7 @@ export async function prepareApproval(
           applicationId: facts.id,
           userId,
           action,
-          nonce: BigInt(toHex(randomBytes(NONCE_BYTES))).toString(),
+          nonce: newNonce(),
           paramsHash:
             recoveryHash ??
             (decision
@@ -642,26 +615,12 @@ export async function prepareApproval(
         : {}),
     });
     return {
-      typedData: serializable(typedData),
+      typedData: serializableTypedData(typedData),
       summary,
       nonce: row.nonce,
       deadline: deadline.toString(),
     };
   });
-}
-
-/** The signer the signature recovers to, or undefined for a malformed one. */
-async function recoverSigner(
-  typedData: ApprovalTypedData,
-  signature: Hex,
-): Promise<Address | undefined> {
-  try {
-    return getAddress(
-      await recoverTypedDataAddress({ ...typedData, signature }),
-    );
-  } catch {
-    return undefined;
-  }
 }
 
 /** What `verifyApproval` did with a signature. */
@@ -705,17 +664,7 @@ export async function verifyApproval(
 ): Promise<VerifiedApproval> {
   const { action, userId } = input;
   const spec: ActionSpec = ACTIONS[action];
-  if (!DECIMAL.test(input.nonce) || BigInt(input.nonce) > MAX_UINT256) {
-    throw new ApiError(400, "INVALID_REQUEST");
-  }
-  const nonce = BigInt(input.nonce);
-  if (
-    !isHex(input.signature) ||
-    input.signature.length !== 2 + SIGNATURE_BYTES * 2
-  ) {
-    throw mismatch();
-  }
-  const signature: Hex = input.signature;
+  const { nonce, signature } = parseSigningInput(input);
   const now = new Date(ctx.clock.nowMs());
 
   const [prepared] = await ctx.db
@@ -739,6 +688,8 @@ export async function verifyApproval(
   }
   const facts = await factsOf(ctx.db, input.applicationId);
   requireStatus(action, facts.status);
+  // Before the signature is taken, so a signer is not left holding one the pool cannot use.
+  await requireRunnable(ctx.client, action, facts.pool);
 
   const loanId = loanIdOf(facts.applicationRef);
   // The chain may have moved since the preparation (a payment can cure the
@@ -795,7 +746,7 @@ export async function verifyApproval(
     .from(users)
     .where(eq(users.id, userId));
   if (!signer || !user?.wallet || getAddress(user.wallet) !== signer) {
-    throw mismatch();
+    throw signerMismatch();
   }
   const signerRole = prepared.signerRole as SignerKind;
   const role = await ctx.client.readContract({
@@ -804,7 +755,7 @@ export async function verifyApproval(
     functionName: "roleOf",
     args: [signer],
   });
-  if (Number(role) !== SIGNER_ROLE[signerRole]) throw mismatch();
+  if (Number(role) !== SIGNER_ROLE[signerRole]) throw signerMismatch();
 
   return ctx.db.transaction(async (tx) => {
     // An approve rests on the borrower's consents: a revoked one stops it,

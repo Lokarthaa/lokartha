@@ -16,6 +16,7 @@ import {
   loanTerms,
   relayerJobs,
   repayments,
+  withdrawals,
 } from "../db/schema";
 import { ApiError } from "../errors";
 import type { JobReceipt, JobRow } from "../relayer/jobs";
@@ -31,6 +32,24 @@ export const depositRefOf = (ref: string): Hex =>
 /** The `paymentRef` a repayment's mint carries: `keccak256(utf8("repay:" + repaymentId))`. */
 export const repaymentRefOf = (repaymentId: string): Hex =>
   keccak256(stringToBytes(`repay:${repaymentId}`));
+
+/**
+ * The reference of the burn that follows a withdrawal's execution:
+ * `keccak256(utf8("withdraw-burn:" + withdrawalId))`, and for the burn an admin
+ * queued again after a revert, the same with `":" + attempt` (1, 2, ...).
+ */
+export const withdrawalBurnRefOf = (withdrawalId: string, attempt = 0): Hex =>
+  keccak256(
+    stringToBytes(
+      attempt === 0
+        ? `withdraw-burn:${withdrawalId}`
+        : `withdraw-burn:${withdrawalId}:${attempt}`,
+    ),
+  );
+
+/** The id of a withdrawal on chain: `keccak256(utf8("withdraw:" + withdrawalId))`. */
+export const payoutRefOf = (withdrawalId: string): Hex =>
+  keccak256(stringToBytes(`withdraw:${withdrawalId}`));
 
 /** What a confirmed repayment mint settled. */
 export interface RepaymentCredit {
@@ -60,6 +79,12 @@ export interface FiatBridge {
    * burn job. Returns the borrower's row.
    */
   creditOffRamp(tx: Db, jobId: string): Promise<LedgerRow>;
+  /**
+   * Pays out a confirmed withdrawal burn (`burnFrom` of the tokens the pool
+   * sent to the off-ramp): the koperasi's escrow is debited and its own
+   * account credited, both citing the burn job. Returns the koperasi's row.
+   */
+  creditWithdrawal(tx: Db, jobId: string): Promise<LedgerRow>;
   /** Credits a koperasi's escrow for a confirmed deposit mint (`mintToPool`). Returns that row. */
   creditDeposit(tx: Db, jobId: string): Promise<LedgerRow>;
   /**
@@ -75,6 +100,16 @@ export interface FiatBridge {
 export const DEPOSIT_KIND = 0;
 /** `MintKind.Repayment` of the token. */
 export const REPAYMENT_KIND = 1;
+
+/** Which try of a withdrawal's burn a job is, by its key: 0 for the first, then 1, 2, ...; NaN for a key that is not one of its burns. */
+function attemptOf(key: string, withdrawalId: string): number {
+  const prefix = `withdraw-burn:${withdrawalId}`;
+  if (key === prefix) return 0;
+  const suffix = key.startsWith(`${prefix}:`)
+    ? key.slice(prefix.length + 1)
+    : "";
+  return /^[1-9]\d*$/.test(suffix) ? Number(suffix) : Number.NaN;
+}
 
 const noMatch = (): ApiError => new ApiError(422, "NO_MATCHING_ONCHAIN_EVENT");
 
@@ -223,6 +258,95 @@ export class MockFiatBridge implements FiatBridge {
       amount: rupiah,
       relayerJobId: job.id,
       idempotencyKey: `disbursement:${key}`,
+    });
+  }
+
+  async creditWithdrawal(tx: Db, jobId: string): Promise<LedgerRow> {
+    const { job, receipt, args } = await this.proven(
+      tx,
+      jobId,
+      "burnFrom",
+      "burnFrom",
+    );
+    const [pool, holder, amountArg, ref] = args;
+    const amount = amountOf(amountArg);
+    // `OffRampBurn(pool, holder, amount, ref)` of the token: all four must be the job's own.
+    const burned = receipt.logs.some(
+      (log) =>
+        lower(log.address) === lower(this.token) &&
+        log.eventName === "OffRampBurn" &&
+        isRecord(log.args) &&
+        lower(log.args.pool) === lower(pool) &&
+        lower(log.args.holder) === lower(holder) &&
+        amountOf(log.args.amount) === amount &&
+        lower(log.args.ref) === lower(ref),
+    );
+    if (!burned || amount === undefined) throw noMatch();
+
+    const [row] = await tx
+      .select({
+        id: withdrawals.id,
+        koperasiId: withdrawals.koperasiId,
+        amount: withdrawals.amount,
+        payoutRef: withdrawals.payoutRef,
+        executeJobId: withdrawals.executeJobId,
+        pool: koperasi.poolAddress,
+      })
+      .from(withdrawals)
+      .innerJoin(koperasi, eq(koperasi.id, withdrawals.koperasiId))
+      .where(eq(withdrawals.burnJobId, job.id));
+    // The burn must be of this withdrawal's own amount, from its own pool, under its own reference.
+    if (
+      !row?.pool ||
+      lower(row.pool) !== lower(pool) ||
+      amount !== toUnits(row.amount) ||
+      lower(ref) !==
+        lower(
+          withdrawalBurnRefOf(row.id, attemptOf(job.idempotencyKey, row.id)),
+        ) ||
+      lower(row.payoutRef) !== lower(payoutRefOf(row.id)) ||
+      !row.executeJobId
+    ) {
+      throw noMatch();
+    }
+    // The burn only follows an execution the chain confirmed: the pool's own
+    // `WithdrawalExecuted` of this withdrawal and amount, naming the off-ramp
+    // that is burned from, in a confirmed `executeWithdrawal` job.
+    const [executed] = await tx
+      .select({
+        receipt: relayerJobs.receipt,
+        status: relayerJobs.status,
+        kind: relayerJobs.kind,
+      })
+      .from(relayerJobs)
+      .where(eq(relayerJobs.id, row.executeJobId));
+    const paid =
+      executed?.status === "confirmed" &&
+      executed.kind === "executeWithdrawal" &&
+      storedReceipt(executed.receipt)?.logs.some(
+        (log) =>
+          lower(log.address) === lower(pool) &&
+          log.eventName === "WithdrawalExecuted" &&
+          isRecord(log.args) &&
+          lower(log.args.requestId) === lower(row.payoutRef) &&
+          amountOf(log.args.amount) === amount &&
+          lower(log.args.offRamp) === lower(holder),
+      );
+    if (!paid) throw noMatch();
+    const key = `${getAddress(row.pool)}:${row.payoutRef}`;
+    await postEntry(tx, {
+      owner: { kind: "koperasi_escrow", koperasiId: row.koperasiId },
+      kind: "withdrawal_escrow",
+      amount: -row.amount,
+      relayerJobId: job.id,
+      idempotencyKey: `withdrawal-escrow:${key}`,
+    });
+    return postEntry(tx, {
+      owner: { kind: "koperasi", koperasiId: row.koperasiId },
+      kind: "withdrawal",
+      amount: row.amount,
+      relayerJobId: job.id,
+      idempotencyKey: `withdrawal:${key}`,
     });
   }
 

@@ -145,7 +145,11 @@ export async function runCollections(
       if (result.updated) outcome.casesUpdated += 1;
       outcome.notificationsWritten += result.notifications;
     } catch (error) {
-      logFailure("sim_day_collections_failed", loan.id, error);
+      logFailure(
+        "sim_day_collections_failed",
+        { kind: "loan", id: loan.id },
+        error,
+      );
       outcome.failed.push(loan.id);
     }
   }

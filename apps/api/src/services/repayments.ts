@@ -22,9 +22,6 @@ import type { JobHandler } from "../relayer/handlers";
 import { enqueue } from "../relayer/jobs";
 import { audit } from "./audit";
 
-export const MIN_REPAYMENT = 1;
-export const MAX_REPAYMENT = 1_000_000_000_000;
-
 /** `LoanStatus.Active` and `Restructured`: the loan is live. */
 export const LIVE_CHAIN_STATUSES: readonly number[] = [6, 7];
 

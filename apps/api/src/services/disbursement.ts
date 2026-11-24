@@ -11,9 +11,11 @@ import { loanIdOf } from "../chain/ids";
 import { applications, loanTerms } from "../db/schema";
 import type { FiatBridge } from "../fiat/bridge";
 import type { JobHandler } from "../relayer/handlers";
-import { enqueue, type JobReceipt, type JobRow } from "../relayer/jobs";
+import { enqueue, type JobRow } from "../relayer/jobs";
+import { emitted } from "../util/receipt-events";
 import { isRecord, lower } from "../util/values";
 import { audit } from "./audit";
+import { payoutLockOf } from "./withdrawals";
 
 /** The single-use reference of the burn that follows a disbursement. */
 export const burnRefOf = (loanId: Hex): Hex =>
@@ -21,6 +23,7 @@ export const burnRefOf = (loanId: Hex): Hex =>
 
 interface LoanFacts {
   applicationId: string;
+  koperasiId: string;
   loanId: Hex;
   pool: Address;
   principal: number;
@@ -35,6 +38,7 @@ async function loanFacts(
   if (!job.applicationId) throw new Error(`${job.kind} job has no application`);
   const [row] = await tx
     .select({
+      koperasiId: applications.koperasiId,
       applicationRef: applications.applicationRef,
       principal: loanTerms.principal,
       offRampRef: loanTerms.offRampRef,
@@ -45,29 +49,13 @@ async function loanFacts(
   if (!row) throw new Error(`${job.kind} job has no confirmed terms`);
   return {
     applicationId: job.applicationId,
+    koperasiId: row.koperasiId,
     loanId: loanIdOf(row.applicationRef),
     // The pool is the contract the job called, which no other contract can stand in for.
     pool: getAddress(job.toAddress),
     principal: row.principal,
     offRampRef: row.offRampRef as Hex,
   };
-}
-
-/** The first log of `eventName` that `address` emitted and whose arguments `matches`. */
-function emitted(
-  receipt: JobReceipt,
-  address: Address,
-  eventName: string,
-  matches: (args: Record<string, unknown>) => boolean,
-): Record<string, unknown> | undefined {
-  const log = receipt.logs.find(
-    (item) =>
-      lower(item.address) === lower(address) &&
-      item.eventName === eventName &&
-      isRecord(item.args) &&
-      matches(item.args),
-  );
-  return log && isRecord(log.args) ? log.args : undefined;
 }
 
 /**
@@ -87,6 +75,13 @@ export const termsConfirmed: JobHandler = async (tx, job, receipt) => {
       lower(args.termsCommitment) === lower(commitment),
   );
   if (!event) throw new Error("no matching TermsConfirmed event");
+  // The payout lock orders this against the change sweep: either the sweep
+  // sees this disbursement (and holds an off-ramp change back), or it queued
+  // the change first. In that case the disbursement is still queued, and not
+  // deferred: the relayer sends in the order jobs were queued, so the change
+  // ahead of it runs first and the principal goes to the new off-ramp, whose
+  // address the burn is then built from.
+  await tx.execute(payoutLockOf(facts.koperasiId));
   await enqueue(tx, {
     kind: "disburse",
     idempotencyKey: `disburse:${facts.applicationId}`,

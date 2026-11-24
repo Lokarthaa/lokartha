@@ -1,5 +1,5 @@
 import { desc, eq } from "drizzle-orm";
-import { getAddress } from "viem";
+import { getAddress, type PublicClient } from "viem";
 import { loanIdOf } from "../chain/ids";
 import type { ApiConfig } from "../config";
 import type { Db } from "../db/client";
@@ -12,6 +12,7 @@ import { audit } from "./audit";
 import { applicationPreimage, commit, consentPreimage } from "./commitments";
 import { requireAllConsents } from "./consents";
 import { kycStatus } from "./kyc";
+import { assertNotPaused } from "./pool-gate";
 
 /** The most applications a list returns. */
 export const LIST_LIMIT = 100;
@@ -42,12 +43,17 @@ export function utcDate(ms: number): string {
 /**
  * Submit an application for an active member. It needs a verified eKYC and
  * both consents (the eKYC is reported first), and a koperasi whose pool is on
- * chain (409 `POOL_NOT_READY`). The application, its two salted commitments,
+ * chain (409 `POOL_NOT_READY`) and is not paused (409 `POOL_PAUSED`). The
+ * application, its two salted commitments,
  * the `KoperasiPool.submit` job and the audit row are written together.
  */
 export async function submitApplication(
-  db: Db,
-  config: Pick<ApiConfig, "columnKey">,
+  ctx: {
+    db: Db;
+    config: Pick<ApiConfig, "columnKey">;
+    /** Asked whether the koperasi's pool is paused. */
+    client: PublicClient;
+  },
   input: {
     userId: string;
     borrowerId: string;
@@ -60,7 +66,18 @@ export async function submitApplication(
   status: string;
   applicationDate: string;
 }> {
+  const { db, config, client } = ctx;
   const { userId, borrowerId, nowMs, application } = input;
+  // The pool refuses a submit while it is paused: say so now, not by a reverted
+  // job. Asked before the transaction, which must not hold its locks while it
+  // waits on the chain; a koperasi without a pool is answered inside it.
+  const [known] = await db
+    .select({ poolAddress: koperasi.poolAddress })
+    .from(koperasi)
+    .where(eq(koperasi.id, application.koperasiId));
+  if (known?.poolAddress) {
+    await assertNotPaused(client, getAddress(known.poolAddress));
+  }
   return db.transaction(async (tx) => {
     if ((await kycStatus(tx, borrowerId)) !== "verified") {
       throw new ApiError(409, "EKYC_REQUIRED");

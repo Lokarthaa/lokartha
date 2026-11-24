@@ -5,6 +5,11 @@ import { submitConfirmed } from "../services/applications";
 import { approvalConfirmed } from "../services/approvals";
 import { approveConfirmed } from "../services/approve-job";
 import { recordConfirmed } from "../services/attestations";
+import {
+  cancelChangeConfirmed,
+  executeConfirmed,
+  proposeConfirmed,
+} from "../services/change-handlers";
 import { depositConfirmed } from "../services/deposits";
 import {
   burnConfirmed,
@@ -12,7 +17,17 @@ import {
   termsConfirmed,
 } from "../services/disbursement";
 import { recoveryConfirmed } from "../services/loan-recovery";
+import {
+  recoveryCancelledConfirmed,
+  recoveryExecutedConfirmed,
+} from "../services/recovery-handlers";
 import { repaymentConfirmed } from "../services/repayments";
+import {
+  cancelConfirmed,
+  executedConfirmed,
+  requestConfirmed,
+  withdrawalBurnConfirmed,
+} from "../services/withdrawal-handlers";
 import {
   type HandlerRegistry,
   type JobHandler,
@@ -59,7 +74,31 @@ export function registerJobHandlers(
     "disburse",
     disburseConfirmed(deployments.mockIdrx),
   );
-  registerHandler(registry, "burnFrom", burnConfirmed(bridge));
+  registerHandler(
+    registry,
+    "burnFrom",
+    burnOf(burnConfirmed(bridge), withdrawalBurnConfirmed(bridge, clock)),
+  );
+  registerHandler(registry, "requestWithdrawal", requestConfirmed(clock));
+  registerHandler(
+    registry,
+    "executeWithdrawal",
+    executedConfirmed(deployments.mockIdrx),
+  );
+  registerHandler(registry, "cancelWithdrawal", cancelConfirmed(clock));
+  registerHandler(registry, "proposeChange", proposeConfirmed(clock));
+  registerHandler(registry, "executeChange", executeConfirmed(clock));
+  registerHandler(registry, "cancelChange", cancelChangeConfirmed(clock));
+  registerHandler(
+    registry,
+    "executeRecovery",
+    recoveryExecutedConfirmed(clock),
+  );
+  registerHandler(
+    registry,
+    "cancelRecovery",
+    recoveryCancelledConfirmed(clock),
+  );
   registerHandler(
     registry,
     "mintToPool",
@@ -76,3 +115,9 @@ const mintConfirmed =
     if (kind === REPAYMENT_KIND) return repayment(tx, job, receipt);
     throw new Error(`mintToPool job ${job.id} has an unknown kind`);
   };
+
+/** A burn belongs to a loan's disbursement or to a koperasi's withdrawal, by the application its job names. */
+const burnOf =
+  (disbursement: JobHandler, withdrawal: JobHandler): JobHandler =>
+  (tx, job, receipt) =>
+    (job.applicationId ? disbursement : withdrawal)(tx, job, receipt);

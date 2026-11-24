@@ -278,6 +278,16 @@ describe("loadConfig", () => {
       );
     });
 
+    it("reads SWEEP_INTERVAL_MS, 15 seconds when empty", () => {
+      expect(loadConfig(VALID_ENV).sweepIntervalMs).toBe(15_000);
+      expect(
+        loadConfig({ ...VALID_ENV, SWEEP_INTERVAL_MS: "5000" }).sweepIntervalMs,
+      ).toBe(5000);
+      expect(() =>
+        loadConfig({ ...VALID_ENV, SWEEP_INTERVAL_MS: "0" }),
+      ).toThrow(/SWEEP_INTERVAL_MS/);
+    });
+
     it("waits for one confirmation on the local chain and three elsewhere", () => {
       expect(loadConfig(VALID_ENV).chainConfirmations).toBe(1);
       const sepolia = {

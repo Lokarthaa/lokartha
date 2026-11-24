@@ -1,3 +1,4 @@
+import { JobQueued } from "@lokartha/shared";
 import { and, desc, eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import type { PublicClient } from "viem";
@@ -10,6 +11,7 @@ import { limitBody, parseBody, rateLimit } from "../http";
 import { JOB_KINDS, requeueJob } from "../relayer/jobs";
 import { audit } from "../services/audit";
 import { retryDisbursement } from "../services/disbursement-retry";
+import { retryWithdrawalBurn } from "../services/withdrawals";
 
 const MAX_PER_MINUTE = 30;
 const ONE_MINUTE_MS = 60_000;
@@ -32,7 +34,8 @@ export function requireAdmin(c: Context<AppEnv>): void {
 /**
  * What an admin does about a stuck loan: see the relayer's jobs (never their
  * arguments or receipts), put a stuck job back in the queue, and queue a
- * reverted disbursement or burn again once its cause is gone. Each change is
+ * reverted disbursement or burn (a loan's, or a koperasi's withdrawal) again once
+ * its cause is gone. Each change is
  * audited.
  */
 export function adminRoutes(deps: {
@@ -129,6 +132,21 @@ export function adminRoutes(deps: {
           { applicationId: id, adminUserId: c.var.user.id },
         );
         return c.json(queued, 202);
+      },
+    )
+    .post(
+      "/admin/withdrawals/:id/retry-burn",
+      limitBody(),
+      limiter,
+      async (c) => {
+        requireAdmin(c);
+        const id = c.req.param("id");
+        if (!Uuid.safeParse(id).success) throw new NotFound();
+        const queued = await retryWithdrawalBurn(c.var.db, {
+          withdrawalId: id,
+          adminUserId: c.var.user.id,
+        });
+        return c.json(JobQueued.parse(queued), 202);
       },
     );
 }

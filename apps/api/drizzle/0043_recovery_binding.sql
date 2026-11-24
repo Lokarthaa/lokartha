@@ -1,0 +1,6 @@
+ALTER TABLE "pool_recoveries" DROP CONSTRAINT "pool_recoveries_recovery_id_unique";--> statement-breakpoint
+ALTER TABLE "pool_recoveries" DROP CONSTRAINT "pool_recoveries_status_check";--> statement-breakpoint
+ALTER TABLE "pool_recoveries" DROP CONSTRAINT "pool_recoveries_recorded_check";--> statement-breakpoint
+ALTER TABLE "pool_recoveries" ADD CONSTRAINT "pool_recoveries_koperasi_recovery_key" UNIQUE("koperasi_id","recovery_id");--> statement-breakpoint
+ALTER TABLE "pool_recoveries" ADD CONSTRAINT "pool_recoveries_status_check" CHECK ("status" in ('proposed', 'pending', 'executing', 'executed', 'cancelling', 'cancelled', 'rejected', 'discarded'));--> statement-breakpoint
+ALTER TABLE "pool_recoveries" ADD CONSTRAINT "pool_recoveries_recorded_check" CHECK ("pool_recoveries"."status" in ('proposed', 'discarded') or ("pool_recoveries"."recovery_id" is not null and "pool_recoveries"."tx_hash" is not null and "pool_recoveries"."executable_at" is not null and "pool_recoveries"."old_signers" is not null));

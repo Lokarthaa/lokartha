@@ -1,6 +1,13 @@
+import {
+  MAX_RUN_DAYS,
+  RunDayQuery,
+  SimAdvanceBody,
+  SimAdvanced,
+  SimClockRead,
+  SimDayResult as SimDayResultSchema,
+} from "@lokartha/shared";
 import { type Context, Hono } from "hono";
 import type { PublicClient } from "viem";
-import { z } from "zod";
 import type { AppEnv } from "../auth/context";
 import { LOCAL_CHAIN_ID } from "../chain/dev-keys";
 import type { ApiConfig } from "../config";
@@ -17,14 +24,6 @@ import { requireAdmin } from "./admin";
 const MAX_PER_MINUTE = 30;
 const ONE_MINUTE_MS = 60_000;
 const HOUR_MS = 3_600_000;
-
-const Advance = z.strictObject({
-  days: z.number().int().min(0).max(120).optional(),
-  hours: z.number().int().min(0).max(23).optional(),
-});
-/** The most days an advance may run the day for in one request; it walks them one by one. */
-const MAX_RUN_DAYS = 31;
-const RunDay = z.enum(["true", "false"]).optional();
 
 /** Runs one task at a time, so a reconcile and the advance after it never interleave. */
 function serializer(): <T>(task: () => Promise<T>) => Promise<T> {
@@ -61,8 +60,9 @@ export function simDisabledRoutes(): Hono<AppEnv> {
 }
 
 /**
- * Admin only, and only when `ALLOW_SIM_CLOCK=true`: move the simulated clock
- * forward by days and hours, and run the simulated day the clock is on. On the
+ * Admin only, and only when `ALLOW_SIM_CLOCK=true`: read the simulated clock
+ * (its time, its offset and the chain's latest block time), move it forward by
+ * days and hours, and run the simulated day the clock is on. On the
  * local chain the block time follows the clock, so the contract's own day
  * counts agree with the API's.
  *
@@ -146,11 +146,23 @@ export function simRoutes(deps: {
       : Promise.resolve();
 
   return new Hono<AppEnv>()
+    .get("/admin/sim/clock", limitBody(), async (c) => {
+      requireSimAdmin(c);
+      await clock.refresh();
+      const latest = await onChain(() => client.getBlock());
+      return c.json(
+        SimClockRead.parse({
+          nowMs: clock.nowMs(),
+          offsetMs: clock.offsetMs(),
+          chainTimeMs: Number(latest.timestamp) * 1000,
+        }),
+      );
+    })
     .post("/admin/sim/advance", limitBody(), limiter, async (c) => {
       requireSimAdmin(c);
-      const runDay = RunDay.safeParse(c.req.query("runDay"));
+      const runDay = RunDayQuery.safeParse(c.req.query("runDay"));
       if (!runDay.success) throw new InvalidRequest();
-      const body = await parseBody(c, Advance);
+      const body = await parseBody(c, SimAdvanceBody);
       const ms = (body.days ?? 0) * DAY_MS + (body.hours ?? 0) * HOUR_MS;
       if (ms <= 0) throw new InvalidRequest();
       if (runDay.data === "true" && (body.days ?? 0) > MAX_RUN_DAYS) {
@@ -160,7 +172,7 @@ export function simRoutes(deps: {
         await reconcile(c);
         if (runDay.data !== "true") {
           const offsetMs = await step(c, ms);
-          return c.json({ nowMs: clock.nowMs(), offsetMs });
+          return c.json(SimAdvanced.parse({ nowMs: clock.nowMs(), offsetMs }));
         }
         // One day at a time, so no day of the span goes unsold; the hours
         // left over make a last, shorter step.
@@ -170,16 +182,20 @@ export function simRoutes(deps: {
           offsetMs = await step(c, Math.min(DAY_MS, left));
           days.push(await dayRun(c));
         }
-        return c.json({ nowMs: clock.nowMs(), offsetMs, days });
+        return c.json(
+          SimAdvanced.parse({ nowMs: clock.nowMs(), offsetMs, days }),
+        );
       });
     })
     .post("/admin/sim/day", limitBody(), limiter, async (c) => {
       requireSimAdmin(c);
       return c.json(
-        await serialized(async () => {
-          await reconcile(c);
-          return dayRun(c);
-        }),
+        SimDayResultSchema.parse(
+          await serialized(async () => {
+            await reconcile(c);
+            return dayRun(c);
+          }),
+        ),
       );
     });
 }

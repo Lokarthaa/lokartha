@@ -260,6 +260,76 @@
       "when": 1795418585792,
       "tag": "0036_recovery_actions",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1795424418871,
+      "tag": "0037_pool_approvals_notices",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1795425271779,
+      "tag": "0038_tighten_notice_check",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1795425996733,
+      "tag": "0039_withdrawals",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1795428133337,
+      "tag": "0040_withdrawal_recovery",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1795439069852,
+      "tag": "0041_pool_changes",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1795441346766,
+      "tag": "0042_pool_recoveries",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1795442655138,
+      "tag": "0043_recovery_binding",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1795443796169,
+      "tag": "0044_recovery_retry_after",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1795444510100,
+      "tag": "0045_pool_pause_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1795445904071,
+      "tag": "0046_pause_event_chain_time",
+      "breakpoints": true
     }
   ]
 }

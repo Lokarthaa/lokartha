@@ -26,6 +26,7 @@ import {
 import { postEntry } from "../fiat/ledger";
 import { DAY_MS } from "../util/time";
 import { runCollections } from "./collections";
+import { sweepDeadlines } from "./deadline-sweeper";
 import { logFailure } from "./log-failure";
 import { qrisSalesFor, splitCut, weekShortfall } from "./qris-split";
 import {
@@ -232,7 +233,7 @@ export async function runSimDay(deps: SimDayDeps): Promise<SimDayResult> {
       result.repaymentsQueued += settled.queued;
       result.refunded += settled.refunded;
     } catch (error) {
-      logFailure("sim_day_refund_failed", loan.id, error);
+      logFailure("sim_day_refund_failed", { kind: "loan", id: loan.id }, error);
     }
 
     if (loan.status === "repaid") continue;
@@ -294,7 +295,7 @@ export async function runSimDay(deps: SimDayDeps): Promise<SimDayResult> {
       result.repaymentsQueued += sold.queued;
       result.incomeCredited += sold.income;
     } catch (error) {
-      logFailure("sim_day_loan_failed", loan.id, error);
+      logFailure("sim_day_loan_failed", { kind: "loan", id: loan.id }, error);
       result.failed.push(loan.id);
     }
   }
@@ -305,6 +306,8 @@ export async function runSimDay(deps: SimDayDeps): Promise<SimDayResult> {
   for (const id of collections.failed) {
     if (!result.failed.includes(id)) result.failed.push(id);
   }
+  // The day moved the clocks on: queue the delays that ran out with it.
+  await sweepDeadlines({ db, client, clock });
   return result;
 }
 

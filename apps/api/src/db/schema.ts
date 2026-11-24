@@ -165,13 +165,25 @@ export const koperasiCommitments = pgTable(
       .notNull()
       .references(() => koperasi.id),
     kind: text("kind").notNull(),
+    /** 1 for the commitment the pool was created with; a change to the withdrawal account adds the next. */
+    version: integer("version").notNull().default(1),
+    /** The version the pool holds: a later one turns active only when its change is executed. */
+    active: boolean("active").notNull().default(true),
     saltEnc: text("salt_enc").notNull(),
     commitment: text("commitment").notNull(),
     preimageHash: text("preimage_hash").notNull(),
     createdAt: createdAt(),
   },
   (t) => [
-    unique("koperasi_commitments_koperasi_kind_key").on(t.koperasiId, t.kind),
+    unique("koperasi_commitments_koperasi_kind_version_key").on(
+      t.koperasiId,
+      t.kind,
+      t.version,
+    ),
+    uniqueIndex("koperasi_commitments_active_key")
+      .on(t.koperasiId, t.kind)
+      .where(sql`${t.active}`),
+    check("koperasi_commitments_version_check", sql`${t.version} >= 1`),
   ],
 );
 
@@ -759,6 +771,131 @@ export const signedApprovals = pgTable(
   ],
 );
 
+/** The pool-level actions the manager, supervisor and any signer approve (the contract's `Action` names). */
+export const POOL_APPROVAL_ACTIONS = [
+  "Withdraw",
+  "CancelWithdrawal",
+  "ProposeChange",
+  "CancelChange",
+  "CancelRecovery",
+] as const;
+/** What a pool-level approval is about: a withdrawal, a pending change or a recovery. */
+export const POOL_SUBJECT_KINDS = ["withdrawal", "change", "recovery"] as const;
+/** Who may sign a pool-level action: one role, any signer role, or a manager or a supervisor. */
+export const POOL_REQUIRED_ROLES = [
+  "manager",
+  "supervisor",
+  "any_signer",
+  "manager_or_supervisor",
+] as const;
+/** The pool governance's signer roles, as a signature records the one its wallet holds. */
+export const POOL_SIGNER_ROLES = ["officer", "manager", "supervisor"] as const;
+
+/**
+ * A pool-level approval the API prepared for a signer: the exact values the
+ * typed data holds. `subject_id` names the withdrawal, change or recovery row
+ * (kept without a foreign key: the three tables are different ones). `signer_role`
+ * is the role the signer was asked to sign as. The only column the app role may
+ * change afterwards is `used_at`.
+ */
+export const poolPreparedApprovals = pgTable(
+  "pool_prepared_approvals",
+  {
+    id: id(),
+    koperasiId: uuid("koperasi_id")
+      .notNull()
+      .references(() => koperasi.id),
+    subjectKind: text("subject_kind").notNull(),
+    subjectId: uuid("subject_id").notNull(),
+    action: text("action").notNull(),
+    signerUserId: uuid("signer_user_id")
+      .notNull()
+      .references(() => users.id),
+    signerRole: text("signer_role").notNull(),
+    // The typed data's `subject` and `paramsHash`, as built from the subject's row.
+    subjectHex: text("subject_hex").notNull(),
+    paramsHash: text("params_hash").notNull(),
+    // The random uint256 of the typed data, as a decimal string.
+    nonce: text("nonce").notNull(),
+    deadline: timestamp("deadline", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("pool_prepared_approvals_user_nonce_key").on(
+      t.signerUserId,
+      t.nonce,
+    ),
+    index("pool_prepared_approvals_subject_idx").on(t.subjectId, t.action),
+    check(
+      "pool_prepared_approvals_action_check",
+      inList("action", POOL_APPROVAL_ACTIONS),
+    ),
+    check(
+      "pool_prepared_approvals_subject_kind_check",
+      inList("subject_kind", POOL_SUBJECT_KINDS),
+    ),
+    check(
+      "pool_prepared_approvals_signer_role_check",
+      inList("signer_role", POOL_REQUIRED_ROLES),
+    ),
+  ],
+);
+
+/**
+ * A pool-level approval whose signature the server verified against the
+ * signer's bound wallet and their role on chain. `signer_role` is the role the
+ * wallet holds on chain. A signer's nonce is used once, here as on chain;
+ * `consumed_by_job_id` is the only column that changes, when the pool call that
+ * carries the signature is queued.
+ */
+export const poolSignedApprovals = pgTable(
+  "pool_signed_approvals",
+  {
+    id: id(),
+    koperasiId: uuid("koperasi_id")
+      .notNull()
+      .references(() => koperasi.id),
+    subjectKind: text("subject_kind").notNull(),
+    subjectId: uuid("subject_id").notNull(),
+    action: text("action").notNull(),
+    signerUserId: uuid("signer_user_id")
+      .notNull()
+      .references(() => users.id),
+    // EIP-55 checksummed.
+    signerAddress: text("signer_address").notNull(),
+    signerRole: text("signer_role").notNull(),
+    subjectHex: text("subject_hex").notNull(),
+    paramsHash: text("params_hash").notNull(),
+    nonce: text("nonce").notNull(),
+    deadline: timestamp("deadline", { withTimezone: true }).notNull(),
+    signature: text("signature").notNull(),
+    consumedByJobId: uuid("consumed_by_job_id").references(
+      () => relayerJobs.id,
+    ),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique("pool_signed_approvals_signer_nonce_key").on(
+      t.signerAddress,
+      t.nonce,
+    ),
+    index("pool_signed_approvals_subject_idx").on(t.subjectId, t.action),
+    check(
+      "pool_signed_approvals_action_check",
+      inList("action", POOL_APPROVAL_ACTIONS),
+    ),
+    check(
+      "pool_signed_approvals_subject_kind_check",
+      inList("subject_kind", POOL_SUBJECT_KINDS),
+    ),
+    check(
+      "pool_signed_approvals_signer_role_check",
+      inList("signer_role", POOL_SIGNER_ROLES),
+    ),
+  ],
+);
+
 /**
  * An officer's decision on an application. Only one is open at a time: a new
  * decision, a new signed score or a reverification supersedes the open one,
@@ -847,6 +984,8 @@ export const FIAT_LEDGER_KINDS = [
   "repayment_qris",
   "sales_income",
   "sales_refund",
+  "withdrawal",
+  "withdrawal_escrow",
 ] as const;
 export const REPAYMENT_SOURCES = ["va_manual", "qris_split"] as const;
 export const REPAYMENT_STATUSES = ["minting", "settled", "rejected"] as const;
@@ -1077,13 +1216,36 @@ export const COLLECTION_STAGES = [
   "written_off",
 ] as const;
 
-/** What a notification tells its recipient. */
+/** What a loan notification tells its borrower or officer. */
 export const NOTIFICATION_KINDS = [
   "reminder_due_tomorrow",
   "reminder_overdue",
   "field_visit_task",
   "restructure_option",
   "default_ready",
+] as const;
+
+/** What a pool notification tells the signers of a koperasi. */
+export const POOL_NOTIFICATION_KINDS = [
+  "withdrawal_requested",
+  "withdrawal_paid",
+  "withdrawal_blocked",
+  "withdrawal_cancelled",
+  "change_proposed",
+  "change_executed",
+  "change_cancelled",
+  "change_superseded",
+  "recovery_proposed",
+  "recovery_executed",
+  "recovery_cancelled",
+  "pool_paused",
+  "pool_unpaused",
+] as const;
+
+/** Every kind a notification can have, loan and pool. */
+export const ALL_NOTIFICATION_KINDS = [
+  ...NOTIFICATION_KINDS,
+  ...POOL_NOTIFICATION_KINDS,
 ] as const;
 
 /**
@@ -1142,10 +1304,13 @@ export const collectionCaseEvents = pgTable(
 );
 
 /**
- * What the simulated day tells people, for a front end to show. `payload`
- * holds the loan's id, its days past due, its stage and a short message: no
- * names, amounts or other personal data. One row per recipient, loan, kind and
- * day, so running a day again writes nothing twice.
+ * What the simulated day, and the pool, tell people, for a front end to show.
+ * A loan notice (`application_id`) holds the loan's id, its days past due, its
+ * stage and a short message; one row per recipient, loan, kind and day, so
+ * running a day again writes nothing twice. A pool notice (`koperasi_id`,
+ * `subject_id`) holds the koperasi and subject ids, the kind, a short message
+ * and optionally the time it can run and its amount; one row per recipient,
+ * kind and subject. Neither holds names or other personal data.
  */
 export const notificationsOutbox = pgTable(
   "notifications_outbox",
@@ -1154,9 +1319,10 @@ export const notificationsOutbox = pgTable(
     recipientUserId: uuid("recipient_user_id")
       .notNull()
       .references(() => users.id),
-    applicationId: uuid("application_id")
-      .notNull()
-      .references(() => applications.id),
+    applicationId: uuid("application_id").references(() => applications.id),
+    koperasiId: uuid("koperasi_id").references(() => koperasi.id),
+    // The withdrawal, change or recovery a pool notice is about.
+    subjectId: uuid("subject_id"),
     kind: text("kind").notNull(),
     simDay: date("sim_day", { mode: "string" }).notNull(),
     payload: jsonb("payload").notNull(),
@@ -1174,9 +1340,318 @@ export const notificationsOutbox = pgTable(
       t.recipientUserId,
       t.createdAt,
     ),
+    uniqueIndex("notifications_outbox_pool_notice_key")
+      .on(t.recipientUserId, t.kind, t.subjectId)
+      .where(sql`${t.subjectId} is not null`),
     check(
       "notifications_outbox_kind_check",
-      inList("kind", NOTIFICATION_KINDS),
+      inList("kind", ALL_NOTIFICATION_KINDS),
+    ),
+    // A loan notice is about a loan only, a pool notice about a koperasi's subject only.
+    check(
+      "notifications_outbox_subject_check",
+      sql`(${inList("kind", NOTIFICATION_KINDS)} and ${t.applicationId} is not null and ${t.koperasiId} is null and ${t.subjectId} is null) or (${inList("kind", POOL_NOTIFICATION_KINDS)} and ${t.koperasiId} is not null and ${t.subjectId} is not null and ${t.applicationId} is null)`,
+    ),
+  ],
+);
+
+export const WITHDRAWAL_STATUSES = [
+  "signing",
+  "requesting",
+  "pending",
+  "executing",
+  "paying_out",
+  "paid",
+  "cancelling",
+  "cancelled",
+  "blocked",
+  "rejected",
+] as const;
+
+/**
+ * A withdrawal of a koperasi's idle cash to its bank account. The manager
+ * asks, the manager and the supervisor sign, and the relayer carries it
+ * through the pool: `requestWithdrawal`, `executeWithdrawal` after the delay,
+ * then the bridge burns the tokens the pool sent to the off-ramp. `status`
+ * moves only when a job of the chain is confirmed (or, for a job that
+ * reverted, when the sweeper reads why). `account_ref` is the withdrawal
+ * account the pool held when the withdrawal was asked for; `payout_ref` is its
+ * id on chain.
+ */
+export const withdrawals = pgTable(
+  "withdrawals",
+  {
+    id: id(),
+    koperasiId: uuid("koperasi_id")
+      .notNull()
+      .references(() => koperasi.id),
+    /** Whole rupiah. */
+    amount: bigint("amount", { mode: "number" }).notNull(),
+    payoutRef: text("payout_ref").notNull().unique(),
+    accountRef: text("account_ref").notNull(),
+    status: text("status").notNull().default("signing"),
+    /** From the pool's `WithdrawalRequested`: when the pool lets it run. */
+    executableAt: timestamp("executable_at", { withTimezone: true }),
+    requestedBy: uuid("requested_by")
+      .notNull()
+      .references(() => users.id),
+    requestJobId: uuid("request_job_id").references(() => relayerJobs.id),
+    executeJobId: uuid("execute_job_id").references(() => relayerJobs.id),
+    burnJobId: uuid("burn_job_id").references(() => relayerJobs.id),
+    cancelJobId: uuid("cancel_job_id").references(() => relayerJobs.id),
+    lastError: text("last_error"),
+    /** Executions that reverted for no reason the pool names, in a row: three block the withdrawal. */
+    executeReverts: integer("execute_reverts").notNull().default(0),
+    /** The status a cancellation started from (`pending` or `blocked`), which a cancel that reverted goes back to. */
+    statusBeforeCancel: text("status_before_cancel"),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    check("withdrawals_status_check", inList("status", WITHDRAWAL_STATUSES)),
+    check(
+      "withdrawals_status_before_cancel_check",
+      sql`${t.statusBeforeCancel} is null or ${t.statusBeforeCancel} in ('pending', 'blocked')`,
+    ),
+    check("withdrawals_execute_reverts_check", sql`${t.executeReverts} >= 0`),
+    check("withdrawals_amount_check", sql`${t.amount} > 0`),
+    index("withdrawals_koperasi_idx").on(t.koperasiId, t.createdAt),
+    index("withdrawals_status_idx").on(t.status),
+  ],
+);
+
+/** The kinds of delayed change, in the order of the contract's `ChangeKind`. */
+export const CHANGE_KINDS = [
+  "AddSigner",
+  "RemoveSigner",
+  "SetParams",
+  "SetWithdrawalAccount",
+  "SetOffRamp",
+] as const;
+
+export const CHANGE_STATUSES = [
+  "signing",
+  "proposing",
+  "pending",
+  "executing",
+  "executed",
+  "cancelling",
+  "cancelled",
+  "superseded",
+  "rejected",
+] as const;
+
+/**
+ * A delayed change of a koperasi's pool: a signer added or removed, new
+ * parameters, a new withdrawal account or a new off-ramp. The manager and the
+ * supervisor sign, the relayer proposes it to the governance, and it waits out
+ * the delay before the relayer executes it; any signer may cancel it while it
+ * waits. `params` is the validated input (rupiah for amounts, never a wallet
+ * address of a signer); `payload` is what the governance decodes, built once
+ * from it. `status` moves only when a job of the chain is confirmed (or, for a
+ * job that reverted, when the sweeper reads why). `change_id` is the
+ * governance's own, from its `ChangeProposed`.
+ */
+export const poolChanges = pgTable(
+  "pool_changes",
+  {
+    id: id(),
+    koperasiId: uuid("koperasi_id")
+      .notNull()
+      .references(() => koperasi.id),
+    kind: text("kind").notNull(),
+    params: jsonb("params").notNull(),
+    payload: text("payload").notNull(),
+    changeId: text("change_id").unique(),
+    status: text("status").notNull().default("signing"),
+    /** From the governance's `ChangeProposed`: when it lets the change run. */
+    executableAt: timestamp("executable_at", { withTimezone: true }),
+    proposedBy: uuid("proposed_by")
+      .notNull()
+      .references(() => users.id),
+    proposeJobId: uuid("propose_job_id").references(() => relayerJobs.id),
+    executeJobId: uuid("execute_job_id").references(() => relayerJobs.id),
+    cancelJobId: uuid("cancel_job_id").references(() => relayerJobs.id),
+    lastError: text("last_error"),
+    /** Executions that reverted for no reason the governance names, in a row: three reject the change. */
+    executeReverts: integer("execute_reverts").notNull().default(0),
+    /** The status a cancellation started from (always `pending`), which a cancel that reverted goes back to. */
+    statusBeforeCancel: text("status_before_cancel"),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    check("pool_changes_kind_check", inList("kind", CHANGE_KINDS)),
+    check("pool_changes_status_check", inList("status", CHANGE_STATUSES)),
+    check(
+      "pool_changes_status_before_cancel_check",
+      sql`${t.statusBeforeCancel} is null or ${t.statusBeforeCancel} = 'pending'`,
+    ),
+    check("pool_changes_execute_reverts_check", sql`${t.executeReverts} >= 0`),
+    index("pool_changes_koperasi_idx").on(t.koperasiId, t.createdAt),
+    index("pool_changes_status_idx").on(t.status),
+  ],
+);
+
+export const RECOVERY_STATUSES = [
+  "proposed",
+  "pending",
+  "executing",
+  "executed",
+  "cancelling",
+  "cancelled",
+  "rejected",
+  /** Prepared, never recorded, and replaced by a later preparation. */
+  "discarded",
+] as const;
+
+/** The users a recovery names for each role, as the admin chose them. */
+export interface RecoverySigners {
+  officers: string[];
+  managers: string[];
+  supervisors: string[];
+}
+
+/**
+ * An emergency replacement of a koperasi's whole signer set. The admin's wallet
+ * sends `proposeRecovery`; the row is made when the API prepares that call
+ * (`proposed`, with the hash of its calldata) and moves on when the API reads
+ * the admin's receipt (`pending`). A manager or supervisor of the old set may
+ * cancel it while it waits; the relayer executes it once the delay is over.
+ * `new_signers` are users (never wallets); `old_signers` are the users who
+ * signed for the koperasi when the proposal was recorded, for the notices.
+ * `status` moves only when a job of the chain is confirmed (or, for a job that
+ * reverted, when the sweeper reads why).
+ */
+export const poolRecoveries = pgTable(
+  "pool_recoveries",
+  {
+    id: id(),
+    koperasiId: uuid("koperasi_id")
+      .notNull()
+      .references(() => koperasi.id),
+    newSigners: jsonb("new_signers").$type<RecoverySigners>().notNull(),
+    /** The users who were staff (officers, managers, supervisors) of the koperasi when the proposal was recorded: who is told when the recovery runs. Not the signers on chain, which the chain alone knows. */
+    oldSigners: jsonb("old_signers").$type<string[]>(),
+    /** keccak256 of the `proposeRecovery` calldata the API prepared: the admin's transaction must carry exactly it. */
+    calldataHash: text("calldata_hash").notNull(),
+    /** From the governance's `RecoveryProposed`; the governance's own, so unique per koperasi. */
+    recoveryId: text("recovery_id"),
+    status: text("status").notNull().default("proposed"),
+    executableAt: timestamp("executable_at", { withTimezone: true }),
+    proposedBy: uuid("proposed_by")
+      .notNull()
+      .references(() => users.id),
+    /** The admin's transaction that proposed it; one transaction proposes one recovery. */
+    txHash: text("tx_hash").unique(),
+    executeJobId: uuid("execute_job_id").references(() => relayerJobs.id),
+    cancelJobId: uuid("cancel_job_id").references(() => relayerJobs.id),
+    lastError: text("last_error"),
+    /** Not tried again before this (the chain's clock): set when executions keep failing for no reason the governance names while it still holds the recovery. `executable_at` stays the governance's own time. */
+    retryAfter: timestamp("retry_after", { withTimezone: true }),
+    /** Executions that reverted for no reason the governance names, in a row: three reject the recovery. */
+    executeReverts: integer("execute_reverts").notNull().default(0),
+    /** The status a cancellation started from (always `pending`), which a cancel that reverted goes back to. */
+    statusBeforeCancel: text("status_before_cancel"),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    check("pool_recoveries_status_check", inList("status", RECOVERY_STATUSES)),
+    check(
+      "pool_recoveries_status_before_cancel_check",
+      sql`${t.statusBeforeCancel} is null or ${t.statusBeforeCancel} = 'pending'`,
+    ),
+    check(
+      "pool_recoveries_execute_reverts_check",
+      sql`${t.executeReverts} >= 0`,
+    ),
+    check(
+      "pool_recoveries_recorded_check",
+      sql`${t.status} in ('proposed', 'discarded') or (${t.recoveryId} is not null and ${t.txHash} is not null and ${t.executableAt} is not null and ${t.oldSigners} is not null)`,
+    ),
+    unique("pool_recoveries_koperasi_recovery_key").on(
+      t.koperasiId,
+      t.recoveryId,
+    ),
+    // One open recovery per koperasi, whatever two requests race to do.
+    uniqueIndex("pool_recoveries_open_key")
+      .on(t.koperasiId)
+      .where(
+        sql`${t.status} in ('proposed', 'pending', 'executing', 'cancelling')`,
+      ),
+    index("pool_recoveries_koperasi_idx").on(t.koperasiId, t.createdAt),
+    index("pool_recoveries_status_idx").on(t.status),
+  ],
+);
+
+export const POOL_PAUSE_SCOPES = ["pool", "global"] as const;
+export const POOL_PAUSE_ACTIONS = ["pause", "unpause"] as const;
+export const POOL_PAUSE_STATUSES = [
+  "prepared",
+  "confirmed",
+  /** Prepared, never recorded, and replaced by a later preparation. */
+  "discarded",
+] as const;
+
+/**
+ * Each pause or unpause of a pool, or of every pool, as the admin's wallet
+ * sent it. It is prepared (the call the admin sends) and `confirmed` only from
+ * the receipt of that transaction. A confirmed row is one event, and its id is
+ * what the notices of that event are written under. Only the status, the
+ * transaction and the time of the confirmation change after the row is made.
+ */
+export const poolPauseEvents = pgTable(
+  "pool_pause_events",
+  {
+    id: id(),
+    /** `pool` for one koperasi's own flag, `global` for the factory's. */
+    scope: text("scope").notNull(),
+    /** The koperasi of a pool pause; null for a global one. */
+    koperasiId: uuid("koperasi_id").references(() => koperasi.id),
+    action: text("action").notNull(),
+    /** keccak256 of the calldata the API prepared: the admin's transaction must carry exactly it. */
+    calldataHash: text("calldata_hash").notNull(),
+    status: text("status").notNull().default("prepared"),
+    /** The admin's transaction that did it; one transaction is one event. */
+    txHash: text("tx_hash").unique(),
+    preparedBy: uuid("prepared_by")
+      .notNull()
+      .references(() => users.id),
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+    /** The chain's latest block time when the call was prepared: a transaction mined well before it is not this call's. */
+    preparedAtChain: timestamp("prepared_at_chain", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check("pool_pause_events_scope_check", inList("scope", POOL_PAUSE_SCOPES)),
+    check(
+      "pool_pause_events_action_check",
+      inList("action", POOL_PAUSE_ACTIONS),
+    ),
+    check(
+      "pool_pause_events_status_check",
+      inList("status", POOL_PAUSE_STATUSES),
+    ),
+    check(
+      "pool_pause_events_koperasi_check",
+      sql`(${t.scope} = 'pool') = (${t.koperasiId} is not null)`,
+    ),
+    check(
+      "pool_pause_events_confirmed_check",
+      sql`${t.status} <> 'confirmed' or (${t.txHash} is not null and ${t.confirmedAt} is not null)`,
+    ),
+    index("pool_pause_events_target_idx").on(
+      t.scope,
+      t.koperasiId,
+      t.action,
+      t.status,
     ),
   ],
 );
