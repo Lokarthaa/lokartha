@@ -356,7 +356,7 @@ describe.skipIf(skip)("emergency pool recovery", () => {
     singleApprovalLimit: 7_500_000,
     maxOverrideBps: 10_000,
     withdrawDelay: 300,
-    serviceFeeBps: 2000,
+    serviceFeeBps: 0,
   };
   /** A change signed by the manager and the supervisor and sent: it waits in the governance. */
   async function pendingChange(s: PoolSetup, body: unknown): Promise<string> {

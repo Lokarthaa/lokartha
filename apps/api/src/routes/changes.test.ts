@@ -88,7 +88,7 @@ const PARAMS = {
   singleApprovalLimit: 7_500_000,
   maxOverrideBps: 10_000,
   withdrawDelay: 300,
-  serviceFeeBps: 2000,
+  serviceFeeBps: 0,
 };
 
 describe.skipIf(skip)("pool changes", () => {
@@ -761,6 +761,7 @@ describe.skipIf(skip)("pool changes", () => {
       { maxOverrideBps: 65_536 },
       { withdrawDelay: 299 },
       { withdrawDelay: 2 ** 32 },
+      { serviceFeeBps: 1 },
       { serviceFeeBps: 2001 },
       { serviceFeeBps: "0" },
       { extra: 1 },
@@ -796,7 +797,7 @@ describe.skipIf(skip)("pool changes", () => {
       singleApprovalLimit: toUnits(7_500_000),
       maxOverrideBps: 10_000,
       withdrawDelay: 300,
-      serviceFeeBps: 2000,
+      serviceFeeBps: 0,
     });
 
     const other = {

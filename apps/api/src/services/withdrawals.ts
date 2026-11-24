@@ -1,8 +1,8 @@
 import {
-  fromUnits,
   koperasiPoolAbi,
   poolGovernanceAbi,
   toUnits,
+  UNITS_PER_RUPIAH,
   WITHDRAWAL_PAGE,
 } from "@lokartha/shared";
 import { and, desc, eq, inArray, like, sql } from "drizzle-orm";
@@ -66,6 +66,14 @@ export function cancelWithdrawalApproval(
   return { subjectHex: row.payoutRef as Hex, paramsHash: zeroHash };
 }
 
+/**
+ * The whole Rupiah in a token amount, rounded down. The pool's idle cash can
+ * hold less than a Rupiah (a stray transfer of a few units), which `fromUnits`
+ * refuses: a request is judged on the whole Rupiah it can pay out.
+ */
+export const wholeRupiah = (units: bigint): number =>
+  Number(units / UNITS_PER_RUPIAH);
+
 export const rupiah = (amount: number): string =>
   `Rp${String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
 
@@ -119,7 +127,7 @@ async function readPool(
       functionName: "withdrawalAccountRef",
     }),
   ]);
-  return { pool, paused, idleCash: fromUnits(idle), accountRef };
+  return { pool, paused, idleCash: wholeRupiah(idle), accountRef };
 }
 
 /** 409 `POOL_PAUSED`, then 409 `WITHDRAWAL_EXCEEDS_IDLE_CASH` when `amount` (whole rupiah, checked by the route) is more than the pool holds idle. */
@@ -276,7 +284,7 @@ export async function queueRequest(
       functionName: "idleCash",
     }),
   ]);
-  requireCash({ paused, idleCash: fromUnits(idle) }, row.amount);
+  requireCash({ paused, idleCash: wholeRupiah(idle) }, row.amount);
   return ctx.db.transaction(async (tx) => {
     await tx.execute(lockOf(id));
     const [current] = await tx

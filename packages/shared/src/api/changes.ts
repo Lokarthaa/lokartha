@@ -30,7 +30,6 @@ export const CHANGE_PAGE = 100;
  * would be refused by the governance, so the API refuses it first (400).
  */
 const MAX_APR_BPS = 3600;
-const MAX_SERVICE_FEE_BPS = 2000;
 const MIN_WITHDRAW_DELAY_S = 300;
 const MIN_MAX_OVERRIDE_BPS = 10_000;
 const MAX_MAX_LOAN_BPS = 10_000;
@@ -46,7 +45,10 @@ export const PoolParamsInput = z.strictObject({
   singleApprovalLimit: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
   maxOverrideBps: z.number().int().min(MIN_MAX_OVERRIDE_BPS).max(UINT16_MAX),
   withdrawDelay: z.number().int().min(MIN_WITHDRAW_DELAY_S).max(UINT32_MAX),
-  serviceFeeBps: z.number().int().min(0).max(MAX_SERVICE_FEE_BPS),
+  // Pinned to zero: the pool books no service-fee leg in the ledger, so a
+  // non-zero fee would split interest the books never show. A fee needs its
+  // own ledger leg first; until then the governance's own bound is not enough.
+  serviceFeeBps: z.literal(0),
 });
 export type PoolParamsInput = z.infer<typeof PoolParamsInput>;
 
