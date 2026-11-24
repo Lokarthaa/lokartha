@@ -24,11 +24,23 @@ export type HeldDepositResult = z.infer<typeof HeldDepositResult>;
 export const RogueOperatorBody = z.strictObject({ koperasiId: Uuid });
 export type RogueOperatorBody = z.infer<typeof RogueOperatorBody>;
 
-/** One call the relayer key tried, simulated only: whether it reverted and the contract error it reverted with. */
+/**
+ * One call the relayer key tried, simulated only. `subject` says what it used
+ * (for example `under_review_loan` or `no_loan`, `registered_signers`,
+ * `pool_cash` or `empty_pool`), `error` is the contract error that refused it
+ * (null when nothing did), `detail` the decoded status for an `InvalidStatus`,
+ * and `expected` whether that error is the guard the attempt is about: a
+ * refusal by anything else (a pause, an empty pool) is reported as it is.
+ */
 export const RogueAttempt = z.strictObject({
   attempt: z.string(),
+  subject: z.string(),
   reverted: z.boolean(),
   error: z.string().nullable(),
+  detail: z.string().nullable(),
+  expected: z.boolean(),
+  /** Only for the attempt to redirect the off-ramp: whether it already is the relayer's address, read at the same block. */
+  offRampIsRelayer: z.boolean().optional(),
 });
 export type RogueAttempt = z.infer<typeof RogueAttempt>;
 

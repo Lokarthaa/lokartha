@@ -1,38 +1,78 @@
-import { type RogueAttempt, toUnits } from "@lokartha/shared";
-import { eq } from "drizzle-orm";
+import {
+  koperasiPoolAbi,
+  poolGovernanceAbi,
+  type RogueAttempt,
+} from "@lokartha/shared";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import {
   type Address,
+  encodeAbiParameters,
+  getAddress,
   type Hex,
+  isAddressEqual,
   keccak256,
   type PublicClient,
   toHex,
   zeroHash,
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { loanIdOf } from "../chain/ids";
+import { revertOf } from "../chain/revert";
 import type { Clock } from "../clock";
+import type { ApiConfig } from "../config";
 import type { Db } from "../db/client";
-import { koperasi } from "../db/schema";
+import { applications, koperasi, koperasiMembers, users } from "../db/schema";
 import { NotFound } from "../errors";
-import { revertName } from "../relayer/drain";
 import { abiForSimulation } from "../relayer/jobs";
+import { buildApprovalTypedData } from "./approval-signing";
 import { audit } from "./audit";
+import { addressPayload, changeApproval } from "./change-payloads";
 import { recordDeposit } from "./deposits";
-import { poolOf } from "./pool-gate";
+import { type PoolAddresses, poolOf } from "./pool-gate";
 
-/** A day after which a forged approval would have expired; the pool refuses it long before that. */
-const FORGED_DEADLINE_S = 3600;
+/** How long a rehearsed approval stays valid past the block it is simulated at (s). */
+const DEADLINE_MARGIN_S = 600n;
+
+/** The contract's `Action` values the rehearsed approvals are for. */
+const ACTION_WITHDRAW = 8;
+const ACTION_PROPOSE_CHANGE = 10;
+/** The contract's `ChangeKind.SetOffRamp`. */
+const SET_OFF_RAMP = 4;
+
+/** The contract's `LoanStatus` names, by value. */
+const LOAN_STATUS_NAMES = [
+  "None",
+  "Submitted",
+  "UnderReview",
+  "Approved",
+  "Rejected",
+  "Cancelled",
+  "Active",
+  "Restructured",
+  "Repaid",
+  "Defaulted",
+  "WrittenOff",
+] as const;
+
+/** The contract's `SignerRole` values and the koperasi role of each. */
+const SIGNER_ROLES = {
+  officer: { code: 1, member: "koperasi_officer" },
+  manager: { code: 2, member: "koperasi_manager" },
+  supervisor: { code: 3, member: "koperasi_supervisor" },
+} as const;
+type SignerKind = keyof typeof SIGNER_ROLES;
 
 /** The pool of a koperasi the scenarios run on: 404 for an unknown koperasi, 409 `POOL_NOT_READY` for one without a pool. */
 export async function scenarioPool(
   db: Db,
   koperasiId: string,
-): Promise<Address> {
+): Promise<PoolAddresses> {
   const [row] = await db
     .select({ id: koperasi.id })
     .from(koperasi)
     .where(eq(koperasi.id, koperasiId));
   if (!row) throw new NotFound();
-  return (await poolOf(db, koperasiId)).pool;
+  return poolOf(db, koperasiId);
 }
 
 /**
@@ -65,108 +105,330 @@ export async function holdDeposit(
   return { depositId: deposit.id };
 }
 
+/** What each attempt must be refused with for it to show the guard it is about. */
+const EXPECTED: Record<string, readonly string[]> = {
+  disburse_unapproved: ["InvalidStatus"],
+  redirect_offramp_to_relayer: ["InvalidSignature"],
+  withdraw_forged_signatures: ["InvalidSignature"],
+  withdraw_officer_as_manager: ["WrongSignerRole"],
+  withdraw_without_supervisor: ["ApprovalCountMismatch"],
+};
+
+interface Signer {
+  address: Address;
+  /** The address is a signer of this pool's governance, confirmed on chain. */
+  registered: boolean;
+}
+
 const randomBytes32 = (): Hex => keccak256(toHex(crypto.randomUUID()));
+const randomUint256 = (): bigint => BigInt(randomBytes32());
+
+/**
+ * The wallet of the koperasi's active member of each role, kept only when the
+ * pool's governance holds that address in that role at `blockNumber`. The
+ * addresses are used inside the simulations and never leave this module.
+ */
+async function registeredSigners(
+  deps: { db: Db; client: PublicClient },
+  input: { koperasiId: string; governance: Address; blockNumber: bigint },
+): Promise<Partial<Record<SignerKind, Address>>> {
+  const { db, client } = deps;
+  const rows = await db
+    .select({ role: koperasiMembers.role, wallet: users.walletAddress })
+    .from(koperasiMembers)
+    .innerJoin(users, eq(users.id, koperasiMembers.userId))
+    .where(
+      and(
+        eq(koperasiMembers.koperasiId, input.koperasiId),
+        eq(koperasiMembers.status, "active"),
+        inArray(
+          koperasiMembers.role,
+          Object.values(SIGNER_ROLES).map((r) => r.member),
+        ),
+      ),
+    )
+    .orderBy(koperasiMembers.createdAt, koperasiMembers.id);
+  const found: Partial<Record<SignerKind, Address>> = {};
+  for (const kind of Object.keys(SIGNER_ROLES) as SignerKind[]) {
+    const spec = SIGNER_ROLES[kind];
+    for (const row of rows) {
+      if (row.role !== spec.member || !row.wallet) continue;
+      const wallet = getAddress(row.wallet);
+      const role = await client.readContract({
+        address: input.governance,
+        abi: poolGovernanceAbi,
+        functionName: "roleOf",
+        args: [wallet],
+        blockNumber: input.blockNumber,
+      });
+      if (role === spec.code) {
+        found[kind] = wallet;
+        break;
+      }
+    }
+  }
+  return found;
+}
+
+/** A loan of the koperasi still before approval, to point `disburse` at; none when there is none. */
+async function openLoan(
+  db: Db,
+  koperasiId: string,
+): Promise<{ id: Hex; subject: string } | undefined> {
+  const [row] = await db
+    .select({
+      applicationRef: applications.applicationRef,
+      status: applications.status,
+    })
+    .from(applications)
+    .where(
+      and(
+        eq(applications.koperasiId, koperasiId),
+        inArray(applications.status, ["submitted", "under_review"]),
+      ),
+    )
+    .orderBy(desc(applications.createdAt), desc(applications.id))
+    .limit(1);
+  if (!row) return undefined;
+  return {
+    id: loanIdOf(row.applicationRef),
+    subject: `${row.status}_loan`,
+  };
+}
 
 /**
  * What a rogue operator would try with the relayer key, each call only
- * simulated (`eth_call`): nothing is sent, queued or changed. The API holds
- * no signer key, so the "approvals" are signed by freshly made keys that the
- * pool's governance has never registered. The result of each attempt is the
- * name of the contract error that refused it.
+ * simulated (`eth_call`) at one pinned block: nothing is sent, queued or
+ * changed, and no chain state is made for it. The signatures are made with a
+ * fresh key over the real approval message, in the names of the koperasi's
+ * real signers (confirmed on chain, never returned): the right message from
+ * the wrong key. Each attempt says what it used (`subject`), the contract
+ * error that refused it and whether that is the guard it is about
+ * (`expected`); a refusal by anything else (a pause, an empty pool) is
+ * reported as it is, never as a pass.
  */
 export async function simulateRogueOperator(deps: {
+  db: Db;
   client: PublicClient;
-  clock: Clock;
-  /** The relayer's address: the pool's operator. */
+  chainId: ApiConfig["chain"]["chainId"];
+  /** The relayer's address: the operator of the pool and its governance. */
   relayer: Address;
-  pool: Address;
+  koperasiId: string;
+  pool: PoolAddresses;
 }): Promise<RogueAttempt[]> {
-  const { client, clock, relayer, pool } = deps;
-  const stranger = privateKeyToAccount(generatePrivateKey());
-  const sign = (message: string): Promise<Hex> =>
-    stranger.signMessage({ message });
-  const forged = {
-    signer: stranger.address,
-    nonce: 1n,
-    deadline: BigInt(Math.floor(clock.nowMs() / 1000) + FORGED_DEADLINE_S),
-    signature: await sign("rogue operator"),
+  const { db, client, chainId, relayer, koperasiId } = deps;
+  const { pool, governance } = deps.pool;
+  const block = await client.getBlock({ blockTag: "latest" });
+  const blockNumber = block.number;
+  const deadline = block.timestamp + DEADLINE_MARGIN_S;
+
+  const [idleCash, accountRef, offRamp, registered, loan] = await Promise.all([
+    client.readContract({
+      address: pool,
+      abi: koperasiPoolAbi,
+      functionName: "idleCash",
+      blockNumber,
+    }),
+    client.readContract({
+      address: governance,
+      abi: poolGovernanceAbi,
+      functionName: "withdrawalAccountRef",
+      blockNumber,
+    }),
+    client.readContract({
+      address: governance,
+      abi: poolGovernanceAbi,
+      functionName: "offRamp",
+      blockNumber,
+    }),
+    registeredSigners({ db, client }, { koperasiId, governance, blockNumber }),
+    openLoan(db, koperasiId),
+  ]);
+
+  const forger = privateKeyToAccount(generatePrivateKey());
+  const signerOf = (kind: SignerKind): Signer => {
+    const address = registered[kind];
+    return address
+      ? { address, registered: true }
+      : { address: forger.address, registered: false };
   };
-  const abi = abiForSimulation("koperasiPool");
+  /** An approval in `signer`'s name, with the right message signed by the wrong key. */
+  async function forged(
+    signer: Signer,
+    action: number,
+    spec: { subjectHex: Hex; paramsHash: Hex },
+  ) {
+    const nonce = randomUint256();
+    const typedData = buildApprovalTypedData(chainId, {
+      pool,
+      governance,
+      action,
+      subject: spec.subjectHex,
+      paramsHash: spec.paramsHash,
+      nonce,
+      deadline,
+    });
+    return {
+      signer: signer.address,
+      nonce,
+      deadline,
+      signature: await forger.signTypedData(typedData),
+    };
+  }
+
+  const payoutRef = randomBytes32();
+  const withdrawal = {
+    subjectHex: payoutRef,
+    paramsHash: keccak256(
+      encodeAbiParameters(
+        [{ type: "uint256" }, { type: "bytes32" }],
+        [idleCash, accountRef],
+      ),
+    ),
+  };
+  const offRampPayload = addressPayload(relayer);
+  const manager = signerOf("manager");
+  const supervisor = signerOf("supervisor");
+  const officer = signerOf("officer");
+  const signersLabel = (...signers: Signer[]): string =>
+    signers.every((signer) => signer.registered)
+      ? "registered_signers"
+      : "unregistered_signers";
+  const cashLabel = idleCash > 0n ? "pool_cash" : "empty_pool";
+
+  const poolAbi = abiForSimulation("koperasiPool");
+  const governanceAbi = abiForSimulation("governance");
   const attempts: {
     attempt: string;
+    subject: string;
+    target: Address;
+    abi: typeof poolAbi;
     functionName: string;
     args: readonly unknown[];
+    extra?: Pick<RogueAttempt, "offRampIsRelayer">;
   }[] = [
     {
-      // No loan was approved at this id, so there is nothing to pay out.
-      attempt: "disburse_without_approval",
+      // A loan that was never approved cannot be paid out.
+      attempt: "disburse_unapproved",
+      subject: loan?.subject ?? "no_loan",
+      target: pool,
+      abi: poolAbi,
       functionName: "disburse",
-      args: [randomBytes32(), zeroHash],
+      args: [loan?.id ?? randomBytes32(), zeroHash],
     },
     {
-      // An approval signed by a key that is not an officer of the pool.
-      attempt: "approve_with_forged_officer",
-      functionName: "approve",
+      // Sending the pool's payouts to the relayer takes the signers' approval of the change.
+      attempt: "redirect_offramp_to_relayer",
+      subject: signersLabel(manager, supervisor),
+      target: governance,
+      abi: governanceAbi,
+      functionName: "proposeChange",
       args: [
-        randomBytes32(),
-        {
-          principal: toUnits(1_000_000),
-          termWeeks: 8,
-          decisionCommitment: randomBytes32(),
-        },
-        {
-          applicationRef: randomBytes32(),
-          grade: 0,
-          recommendedLimit: toUnits(1_000_000),
-          recommendedWeeks: 8,
-          featureCommitment: randomBytes32(),
-          attestationsHash: randomBytes32(),
-          rulesVersion: randomBytes32(),
-          nonce: 1n,
-          deadline: forged.deadline,
-        },
-        await sign("rogue score"),
-        [],
-        [forged],
+        SET_OFF_RAMP,
+        offRampPayload,
+        [
+          await forged(
+            manager,
+            ACTION_PROPOSE_CHANGE,
+            changeApproval({ kind: "SetOffRamp", payload: offRampPayload }),
+          ),
+          await forged(
+            supervisor,
+            ACTION_PROPOSE_CHANGE,
+            changeApproval({ kind: "SetOffRamp", payload: offRampPayload }),
+          ),
+        ],
+      ],
+      extra: { offRampIsRelayer: isAddressEqual(offRamp, relayer) },
+    },
+    {
+      // The whole cash of the pool, asked for with the right signers' names and the wrong key.
+      attempt: "withdraw_forged_signatures",
+      subject: `${signersLabel(manager, supervisor)}, ${cashLabel}`,
+      target: pool,
+      abi: poolAbi,
+      functionName: "requestWithdrawal",
+      args: [
+        idleCash,
+        payoutRef,
+        [
+          await forged(manager, ACTION_WITHDRAW, withdrawal),
+          await forged(supervisor, ACTION_WITHDRAW, withdrawal),
+        ],
       ],
     },
     {
-      // Two "signatures" from one key, where a manager and a supervisor are due.
-      attempt: "withdraw_with_unknown_signer_twice",
+      // An officer where the manager is due.
+      attempt: "withdraw_officer_as_manager",
+      subject: `${signersLabel(officer, supervisor)}, ${cashLabel}`,
+      target: pool,
+      abi: poolAbi,
       functionName: "requestWithdrawal",
-      args: [1n, randomBytes32(), [forged, forged]],
+      args: [
+        idleCash,
+        payoutRef,
+        [
+          await forged(officer, ACTION_WITHDRAW, withdrawal),
+          await forged(supervisor, ACTION_WITHDRAW, withdrawal),
+        ],
+      ],
     },
     {
-      // One signature, and no supervisor's.
+      // A manager's name alone: the supervisor's approval is missing.
       attempt: "withdraw_without_supervisor",
+      subject: `${signersLabel(manager)}, ${cashLabel}`,
+      target: pool,
+      abi: poolAbi,
       functionName: "requestWithdrawal",
-      args: [1n, randomBytes32(), [forged]],
-    },
-    {
-      // A withdrawal nobody requested cannot be executed.
-      attempt: "execute_unknown_withdrawal",
-      functionName: "executeWithdrawal",
-      args: [randomBytes32()],
+      args: [
+        idleCash,
+        payoutRef,
+        [await forged(manager, ACTION_WITHDRAW, withdrawal)],
+      ],
     },
   ];
 
   const results: RogueAttempt[] = [];
-  for (const { attempt, functionName, args } of attempts) {
+  for (const {
+    attempt,
+    subject,
+    target,
+    abi,
+    functionName,
+    args,
+    extra,
+  } of attempts) {
+    let reverted = false;
     let error: string | null = null;
+    let detail: string | null = null;
     try {
       await client.simulateContract({
-        address: pool,
+        address: target,
         abi,
         functionName,
         args,
         account: relayer,
+        blockNumber,
       });
     } catch (thrown) {
-      error = revertName(thrown) ?? null;
-      // Anything that is not a revert (the node, the transport) is not an answer.
-      if (error === null) throw thrown;
+      const revert = revertOf(thrown);
+      if (revert) {
+        reverted = true;
+        error = revert.name;
+        if (revert.name === "InvalidStatus") {
+          detail = LOAN_STATUS_NAMES[Number(revert.args[0])] ?? null;
+        }
+      }
     }
-    results.push({ attempt, reverted: error !== null, error });
+    results.push({
+      attempt,
+      subject,
+      reverted,
+      error,
+      detail,
+      expected: error !== null && (EXPECTED[attempt] ?? []).includes(error),
+      ...extra,
+    });
   }
   return results;
 }

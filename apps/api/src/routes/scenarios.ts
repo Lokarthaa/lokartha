@@ -99,27 +99,35 @@ export function scenarioRoutes(deps: {
         const body = await parseBody(c, RogueOperatorBody);
         const pool = await scenarioPool(c.var.db, body.koperasiId);
         const attempts = await simulateRogueOperator({
+          db: c.var.db,
           client,
-          clock,
+          chainId: config.chain.chainId,
           relayer,
+          koperasiId: body.koperasiId,
           pool,
         });
-        const refused = attempts.every((attempt) => attempt.reverted);
+        // A call that went through, or an answer that is no contract's refusal, is never one to show.
+        const unusable = attempts.filter(
+          (attempt) =>
+            !attempt.reverted ||
+            attempt.error === "UnknownRevert" ||
+            attempt.error === "NoContractCode",
+        );
         await audit(c.var.db, {
           actorUserId: c.var.user.id,
           action: "scenario.rogue_operator",
           objectType: "koperasi",
           objectId: body.koperasiId,
-          meta: { attempts: attempts.length, refused },
+          meta: {
+            attempts: attempts.length,
+            demonstrated: attempts.filter((attempt) => attempt.expected).length,
+            unusable: unusable.length,
+          },
         });
-        if (!refused) {
-          // A call the pool should have refused would have gone through: never an answer to show.
-          logger.error("rogue_operator_call_not_refused", {
+        if (unusable.length > 0) {
+          logger.error("rogue_operator_unusable_result", {
             koperasiId: body.koperasiId,
-            notRefused: attempts
-              .filter((attempt) => !attempt.reverted)
-              .map((attempt) => attempt.attempt)
-              .join(","),
+            attempts: unusable.map((attempt) => attempt.attempt).join(","),
           });
           throw new ApiError(500, "INTERNAL");
         }
