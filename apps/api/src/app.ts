@@ -28,6 +28,7 @@ import { meRoutes } from "./routes/me";
 import { membershipRoutes } from "./routes/memberships";
 import { notificationRoutes } from "./routes/notifications";
 import { pauseRoutes } from "./routes/pause";
+import { poolRoutes } from "./routes/pool";
 import { proofRoutes } from "./routes/proofs";
 import { recoveryRoutes } from "./routes/recovery";
 import { relayerJobRoutes } from "./routes/relayer-jobs";
@@ -120,6 +121,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", changeRoutes({ ...deps, client: publicClient }));
   app.route("/", recoveryRoutes({ ...deps, client: publicClient }));
   app.route("/", pauseRoutes({ ...deps, client: publicClient }));
+  app.route("/", poolRoutes({ ...deps, client: publicClient }));
   app.route("/", adminRoutes({ ...deps, client: publicClient }));
   app.route(
     "/",

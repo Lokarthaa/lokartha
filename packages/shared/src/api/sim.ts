@@ -41,3 +41,11 @@ export const SimAdvanced = z.object({
   days: z.array(SimDayResult).optional(),
 });
 export type SimAdvanced = z.infer<typeof SimAdvanced>;
+
+/** What `GET /admin/sim/clock` returns: the clock, how far it is ahead of real time, and the chain's latest block time. */
+export const SimClockRead = z.object({
+  nowMs: z.number().int(),
+  offsetMs: z.number().int().nonnegative(),
+  chainTimeMs: z.number().int().nonnegative(),
+});
+export type SimClockRead = z.infer<typeof SimClockRead>;

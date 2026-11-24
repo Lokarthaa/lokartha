@@ -3,6 +3,7 @@ import {
   RunDayQuery,
   SimAdvanceBody,
   SimAdvanced,
+  SimClockRead,
   SimDayResult as SimDayResultSchema,
 } from "@lokartha/shared";
 import { type Context, Hono } from "hono";
@@ -59,8 +60,9 @@ export function simDisabledRoutes(): Hono<AppEnv> {
 }
 
 /**
- * Admin only, and only when `ALLOW_SIM_CLOCK=true`: move the simulated clock
- * forward by days and hours, and run the simulated day the clock is on. On the
+ * Admin only, and only when `ALLOW_SIM_CLOCK=true`: read the simulated clock
+ * (its time, its offset and the chain's latest block time), move it forward by
+ * days and hours, and run the simulated day the clock is on. On the
  * local chain the block time follows the clock, so the contract's own day
  * counts agree with the API's.
  *
@@ -144,6 +146,18 @@ export function simRoutes(deps: {
       : Promise.resolve();
 
   return new Hono<AppEnv>()
+    .get("/admin/sim/clock", limitBody(), async (c) => {
+      requireSimAdmin(c);
+      await clock.refresh();
+      const latest = await onChain(() => client.getBlock());
+      return c.json(
+        SimClockRead.parse({
+          nowMs: clock.nowMs(),
+          offsetMs: clock.offsetMs(),
+          chainTimeMs: Number(latest.timestamp) * 1000,
+        }),
+      );
+    })
     .post("/admin/sim/advance", limitBody(), limiter, async (c) => {
       requireSimAdmin(c);
       const runDay = RunDayQuery.safeParse(c.req.query("runDay"));

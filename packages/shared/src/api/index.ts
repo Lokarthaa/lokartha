@@ -6,6 +6,7 @@ export * from "./loans";
 export * from "./notifications";
 export * from "./pause";
 export * from "./payments";
+export * from "./pool";
 export * from "./pool-recovery";
 export * from "./recovery-approvals";
 export * from "./sim";
