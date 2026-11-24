@@ -121,7 +121,7 @@ export const POOL_MESSAGES: Record<PoolNotificationKind, string> = {
   withdrawal_paid:
     "Penarikan kas koperasi sudah dibayarkan ke rekening koperasi.",
   withdrawal_blocked:
-    "Penarikan kas koperasi tertahan karena rekening tujuan berubah. Penarikan ini hanya bisa dibatalkan.",
+    "Penarikan kas tertahan dan tidak bisa dijalankan. Batalkan lalu ajukan lagi.",
   withdrawal_cancelled: "Penarikan kas koperasi dibatalkan.",
   change_proposed:
     "Perubahan pengaturan koperasi diajukan dan menunggu masa tunda sebelum bisa dijalankan.",

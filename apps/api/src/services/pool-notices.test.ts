@@ -1,5 +1,13 @@
 import { and, eq } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { notificationsOutbox } from "../db/schema";
 import {
   seedBorrowerMember,
@@ -192,6 +200,44 @@ describe("pool notices", () => {
       koperasiId: seeded.koperasiId,
       subjectId: other,
     });
+  });
+
+  it("lists the notices that parse and skips, with a log, one that does not", async () => {
+    const seeded = await seedKoperasi(t, "notice-malformed");
+    const subjectId = crypto.randomUUID();
+    await notify(seeded.koperasiId, subjectId);
+    const brokenId = crypto.randomUUID();
+    await t.admin.insert(notificationsOutbox).values({
+      id: brokenId,
+      recipientUserId: await t.userId(seeded.officerDid),
+      koperasiId: seeded.koperasiId,
+      subjectId: crypto.randomUUID(),
+      kind: "pool_paused",
+      simDay: "2026-11-01",
+      payload: { unexpected: "shape" },
+    });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const response = await t.call(
+      seeded.officerDid,
+      "GET",
+      "/me/notifications",
+    );
+    expect(response.status).toBe(200);
+    const { notifications } = (await response.json()) as {
+      notifications: NotificationBody[];
+    };
+    expect(notifications.map((notice) => notice.subjectId)).toEqual([
+      subjectId,
+    ]);
+    const lines = log.mock.calls.map((call) => String(call[0]));
+    log.mockRestore();
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0] ?? "")).toMatchObject({
+      event: "notification_unreadable",
+      notificationId: brokenId,
+      kind: "pool_paused",
+    });
+    expect(lines[0]).not.toContain("unexpected");
   });
 
   it("lists pool notices with their koperasi and subject, and loan ones as before", async () => {

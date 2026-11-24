@@ -12,6 +12,7 @@ import type { Clock } from "../clock";
 import { notificationsOutbox } from "../db/schema";
 import { InvalidRequest, NotFound } from "../errors";
 import { limitBody, rateLimit } from "../http";
+import { logger } from "../logger";
 import { audit } from "../services/audit";
 
 const MAX_PER_MINUTE = 60;
@@ -94,9 +95,20 @@ export function notificationRoutes(deps: { clock: Clock }): Hono<AppEnv> {
           desc(notificationsOutbox.id),
         )
         .limit(NOTIFICATION_PAGE);
-      return c.json(
-        NotificationList.parse({ notifications: notifications.map(present) }),
-      );
+      // One row at a time: a row that does not parse is skipped and logged
+      // (ids and kind only), and does not take the whole list down with it.
+      const shown: NotificationView[] = [];
+      for (const row of notifications) {
+        try {
+          shown.push(present(row));
+        } catch {
+          logger.warn("notification_unreadable", {
+            notificationId: row.id,
+            kind: row.kind,
+          });
+        }
+      }
+      return c.json(NotificationList.parse({ notifications: shown }));
     })
     .post("/me/notifications/:id/read", limitBody(), limiter, async (c) => {
       const id = c.req.param("id");
