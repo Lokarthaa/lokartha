@@ -3,6 +3,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import type { Hono } from "hono";
 import {
   type Address,
+  createPublicClient,
   createWalletClient,
   defineChain,
   getAddress,
@@ -351,15 +352,24 @@ export async function seedPool(
     }),
     transport: http(chain.rpcUrl),
   });
-  // The test chain mines on every transaction, so the receipt is there already.
   const hash = await wallet.sendTransaction({ to: tx.to, data: tx.data });
+  // Automine can answer before the receipt is readable: confirm only a mined transaction.
+  await createPublicClient({
+    transport: http(chain.rpcUrl),
+  }).waitForTransactionReceipt({
+    hash,
+  });
   const confirmed = await t.call(
     ADMIN_DID,
     "POST",
     `/koperasi/${koperasiId}/pool`,
     { txHash: hash },
   );
-  if (confirmed.status !== 200) throw new Error("pool confirmation failed");
+  if (confirmed.status !== 200) {
+    throw new Error(
+      `pool confirmation failed: ${confirmed.status} ${await confirmed.text()}`,
+    );
+  }
   return (await confirmed.json()) as {
     poolAddress: Address;
     governanceAddress: Address;
