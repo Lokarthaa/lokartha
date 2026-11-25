@@ -2,6 +2,8 @@
 
 import { PERSONA_IDS, type PersonaId } from "@lokartha/shared";
 import { usePrivy } from "@privy-io/react-auth";
+import Image from "next/image";
+import QRCode from "qrcode";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ApiError,
@@ -11,8 +13,11 @@ import {
   errorMessage,
   type FinancingView,
   type KoperasiSummary,
+  type LendingParams,
   type Me,
   type NeobankView,
+  type PayoutAccountView,
+  type QrisView,
   type ScoreView,
 } from "@/lib/api";
 import { PERSONA_LABELS } from "@/lib/applications";
@@ -33,22 +38,39 @@ import {
 } from "@/lib/loan";
 import { type ApiCall, useApi } from "@/lib/use-api";
 import { AuthPanel } from "./auth-panel";
+import { Loading } from "./loading";
 import { LoanDetail } from "./loan-detail";
 
 const PERSONA_KEY = "lokartha.persona";
 const CLOSED = new Set(["repaid", "rejected", "defaulted"]);
 
 const PROOFS = [
-  { service: "bank", label: "Mutasi rekening bank", required: true },
-  { service: "qris", label: "Settlement QRIS / kasir", required: false },
-  { service: "hr", label: "Slip gaji", required: false },
-  { service: "ideb", label: "Laporan iDeb (SLIK)", required: false },
+  {
+    service: "bank",
+    kind: "bank",
+    label: "Mutasi rekening bank",
+    required: true,
+  },
+  {
+    service: "qris",
+    kind: "qris",
+    label: "Settlement QRIS / kasir",
+    required: false,
+  },
+  { service: "hr", kind: "payroll", label: "Slip gaji", required: false },
+  {
+    service: "ideb",
+    kind: "ideb",
+    label: "Laporan iDeb (SLIK)",
+    required: false,
+  },
 ] as const;
 
 type Run = (label: string, action: () => Promise<void>) => Promise<void>;
 
 interface Loaded {
   me: Me;
+  params: LendingParams;
   koperasi: KoperasiSummary[];
   borrower: Me["memberships"][number] | undefined;
   pending: Me["memberships"][number] | undefined;
@@ -60,7 +82,7 @@ interface Loaded {
 
 export function BorrowerFlow() {
   const { ready, authenticated } = usePrivy();
-  if (!ready) return <p className="muted">Memuat…</p>;
+  if (!ready) return <Loading label="Menyiapkan sesi…" />;
   if (!authenticated) {
     return (
       <>
@@ -75,7 +97,6 @@ export function BorrowerFlow() {
 function Intro() {
   return (
     <header className="hero compact">
-      <p className="eyebrow">Pinjaman UMKM</p>
       <h1>Pinjaman saya</h1>
       <p className="lead">
         Daftar ke koperasi, verifikasi identitas, buktikan arus kas, lalu ajukan
@@ -102,7 +123,10 @@ function BorrowerJourney() {
   }, []);
 
   const refresh = useCallback(async () => {
-    const me = await call<Me>("/me");
+    const [me, lending] = await Promise.all([
+      call<Me>("/me"),
+      call<LendingParams>("/lending/params"),
+    ]);
     const { koperasi } = await call<{ koperasi: KoperasiSummary[] }>(
       "/koperasi",
     );
@@ -136,6 +160,7 @@ function BorrowerJourney() {
     }
     setData({
       me,
+      params: lending,
       koperasi,
       borrower,
       pending,
@@ -173,7 +198,7 @@ function BorrowerJourney() {
       </p>
     );
   }
-  if (!data) return <p className="muted">Memuat data…</p>;
+  if (!data) return <Loading label="Memuat data pemohon…" lines={4} />;
 
   const chosen = data.borrower;
   const consents = new Set(data.consents.map((consent) => consent.kind));
@@ -188,6 +213,7 @@ function BorrowerJourney() {
     data.kycStatus === "verified" &&
     consented &&
     (data.application === undefined || (closed && newApplication));
+  const integrations = data.params.integrations;
 
   return (
     <>
@@ -240,14 +266,45 @@ function BorrowerJourney() {
         />
       ) : null}
 
-      {chosen && data.kycStatus !== "verified" ? (
+      {chosen && data.kycStatus === "pending" ? (
+        <section className="panel">
+          <h2>Menunggu hasil Didit…</h2>
+          <p className="muted">
+            Selesaikan verifikasi identitas di tab Didit. Hasilnya masuk lewat
+            webhook, biasanya dalam satu menit.
+          </p>
+          <button
+            type="button"
+            className="button"
+            onClick={() => run("refresh", async () => {})}
+            disabled={busy !== null}
+          >
+            {busy === "refresh" ? "Memeriksa…" : "Periksa lagi"}
+          </button>
+        </section>
+      ) : null}
+
+      {chosen &&
+      data.kycStatus !== "verified" &&
+      data.kycStatus !== "pending" ? (
         <KycForm
+          didit={integrations.didit}
+          busy={busy === "kyc"}
+          busyDidit={busy === "didit"}
+          onDidit={() =>
+            run("didit", async () => {
+              const session = await call<{ url: string }>(
+                "/kyc/didit/session",
+                { body: { koperasiId: chosen.koperasiId } },
+              );
+              window.location.href = session.url;
+            })
+          }
           persona={persona}
           onPersona={(value) => {
             setPersona(value);
             window.localStorage.setItem(PERSONA_KEY, value);
           }}
-          busy={busy === "kyc"}
           onSubmit={() =>
             run("kyc", async () => {
               const form = new FormData();
@@ -273,6 +330,16 @@ function BorrowerJourney() {
 
       {chosen && data.kycStatus === "verified" ? (
         <LegalForm koperasiId={chosen.koperasiId} run={run} busy={busy} />
+      ) : null}
+
+      {chosen && data.kycStatus === "verified" && integrations.xendit ? (
+        <PayoutAccountPanel
+          koperasiId={chosen.koperasiId}
+          payoutBanks={data.params.payoutBanks}
+          highlight={loan?.status === "awaiting_funding"}
+          busy={busy}
+          run={run}
+        />
       ) : null}
 
       {chosen && data.kycStatus === "verified" && !consented ? (
@@ -329,6 +396,7 @@ function BorrowerJourney() {
         <ApplicationPanel
           application={data.application}
           financing={data.financing}
+          params={data.params}
           persona={persona}
           busy={busy}
           run={run}
@@ -336,7 +404,9 @@ function BorrowerJourney() {
         />
       ) : null}
 
-      {chosen ? <NeobankPanel busy={busy} run={run} /> : null}
+      {chosen && !integrations.xendit ? (
+        <NeobankPanel busy={busy} run={run} />
+      ) : null}
 
       <p className="muted small">
         ID akun: <code>{data.me.id}</code>
@@ -450,47 +520,206 @@ function MembershipForm({
 }
 
 function KycForm({
+  didit,
   persona,
   onPersona,
   busy,
+  busyDidit,
+  onDidit,
   onSubmit,
 }: {
+  didit: boolean;
   persona: PersonaId;
   onPersona: (value: PersonaId) => void;
   busy: boolean;
+  busyDidit: boolean;
+  onDidit: () => void;
   onSubmit: () => void;
 }) {
   return (
     <section className="panel">
       <h2>Verifikasi identitas (e-KTP & swafoto)</h2>
-      <p className="muted">
-        Demo: pilih persona sintetis. Gambar dibuat di browser; hanya hasil
-        verifikasi yang disimpan.
-      </p>
-      <form
-        className="form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          onSubmit();
-        }}
-      >
-        <label>
-          Persona
-          <select
-            value={persona}
-            onChange={(e) => onPersona(e.target.value as PersonaId)}
+      {didit ? (
+        <>
+          <p className="muted">
+            Verifikasi dilakukan oleh Didit: unggah e-KTP dan swafoto di tab
+            yang terbuka. Hasilnya masuk otomatis setelah selesai.
+          </p>
+          <div className="actions">
+            <button
+              type="button"
+              className="button primary"
+              disabled={busyDidit || busy}
+              onClick={onDidit}
+            >
+              {busyDidit ? "Membuka Didit…" : "Verifikasi dengan Didit"}
+            </button>
+          </div>
+        </>
+      ) : null}
+
+      <details className="inline-panel" open={!didit}>
+        <summary>
+          <strong>Mode demo (persona sintetis)</strong>
+        </summary>
+        <form
+          className="form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onSubmit();
+          }}
+        >
+          <label>
+            Persona
+            <select
+              value={persona}
+              onChange={(e) => onPersona(e.target.value as PersonaId)}
+            >
+              {PERSONA_IDS.map((id) => (
+                <option key={id} value={id}>
+                  {PERSONA_LABELS[id]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="submit" className="button" disabled={busy}>
+            {busy ? "Memverifikasi…" : "Verifikasi identitas"}
+          </button>
+          <span className="muted">
+            Gambar KTP dan swafoto dibuat di browser; hanya hasil verifikasi
+            yang disimpan.
+          </span>
+        </form>
+      </details>
+    </section>
+  );
+}
+
+/** A payout account the borrower filled in (Xendit); bank and last four only. */
+function PayoutAccountPanel({
+  koperasiId,
+  payoutBanks,
+  highlight,
+  busy,
+  run,
+}: {
+  koperasiId: string;
+  payoutBanks: Array<{ code: string; name: string }>;
+  highlight: boolean;
+  busy: string | null;
+  run: Run;
+}) {
+  const call = useApi();
+  const [account, setAccount] = useState<PayoutAccountView | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [bank, setBank] = useState(payoutBanks[0]?.code ?? "");
+  const [accountNumber, setAccountNumber] = useState("");
+  const [accountHolder, setAccountHolder] = useState("");
+
+  const load = useCallback(
+    () =>
+      call<PayoutAccountView | null>(
+        `/me/payout-account?koperasiId=${koperasiId}`,
+      )
+        .then(setAccount)
+        .catch(() => {})
+        .finally(() => setLoaded(true)),
+    [call, koperasiId],
+  );
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const digits = accountNumber.replace(/\D/g, "");
+  const numberValid = digits.length >= 7 && digits.length <= 17;
+  const bankName =
+    payoutBanks.find((row) => row.code === account?.bank)?.name ??
+    account?.bank;
+
+  return (
+    <section
+      className={highlight ? "panel wide highlight" : "panel wide"}
+      aria-labelledby="payout"
+    >
+      <h2 id="payout">Rekening pencairan</h2>
+      {highlight ? (
+        <p className="notice">
+          Pinjamanmu disetujui dan menunggu pencairan. Isi rekening supaya dana
+          bisa ditransfer.
+        </p>
+      ) : null}
+      {loaded && account ? (
+        <p className="muted">
+          Tersimpan: <strong>{bankName}</strong> · {account.accountHolder} ·
+          •••• {account.accountLast4}{" "}
+          <button
+            type="button"
+            className="button small"
+            disabled={busy !== null}
+            onClick={() => {
+              setAccount(null);
+              setBank(payoutBanks[0]?.code ?? "");
+            }}
           >
-            {PERSONA_IDS.map((id) => (
-              <option key={id} value={id}>
-                {PERSONA_LABELS[id]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button type="submit" className="button primary" disabled={busy}>
-          {busy ? "Memverifikasi…" : "Verifikasi identitas"}
-        </button>
-      </form>
+            Ubah
+          </button>
+        </p>
+      ) : null}
+      {loaded && !account ? (
+        <form
+          className="form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            run("payout", async () => {
+              await call("/me/payout-account", {
+                body: {
+                  koperasiId,
+                  bank,
+                  accountNumber: digits,
+                  accountHolder,
+                },
+              });
+              await load();
+            });
+          }}
+        >
+          <label>
+            Bank
+            <select value={bank} onChange={(e) => setBank(e.target.value)}>
+              {payoutBanks.map((row) => (
+                <option key={row.code} value={row.code}>
+                  {row.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Nomor rekening (7–17 digit)
+            <input
+              inputMode="numeric"
+              value={accountNumber}
+              onChange={(e) => setAccountNumber(e.target.value)}
+              aria-invalid={accountNumber !== "" && !numberValid}
+            />
+          </label>
+          <label>
+            Nama pemilik rekening
+            <input
+              required
+              value={accountHolder}
+              onChange={(e) => setAccountHolder(e.target.value)}
+              placeholder="Sesuai buku tabungan"
+            />
+          </label>
+          <button
+            type="submit"
+            className="button primary"
+            disabled={busy !== null || !numberValid || accountHolder.length < 2}
+          >
+            {busy === "payout" ? "Menyimpan…" : "Simpan rekening"}
+          </button>
+        </form>
+      ) : null}
     </section>
   );
 }
@@ -833,6 +1062,7 @@ function ApplicationForm({
 function ApplicationPanel({
   application,
   financing,
+  params,
   persona,
   busy,
   run,
@@ -840,6 +1070,7 @@ function ApplicationPanel({
 }: {
   application: ApplicationView;
   financing: FinancingView | null;
+  params: LendingParams;
   persona: PersonaId;
   busy: string | null;
   run: Run;
@@ -883,6 +1114,7 @@ function ApplicationPanel({
           run={run}
           call={call}
           blocked={needsInvoice}
+          reclaim={params.integrations.reclaim}
         />
       ) : (
         <>
@@ -901,12 +1133,22 @@ function ApplicationPanel({
             </p>
           ) : null}
           {loan.status === "active" ? (
-            <PayForm
-              loanId={loan.id}
-              outstanding={loan.outstanding}
-              busy={busy}
-              run={run}
-            />
+            params.integrations.xendit ? (
+              <QrisPay
+                loanId={loan.id}
+                outstanding={loan.outstanding}
+                demoTools={params.demoTools}
+                busy={busy}
+                run={run}
+              />
+            ) : (
+              <PayForm
+                loanId={loan.id}
+                outstanding={loan.outstanding}
+                busy={busy}
+                run={run}
+              />
+            )
           ) : null}
           {CLOSED.has(loan.status) ? (
             <button type="button" className="button primary" onClick={onNew}>
@@ -1042,6 +1284,7 @@ function Proofs({
   run,
   call,
   blocked,
+  reclaim,
 }: {
   application: ApplicationView;
   persona: PersonaId;
@@ -1049,6 +1292,7 @@ function Proofs({
   run: Run;
   call: ApiCall;
   blocked: boolean;
+  reclaim: LendingParams["integrations"]["reclaim"];
 }) {
   const { getAccessToken } = usePrivy();
   const [sent, setSent] = useState<Record<string, boolean>>({});
@@ -1059,6 +1303,15 @@ function Proofs({
       .then(setScore)
       .catch(() => {});
   }, [application.id, call]);
+
+  const startReclaim = (kind: string) =>
+    run(`reclaim:${kind}`, async () => {
+      const session = await call<{ requestUrl: string }>(
+        `/applications/${application.id}/reclaim`,
+        { body: { kind } },
+      );
+      window.open(session.requestUrl, "_blank", "noopener");
+    });
 
   const sendProof = (service: string) =>
     run(`proof:${service}`, async () => {
@@ -1080,6 +1333,8 @@ function Proofs({
       setSent((current) => ({ ...current, [service]: true }));
     });
 
+  const usesReclaim = PROOFS.some((proof) => reclaim[proof.kind]);
+
   const computeScore = () =>
     run("score", async () => {
       try {
@@ -1095,24 +1350,53 @@ function Proofs({
     <>
       <h3>Buktikan arus kas (zkTLS)</h3>
       <p className="muted">
-        Masuk ke layanan tiruan sebagai persona {PERSONA_LABELS[persona]}; bukti
-        ditandatangani tanpa membagikan kata sandi. Rekening bank wajib.
+        {usesReclaim
+          ? "Verifikasi dilakukan lewat Reclaim di tab baru. Rekening bank wajib."
+          : `Masuk ke layanan tiruan sebagai persona ${PERSONA_LABELS[persona]}; bukti ditandatangani tanpa membagikan kata sandi. Rekening bank wajib.`}
       </p>
       <div className="actions">
-        {PROOFS.map((proof) => (
+        {PROOFS.map((proof) =>
+          reclaim[proof.kind] ? (
+            <button
+              key={proof.service}
+              type="button"
+              className="button"
+              disabled={busy !== null}
+              onClick={() => startReclaim(proof.kind)}
+            >
+              Verifikasi {proof.label} via Reclaim
+              {proof.required ? " *" : ""}
+            </button>
+          ) : (
+            <button
+              key={proof.service}
+              type="button"
+              className="button"
+              disabled={busy !== null}
+              onClick={() => sendProof(proof.service)}
+            >
+              {sent[proof.service] ? "✓ " : ""}
+              {proof.label}
+              {proof.required ? " *" : ""}
+            </button>
+          ),
+        )}
+      </div>
+      {usesReclaim ? (
+        <div className="actions">
           <button
-            key={proof.service}
             type="button"
             className="button"
             disabled={busy !== null}
-            onClick={() => sendProof(proof.service)}
+            onClick={() => run("refresh", async () => {})}
           >
-            {sent[proof.service] ? "✓ " : ""}
-            {proof.label}
-            {proof.required ? " *" : ""}
+            {busy === "refresh" ? "Memeriksa…" : "Periksa lagi"}
           </button>
-        ))}
-      </div>
+          <span className="muted">
+            Selesaikan di Reclaim, lalu kembali dan tekan Periksa lagi.
+          </span>
+        </div>
+      ) : null}
       {blocked ? (
         <p className="notice">
           Verifikasi faktur dulu sebelum menghitung skor.
@@ -1155,6 +1439,128 @@ function ScoreCard({ score }: { score: ScoreView }) {
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+/** QRIS payment through Xendit: create a dynamic QR, then wait for the webhook. */
+function QrisPay({
+  loanId,
+  outstanding,
+  demoTools,
+  busy,
+  run,
+}: {
+  loanId: string;
+  outstanding: number;
+  demoTools: boolean;
+  busy: string | null;
+  run: Run;
+}) {
+  const call = useApi();
+  const [amount, setAmount] = useState(String(outstanding));
+  const [qr, setQr] = useState<QrisView | null>(null);
+  const [image, setImage] = useState<string | null>(null);
+  const value = Number(amount.replace(/\D/g, "")) || 0;
+
+  const create = () =>
+    run("qris", async () => {
+      const view = await call<QrisView>(`/loans/${loanId}/qris`, {
+        body: { amount: value },
+      });
+      setQr(view);
+      setImage(await QRCode.toDataURL(view.qrString));
+    });
+
+  const simulate = () =>
+    run("qris-sim", async () => {
+      if (!qr) return;
+      await call(`/demo/qris/${encodeURIComponent(qr.referenceId)}/simulate`, {
+        body: {},
+      });
+      // The Xendit test-mode callback lands asynchronously; give it a moment.
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+    });
+
+  return (
+    <div className="inline-panel">
+      <h3>Bayar via QRIS</h3>
+      {qr && image ? (
+        <>
+          <Image
+            className="qr"
+            src={image}
+            alt="Kode QRIS pembayaran cicilan"
+            width={240}
+            height={240}
+            unoptimized
+          />
+          <p className="muted">
+            Scan dengan aplikasi bank/e-wallet. Nominal{" "}
+            {formatRupiah(qr.amount)}. Berlaku untuk satu pembayaran.
+          </p>
+          <div className="actions">
+            <button
+              type="button"
+              className="button primary"
+              disabled={busy !== null}
+              onClick={() => run("refresh", async () => {})}
+            >
+              {busy === "refresh" ? "Memeriksa…" : "Saya sudah bayar — periksa"}
+            </button>
+            {demoTools ? (
+              <button
+                type="button"
+                className="button"
+                disabled={busy !== null}
+                onClick={simulate}
+              >
+                {busy === "qris-sim"
+                  ? "Memproses…"
+                  : "Simulasikan pembayaran (test mode)"}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="button"
+              disabled={busy !== null}
+              onClick={() => {
+                setQr(null);
+                setImage(null);
+              }}
+            >
+              Buat QR baru
+            </button>
+          </div>
+        </>
+      ) : (
+        <form
+          className="form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            create();
+          }}
+        >
+          <label>
+            Jumlah (Rp)
+            <input
+              inputMode="numeric"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+            />
+            <span className="muted">
+              Sisa tagihan {formatRupiah(outstanding)}.
+            </span>
+          </label>
+          <button
+            type="submit"
+            className="button primary"
+            disabled={busy !== null || value <= 0}
+          >
+            {busy === "qris" ? "Membuat QR…" : "Buat QRIS"}
+          </button>
+        </form>
+      )}
     </div>
   );
 }

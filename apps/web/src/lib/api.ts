@@ -389,6 +389,24 @@ export interface LendingParams {
   seniorRateBps: number;
   qrisInstallmentBps: number;
   guarantors: { min: number; max: number };
+  integrations: {
+    didit: boolean;
+    xendit: boolean;
+    reclaim: { bank: boolean; qris: boolean; payroll: boolean; ideb: boolean };
+  };
+  payoutBanks: Array<{ code: string; name: string }>;
+}
+
+export interface PayoutAccountView {
+  bank: string;
+  accountHolder: string;
+  accountLast4: string;
+}
+
+export interface QrisView {
+  referenceId: string;
+  qrString: string;
+  amount: number;
 }
 
 Object.assign(MESSAGES, {
@@ -406,4 +424,7 @@ Object.assign(MESSAGES, {
   INVOICE_REQUIRED: "Isi data faktur dulu.",
   INVOICE_VERIFIED: "Faktur sudah terverifikasi dan tidak bisa diubah.",
   WRONG_SEGMENT: "Faktur hanya untuk pengajuan segmen usaha kecil.",
+  KYC_PROVIDER_DISABLED: "Verifikasi Didit belum dikonfigurasi.",
+  PROOF_PROVIDER_DISABLED: "Reclaim belum dikonfigurasi untuk sumber ini.",
+  PAYMENT_PROVIDER_DISABLED: "Pembayaran Xendit belum dikonfigurasi.",
 });

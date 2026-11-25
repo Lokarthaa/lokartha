@@ -6,11 +6,11 @@ import { errorMessage, type SeniorPoolView } from "@/lib/api";
 import { formatBps, formatPercent, formatRupiah, formatUsdc } from "@/lib/loan";
 import { useApi } from "@/lib/use-api";
 import { AuthPanel } from "./auth-panel";
+import { Loading } from "./loading";
 
 function Intro() {
   return (
     <header className="hero compact">
-      <p className="eyebrow">Investor · Senior Tranche</p>
       <h1>Senior Pool</h1>
       <p className="lead">
         Setor USDC ke Senior Pool untuk mendanai 80–85% setiap pinjaman UMKM.
@@ -23,7 +23,7 @@ function Intro() {
 
 export function InvestorPanel() {
   const { ready, authenticated } = usePrivy();
-  if (!ready) return <p className="muted">Memuat…</p>;
+  if (!ready) return <Loading />;
   if (!authenticated) {
     return (
       <>

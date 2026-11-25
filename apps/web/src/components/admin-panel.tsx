@@ -11,6 +11,7 @@ import {
 } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
 import { AuthPanel } from "./auth-panel";
+import { Loading } from "./loading";
 import { WalletBinding } from "./wallet-binding";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -37,7 +38,7 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function AdminPanel() {
   const { ready, authenticated } = usePrivy();
-  if (!ready) return <p className="muted">Memuat…</p>;
+  if (!ready) return <Loading />;
   if (!authenticated) return <AuthPanel />;
   return <AdminHome />;
 }
@@ -68,7 +69,7 @@ function AdminHome() {
       </p>
     );
   }
-  if (!me) return <p className="muted">Memuat akun…</p>;
+  if (!me) return <Loading label="Memuat akun…" lines={2} />;
 
   if (!me.isAdmin) {
     return (

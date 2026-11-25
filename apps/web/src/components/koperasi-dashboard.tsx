@@ -23,6 +23,7 @@ import {
 import { formatRupiah } from "@/lib/loan";
 import { useApi } from "@/lib/use-api";
 import { AuthPanel } from "./auth-panel";
+import { Loading } from "./loading";
 import { WalletBinding } from "./wallet-binding";
 
 interface StaffSeat {
@@ -33,12 +34,11 @@ interface StaffSeat {
 
 export function KoperasiDashboard() {
   const { ready, authenticated } = usePrivy();
-  if (!ready) return <p className="muted">Memuat…</p>;
+  if (!ready) return <Loading />;
   if (!authenticated) {
     return (
       <>
         <header className="hero compact">
-          <p className="eyebrow">Dashboard koperasi</p>
           <h1>Masuk dulu</h1>
           <p className="lead">Halaman ini khusus staf koperasi.</p>
         </header>
@@ -89,7 +89,7 @@ function StaffHome() {
       </p>
     );
   }
-  if (!me) return <p className="muted">Memuat akun…</p>;
+  if (!me) return <Loading label="Memuat akun…" lines={2} />;
 
   const seat =
     seats.find((row) => row.koperasiId === selected) ?? seats[0] ?? null;
@@ -97,7 +97,6 @@ function StaffHome() {
   return (
     <>
       <header className="hero compact">
-        <p className="eyebrow">Dashboard koperasi</p>
         <h1>{seat ? seat.koperasiSlug : "Akses ditolak"}</h1>
         {seat ? (
           <p className="lead">

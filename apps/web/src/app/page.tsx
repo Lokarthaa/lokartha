@@ -52,12 +52,12 @@ export default function Home() {
   return (
     <main>
       <header className="hero">
-        <p className="eyebrow">Base Sepolia · testnet</p>
-        <h1>Lokartha</h1>
+        <h1>Modal kerja untuk usaha mikro.</h1>
         <p className="lead">
           Pembiayaan UMKM lewat koperasi, tanpa agunan fisik. Kelayakan dinilai
           dari arus kas terverifikasi; bunga 9–12% per tahun.
         </p>
+        <p className="status-pill">Base Sepolia · testnet</p>
         <div className="actions">
           <Link className="button primary" href="/apply">
             Ajukan pinjaman
@@ -73,7 +73,7 @@ export default function Home() {
 
       <section aria-labelledby="how">
         <h2 id="how">Cara kerja</h2>
-        <ol className="steps">
+        <ol className="process">
           {steps.map((step) => (
             <li key={step.title}>
               <h3>{step.title}</h3>
@@ -85,15 +85,17 @@ export default function Home() {
 
       <section aria-labelledby="segments">
         <h2 id="segments">Segmen</h2>
-        <div className="grid-2">
+        <ul className="segments">
           {segments.map(([title, who, terms]) => (
-            <div key={title} className="panel">
-              <h3>{title}</h3>
-              <p className="muted">{who}</p>
-              <p>{terms}</p>
-            </div>
+            <li key={title}>
+              <div>
+                <h3>{title}</h3>
+                <p className="muted">{who}</p>
+              </div>
+              <p className="terms">{terms}</p>
+            </li>
           ))}
-        </div>
+        </ul>
       </section>
 
       <section aria-labelledby="grades">

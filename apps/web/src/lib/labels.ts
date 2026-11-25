@@ -88,6 +88,7 @@ export const EVENT_LABEL: Record<string, string> = {
   restructure: "Restructuring",
   default: "Dinyatakan wanprestasi",
   repaid: "Lunas",
+  payout_failed: "Transfer gagal",
 };
 
 export const NEOBANK_KIND_LABEL: Record<string, string> = {

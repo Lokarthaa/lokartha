@@ -25,12 +25,13 @@ import { formatRupiah } from "@/lib/loan";
 import { useApi } from "@/lib/use-api";
 import { AuthPanel } from "./auth-panel";
 import { FinancingActions } from "./financing-actions";
+import { Loading } from "./loading";
 
 const MIN_OVERRIDE_REASON = 20;
 
 export function ApplicationReview({ id }: { id: string }) {
   const { ready, authenticated } = usePrivy();
-  if (!ready) return <p className="muted">Memuat…</p>;
+  if (!ready) return <Loading />;
   if (!authenticated) return <AuthPanel />;
   return <Review id={id} />;
 }
@@ -67,7 +68,7 @@ function Review({ id }: { id: string }) {
       </>
     );
   }
-  if (!application) return <p className="muted">Memuat pengajuan…</p>;
+  if (!application) return <Loading label="Memuat pengajuan…" lines={4} />;
 
   const isOfficer = role === "koperasi_officer";
 
@@ -112,7 +113,7 @@ function Review({ id }: { id: string }) {
 
 function BackLink() {
   return (
-    <p className="eyebrow">
+    <p className="backlink">
       <Link href="/koperasi">← Semua pengajuan</Link>
     </p>
   );

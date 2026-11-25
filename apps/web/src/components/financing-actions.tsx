@@ -112,6 +112,9 @@ export function FinancingActions({
                 funding: { funded: boolean; reason?: string } | null;
               }>(`/loans/${loan.id}/decision`, { body });
               if (result.funding && !result.funding.funded) {
+                if (result.funding.reason === "PAYOUT_ACCOUNT_MISSING") {
+                  return "Menunggu peminjam mengisi rekening pencairan.";
+                }
                 return result.funding.reason === "JUNIOR_CAPITAL_SHORT"
                   ? "Disetujui, tetapi modal Junior koperasi belum cukup. Setor modal untuk mencairkan."
                   : "Disetujui, tetapi likuiditas Senior Pool belum cukup. Dana cair otomatis saat investor menyetor.";
@@ -143,6 +146,9 @@ export function FinancingActions({
                 available?: number;
               }>(`/loans/${loan.id}/fund`, { body: {} });
               if (result.funded) return "Didanai dan dicairkan.";
+              if (result.reason === "PAYOUT_ACCOUNT_MISSING") {
+                return "Menunggu peminjam mengisi rekening pencairan.";
+              }
               return `${result.reason === "JUNIOR_CAPITAL_SHORT" ? "Modal Junior" : "Kas Senior Pool"} kurang: butuh ${formatRupiah(result.needed ?? 0)}, tersedia ${formatRupiah(result.available ?? 0)}.`;
             })
           }

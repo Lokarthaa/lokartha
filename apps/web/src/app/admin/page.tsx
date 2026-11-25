@@ -6,7 +6,6 @@ export default function AdminPage() {
   return (
     <main>
       <header className="hero compact">
-        <p className="eyebrow">Admin</p>
         <h1>Kelola koperasi</h1>
         <p className="lead">
           Buat koperasi beserta penanda tangannya, lalu buat pool dan kontrak

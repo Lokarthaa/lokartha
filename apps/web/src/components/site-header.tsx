@@ -38,15 +38,14 @@ export function SiteHeader() {
             );
           })}
         </ul>
-        {ready ? (
-          <button
-            type="button"
-            className="button small"
-            onClick={authenticated ? logout : login}
-          >
-            {authenticated ? "Keluar" : "Masuk"}
-          </button>
-        ) : null}
+        <button
+          type="button"
+          className="button small"
+          onClick={authenticated ? logout : login}
+          disabled={!ready}
+        >
+          {ready ? (authenticated ? "Keluar" : "Masuk") : "Masuk"}
+        </button>
       </nav>
     </header>
   );
