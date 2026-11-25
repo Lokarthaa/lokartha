@@ -32,14 +32,11 @@ contracts:
       - event: AttestationRecorded
 chains:
   - id: 84532 # Base Sepolia
-    start_block: 0
+    start_block: 63469172 # deployment block
     contracts:
       - name: KoperasiPoolFactory
-        # TODO: replace with `koperasiPoolFactory` from
-        # contracts/deployments/84532.json after the contracts are deployed.
-        address: "0x0000000000000000000000000000000000000000"
+        address: "0x58142c5975d025d6981a609D9a9CfA9CE34127cB"
       - name: KoperasiPool
         address: null
       - name: AttestationRegistry
-        # TODO: replace with `attestationRegistry` from the deployments file.
-        address: "0x0000000000000000000000000000000000000000"
+        address: "0xd026CA008aAE1280cC304217FE9214F27079E74A"

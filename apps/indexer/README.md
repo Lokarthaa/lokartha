@@ -10,13 +10,10 @@ attestations:
 
 ## Deployment addresses
 
-`config.yaml` has placeholder addresses because the contracts are not deployed
-to Base Sepolia yet. After `forge script script/Deploy.s.sol --broadcast`,
-copy from `contracts/deployments/84532.json`:
-
-- `koperasiPoolFactory` into the `KoperasiPoolFactory` address on chain 84532;
-- `attestationRegistry` into the `AttestationRegistry` address;
-- set `start_block` to the deployment block.
+`config.yaml` holds the Base Sepolia addresses from
+`contracts/deployments/84532.json` and starts at the deployment block. After a
+redeploy, copy `koperasiPoolFactory` and `attestationRegistry` into it and set
+`start_block` to the new deployment block.
 
 `KoperasiPool` has no address on purpose: pools are EIP-1167 clones registered
 from `PoolCreated`.
