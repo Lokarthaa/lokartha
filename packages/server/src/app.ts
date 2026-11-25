@@ -19,6 +19,7 @@ import { membershipRoutes } from "./routes/memberships";
 import { proofRoutes } from "./routes/proofs";
 import { relayerJobRoutes } from "./routes/relayer-jobs";
 import { walletRoutes } from "./routes/wallet";
+import { webhookRoutes } from "./routes/webhooks";
 
 export interface AppDeps {
   config: ApiConfig;
@@ -50,6 +51,8 @@ export function createApp(deps: AppDeps): App {
     c.set("db", deps.db);
     await next();
   });
+  // Third-party callbacks authenticate by signature, not by a user token.
+  app.route("/", webhookRoutes({ config: deps.config, clock: deps.clock }));
   app.use(requireAuth(deps));
 
   app.route("/", meRoutes);
@@ -69,10 +72,7 @@ export function createApp(deps: AppDeps): App {
   app.route("/", assessmentRoutes(deps));
   app.route("/", creditReviewRoutes(deps));
   app.route("/", relayerJobRoutes);
-  app.route(
-    "/",
-    lendingRoutes({ clock: deps.clock, demoTools: deps.config.demoTools }),
-  );
+  app.route("/", lendingRoutes({ clock: deps.clock, config: deps.config }));
 
   app.notFound((c) => c.json({ error: "NOT_FOUND" }, 404));
   app.onError(handleError);

@@ -87,7 +87,14 @@ export function assessmentRoutes(deps: {
       // PRD §4.2: the score decides grade A and D at once; B and C wait for the koperasi.
       const loan = await ensureLoan(db, application, result, user.id);
       if (loan?.status === "awaiting_funding") {
-        await fundLoan(db, loan.id, clock.nowMs(), null);
+        await fundLoan(db, loan.id, clock.nowMs(), null, {
+          xendit: config.integrations.xendit
+            ? {
+                secretKey: config.integrations.xendit.secretKey,
+                columnKey: config.columnKey,
+              }
+            : undefined,
+        });
       }
       return c.json(result, created ? 201 : 200);
     })

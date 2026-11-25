@@ -1,4 +1,4 @@
-import { SignJWT } from "jose";
+import { createLocalJWKSet, exportJWK, importSPKI, SignJWT } from "jose";
 import { describe, expect, it, vi } from "vitest";
 import { fixedClock } from "../clock";
 import { logger } from "../logger";
@@ -140,5 +140,24 @@ describe("PrivyAuthVerifier", () => {
     } finally {
       info.mockRestore();
     }
+  });
+});
+
+describe("PrivyAuthVerifier with a key set", () => {
+  it("verifies against a JWKS, like Privy's published one", async () => {
+    const jwk = await exportJWK(
+      await importSPKI(testVerificationKeyPem, "ES256"),
+    );
+    const jwks = new PrivyAuthVerifier(
+      TEST_APP_ID,
+      createLocalJWKSet({ keys: [{ ...jwk, alg: "ES256" }] }),
+      fixedClock(TEST_NOW_MS),
+    );
+    expect(await jwks.verify(await signTestToken(DID))).toEqual({
+      privyDid: DID,
+    });
+    expect(
+      await jwks.verify(await signTestToken(DID, { aud: "another-app" })),
+    ).toBeNull();
   });
 });

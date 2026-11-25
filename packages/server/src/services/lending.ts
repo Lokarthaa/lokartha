@@ -20,6 +20,7 @@ import {
 } from "@lokartha/shared";
 import { and, asc, eq, sql, sum } from "drizzle-orm";
 import type { ApplicationRow } from "../auth/guards";
+import { decryptJson } from "../crypto";
 import type { Db } from "../db/client";
 import {
   applications,
@@ -33,11 +34,19 @@ import {
   loans,
   neobankAccounts,
   neobankTransactions,
+  payoutAccounts,
   seniorPoolLedger,
   seniorPositions,
   sftTokens,
+  xenditTransactions,
 } from "../db/schema";
 import { ApiError } from "../errors";
+import {
+  createPayout,
+  createQrisPayment,
+  type PayoutBank,
+  XenditError,
+} from "../integrations/xendit";
 import { audit } from "./audit";
 
 export type LoanRow = typeof loans.$inferSelect;
@@ -417,7 +426,13 @@ export type FundingResult =
       reason: "JUNIOR_CAPITAL_SHORT" | "SENIOR_LIQUIDITY_SHORT";
       needed: number;
       available: number;
-    };
+    }
+  | { funded: false; reason: "PAYOUT_ACCOUNT_MISSING" };
+
+/** How funded loans reach the borrower: the mock card, or a Xendit payout. */
+export interface FundingOptions {
+  xendit?: { secretKey: string; columnKey: Uint8Array } | undefined;
+}
 
 /**
  * Funds an approved financing (PRD §5.1, §6.1 steps 5–6): the koperasi's
@@ -430,8 +445,14 @@ export async function fundLoan(
   loanId: string,
   nowMs: number,
   actorUserId: string | null,
+  options: FundingOptions = {},
 ): Promise<FundingResult> {
-  return db.transaction(async (tx) => {
+  let payout: {
+    referenceId: string;
+    amount: number;
+    borrowerId: string;
+  } | null = null;
+  const result = await db.transaction(async (tx): Promise<FundingResult> => {
     const [loan] = await tx
       .select()
       .from(loans)
@@ -439,6 +460,13 @@ export async function fundLoan(
       .for("update");
     if (!loan) throw new ApiError(404, "NOT_FOUND");
     if (loan.status !== "awaiting_funding") return { funded: true };
+    if (options.xendit) {
+      const [account] = await tx
+        .select({ id: payoutAccounts.borrowerId })
+        .from(payoutAccounts)
+        .where(eq(payoutAccounts.borrowerId, loan.borrowerId));
+      if (!account) return { funded: false, reason: "PAYOUT_ACCOUNT_MISSING" };
+    }
 
     await lockKoperasiCapital(tx, loan.koperasiId);
     await lockSeniorPool(tx);
@@ -530,22 +558,201 @@ export async function fundLoan(
       .set({ status: "active", disbursedAt: now })
       .where(eq(loans.id, loan.id));
     await setApplicationStatus(tx, loan.applicationId, "active");
-    await moveNeobank(
-      tx,
-      application.borrowerUserId,
-      "disbursement",
-      loan.principal,
-      loan.id,
-      "Pencairan pinjaman",
-    );
     await event(tx, loan.id, "funded", actorUserId, null, {
       junior: loan.juniorAmount,
       senior: loan.seniorAmount,
     });
-    await event(tx, loan.id, "disbursed", actorUserId, null, {
-      amount: loan.principal,
-    });
+    if (options.xendit) {
+      // The payout is sent after this commits; its webhook marks it disbursed.
+      const referenceId = `payout-${loan.id}`;
+      await tx.insert(xenditTransactions).values({
+        kind: "payout",
+        loanId: loan.id,
+        referenceId,
+        amount: loan.principal,
+        status: "PENDING",
+      });
+      payout = {
+        referenceId,
+        amount: loan.principal,
+        borrowerId: loan.borrowerId,
+      };
+    } else {
+      await moveNeobank(
+        tx,
+        application.borrowerUserId,
+        "disbursement",
+        loan.principal,
+        loan.id,
+        "Pencairan pinjaman",
+      );
+      await event(tx, loan.id, "disbursed", actorUserId, null, {
+        amount: loan.principal,
+      });
+    }
     return { funded: true };
+  });
+  if (payout && options.xendit) {
+    await sendPayout(db, options.xendit, payout, nowMs);
+  }
+  return result;
+}
+
+async function sendPayout(
+  db: Db,
+  xendit: NonNullable<FundingOptions["xendit"]>,
+  payout: { referenceId: string; amount: number; borrowerId: string },
+  nowMs: number,
+): Promise<void> {
+  const [account] = await db
+    .select()
+    .from(payoutAccounts)
+    .where(eq(payoutAccounts.borrowerId, payout.borrowerId));
+  if (!account) return;
+  try {
+    const created = await createPayout(xendit.secretKey, {
+      referenceId: payout.referenceId,
+      amount: payout.amount,
+      bank: account.bankCode as PayoutBank,
+      accountNumber: decryptJson<string>(
+        xendit.columnKey,
+        account.accountNumberEnc,
+      ),
+      accountHolder: account.accountHolder,
+      description: "Pinjaman Lokartha",
+    });
+    await db
+      .update(xenditTransactions)
+      .set({
+        xenditId: created.id,
+        status: created.status,
+        updatedAt: new Date(nowMs),
+      })
+      .where(eq(xenditTransactions.referenceId, payout.referenceId));
+  } catch (error) {
+    const code = error instanceof XenditError ? error.code : "REQUEST_FAILED";
+    await settlePayout(db, {
+      referenceId: payout.referenceId,
+      status: "FAILED",
+      failureCode: code,
+      nowMs,
+    });
+  }
+}
+
+/** A payout status from Xendit (webhook or the create call). Idempotent. */
+export async function settlePayout(
+  db: Db,
+  input: {
+    referenceId: string;
+    status: string;
+    failureCode?: string | null;
+    nowMs: number;
+  },
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(xenditTransactions)
+      .where(
+        and(
+          eq(xenditTransactions.referenceId, input.referenceId),
+          eq(xenditTransactions.kind, "payout"),
+        ),
+      )
+      .for("update");
+    if (!row || row.status === "SUCCEEDED" || row.status === input.status)
+      return;
+    await tx
+      .update(xenditTransactions)
+      .set({
+        status: input.status,
+        failureCode: input.failureCode ?? null,
+        updatedAt: new Date(input.nowMs),
+      })
+      .where(eq(xenditTransactions.id, row.id));
+    if (input.status === "SUCCEEDED") {
+      await event(tx, row.loanId, "disbursed", null, "Ditransfer via Xendit", {
+        amount: row.amount,
+      });
+    } else if (
+      ["FAILED", "REJECTED", "REVERSED", "CANCELLED", "EXPIRED"].includes(
+        input.status,
+      )
+    ) {
+      await event(
+        tx,
+        row.loanId,
+        "payout_failed",
+        null,
+        input.failureCode ?? null,
+        {
+          status: input.status,
+        },
+      );
+    }
+  });
+}
+
+/** A dynamic QRIS code for paying `amount` of an active loan (PRD §7.1). */
+export async function createLoanQris(
+  db: Db,
+  secretKey: string,
+  input: { loanId: string; amount: number; nowMs: number },
+): Promise<{ referenceId: string; qrString: string; amount: number }> {
+  const owed = (await dueInstallments(db, input.loanId)).reduce(
+    (total, row) => total + owedOn(row),
+    0,
+  );
+  const amount = Math.min(input.amount, owed);
+  if (amount <= 0) throw new ApiError(409, "LOAN_NOT_ACTIVE");
+  const referenceId = `qris-${input.loanId}-${input.nowMs}`;
+  const qr = await createQrisPayment(secretKey, {
+    referenceId,
+    amount,
+    description: "Cicilan Lokartha",
+  });
+  await db.insert(xenditTransactions).values({
+    kind: "qris",
+    loanId: input.loanId,
+    referenceId,
+    xenditId: qr.paymentRequestId,
+    amount,
+    status: qr.status,
+    qrString: qr.qrString,
+  });
+  return { referenceId, qrString: qr.qrString, amount };
+}
+
+/** A captured QRIS payment (Xendit `payment.capture`): applied once, down the waterfall. */
+export async function settleQris(
+  db: Db,
+  input: { referenceId: string; amount: number; nowMs: number },
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(xenditTransactions)
+      .where(
+        and(
+          eq(xenditTransactions.referenceId, input.referenceId),
+          eq(xenditTransactions.kind, "qris"),
+        ),
+      )
+      .for("update");
+    if (!row || row.status === "SUCCEEDED") return;
+    await tx
+      .update(xenditTransactions)
+      .set({ status: "SUCCEEDED", updatedAt: new Date(input.nowMs) })
+      .where(eq(xenditTransactions.id, row.id));
+    const [loan] = await tx
+      .select()
+      .from(loans)
+      .where(eq(loans.id, row.loanId))
+      .for("update");
+    if (loan?.status === "active") {
+      await applyPayment(tx, loan, input.amount, "xendit_qris", input.nowMs);
+    }
   });
 }
 
@@ -554,6 +761,7 @@ export async function fundWaiting(
   db: Db,
   nowMs: number,
   koperasiId?: string,
+  options: FundingOptions = {},
 ): Promise<void> {
   const waiting = await db
     .select({ id: loans.id })
@@ -567,7 +775,7 @@ export async function fundWaiting(
         : eq(loans.status, "awaiting_funding"),
     )
     .orderBy(asc(loans.createdAt));
-  for (const { id } of waiting) await fundLoan(db, id, nowMs, null);
+  for (const { id } of waiting) await fundLoan(db, id, nowMs, null, options);
 }
 
 // ---------------------------------------------------------------- capital
@@ -715,7 +923,7 @@ async function applyPayment(
   tx: Db,
   loan: LoanRow,
   amount: number,
-  source: "neobank" | "qris_split",
+  source: "neobank" | "qris_split" | "xendit_qris",
   nowMs: number,
 ): Promise<number> {
   const rows = await dueInstallments(tx, loan.id);

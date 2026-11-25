@@ -17,6 +17,7 @@ import { fixedClock } from "../clock";
 import type { ApiConfig } from "../config";
 import type { Db } from "../db/client";
 import { koperasi, koperasiMembers, users } from "../db/schema";
+import { NO_INTEGRATIONS } from "../integrations/config";
 import type { App } from "../router";
 import {
   signTestToken,
@@ -48,6 +49,7 @@ export const testConfig: ApiConfig = {
   },
   allowUnsafeDbLogin: false,
   demoTools: true,
+  integrations: NO_INTEGRATIONS,
   // Inert: route tests that touch the chain override this with `testChain()`.
   chain: {
     rpcUrl: "http://127.0.0.1:1",

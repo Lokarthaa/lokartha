@@ -16,11 +16,14 @@ import { z } from "zod";
 import type { AppEnv } from "../auth/context";
 import {
   type ApplicationRow,
+  requireActiveBorrower,
   requireBorrowerOf,
   requireKoperasiRole,
   requireStaffOf,
 } from "../auth/guards";
 import type { Clock } from "../clock";
+import type { ApiConfig } from "../config";
+import { encryptJson } from "../crypto";
 import {
   applications,
   blacklist,
@@ -31,15 +34,24 @@ import {
   koperasi,
   koperasiCapital,
   loans,
+  payoutAccounts,
   seniorPoolLedger,
   seniorPositions,
+  xenditTransactions,
 } from "../db/schema";
 import { ApiError, NotFound } from "../errors";
 import { limitBody, parseBody, rateLimit } from "../http";
+import {
+  PAYOUT_BANKS,
+  type PayoutBank,
+  simulatePayment,
+} from "../integrations/xendit";
 import { type Context, Router } from "../router";
 import {
+  createLoanQris,
   decideLoan,
   ensureLoan,
+  type FundingOptions,
   fundLoan,
   fundWaiting,
   koperasiCapitalBalance,
@@ -144,6 +156,15 @@ const Legal = z.strictObject({
 });
 
 const Amount = z.strictObject({ amount: Rupiah });
+const PayoutAccount = z.strictObject({
+  koperasiId: z.uuid(),
+  bank: z.enum(Object.keys(PAYOUT_BANKS) as [PayoutBank, ...PayoutBank[]]),
+  accountNumber: z
+    .string()
+    .trim()
+    .regex(/^\d{7,17}$/),
+  accountHolder: z.string().trim().min(2).max(120),
+});
 const UsdcAmount = z.strictObject({
   amountUsdc: z.number().positive().max(10_000_000),
 });
@@ -206,9 +227,18 @@ function demoOnly(c: Context<AppEnv>, enabled: boolean): void {
  */
 export function lendingRoutes(deps: {
   clock: Clock;
-  demoTools: boolean;
+  config: ApiConfig;
 }): Router {
-  const { clock, demoTools } = deps;
+  const { clock, config } = deps;
+  const { demoTools, integrations } = config;
+  const funding: FundingOptions = {
+    xendit: integrations.xendit
+      ? {
+          secretKey: integrations.xendit.secretKey,
+          columnKey: config.columnKey,
+        }
+      : undefined,
+  };
   const limiter = rateLimit({
     key: (c) => c.var.user.id,
     max: 60,
@@ -228,8 +258,69 @@ export function lendingRoutes(deps: {
           qrisInstallmentBps: QRIS_INSTALLMENT_BPS,
           guarantors: { min: GUARANTORS_MIN, max: GUARANTORS_MAX },
           demoTools,
+          integrations: {
+            didit: integrations.didit !== null,
+            xendit: integrations.xendit !== null,
+            reclaim: Object.fromEntries(
+              (["bank", "qris", "payroll", "ideb"] as const).map((kind) => [
+                kind,
+                Boolean(integrations.reclaim?.providers[kind]),
+              ]),
+            ),
+          },
+          payoutBanks: Object.entries(PAYOUT_BANKS).map(([code, bank]) => ({
+            code,
+            name: bank.name,
+          })),
         }),
       )
+
+      // ------------------------------------------------ payout account (Xendit)
+      .get("/me/payout-account", limitBody(), async (c) => {
+        const borrower = await requireActiveBorrower(
+          c,
+          c.req.query("koperasiId"),
+        );
+        const [row] = await c.var.db
+          .select()
+          .from(payoutAccounts)
+          .where(eq(payoutAccounts.borrowerId, borrower.id));
+        return c.json(
+          row
+            ? {
+                bank: row.bankCode,
+                accountHolder: row.accountHolder,
+                accountLast4: row.accountLast4,
+              }
+            : null,
+        );
+      })
+      .post("/me/payout-account", limitBody(), async (c) => {
+        const body = await parseBody(c, PayoutAccount);
+        const borrower = await requireActiveBorrower(c, body.koperasiId);
+        const values = {
+          bankCode: body.bank,
+          accountHolder: body.accountHolder,
+          accountNumberEnc: encryptJson(config.columnKey, body.accountNumber),
+          accountLast4: body.accountNumber.slice(-4),
+          updatedAt: new Date(clock.nowMs()),
+        };
+        await c.var.db
+          .insert(payoutAccounts)
+          .values({ borrowerId: borrower.id, ...values })
+          .onConflictDoUpdate({
+            target: payoutAccounts.borrowerId,
+            set: values,
+          });
+        // A loan waiting only for this account can go out now.
+        await fundWaiting(
+          c.var.db,
+          clock.nowMs(),
+          borrower.koperasiId,
+          funding,
+        );
+        return c.json({ ok: true });
+      })
 
       // ------------------------------------------------ borrower legality
       .get("/me/business-legal", limitBody(), async (c) => {
@@ -335,7 +426,13 @@ export function lendingRoutes(deps: {
             c.var.user.id,
           );
           if (loan?.status === "awaiting_funding") {
-            await fundLoan(c.var.db, loan.id, clock.nowMs(), c.var.user.id);
+            await fundLoan(
+              c.var.db,
+              loan.id,
+              clock.nowMs(),
+              c.var.user.id,
+              funding,
+            );
           }
         }
         return c.json({ verified: true });
@@ -359,7 +456,7 @@ export function lendingRoutes(deps: {
               (await ensureLoan(c.var.db, application, score, c.var.user.id)) ??
               undefined;
             if (loan?.status === "awaiting_funding") {
-              await fundLoan(c.var.db, loan.id, clock.nowMs(), null);
+              await fundLoan(c.var.db, loan.id, clock.nowMs(), null, funding);
               [loan] = await c.var.db
                 .select()
                 .from(loans)
@@ -421,6 +518,38 @@ export function lendingRoutes(deps: {
       })
 
       // ------------------------------------------------ koperasi
+      .post("/loans/:id/qris", limitBody(), limiter, async (c) => {
+        const xendit = integrations.xendit;
+        if (!xendit) throw new ApiError(409, "PAYMENT_PROVIDER_DISABLED");
+        const loan = await loanOr404(c, c.req.param("id"));
+        const { role } = await viewerOf(c, loan);
+        if (role !== "borrower") throw new NotFound();
+        if (loan.status !== "active")
+          throw new ApiError(409, "LOAN_NOT_ACTIVE");
+        const { amount } = await parseBody(c, Amount);
+        return c.json(
+          await createLoanQris(c.var.db, xendit.secretKey, {
+            loanId: loan.id,
+            amount,
+            nowMs: clock.nowMs(),
+          }),
+          201,
+        );
+      })
+      .post("/demo/qris/:reference/simulate", limitBody(), async (c) => {
+        demoOnly(c, demoTools);
+        const xendit = integrations.xendit;
+        if (!xendit) throw new NotFound();
+        const [row] = await c.var.db
+          .select()
+          .from(xenditTransactions)
+          .where(eq(xenditTransactions.referenceId, c.req.param("reference")));
+        if (!row?.xenditId || row.kind !== "qris") throw new NotFound();
+        const loan = await loanOr404(c, row.loanId);
+        await viewerOf(c, loan);
+        await simulatePayment(xendit.secretKey, row.xenditId, row.amount);
+        return c.json({ ok: true });
+      })
       .post("/loans/:id/decision", limitBody(), async (c) => {
         const loan = await loanOr404(c, c.req.param("id"));
         const { role } = await viewerOf(c, loan);
@@ -433,11 +562,17 @@ export function lendingRoutes(deps: {
           note: body.note,
           checks: body.checks,
         });
-        const funding =
+        const result =
           body.decision === "approve"
-            ? await fundLoan(c.var.db, loan.id, clock.nowMs(), c.var.user.id)
+            ? await fundLoan(
+                c.var.db,
+                loan.id,
+                clock.nowMs(),
+                c.var.user.id,
+                funding,
+              )
             : null;
-        return c.json({ funding });
+        return c.json({ funding: result });
       })
       .post("/loans/:id/fund", limitBody(), async (c) => {
         const loan = await loanOr404(c, c.req.param("id"));
@@ -446,7 +581,13 @@ export function lendingRoutes(deps: {
           throw new NotFound();
         }
         return c.json(
-          await fundLoan(c.var.db, loan.id, clock.nowMs(), c.var.user.id),
+          await fundLoan(
+            c.var.db,
+            loan.id,
+            clock.nowMs(),
+            c.var.user.id,
+            funding,
+          ),
         );
       })
       .post("/loans/:id/actions", limitBody(), async (c) => {
@@ -541,7 +682,7 @@ export function lendingRoutes(deps: {
           amount,
         });
         if (kind === "deposit")
-          await fundWaiting(c.var.db, clock.nowMs(), koperasiId);
+          await fundWaiting(c.var.db, clock.nowMs(), koperasiId, funding);
         return c.json({ balance });
       })
 
@@ -645,7 +786,7 @@ export function lendingRoutes(deps: {
         const amount = Math.round(amountUsdc * IDR_PER_USDC);
         if (kind === "deposit") {
           await seniorDeposit(c.var.db, c.var.user.id, amount);
-          await fundWaiting(c.var.db, clock.nowMs());
+          await fundWaiting(c.var.db, clock.nowMs(), undefined, funding);
         } else {
           await seniorWithdraw(c.var.db, c.var.user.id, amount);
         }

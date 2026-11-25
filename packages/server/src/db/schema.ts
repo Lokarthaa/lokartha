@@ -41,6 +41,7 @@ export const LOAN_EVENT_KINDS = [
   "restructure",
   "default",
   "repaid",
+  "payout_failed",
 ] as const;
 export const CAPITAL_KINDS = [
   "deposit",
@@ -809,3 +810,42 @@ export const blacklist = pgTable("blacklist", {
   reason: text("reason").notNull(),
   reportedAt: at("reported_at").notNull().defaultNow(),
 });
+
+/** The bank account a loan is paid out to via Xendit. The number is encrypted. */
+export const payoutAccounts = pgTable("payout_accounts", {
+  borrowerId: uuid("borrower_id")
+    .primaryKey()
+    .references(() => borrowers.id),
+  bankCode: text("bank_code").notNull(),
+  accountHolder: text("account_holder").notNull(),
+  accountNumberEnc: text("account_number_enc").notNull(),
+  /** Last four digits, for display. */
+  accountLast4: text("account_last4").notNull(),
+  updatedAt: at("updated_at").notNull().defaultNow(),
+});
+
+export const XENDIT_KINDS = ["payout", "qris"] as const;
+
+/** Xendit payouts (disbursements) and QRIS payment requests (repayments). */
+export const xenditTransactions = pgTable(
+  "xendit_transactions",
+  {
+    id: id(),
+    kind: text("kind").notNull(),
+    loanId: uuid("loan_id")
+      .notNull()
+      .references(() => loans.id),
+    referenceId: text("reference_id").notNull().unique(),
+    xenditId: text("xendit_id"),
+    amount: money("amount").notNull(),
+    status: text("status").notNull(),
+    qrString: text("qr_string"),
+    failureCode: text("failure_code"),
+    createdAt: createdAt(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check("xendit_transactions_kind_check", inList("kind", XENDIT_KINDS)),
+    index("xendit_transactions_loan_idx").on(t.loanId),
+  ],
+);

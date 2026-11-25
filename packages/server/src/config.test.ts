@@ -50,20 +50,20 @@ const VALID_ENV = {
 };
 
 describe("loadConfig", () => {
+  it("leaves the Privy verification key optional", () => {
+    const { PRIVY_VERIFICATION_KEY: _key, ...rest } = VALID_ENV;
+    expect(loadConfig(rest).privyVerificationKey).toBeUndefined();
+  });
+
   it("names every missing required variable", () => {
     expect(() => loadConfig({})).toThrow(
       new RegExp(
         [
           "DATABASE_URL",
           "PRIVY_APP_ID",
-          "PRIVY_VERIFICATION_KEY",
           "NULLIFIER_HMAC_KEY",
           "ACCOUNT_FINGERPRINT_HMAC_KEY",
           "COLUMN_ENCRYPTION_KEY",
-          "DEV_WITNESS_BANK_ADDRESS",
-          "DEV_WITNESS_QRIS_ADDRESS",
-          "DEV_WITNESS_HR_ADDRESS",
-          "DEV_WITNESS_IDEB_ADDRESS",
           "CHAIN_RPC_URL",
           "CHAIN_ID",
           "DEPLOYMENTS_FILE",
@@ -75,6 +75,23 @@ describe("loadConfig", () => {
         ].join("[\\s\\S]*"),
       ),
     );
+  });
+
+  it("leaves the demo witness addresses optional", () => {
+    const {
+      DEV_WITNESS_BANK_ADDRESS: _bank,
+      DEV_WITNESS_QRIS_ADDRESS: _qris,
+      DEV_WITNESS_HR_ADDRESS: _hr,
+      DEV_WITNESS_IDEB_ADDRESS: _ideb,
+      ...rest
+    } = VALID_ENV;
+    const config = loadConfig(rest);
+    expect(config.devWitnesses).toEqual({
+      bank: undefined,
+      qris: undefined,
+      payroll: undefined,
+      ideb: undefined,
+    });
   });
 
   it("applies defaults and parses optional lists", () => {

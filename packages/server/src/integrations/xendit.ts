@@ -1,0 +1,152 @@
+import { timingSafeEqual } from "node:crypto";
+
+const BASE = "https://api.xendit.co";
+const TIMEOUT_MS = 15_000;
+const PAYMENTS_API_VERSION = "2024-11-11";
+
+/**
+ * Indonesian banks a borrower can be paid out to, with their Xendit channel
+ * codes for local payouts (BI-FAST/RTGS). Xendit documents local payouts on
+ * the channel-code API, not the v3 cross-border routing fields.
+ */
+export const PAYOUT_BANKS = {
+  BCA: { name: "BCA", channel: "ID_BCA" },
+  BRI: { name: "BRI", channel: "ID_BRI" },
+  MANDIRI: { name: "Mandiri", channel: "ID_MANDIRI" },
+  BNI: { name: "BNI", channel: "ID_BNI" },
+  PERMATA: { name: "Permata", channel: "ID_PERMATA" },
+  CIMB: { name: "CIMB Niaga", channel: "ID_CIMB" },
+  BSI: { name: "BSI", channel: "ID_BSI" },
+} as const;
+export type PayoutBank = keyof typeof PAYOUT_BANKS;
+
+export class XenditError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super(`xendit answered ${status} ${code}`);
+    this.name = "XenditError";
+  }
+}
+
+async function call<T>(
+  secretKey: string,
+  path: string,
+  init: { method?: string; body?: unknown; headers?: Record<string, string> },
+): Promise<T> {
+  const response = await fetch(`${BASE}${path}`, {
+    method: init.method ?? "POST",
+    headers: {
+      // Basic auth: the secret key is the username, the password is empty.
+      Authorization: `Basic ${Buffer.from(`${secretKey}:`).toString("base64")}`,
+      "Content-Type": "application/json",
+      ...init.headers,
+    },
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => null)) as {
+      error_code?: string;
+    } | null;
+    throw new XenditError(response.status, payload?.error_code ?? "UNKNOWN");
+  }
+  return (await response.json()) as T;
+}
+
+/**
+ * Pays a loan out to the borrower's Indonesian bank account with the local
+ * channel-code API (`POST /v2/payouts`), the documented BI-FAST/RTGS route.
+ * The reference id is also the idempotency key, so a retry never pays twice.
+ * For IDR the amount is whole Rupiah.
+ */
+export function createPayout(
+  secretKey: string,
+  input: {
+    referenceId: string;
+    amount: number;
+    bank: PayoutBank;
+    accountNumber: string;
+    accountHolder: string;
+    description: string;
+  },
+): Promise<{ id: string; status: string }> {
+  return call(secretKey, "/v2/payouts", {
+    headers: { "idempotency-key": input.referenceId },
+    body: {
+      reference_id: input.referenceId,
+      channel_code: PAYOUT_BANKS[input.bank].channel,
+      channel_properties: {
+        account_number: input.accountNumber,
+        account_holder_name: input.accountHolder,
+      },
+      amount: input.amount,
+      currency: "IDR",
+      description: input.description.slice(0, 100),
+    },
+  });
+}
+
+interface PaymentRequest {
+  payment_request_id: string;
+  status: string;
+  actions?: Array<{ type: string; descriptor: string; value: string }>;
+}
+
+/** A dynamic QRIS code for one repayment (Payments API v3, channel QRIS). */
+export async function createQrisPayment(
+  secretKey: string,
+  input: { referenceId: string; amount: number; description: string },
+): Promise<{ paymentRequestId: string; qrString: string; status: string }> {
+  const created = await call<PaymentRequest>(
+    secretKey,
+    "/v3/payment_requests",
+    {
+      headers: { "api-version": PAYMENTS_API_VERSION },
+      body: {
+        reference_id: input.referenceId,
+        type: "PAY",
+        country: "ID",
+        currency: "IDR",
+        request_amount: input.amount,
+        capture_method: "AUTOMATIC",
+        channel_code: "QRIS",
+        description: input.description,
+      },
+    },
+  );
+  const qr = created.actions?.find(
+    (action) => action.descriptor === "QR_STRING",
+  );
+  if (!qr) throw new XenditError(502, "NO_QR_STRING");
+  return {
+    paymentRequestId: created.payment_request_id,
+    qrString: qr.value,
+    status: created.status,
+  };
+}
+
+/** Test mode only: pays a payment request as if a customer scanned it. */
+export function simulatePayment(
+  secretKey: string,
+  paymentRequestId: string,
+  amount: number,
+): Promise<unknown> {
+  return call(
+    secretKey,
+    `/v3/payment_requests/${encodeURIComponent(paymentRequestId)}/simulate`,
+    { headers: { "api-version": PAYMENTS_API_VERSION }, body: { amount } },
+  );
+}
+
+/** Xendit signs nothing: a webhook is genuine when it carries our callback token. */
+export function verifyXenditToken(
+  expected: string,
+  given: string | undefined,
+): boolean {
+  if (!given) return false;
+  const a = Buffer.from(expected);
+  const b = Buffer.from(given);
+  return a.length === b.length && timingSafeEqual(a, b);
+}

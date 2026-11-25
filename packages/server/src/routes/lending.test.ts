@@ -1,23 +1,16 @@
-import {
-  generatePersona,
-  type IcsResult,
-  PERSONA_APPLICATION_DATE,
-  type PersonaData,
-  type PersonaId,
-  type SourceKind,
-} from "@lokartha/shared";
-import { and, eq } from "drizzle-orm";
+import type { IcsResult } from "@lokartha/shared";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { applications, blacklist, borrowers } from "../db/schema";
+import { applications, blacklist } from "../db/schema";
 import { ensureLoan } from "../services/lending";
 import {
   type SeededKoperasi,
-  seedBorrowerMember,
   seedKoperasi,
   type TestApp,
   testApp,
 } from "../test/app";
-import { DEV_WITNESSES, signProof } from "../test/proofs";
+import { type Enrolled, enroll, json, score } from "../test/lending";
+import { DEV_WITNESSES } from "../test/proofs";
 
 let t: TestApp;
 beforeAll(async () => {
@@ -32,129 +25,6 @@ beforeEach(async () => {
 
 const INVESTOR = "did:privy:investor";
 const WARUNG = "did:privy:warung";
-
-const consentBody = (
-  kind: "cashflow_scoring" | "credit_history_review",
-  sources: string[],
-) => ({
-  kind,
-  textVersion: "2026-11-v1",
-  scope: { sources, periodDays: 90, purpose: kind, retentionDays: 365 },
-});
-
-function png(): File {
-  const bytes = new Uint8Array(1024);
-  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  return new File([bytes], "a.png", { type: "image/png" });
-}
-
-interface Enrolled {
-  did: string;
-  persona: PersonaData;
-  applicantRef: string;
-  applicationId: string;
-  applicationRef: string;
-}
-
-async function json<T = Record<string, unknown>>(
-  response: Response,
-): Promise<T> {
-  return (await response.json()) as T;
-}
-
-async function enroll(
-  koperasi: SeededKoperasi,
-  did: string,
-  personaId: PersonaId,
-  application: {
-    amount: number;
-    tenorWeeks: number;
-    segment?: "micro" | "small";
-    tenorDays?: number;
-  },
-): Promise<Enrolled> {
-  await seedBorrowerMember(t, koperasi.koperasiId, koperasi.managerDid, did);
-  for (const body of [
-    consentBody("cashflow_scoring", ["bank", "qris", "payroll"]),
-    consentBody("credit_history_review", ["ideb"]),
-  ]) {
-    const response = await t.call(did, "POST", "/consents", {
-      ...body,
-      koperasiId: koperasi.koperasiId,
-    });
-    if (response.status !== 201) throw new Error("consent seed failed");
-  }
-  const form = new FormData();
-  form.set("ktp", png());
-  form.set("selfie", png());
-  form.set("fixtureId", personaId);
-  form.set("koperasiId", koperasi.koperasiId);
-  const kyc = await t.callForm(did, "POST", "/kyc", form);
-  if (![200, 201].includes(kyc.status)) throw new Error("kyc seed failed");
-
-  const userId = await t.userId(did);
-  const [borrower] = await t.db
-    .select()
-    .from(borrowers)
-    .where(
-      and(
-        eq(borrowers.userId, userId),
-        eq(borrowers.koperasiId, koperasi.koperasiId),
-      ),
-    );
-  if (!borrower) throw new Error("no borrower");
-  // Inserted directly: POST /applications also needs a pool on chain.
-  const [row] = await t.db
-    .insert(applications)
-    .values({
-      borrowerId: borrower.id,
-      koperasiId: koperasi.koperasiId,
-      applicationRef: `app-ref-${Math.random().toString(36).slice(2, 12)}`,
-      amount: application.amount,
-      tenorWeeks: application.tenorWeeks,
-      segment: application.segment ?? "micro",
-      tenorDays: application.tenorDays ?? null,
-      purpose: "stok barang",
-      applicationDate: PERSONA_APPLICATION_DATE,
-      status: "submitted",
-    })
-    .returning();
-  if (!row) throw new Error("no application");
-  return {
-    did,
-    persona: generatePersona(personaId),
-    applicantRef: borrower.applicantRef,
-    applicationId: row.id,
-    applicationRef: row.applicationRef,
-  };
-}
-
-async function prove(enrolled: Enrolled, kind: SourceKind): Promise<void> {
-  const proof = await signProof(enrolled.persona, kind, {
-    applicationRef: enrolled.applicationRef,
-    applicantRef: enrolled.applicantRef,
-  });
-  const response = await t.call(
-    enrolled.did,
-    "POST",
-    `/applications/${enrolled.applicationId}/proofs`,
-    { proof },
-  );
-  if (response.status !== 201) throw new Error(`proof seed failed: ${kind}`);
-}
-
-async function score(enrolled: Enrolled): Promise<{ grade: string }> {
-  const { persona } = enrolled;
-  await prove(enrolled, "bank");
-  if (persona.qris) await prove(enrolled, "qris");
-  if (persona.payroll) await prove(enrolled, "payroll");
-  await prove(enrolled, "ideb");
-  const base = `/applications/${enrolled.applicationId}`;
-  await t.call(enrolled.did, "POST", `${base}/features`);
-  const response = await t.call(enrolled.did, "POST", `${base}/scores`);
-  if (response.status !== 201) throw new Error("score seed failed");
-  return json(response);
-}
 
 interface LoanView {
   id: string;
@@ -198,12 +68,12 @@ describe("grade A: automatic approval, tranche funding and repayment", () => {
   it("funds at once, mints the SFT, disburses to the card and repays down the waterfall", async () => {
     const koperasi = await seedKoperasi(t, "alpha");
     await capitalize(koperasi);
-    const enrolled = await enroll(koperasi, WARUNG, "warung_qris_lancar", {
+    const enrolled = await enroll(t, koperasi, WARUNG, "warung_qris_lancar", {
       amount: 2_000_000,
       tenorWeeks: 4,
       tenorDays: 28,
     });
-    expect((await score(enrolled)).grade).toBe("A");
+    expect((await score(t, enrolled)).grade).toBe("A");
 
     const { loan } = await financing(enrolled);
     expect(loan).toMatchObject({
@@ -250,11 +120,11 @@ describe("grade A: automatic approval, tranche funding and repayment", () => {
     await t.call(INVESTOR, "POST", "/senior-pool/deposit", {
       amountUsdc: 5_000,
     });
-    const enrolled = await enroll(koperasi, WARUNG, "warung_qris_lancar", {
+    const enrolled = await enroll(t, koperasi, WARUNG, "warung_qris_lancar", {
       amount: 2_000_000,
       tenorWeeks: 4,
     });
-    await score(enrolled);
+    await score(t, enrolled);
     expect((await financing(enrolled)).loan?.status).toBe("awaiting_funding");
     await t.call(
       koperasi.managerDid,
@@ -270,11 +140,11 @@ describe("grade B and C: koperasi decision", () => {
   it("needs the second-source check for B before the officer can approve", async () => {
     const koperasi = await seedKoperasi(t, "alpha");
     await capitalize(koperasi);
-    const enrolled = await enroll(koperasi, WARUNG, "warung_tanpa_qris", {
+    const enrolled = await enroll(t, koperasi, WARUNG, "warung_tanpa_qris", {
       amount: 2_000_000,
       tenorWeeks: 4,
     });
-    expect((await score(enrolled)).grade).toBe("B");
+    expect((await score(t, enrolled)).grade).toBe("B");
     const loan = (await financing(enrolled)).loan;
     expect(loan?.status).toBe("under_review");
 
@@ -301,11 +171,11 @@ describe("grade B and C: koperasi decision", () => {
   it("needs group liability or a resurvey for C", async () => {
     const koperasi = await seedKoperasi(t, "alpha");
     await capitalize(koperasi);
-    const enrolled = await enroll(koperasi, WARUNG, "warung_celah_10_hari", {
+    const enrolled = await enroll(t, koperasi, WARUNG, "warung_celah_10_hari", {
       amount: 2_000_000,
       tenorWeeks: 4,
     });
-    const graded = await score(enrolled);
+    const graded = await score(t, enrolled);
     const loan = (await financing(enrolled)).loan;
     if (graded.grade !== "C" || loan?.status !== "under_review") return;
     const path = `/loans/${loan.id}/decision`;
@@ -325,7 +195,7 @@ describe("grade B and C: koperasi decision", () => {
 
   it("rejects grade D automatically", async () => {
     const koperasi = await seedKoperasi(t, "alpha");
-    const enrolled = await enroll(koperasi, WARUNG, "warung_qris_lancar", {
+    const enrolled = await enroll(t, koperasi, WARUNG, "warung_qris_lancar", {
       amount: 2_000_000,
       tenorWeeks: 4,
     });
@@ -350,11 +220,11 @@ describe("default resolution", () => {
   it("escalates by days past due, reschedules, then defaults with junior first-loss", async () => {
     const koperasi = await seedKoperasi(t, "alpha");
     await capitalize(koperasi);
-    const enrolled = await enroll(koperasi, WARUNG, "warung_qris_lancar", {
+    const enrolled = await enroll(t, koperasi, WARUNG, "warung_qris_lancar", {
       amount: 2_000_000,
       tenorWeeks: 4,
     });
-    await score(enrolled);
+    await score(t, enrolled);
     const loanId = (await financing(enrolled)).loan?.id;
     const act = (did: string, body: unknown) =>
       t.call(did, "POST", `/loans/${loanId}/actions`, body);
@@ -423,13 +293,13 @@ describe("small segment invoice financing", () => {
     await t.call(INVESTOR, "POST", "/senior-pool/deposit", {
       amountUsdc: 10_000,
     });
-    const enrolled = await enroll(koperasi, WARUNG, "warung_qris_lancar", {
+    const enrolled = await enroll(t, koperasi, WARUNG, "warung_qris_lancar", {
       amount: 28_000_000,
       tenorWeeks: 9,
       segment: "small",
       tenorDays: 60,
     });
-    await score(enrolled);
+    await score(t, enrolled);
     expect((await financing(enrolled)).loan).toBeNull();
 
     const base = `/applications/${enrolled.applicationId}`;

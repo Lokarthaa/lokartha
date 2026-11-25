@@ -3,6 +3,10 @@ import { z } from "zod";
 import { type ChainConfig, SENDERS } from "./chain/config";
 import { readDeployments } from "./chain/deployments";
 import { isAnvilDevKey, LOCAL_CHAIN_ID } from "./chain/dev-keys";
+import {
+  type IntegrationsConfig,
+  loadIntegrations,
+} from "./integrations/config";
 
 export type WitnessKind = "bank" | "qris" | "payroll" | "ideb";
 
@@ -11,7 +15,8 @@ export interface ApiConfig {
   /** Connection for the restricted `lokartha_ics` role, when it differs from `databaseUrl`. */
   databaseUrlIcs?: string;
   privyAppId: string;
-  privyVerificationKey: string;
+  /** PEM of the Privy verification key; absent means Privy's published key set. */
+  privyVerificationKey?: string;
   /** Privy DIDs granted admin access. */
   adminPrivyDids: string[];
   /** HMAC-SHA256 key (32 bytes) deriving proof nullifiers. */
@@ -20,12 +25,13 @@ export interface ApiConfig {
   fingerprintKey: Uint8Array;
   /** AES-256-GCM key (32 bytes) for column encryption. */
   columnKey: Uint8Array;
-  /** Witness addresses whose dev proofs are accepted, per source. */
-  devWitnesses: Record<WitnessKind, Address>;
+  /** Witness addresses whose dev proofs are accepted, per source; a missing one rejects demo proofs. */
+  devWitnesses: Record<WitnessKind, Address | undefined>;
   /** Local development only: start even when the database login is a superuser or can edit `audit_log`. */
   allowUnsafeDbLogin: boolean;
   /** Demo-only endpoints (moving a loan schedule back in time). Never in production. */
   demoTools: boolean;
+  integrations: IntegrationsConfig;
   chain: ChainConfig;
   /** How often the relayer looks for queued jobs, in milliseconds. */
   relayerPollMs: number;
@@ -37,14 +43,9 @@ const KEY_BYTES = 32;
 const REQUIRED_VARIABLES = [
   "DATABASE_URL",
   "PRIVY_APP_ID",
-  "PRIVY_VERIFICATION_KEY",
   "NULLIFIER_HMAC_KEY",
   "ACCOUNT_FINGERPRINT_HMAC_KEY",
   "COLUMN_ENCRYPTION_KEY",
-  "DEV_WITNESS_BANK_ADDRESS",
-  "DEV_WITNESS_QRIS_ADDRESS",
-  "DEV_WITNESS_HR_ADDRESS",
-  "DEV_WITNESS_IDEB_ADDRESS",
   "CHAIN_RPC_URL",
   "CHAIN_ID",
   "DEPLOYMENTS_FILE",
@@ -105,15 +106,15 @@ const EnvSchema = z.object({
   DATABASE_URL: z.string().min(1),
   DATABASE_URL_ICS: z.string().min(1).optional(),
   PRIVY_APP_ID: z.string().min(1),
-  PRIVY_VERIFICATION_KEY: z.string().min(1),
+  PRIVY_VERIFICATION_KEY: z.string().min(1).optional(),
   ADMIN_PRIVY_DIDS: List,
   NULLIFIER_HMAC_KEY: KeyBytes,
   ACCOUNT_FINGERPRINT_HMAC_KEY: KeyBytes,
   COLUMN_ENCRYPTION_KEY: KeyBytes,
-  DEV_WITNESS_BANK_ADDRESS: WitnessAddress,
-  DEV_WITNESS_QRIS_ADDRESS: WitnessAddress,
-  DEV_WITNESS_HR_ADDRESS: WitnessAddress,
-  DEV_WITNESS_IDEB_ADDRESS: WitnessAddress,
+  DEV_WITNESS_BANK_ADDRESS: WitnessAddress.optional(),
+  DEV_WITNESS_QRIS_ADDRESS: WitnessAddress.optional(),
+  DEV_WITNESS_HR_ADDRESS: WitnessAddress.optional(),
+  DEV_WITNESS_IDEB_ADDRESS: WitnessAddress.optional(),
   ALLOW_UNSAFE_DB_LOGIN: z.string().optional(),
   LENDING_DEMO_TOOLS: z.string().optional(),
   CHAIN_RPC_URL: z.url({ message: "must be a URL" }),
@@ -278,5 +279,6 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
       deployments,
     },
     relayerPollMs: values.RELAYER_POLL_MS,
+    integrations: loadIntegrations(env),
   };
 }

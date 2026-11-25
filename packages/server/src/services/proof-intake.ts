@@ -136,10 +136,10 @@ export async function intakeProof(
     nowS,
     maxAgeS: deps.maxAgeS ?? DEFAULT_MAX_AGE_S,
     trustedWitnesses: {
-      bank: [trusted.bank],
-      qris: [trusted.qris],
-      payroll: [trusted.payroll],
-      ideb: [trusted.ideb],
+      bank: trusted.bank ? [trusted.bank] : [],
+      qris: trusted.qris ? [trusted.qris] : [],
+      payroll: trusted.payroll ? [trusted.payroll] : [],
+      ideb: trusted.ideb ? [trusted.ideb] : [],
     },
     month: body.month,
   });

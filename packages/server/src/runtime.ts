@@ -1,6 +1,6 @@
 import { FixtureEkyc } from "./adapters/ekyc";
 import { createApp } from "./app";
-import { PrivyAuthVerifier } from "./auth/verifier";
+import { PrivyAuthVerifier, privyJwks } from "./auth/verifier";
 import { systemClock } from "./clock";
 import { type ApiConfig, loadConfig } from "./config";
 import { createDb, type Db } from "./db/client";
@@ -20,7 +20,7 @@ async function boot(): Promise<Runtime> {
   const config = loadConfig(process.env);
   const auth = new PrivyAuthVerifier(
     config.privyAppId,
-    config.privyVerificationKey,
+    config.privyVerificationKey ?? privyJwks(config.privyAppId),
     systemClock,
   );
   await auth.ready();
