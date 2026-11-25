@@ -471,6 +471,10 @@ describe.skipIf(skip)("relayer", () => {
     return { ...clients, public: publicClient };
   }
 
+  /** The node answers a send before the block is mined, even with automine. */
+  const waitMined = (hash: Hex) =>
+    clients.public.waitForTransactionReceipt({ hash, pollingInterval: 50 });
+
   /** A broadcast that reaches the node and then fails, as a dropped connection would. */
   const broadcastThenFail = (): ChainClients =>
     proxied({
@@ -559,6 +563,7 @@ describe.skipIf(skip)("relayer", () => {
       expect(row.rawTx).toMatch(/^0x/);
       expect(keccak256(row.rawTx as Hex)).toBe(row.txHash);
       expect(row.nonce).toBeTypeOf("number");
+      await waitMined(row.txHash as Hex);
       expect(await sentByRelayer()).toBe(before + 1);
       const { txHash, rawTx, nonce } = row;
 
@@ -836,11 +841,13 @@ describe.skipIf(skip)("relayer", () => {
       await drain(depsWith({ clients: broadcastLost() }));
       const stored = await jobRow(job.id);
       expect(stored.status).toBe("sending");
-      await clients.wallets.relayer.sendTransaction({
-        to: chain.deployments.roles.bridge,
-        value: 1n,
-        nonce: stored.nonce as number,
-      });
+      await waitMined(
+        await clients.wallets.relayer.sendTransaction({
+          to: chain.deployments.roles.bridge,
+          value: 1n,
+          nonce: stored.nonce as number,
+        }),
+      );
       return stored;
     }
 
@@ -1076,6 +1083,7 @@ describe.skipIf(skip)("relayer", () => {
       const job = await enqueue(t.db, await validJob("stale-mark"));
       await drain(depsWith({ clients: broadcastThenFail() }));
       const mined = await jobRow(job.id);
+      await waitMined(mined.txHash as Hex);
       // An earlier drain marked it taken, from a node that had not caught up.
       await t.db
         .update(relayerJobs)

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import {
   type Address,
+  createPublicClient,
   createWalletClient,
   defineChain,
   getAddress,
@@ -298,18 +299,24 @@ export async function seedPool(
   );
   if (prepared.status !== 200) throw new Error("pool preparation failed");
   const tx = (await prepared.json()) as { to: Address; data: Hex };
+  const testChain = defineChain({
+    id: chain.deployments.chainId,
+    name: "test",
+    nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+    rpcUrls: { default: { http: [chain.rpcUrl] } },
+  });
   const wallet = createWalletClient({
     account: privateKeyToAccount(chain.keys.admin),
-    chain: defineChain({
-      id: chain.deployments.chainId,
-      name: "test",
-      nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
-      rpcUrls: { default: { http: [chain.rpcUrl] } },
-    }),
+    chain: testChain,
     transport: http(chain.rpcUrl),
   });
-  // The test chain mines on every transaction, so the receipt is there already.
   const hash = await wallet.sendTransaction({ to: tx.to, data: tx.data });
+  // The node answers the send before the block is mined, even with automine.
+  await createPublicClient({
+    chain: testChain,
+    transport: http(chain.rpcUrl),
+    pollingInterval: 50,
+  }).waitForTransactionReceipt({ hash });
   const confirmed = await t.call(
     ADMIN_DID,
     "POST",
