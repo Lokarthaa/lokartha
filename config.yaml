@@ -1,0 +1,45 @@
+# yaml-language-server: $schema=./node_modules/envio/evm.schema.json
+name: lokartha-indexer
+description: Lokartha pool creation, loan lifecycle and attestations on Base Sepolia.
+# Entities and effect caches are per-chain (Envio v3 default for multichain safety).
+disable_default_cross_chain: true
+# 0x-prefixed hex values are typed as `Hex`, not plain `string`.
+strict_hex_type: true
+contracts:
+  - name: KoperasiPoolFactory
+    abi_file_path: abis/KoperasiPoolFactory.json
+    events:
+      - event: PoolCreated
+  # Pools are created as EIP-1167 clones, so their addresses are registered
+  # dynamically from PoolCreated and have no static address on the chain.
+  - name: KoperasiPool
+    abi_file_path: abis/KoperasiPool.json
+    events:
+      - event: LoanSubmitted
+      - event: LoanApproved
+      - event: LoanDisbursed
+      - event: LoanRepaid
+      - event: LoanFullyRepaid
+      - event: LoanRejected
+      - event: LoanDefaulted
+      - event: LoanRestructured
+      - event: LoanWrittenDown
+      - event: ReviewStarted
+      - event: TermsConfirmed
+  - name: AttestationRegistry
+    abi_file_path: abis/AttestationRegistry.json
+    events:
+      - event: AttestationRecorded
+chains:
+  - id: 84532 # Base Sepolia
+    start_block: 0
+    contracts:
+      - name: KoperasiPoolFactory
+        # TODO: replace with `koperasiPoolFactory` from
+        # contracts/deployments/84532.json after the contracts are deployed.
+        address: "0x0000000000000000000000000000000000000000"
+      - name: KoperasiPool
+        address: null
+      - name: AttestationRegistry
+        # TODO: replace with `attestationRegistry` from the deployments file.
+        address: "0x0000000000000000000000000000000000000000"
