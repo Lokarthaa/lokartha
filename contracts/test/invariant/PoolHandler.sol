@@ -1826,9 +1826,12 @@ contract PoolHandler is Fixture {
     // =============================================================================================
 
     function _call(address actor, address target, bytes memory data) internal returns (bool ok, bytes4 sel) {
+        _collect();
         vm.prank(actor);
         bytes memory ret;
         (ok, ret) = target.call(data);
+        // Foundry also records the logs of a call that reverted; on chain they never happened, so drop them.
+        if (!ok) vm.getRecordedLogs();
         if (!ok && ret.length >= 4) sel = bytes4(ret);
     }
 
