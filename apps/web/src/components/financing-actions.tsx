@@ -358,7 +358,7 @@ function Escalation({
             })
           }
         >
-          Kirim pengingat WhatsApp (T1)
+          Catat pengingat WhatsApp, tiruan (T1)
         </button>
         <button
           type="button"

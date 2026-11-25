@@ -43,7 +43,7 @@ const grades = [
     "C",
     "50–64",
     "12% / tahun",
-    "Tanggung renteng 3–5 anggota atau survei ulang",
+    "Khusus mikro: tanggung renteng 3–5 anggota atau survei ulang",
   ],
   ["D", "< 50", "–", "Ditolak"],
 ];

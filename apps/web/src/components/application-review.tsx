@@ -78,7 +78,10 @@ function Review({ id }: { id: string }) {
         <BackLink />
         <h1>{formatRupiah(application.amount)}</h1>
         <p className="lead">
-          {application.purpose} · {application.tenorWeeks} minggu
+          {application.purpose} ·{" "}
+          {application.segment === "small"
+            ? `${application.tenorDays ?? application.tenorWeeks * 7} hari`
+            : `${application.tenorWeeks} minggu`}
         </p>
       </header>
 
@@ -207,7 +210,9 @@ function OfficerReview({ application }: { application: ApplicationView }) {
 
   return (
     <>
-      {score ? <ScoreSection score={score} /> : null}
+      {score ? (
+        <ScoreSection score={score} small={application.segment === "small"} />
+      ) : null}
       {review ? (
         <CreditReviewSection applicationId={application.id} review={review} />
       ) : null}
@@ -216,7 +221,8 @@ function OfficerReview({ application }: { application: ApplicationView }) {
   );
 }
 
-function ScoreSection({ score }: { score: ScoreView }) {
+/** The ICS limit and term are micro-only; a small business is sized from its invoice. */
+function ScoreSection({ score, small }: { score: ScoreView; small: boolean }) {
   return (
     <>
       <section className="panel wide" aria-labelledby="score">
@@ -239,9 +245,19 @@ function ScoreSection({ score }: { score: ScoreView }) {
             {score.confidenceBand.label})
           </dd>
           <dt>Plafon</dt>
-          <dd>{score.limit > 0 ? formatRupiah(score.limit) : "Tidak ada"}</dd>
-          <dt>Tenor</dt>
-          <dd>{score.limit > 0 ? `${score.termWeeks} minggu` : "–"}</dd>
+          <dd>
+            {small
+              ? "70% nilai faktur, lihat bagian Pembiayaan"
+              : score.limit > 0
+                ? formatRupiah(score.limit)
+                : "Tidak ada"}
+          </dd>
+          {small ? null : (
+            <>
+              <dt>Tenor</dt>
+              <dd>{score.limit > 0 ? `${score.termWeeks} minggu` : "–"}</dd>
+            </>
+          )}
           <dt>Rekomendasi</dt>
           <dd>
             {RECOMMENDATION_LABEL[score.recommendation] ?? score.recommendation}

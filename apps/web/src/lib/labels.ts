@@ -81,7 +81,7 @@ export const EVENT_LABEL: Record<string, string> = {
   funded: "Didanai (Junior + Senior)",
   disbursed: "Dicairkan ke kartu",
   payment: "Pembayaran",
-  reminder: "Pengingat WhatsApp",
+  reminder: "Pengingat WhatsApp (tiruan)",
   field_visit: "Kunjungan lapangan",
   reschedule: "Rescheduling",
   recondition: "Reconditioning",

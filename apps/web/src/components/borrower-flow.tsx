@@ -378,6 +378,18 @@ function BorrowerJourney() {
         />
       ) : null}
 
+      {chosen && data.consents.length > 0 ? (
+        <ActiveConsents
+          consents={data.consents}
+          busy={busy}
+          onRevoke={(id) =>
+            run(`revoke:${id}`, async () => {
+              await call(`/consents/${id}`, { method: "DELETE" });
+            })
+          }
+        />
+      ) : null}
+
       {canApply && chosen ? (
         <ApplicationForm
           busy={busy === "application"}
@@ -406,6 +418,12 @@ function BorrowerJourney() {
 
       {chosen && !integrations.xendit ? (
         <NeobankPanel busy={busy} run={run} />
+      ) : null}
+      {chosen &&
+      integrations.xendit &&
+      data.params.demoTools &&
+      loan?.status === "active" ? (
+        <NeobankPanel busy={busy} run={run} splitOnly />
       ) : null}
 
       <p className="muted small">
@@ -902,6 +920,51 @@ function ConsentForm({
   );
 }
 
+const CONSENT_LABEL: Record<string, string> = {
+  cashflow_scoring: "Pemakaian data arus kas",
+  credit_history_review: "Pengecekan riwayat kredit",
+};
+
+/** Granted consents, each revocable at any time (UU PDP, §8.3). */
+function ActiveConsents({
+  consents,
+  busy,
+  onRevoke,
+}: {
+  consents: ConsentView[];
+  busy: string | null;
+  onRevoke: (id: string) => void;
+}) {
+  return (
+    <details className="panel wide">
+      <summary>
+        <strong>Persetujuan data aktif</strong>{" "}
+        <span className="muted">· {consents.length}</span>
+      </summary>
+      <ul className="reasons">
+        {consents.map((consent) => (
+          <li key={consent.id}>
+            {CONSENT_LABEL[consent.kind] ?? consent.kind} · diberikan{" "}
+            {formatDateIso(consent.grantedAt)}{" "}
+            <button
+              type="button"
+              className="button small"
+              disabled={busy !== null}
+              onClick={() => onRevoke(consent.id)}
+            >
+              {busy === `revoke:${consent.id}` ? "Mencabut…" : "Cabut"}
+            </button>
+          </li>
+        ))}
+      </ul>
+      <p className="muted small">
+        Setelah dicabut, datamu tidak dipakai untuk penilaian baru sampai kamu
+        menyetujuinya lagi.
+      </p>
+    </details>
+  );
+}
+
 function ApplicationForm({
   busy,
   onSubmit,
@@ -929,7 +992,10 @@ function ApplicationForm({
     () =>
       amountError
         ? null
-        : (["A", "B", "C"] as const).map((grade) => ({
+        : (segment === "micro"
+            ? (["A", "B", "C"] as const)
+            : (["A", "B"] as const)
+          ).map((grade) => ({
             grade,
             ...simulate(segment, principal, grade, tenorDays),
           })),
@@ -1041,8 +1107,10 @@ function ApplicationForm({
               </tbody>
             </table>
             <p className="muted">
-              Grade ditentukan dari verifikasi arus kas. A disetujui otomatis; B
-              dan C ditinjau koperasi; D ditolak.
+              Grade ditentukan dari verifikasi arus kas. A disetujui otomatis;{" "}
+              {segment === "micro"
+                ? "B dan C ditinjau koperasi; D ditolak."
+                : "B ditinjau koperasi; C (khusus usaha mikro) dan D ditolak."}
             </p>
           </div>
         ) : null}
@@ -1620,8 +1688,19 @@ function PayForm({
   );
 }
 
-/** Mock neobank virtual card (PRD §3.4) with the QRIS revenue split (§7.1). */
-function NeobankPanel({ busy, run }: { busy: string | null; run: Run }) {
+/**
+ * Mock neobank virtual card (PRD §3.4) with the QRIS revenue split (§7.1).
+ * `splitOnly` keeps just the split simulation, for when money moves via Xendit.
+ */
+function NeobankPanel({
+  busy,
+  run,
+  splitOnly = false,
+}: {
+  busy: string | null;
+  run: Run;
+  splitOnly?: boolean;
+}) {
   const call = useApi();
   const [card, setCard] = useState<NeobankView | null>(null);
   const [sale, setSale] = useState("500000");
@@ -1648,7 +1727,11 @@ function NeobankPanel({ busy, run }: { busy: string | null; run: Run }) {
   if (!card) return null;
   return (
     <section className="panel wide">
-      <h2>Kartu virtual Neobank (tiruan)</h2>
+      <h2>
+        {splitOnly
+          ? "Simulasi potong otomatis QRIS (demo)"
+          : "Kartu virtual Neobank (tiruan)"}
+      </h2>
       <div className="card-face">
         <span>No. rekening {card.accountNumber}</span>
         <strong>{formatRupiah(card.balance)}</strong>
@@ -1686,30 +1769,32 @@ function NeobankPanel({ busy, run }: { busy: string | null; run: Run }) {
             Terima pembayaran QRIS
           </button>
         </form>
-        <form
-          className="form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            act("topup", async () => {
-              await call("/neobank/topup", {
-                body: { amount: Number(topup.replace(/\D/g, "")) },
+        {splitOnly ? null : (
+          <form
+            className="form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              act("topup", async () => {
+                await call("/neobank/topup", {
+                  body: { amount: Number(topup.replace(/\D/g, "")) },
+                });
+                setNote(null);
               });
-              setNote(null);
-            });
-          }}
-        >
-          <label>
-            Setor tunai (Rp)
-            <input
-              inputMode="numeric"
-              value={topup}
-              onChange={(e) => setTopup(e.target.value)}
-            />
-          </label>
-          <button type="submit" className="button" disabled={busy !== null}>
-            Setor
-          </button>
-        </form>
+            }}
+          >
+            <label>
+              Setor tunai (Rp)
+              <input
+                inputMode="numeric"
+                value={topup}
+                onChange={(e) => setTopup(e.target.value)}
+              />
+            </label>
+            <button type="submit" className="button" disabled={busy !== null}>
+              Setor
+            </button>
+          </form>
+        )}
       </div>
       {note ? <p className="notice">{note}</p> : null}
       {card.transactions.length > 0 ? (
