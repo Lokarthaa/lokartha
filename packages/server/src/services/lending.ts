@@ -281,9 +281,11 @@ export async function ensureLoan(
         ? "Pemohon ada di daftar hitam."
         : score.grade === "D"
           ? "Peringkat D: ditolak otomatis."
-          : sizing.blocker
-            ? "Plafon di bawah batas minimum segmen."
-            : null;
+          : score.grade === "C" && segment !== "micro"
+            ? "Peringkat C hanya untuk segmen mikro."
+            : sizing.blocker
+              ? "Plafon di bawah batas minimum segmen."
+              : null;
     const { junior, senior } = splitTranches(
       sizing.principal,
       params.juniorBps,

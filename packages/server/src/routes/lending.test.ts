@@ -193,6 +193,51 @@ describe("grade B and C: koperasi decision", () => {
     expect(three.status).toBe(200);
   });
 
+  it("offers C to the micro segment only (§4.2)", async () => {
+    const koperasi = await seedKoperasi(t, "alpha");
+    const gradeC = {
+      grade: "C",
+      confidenceBand: { lower: 20_000_000, upper: 22_000_000, label: "sedang" },
+    } as unknown as IcsResult;
+    const financingFor = async (did: string, segment: "micro" | "small") => {
+      const enrolled = await enroll(t, koperasi, did, "warung_qris_lancar", {
+        amount: segment === "small" ? 28_000_000 : 2_000_000,
+        tenorWeeks: segment === "small" ? 9 : 4,
+        segment,
+        tenorDays: segment === "small" ? 60 : 28,
+      });
+      if (segment === "small") {
+        const base = `/applications/${enrolled.applicationId}`;
+        await t.call(did, "POST", `${base}/invoice`, {
+          number: "INV-2026-002",
+          offTaker: "PT Distributor Ritel",
+          amount: 40_000_000,
+          issueDate: "2026-11-01",
+          dueDays: 60,
+        });
+        await t.call(did, "POST", `${base}/invoice/verify`);
+      }
+      const [application] = await t.db
+        .select()
+        .from(applications)
+        .where(eq(applications.id, enrolled.applicationId));
+      if (!application) throw new Error("no application");
+      await ensureLoan(t.db, application, gradeC, await t.userId(did));
+      return (await financing(enrolled)).loan;
+    };
+
+    expect(await financingFor("did:privy:toko", "small")).toMatchObject({
+      status: "rejected",
+      grade: "C",
+      decisionMode: "auto",
+      decisionNote: "Peringkat C hanya untuk segmen mikro.",
+    });
+    expect(await financingFor(WARUNG, "micro")).toMatchObject({
+      status: "under_review",
+      grade: "C",
+    });
+  });
+
   it("rejects grade D automatically", async () => {
     const koperasi = await seedKoperasi(t, "alpha");
     const enrolled = await enroll(t, koperasi, WARUNG, "warung_qris_lancar", {
