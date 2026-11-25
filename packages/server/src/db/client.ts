@@ -12,9 +12,13 @@ export type Db = PgDatabase<PgQueryResultHKT, typeof schema>;
 /** The transaction handle passed to `Db.transaction` callbacks. */
 export type DbTransaction = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
-/** Open a postgres.js connection pool for `url` and wrap it in Drizzle. */
+/**
+ * Open a postgres.js connection pool for `url` and wrap it in Drizzle.
+ * `prepare: false` keeps the driver compatible with a transaction-mode pooler
+ * (Supabase port 6543), where prepared statements cannot outlive a transaction.
+ */
 export function createDb(url: string): Db {
-  return drizzle(postgres(url), { schema });
+  return drizzle(postgres(url, { prepare: false }), { schema });
 }
 
 export { schema };

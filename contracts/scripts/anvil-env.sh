@@ -2,7 +2,7 @@
 # Source this file to export the role keys of the local anvil chain, derived
 # from anvil's well-known mnemonic. Testnet-only keys: never use them anywhere
 # that holds value. One derivation serves the deploy script, the demo script,
-# `api:dev:local` and the API test chain, so they cannot drift apart.
+# `dev:local` and the API test chain, so they cannot drift apart.
 #
 # Mnemonic indexes: 0 deployer, 1 relayer, 2 attestor, 3 scorer, 4 bridge,
 # 10 role admin (address only).

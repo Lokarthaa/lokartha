@@ -6,7 +6,7 @@ const MIGRATIONS_FOLDER = fileURLToPath(
 );
 
 /**
- * Apply pending migrations from `supabase/migrations`. Safe to call repeatedly:
+ * Apply `supabase/migrations` to a test database. Safe to call repeatedly:
  * Drizzle's journal table makes already-applied migrations a no-op.
  */
 export async function migrate(db: Db): Promise<void> {

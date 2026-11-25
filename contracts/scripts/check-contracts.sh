@@ -6,7 +6,7 @@ if ! command -v forge >/dev/null 2>&1; then
   exit 1
 fi
 
-cd "$(dirname "$0")/../contracts"
+cd "$(dirname "$0")/.."
 forge fmt --check
 forge build
 forge test

@@ -176,7 +176,7 @@ function listeningUrl(child: ChildProcess): Promise<string> {
 export const REPO_ROOT = join(import.meta.dirname, "..", "..", "..", "..");
 
 /**
- * Runs `. scripts/anvil-env.sh` and returns the variables it exports, so the
+ * Runs `. contracts/scripts/anvil-env.sh` and returns the variables it exports, so the
  * test chain and `contracts:deploy:local` share one key derivation.
  */
 export async function anvilEnv(): Promise<Record<string, string>> {
@@ -188,7 +188,7 @@ export async function anvilEnv(): Promise<Record<string, string>> {
     "SCORER_PRIVATE_KEY",
     "BRIDGE_PRIVATE_KEY",
   ];
-  const script = `. scripts/anvil-env.sh && printf '%s\\n' ${names.map((n) => `"$${n}"`).join(" ")}`;
+  const script = `. contracts/scripts/anvil-env.sh && printf '%s\\n' ${names.map((n) => `"$${n}"`).join(" ")}`;
   const { stdout } = await run("bash", ["-c", script], { cwd: REPO_ROOT });
   const values = stdout.trimEnd().split("\n");
   return Object.fromEntries(names.map((name, i) => [name, values[i] ?? ""]));

@@ -81,7 +81,7 @@ async function deployContracts(rpcUrl: string): Promise<string> {
       "bash",
       [
         "-c",
-        '. scripts/anvil-env.sh && cd contracts && forge script script/Deploy.s.sol --rpc-url "$1" --broadcast',
+        '. contracts/scripts/anvil-env.sh && cd contracts && forge script script/Deploy.s.sol --rpc-url "$1" --broadcast',
         "bash",
         rpcUrl,
       ],

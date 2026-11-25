@@ -39,3 +39,6 @@ GEMINI.md
 
 # Next.js generated
 next-env.d.ts
+
+# Local code-graph index
+.codegraph/
