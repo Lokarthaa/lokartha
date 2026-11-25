@@ -119,13 +119,16 @@ export {
 } from "./personas";
 export {
   BindingRef,
+  type BoundClaim,
   buildContext,
+  checkBoundClaim,
   claimIdentifier,
   DEFAULT_MAX_AGE_S,
   type DevProof,
   DevProofSchema,
   DevProofVerifier,
   MAX_FUTURE_SKEW_S,
+  type ParsedClaim,
   PROVIDERS,
   type ProofExpectation,
   type ProofRejectReason,

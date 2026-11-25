@@ -95,7 +95,7 @@ const ContextMessage = z.object({
 });
 const ClaimParameters = z.object({ url: z.string() });
 
-interface ParsedClaim {
+export interface ParsedClaim {
   applicationRef: string;
   applicantRef: string;
   data: string;
@@ -301,46 +301,76 @@ export class DevProofVerifier implements ProofVerifier {
       return reject("UNTRUSTED_WITNESS");
     }
 
-    if (
-      !sameBinding(expect.applicationRef, claim.applicationRef) ||
-      !sameMonth(expect.month, claim.month)
-    ) {
-      return reject("WRONG_APPLICATION");
-    }
-    if (!sameBinding(expect.applicantRef, claim.applicantRef)) {
-      return reject("WRONG_APPLICANT");
-    }
-
-    const { timestampS } = claimData;
-    const maxAgeS = expect.maxAgeS ?? DEFAULT_MAX_AGE_S;
-    // Fail closed on a clock or age limit that cannot be trusted.
-    if (
-      !Number.isSafeInteger(expect.nowS) ||
-      !Number.isFinite(maxAgeS) ||
-      maxAgeS <= 0 ||
-      expect.nowS - timestampS > maxAgeS
-    ) {
-      return reject("STALE");
-    }
-    if (timestampS - expect.nowS > MAX_FUTURE_SKEW_S) {
-      return reject("FUTURE_TIMESTAMP");
-    }
-
-    const source = parseSource(kind, claim.data);
-    if (source === null) return reject("MALFORMED_DATA");
-    if (claim.month !== null && !datesInMonth(source, claim.month)) {
-      return reject("MALFORMED_DATA");
-    }
-    if (!isComplete(source, claim.month)) return reject("INCOMPLETE");
-
-    return {
-      ok: true,
-      source,
-      claimIdentifier: claimData.identifier,
-      accountFingerprint: accountFingerprintOf(source),
-      month: claim.month,
-      witness: signer,
-      timestampS,
-    };
+    return checkBoundClaim(
+      {
+        kind,
+        claim,
+        timestampS: claimData.timestampS,
+        claimIdentifier: claimData.identifier,
+        witness: signer,
+      },
+      expect,
+    );
   }
+}
+
+/** A claim whose signature a verifier has already checked. */
+export interface BoundClaim {
+  kind: SourceKind;
+  claim: ParsedClaim;
+  timestampS: number;
+  claimIdentifier: Hex;
+  witness: Address;
+}
+
+/**
+ * The checks after the signature, shared by every verifier: the proof is
+ * bound to this application and applicant, fresh, and carries complete,
+ * well-formed data of its kind.
+ */
+export function checkBoundClaim(
+  input: BoundClaim,
+  expect: ProofExpectation,
+): VerifyResult {
+  const { kind, claim, timestampS } = input;
+  if (
+    !sameBinding(expect.applicationRef, claim.applicationRef) ||
+    !sameMonth(expect.month, claim.month)
+  ) {
+    return reject("WRONG_APPLICATION");
+  }
+  if (!sameBinding(expect.applicantRef, claim.applicantRef)) {
+    return reject("WRONG_APPLICANT");
+  }
+
+  const maxAgeS = expect.maxAgeS ?? DEFAULT_MAX_AGE_S;
+  // Fail closed on a clock or age limit that cannot be trusted.
+  if (
+    !Number.isSafeInteger(expect.nowS) ||
+    !Number.isFinite(maxAgeS) ||
+    maxAgeS <= 0 ||
+    expect.nowS - timestampS > maxAgeS
+  ) {
+    return reject("STALE");
+  }
+  if (timestampS - expect.nowS > MAX_FUTURE_SKEW_S) {
+    return reject("FUTURE_TIMESTAMP");
+  }
+
+  const source = parseSource(kind, claim.data);
+  if (source === null) return reject("MALFORMED_DATA");
+  if (claim.month !== null && !datesInMonth(source, claim.month)) {
+    return reject("MALFORMED_DATA");
+  }
+  if (!isComplete(source, claim.month)) return reject("INCOMPLETE");
+
+  return {
+    ok: true,
+    source,
+    claimIdentifier: input.claimIdentifier,
+    accountFingerprint: accountFingerprintOf(source),
+    month: claim.month,
+    witness: input.witness,
+    timestampS,
+  };
 }
