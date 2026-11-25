@@ -22,6 +22,18 @@ const config: NextConfig = {
   reactStrictMode: true,
   transpilePackages: ["@lokartha/shared", "@lokartha/server"],
   serverExternalPackages: ["postgres", "@electric-sql/pglite"],
+  // In demo mode the mock bank, QRIS, payroll and iDeb sites are served through this origin, so one
+  // public URL reaches them too: a Reclaim provider must be able to open them from outside.
+  rewrites: async () => {
+    const sources = process.env.DEMO_SOURCES_URL?.replace(/\/+$/, "");
+    if (!sources || process.env.LENDING_DEMO_TOOLS !== "true") return [];
+    return [
+      {
+        source: "/:service(bank|qris|hr|ideb)/:path*",
+        destination: `${sources}/:service/:path*`,
+      },
+    ];
+  },
 };
 
 export default config;
