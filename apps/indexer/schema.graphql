@@ -1,0 +1,38 @@
+# One row per koperasi pool created by the factory.
+type Pool {
+  id: ID! # pool address
+  koperasiRef: String!
+  governance: String!
+  createdBlock: BigInt!
+  txHash: String!
+}
+
+# One row per loan id, updated by each lifecycle event of its pool.
+type Loan {
+  id: ID! # bytes32 loanId
+  pool: String! @index
+  status: String! @index
+  principal: BigInt
+  totalDue: BigInt
+  aprBps: Int
+  termWeeks: Int
+  isOverride: Boolean
+  repaidAmount: BigInt!
+  submittedBlock: BigInt!
+  approvedBlock: BigInt
+  disbursedBlock: BigInt
+  closedBlock: BigInt
+  lastEventBlock: BigInt!
+}
+
+# One row per on-chain attestation of verified evidence.
+type Attestation {
+  id: ID! # tx hash + log index
+  applicationRef: String! @index
+  commitment: String!
+  periodEnd: BigInt!
+  verifierKind: Int!
+  registry: String! @index
+  blockNumber: BigInt!
+  txHash: String!
+}
