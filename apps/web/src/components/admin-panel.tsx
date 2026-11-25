@@ -77,8 +77,8 @@ function AdminHome() {
         <h2>Akses ditolak</h2>
         <p className="muted">
           Halaman ini khusus admin Lokartha. Tambahkan DID Privy-mu ke{" "}
-          <code>ADMIN_PRIVY_DIDS</code> di <code>.env</code> API, lalu restart
-          API. ID akun Lokartha-mu:
+          <code>ADMIN_PRIVY_DIDS</code> di <code>.env.local</code>, lalu restart
+          aplikasi. ID akun Lokartha-mu:
         </p>
         <code>{me.id}</code>
       </section>
