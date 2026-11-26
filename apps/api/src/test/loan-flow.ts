@@ -23,6 +23,7 @@ import type { ApiConfig } from "../config";
 import { applications, borrowers } from "../db/schema";
 import { drain } from "../relayer/drain";
 import { createHandlerRegistry } from "../relayer/handlers";
+import type { JobKind } from "../relayer/jobs";
 import { registerJobHandlers } from "../relayer/register";
 import {
   ADMIN_DID,
@@ -153,6 +154,8 @@ export interface LoanFlow {
   /** A KYC-verified member of the pool's koperasi with a submitted application. */
   apply(setup: PoolSetup, slug: string): Promise<Applied>;
   drainRaw(): ReturnType<typeof drain>;
+  /** Drains until the handler of `stopAfter` has run: the jobs that follow it stay queued. */
+  drainUntil(stopAfter: JobKind): ReturnType<typeof drain>;
   /** Blocks a transaction needs on top of it before the relayer confirms its job (1 at first). */
   setConfirmations(blocks: number): void;
   /** Mine empty blocks on the test chain. */
@@ -353,6 +356,27 @@ export async function createLoanFlow(
       clients: live,
       clock: fixedClock(FLOW_NOW_MS),
       handlers,
+      receiptPollMs: 50,
+      confirmations,
+    });
+  }
+
+  function drainUntil(stopAfter: JobKind): ReturnType<typeof drain> {
+    const handlers = createHandlerRegistry();
+    registerJobHandlers(handlers, chain.deployments, fixedClock(FLOW_NOW_MS));
+    const stop = new AbortController();
+    const inner = handlers.get(stopAfter);
+    if (!inner) throw new Error(`no handler for ${stopAfter}`);
+    handlers.set(stopAfter, async (tx, job, receipt) => {
+      await inner(tx, job, receipt);
+      stop.abort();
+    });
+    return drain({
+      db: t.db,
+      clients: live,
+      clock: fixedClock(FLOW_NOW_MS),
+      handlers,
+      signal: stop.signal,
       receiptPollMs: 50,
       confirmations,
     });
@@ -690,6 +714,7 @@ export async function createLoanFlow(
     provision,
     apply,
     drainRaw,
+    drainUntil,
     setConfirmations: (blocks) => {
       confirmations = blocks;
     },

@@ -27,6 +27,7 @@ import {
 import {
   auditLog,
   fiatDeposits,
+  fiatLedger,
   koperasi,
   notificationsOutbox,
   reconciliationAlarms,
@@ -171,6 +172,60 @@ describe.skipIf(skip)(
       await flow.clients.public.waitForTransactionReceipt({ hash });
     }
 
+    /**
+     * A withdrawal of the pool that is signed and due, its burn held back by a
+     * stuck earlier job of the bridge: it waits in `paying_out`.
+     */
+    async function payingOut(
+      s: PoolSetup,
+    ): Promise<{ id: string; blockerId: string }> {
+      const base = `/koperasi/${s.koperasiId}/withdrawals`;
+      const requested = await flow.t.call(s.managerDid, "POST", base, {
+        amount: AMOUNT,
+      });
+      expect(requested.status).toBe(201);
+      const { id } = await json<{ id: string }>(requested);
+      for (const [did, key] of [
+        [s.managerDid, s.managerKey],
+        [s.supervisorDid, s.supervisorKey],
+      ] as [string, Hex][]) {
+        const prepared = await flow.t.call(
+          did,
+          "POST",
+          `${base}/${id}/prepare`,
+        );
+        expect(prepared.status).toBe(200);
+        const body = await json<PreparedBody>(prepared);
+        const signed = await flow.t.call(did, "POST", `${base}/${id}/sign`, {
+          nonce: body.nonce,
+          signature: await signRaw(key, body),
+        });
+        expect(signed.status).toBe(202);
+      }
+      await flow.drainAll();
+      await flow.advanceDays(2);
+      const blocker = await enqueue(flow.t.db, {
+        kind: "burnFrom",
+        idempotencyKey: "rec-wd-blocker",
+        sender: "bridge",
+        address: chain.deployments.mockIdrx,
+        abi: "mockIdrx",
+        functionName: "burnFrom",
+        args: [s.pool, s.pool, 1n, keccak256(stringToBytes("b"))],
+      });
+      await flow.t.admin
+        .update(relayerJobs)
+        .set({ status: "failed" })
+        .where(eq(relayerJobs.id, blocker.id));
+      await sweepDeadlines({
+        db: flow.t.db,
+        client: flow.clients.public,
+        clock: flow.t.clock,
+      });
+      await flow.drainAll();
+      return { id, blockerId: blocker.id };
+    }
+
     describe("the balance of the pool against the escrow", () => {
       it("is ok on a clean day, and the same day run again updates its row", async () => {
         const s = await funded();
@@ -274,50 +329,7 @@ describe.skipIf(skip)(
         // The relayer says that the bridge is held back, as it should.
         vi.spyOn(logger, "error").mockImplementation(() => undefined);
         const s = await funded();
-        const base = `/koperasi/${s.koperasiId}/withdrawals`;
-        const requested = await flow.t.call(s.managerDid, "POST", base, {
-          amount: AMOUNT,
-        });
-        expect(requested.status).toBe(201);
-        const { id } = await json<{ id: string }>(requested);
-        for (const [did, key] of [
-          [s.managerDid, s.managerKey],
-          [s.supervisorDid, s.supervisorKey],
-        ] as [string, Hex][]) {
-          const prepared = await flow.t.call(
-            did,
-            "POST",
-            `${base}/${id}/prepare`,
-          );
-          expect(prepared.status).toBe(200);
-          const body = await json<PreparedBody>(prepared);
-          const signed = await flow.t.call(did, "POST", `${base}/${id}/sign`, {
-            nonce: body.nonce,
-            signature: await signRaw(key, body),
-          });
-          expect(signed.status).toBe(202);
-        }
-        await flow.drainAll();
-        await flow.advanceDays(2);
-        const blocker = await enqueue(flow.t.db, {
-          kind: "burnFrom",
-          idempotencyKey: "rec-wd-blocker",
-          sender: "bridge",
-          address: chain.deployments.mockIdrx,
-          abi: "mockIdrx",
-          functionName: "burnFrom",
-          args: [s.pool, s.pool, 1n, keccak256(stringToBytes("b"))],
-        });
-        await flow.t.admin
-          .update(relayerJobs)
-          .set({ status: "failed" })
-          .where(eq(relayerJobs.id, blocker.id));
-        await sweepDeadlines({
-          db: flow.t.db,
-          client: flow.clients.public,
-          clock: flow.t.clock,
-        });
-        await flow.drainAll();
+        const { id, blockerId } = await payingOut(s);
         const [waiting] = await flow.t.db
           .select()
           .from(withdrawals)
@@ -335,7 +347,7 @@ describe.skipIf(skip)(
         await flow.t.admin
           .update(relayerJobs)
           .set({ status: "reverted" })
-          .where(eq(relayerJobs.id, blocker.id));
+          .where(eq(relayerJobs.id, blockerId));
         await flow.drainAll();
         expect(
           (
@@ -352,6 +364,56 @@ describe.skipIf(skip)(
           escrowUnits: toUnits(CASH - AMOUNT).toString(),
         });
         expect(await alarmsOf(s)).toEqual([]);
+      });
+
+      it("opens no alarm while a withdrawal's burn reverts, is retried and confirms", async () => {
+        // The relayer says that the bridge is held back, as it should.
+        vi.spyOn(logger, "error").mockImplementation(() => undefined);
+        const s = await funded();
+        const { id, blockerId } = await payingOut(s);
+        const [waiting] = await flow.t.db
+          .select()
+          .from(withdrawals)
+          .where(eq(withdrawals.id, id));
+        await flow.t.admin
+          .update(relayerJobs)
+          .set({ status: "reverted", lastError: "TransactionReverted" })
+          .where(
+            and(
+              eq(relayerJobs.id, waiting?.burnJobId ?? ""),
+              eq(relayerJobs.kind, "burnFrom"),
+            ),
+          );
+        await flow.t.admin
+          .update(relayerJobs)
+          .set({ status: "reverted" })
+          .where(eq(relayerJobs.id, blockerId));
+        // Reverted, not yet confirmed: the tokens are still counted at the off-ramp.
+        expect(await runOf(s)).toMatchObject({
+          status: "ok",
+          inFlightUnits: toUnits(AMOUNT).toString(),
+          differenceUnits: "0",
+        });
+
+        const retried = await flow.t.call(
+          ADMIN_DID,
+          "POST",
+          `/admin/withdrawals/${id}/retry-burn`,
+        );
+        expect(retried.status).toBe(202);
+        expect(await runOf(s)).toMatchObject({
+          status: "ok",
+          inFlightUnits: toUnits(AMOUNT).toString(),
+        });
+        await flow.drainAll();
+        expect(await runOf(s)).toMatchObject({
+          status: "ok",
+          poolUnits: toUnits(CASH - AMOUNT).toString(),
+          inFlightUnits: "0",
+          escrowUnits: toUnits(CASH - AMOUNT).toString(),
+        });
+        expect(await alarmsOf(s)).toEqual([]);
+        await assertLedgerConsistent(flow.t.db);
       });
 
       it("opens an escrow_mismatch alarm once, and tells each signer of it once", async () => {
@@ -704,6 +766,75 @@ describe.skipIf(skip)(
           qrisGapUnits: "0",
         });
         expect(await alarmsOf(applied)).toHaveLength(1);
+      });
+
+      it("lets a burn that reverted be retried after a split was booked, with no alarm", async () => {
+        // The relayer says that the bridge is held back, as it should.
+        vi.spyOn(logger, "error").mockImplementation(() => undefined);
+        const { applied, principal } = await flow.approvedLoan("rec-retry");
+        const agreed = await flow.t.call(
+          applied.did,
+          "POST",
+          flow.appPath(applied, "/terms"),
+          { agree: true, askedForOtherFees: false },
+        );
+        expect(agreed.status).toBe(202);
+        // Everything up to the disbursement; its burn is left queued.
+        await flow.drainUntil("disburse");
+        expect(await flow.dbStatus(applied)).toBe("active");
+        const [burn] = await flow.t.db
+          .select()
+          .from(relayerJobs)
+          .where(
+            and(
+              eq(relayerJobs.applicationId, applied.applicationId),
+              eq(relayerJobs.kind, "burnFrom"),
+            ),
+          );
+        expect(burn?.status).toBe("queued");
+        await flow.t.admin
+          .update(relayerJobs)
+          .set({ status: "reverted", lastError: "TransactionReverted" })
+          .where(eq(relayerJobs.id, burn?.id ?? ""));
+
+        // A day goes by and books the borrower's QRIS split.
+        await flow.t.admin
+          .update(koperasi)
+          .set({ qrisSplitBps: 10_000 })
+          .where(eq(koperasi.id, applied.koperasiId));
+        const day = await runDay();
+        expect(day.alarmsOpened).toBe(0);
+        await flow.drainAll();
+        const ledgerOf = (kind: string) =>
+          flow.t.db
+            .select()
+            .from(fiatLedger)
+            .where(eq(fiatLedger.kind, kind as "disbursement"));
+        expect((await ledgerOf("repayment_qris")).length).toBeGreaterThan(0);
+        expect(await ledgerOf("disbursement")).toHaveLength(0);
+
+        const retried = await flow.t.call(
+          ADMIN_DID,
+          "POST",
+          `/admin/applications/${applied.applicationId}/retry-disbursement`,
+        );
+        expect(retried.status).toBe(202);
+        await flow.drainAll();
+        // The borrower is credited the principal once, on top of what the split paid in.
+        expect(await ledgerOf("disbursement")).toHaveLength(1);
+        expect(await ledgerOf("disbursement_escrow")).toHaveLength(1);
+        const me = await json<{ balance: number }>(
+          await flow.t.call(applied.did, "GET", "/fiat/me"),
+        );
+        expect(me.balance).toBeGreaterThanOrEqual(principal);
+        expect(await runOf(applied)).toMatchObject({
+          status: "ok",
+          inFlightUnits: "0",
+          qrisGapUnits: "0",
+          differenceUnits: "0",
+        });
+        expect(await alarmsOf(applied)).toEqual([]);
+        await assertLedgerConsistent(flow.t.db);
       });
     });
 
