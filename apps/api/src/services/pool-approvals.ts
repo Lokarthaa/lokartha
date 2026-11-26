@@ -70,7 +70,8 @@ interface ActionSpec {
   positional: boolean;
 }
 
-const ACTIONS = {
+/** The pool's approval actions: the contract's `Action` value, subject kind and signers of each. */
+export const ACTIONS = {
   Withdraw: {
     code: 8,
     kind: "withdrawal",

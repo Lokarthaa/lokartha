@@ -17,6 +17,7 @@ import {
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { loanIdOf } from "../chain/ids";
+import { CHAIN_LOAN_STATUS_NAMES } from "../chain/loan-status";
 import { revertOf } from "../chain/revert";
 import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
@@ -26,39 +27,33 @@ import { NotFound } from "../errors";
 import { abiForSimulation } from "../relayer/jobs";
 import { buildApprovalTypedData } from "./approval-signing";
 import { audit } from "./audit";
-import { addressPayload, changeApproval } from "./change-payloads";
+import {
+  addressPayload,
+  changeApproval,
+  kindCode,
+  SIGNER_ROLE_CODES,
+} from "./change-payloads";
 import { recordDeposit } from "./deposits";
+import { ACTIONS } from "./pool-approvals";
 import { type PoolAddresses, poolOf } from "./pool-gate";
 
 /** How long a rehearsed approval stays valid past the block it is simulated at (s). */
 const DEADLINE_MARGIN_S = 600n;
 
 /** The contract's `Action` values the rehearsed approvals are for. */
-const ACTION_WITHDRAW = 8;
-const ACTION_PROPOSE_CHANGE = 10;
+const ACTION_WITHDRAW = ACTIONS.Withdraw.code;
+const ACTION_PROPOSE_CHANGE = ACTIONS.ProposeChange.code;
 /** The contract's `ChangeKind.SetOffRamp`. */
-const SET_OFF_RAMP = 4;
-
-/** The contract's `LoanStatus` names, by value. */
-const LOAN_STATUS_NAMES = [
-  "None",
-  "Submitted",
-  "UnderReview",
-  "Approved",
-  "Rejected",
-  "Cancelled",
-  "Active",
-  "Restructured",
-  "Repaid",
-  "Defaulted",
-  "WrittenOff",
-] as const;
+const SET_OFF_RAMP = kindCode("SetOffRamp");
 
 /** The contract's `SignerRole` values and the koperasi role of each. */
 const SIGNER_ROLES = {
-  officer: { code: 1, member: "koperasi_officer" },
-  manager: { code: 2, member: "koperasi_manager" },
-  supervisor: { code: 3, member: "koperasi_supervisor" },
+  officer: { code: SIGNER_ROLE_CODES.officer, member: "koperasi_officer" },
+  manager: { code: SIGNER_ROLE_CODES.manager, member: "koperasi_manager" },
+  supervisor: {
+    code: SIGNER_ROLE_CODES.supervisor,
+    member: "koperasi_supervisor",
+  },
 } as const;
 type SignerKind = keyof typeof SIGNER_ROLES;
 
@@ -421,7 +416,7 @@ export async function simulateRogueOperator(deps: {
       reverted = true;
       error = revert.name;
       if (revert.name === "InvalidStatus") {
-        detail = LOAN_STATUS_NAMES[Number(revert.args[0])] ?? null;
+        detail = CHAIN_LOAN_STATUS_NAMES[Number(revert.args[0])] ?? null;
       }
     }
     results.push({

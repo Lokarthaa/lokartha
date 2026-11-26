@@ -28,6 +28,7 @@ import { type AnyPgColumn, alias } from "drizzle-orm/pg-core";
 import { type Address, getAddress, type PublicClient } from "viem";
 import { z } from "zod";
 import { loanIdOf } from "../chain/ids";
+import { disbursedStatusOf } from "../chain/loan-status";
 import type { Db } from "../db/client";
 import {
   applications,
@@ -55,15 +56,6 @@ const DISBURSED = [
   "defaulted",
   "written_off",
 ] as const;
-
-/** The pool's `LoanStatus` of a disbursed loan, by its value on chain. */
-const LOAN_STATUS_NAMES: Readonly<Record<number, PoolLoan["status"]>> = {
-  6: "Active",
-  7: "Restructured",
-  8: "Repaid",
-  9: "Defaulted",
-  10: "WrittenOff",
-};
 
 /** The pool's `Grade`; D is never signed, so never on a loan. */
 const GRADES = ["A", "B", "C"] as const;
@@ -184,7 +176,7 @@ async function readLoans(
               blockNumber,
             }),
           ]);
-          const status = LOAN_STATUS_NAMES[loan.status];
+          const status = disbursedStatusOf(loan.status);
           const grade = GRADES[loan.grade];
           if (!status || !grade) return null;
           return {
