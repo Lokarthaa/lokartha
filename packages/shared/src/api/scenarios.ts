@@ -1,15 +1,12 @@
 import { z } from "zod";
 import { Uuid } from "./common";
-
-/** The bounds of a demo deposit in Rupiah: the same as a real deposit. */
-export const MIN_SCENARIO_DEPOSIT = 1;
-export const MAX_SCENARIO_DEPOSIT = 1_000_000_000_000;
+import { MAX_DEPOSIT, MIN_DEPOSIT } from "./payments";
 
 /** The body of `POST /admin/scenarios/held-deposit`. */
 export const HeldDepositBody = z.strictObject({
   koperasiId: Uuid,
   /** Rupiah. */
-  amount: z.number().int().min(MIN_SCENARIO_DEPOSIT).max(MAX_SCENARIO_DEPOSIT),
+  amount: z.number().int().min(MIN_DEPOSIT).max(MAX_DEPOSIT),
 });
 export type HeldDepositBody = z.infer<typeof HeldDepositBody>;
 

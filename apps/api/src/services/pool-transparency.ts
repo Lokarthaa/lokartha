@@ -1,5 +1,6 @@
 import {
   CHANGE_KINDS,
+  floorRupiah,
   fromUnits,
   koperasiPoolAbi,
   koperasiPoolFactoryAbi,
@@ -9,7 +10,6 @@ import {
   type PoolLoan,
   type PoolReconciliation,
   type PoolTransparency,
-  UNITS_PER_RUPIAH,
 } from "@lokartha/shared";
 import {
   and,
@@ -73,8 +73,6 @@ const LOAN_READ_BATCH = 20;
 
 /** Hex characters of the loan's id on chain (the hash of its application reference) that are shown. */
 const REF_LENGTH = 8;
-
-const floorRupiah = (units: bigint): number => Number(units / UNITS_PER_RUPIAH);
 
 export interface TransparencyDeps {
   db: Db;

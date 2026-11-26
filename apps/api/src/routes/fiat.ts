@@ -1,3 +1,4 @@
+import { MAX_DEPOSIT, MIN_DEPOSIT } from "@lokartha/shared";
 import { desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -8,12 +9,7 @@ import type { ApiConfig } from "../config";
 import { fiatAccounts, fiatLedger } from "../db/schema";
 import { InvalidRequest, NotFound } from "../errors";
 import { limitBody, parseBody, rateLimit } from "../http";
-import {
-  MAX_DEPOSIT,
-  MIN_DEPOSIT,
-  recordDeposit,
-  settleDeposit,
-} from "../services/deposits";
+import { recordDeposit, settleDeposit } from "../services/deposits";
 
 const MAX_PER_MINUTE = 30;
 const ONE_MINUTE_MS = 60_000;

@@ -10,9 +10,6 @@ import type { JobHandler } from "../relayer/handlers";
 import { enqueue } from "../relayer/jobs";
 import { audit } from "./audit";
 
-export const MIN_DEPOSIT = 1;
-export const MAX_DEPOSIT = 1_000_000_000_000;
-
 export interface RecordedDeposit {
   id: string;
   koperasiId: string;

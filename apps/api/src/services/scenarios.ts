@@ -88,19 +88,23 @@ export async function holdDeposit(
 ): Promise<{ depositId: string }> {
   const { db, clock } = deps;
   await scenarioPool(db, input.koperasiId);
-  const deposit = await recordDeposit(db, {
-    koperasiId: input.koperasiId,
-    userId: input.adminUserId,
-    amount: input.amount,
-    ref: `scenario-held-${crypto.randomUUID()}`,
-    at: new Date(clock.nowMs()),
-  });
-  await audit(db, {
-    actorUserId: input.adminUserId,
-    action: "scenario.held_deposit",
-    objectType: "deposit",
-    objectId: deposit.id,
-    meta: { koperasiId: input.koperasiId, amount: input.amount },
+  // The deposit and the record of the scenario stand or fall together.
+  const deposit = await db.transaction(async (tx) => {
+    const recorded = await recordDeposit(tx, {
+      koperasiId: input.koperasiId,
+      userId: input.adminUserId,
+      amount: input.amount,
+      ref: `scenario-held-${crypto.randomUUID()}`,
+      at: new Date(clock.nowMs()),
+    });
+    await audit(tx, {
+      actorUserId: input.adminUserId,
+      action: "scenario.held_deposit",
+      objectType: "deposit",
+      objectId: recorded.id,
+      meta: { koperasiId: input.koperasiId, amount: input.amount },
+    });
+    return recorded;
   });
   return { depositId: deposit.id };
 }

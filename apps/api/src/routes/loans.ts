@@ -1,4 +1,5 @@
 import {
+  floorRupiah,
   fromUnits,
   koperasiPoolAbi,
   type LoanRead,
@@ -6,7 +7,6 @@ import {
   PaymentBody,
   PaymentQueued,
   PaymentView,
-  UNITS_PER_RUPIAH,
   Uuid,
 } from "@lokartha/shared";
 import { desc, eq } from "drizzle-orm";
@@ -57,7 +57,6 @@ const CHAIN_STATUS_NAMES: Readonly<Record<number, ChainLoanStatus>> = {
 };
 type ChainLoanStatus = LoanRead["status"];
 
-const floorRupiah = (u: bigint): number => Number(u / UNITS_PER_RUPIAH);
 /** The UTC date `YYYY-MM-DD` of a day count since the epoch. */
 const isoDate = (days: number): string =>
   new Date(days * DAY_MS).toISOString().slice(0, 10);

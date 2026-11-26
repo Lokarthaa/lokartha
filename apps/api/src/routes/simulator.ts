@@ -1,9 +1,9 @@
 import {
+  floorRupiah,
   projectPoolYield,
   SimulatorQuery,
   SimulatorResult,
   toUnits,
-  UNITS_PER_RUPIAH,
 } from "@lokartha/shared";
 import { Hono } from "hono";
 import type { AppEnv } from "../auth/context";
@@ -13,12 +13,6 @@ import { limitBody, rateLimit } from "../http";
 
 const MAX_PER_MINUTE = 60;
 const ONE_MINUTE_MS = 60_000;
-
-/** Whole Rupiah of `units`, rounded down (also below zero). */
-function floorRupiah(units: bigint): number {
-  const whole = units / UNITS_PER_RUPIAH;
-  return Number(units % UNITS_PER_RUPIAH < 0n ? whole - 1n : whole);
-}
 
 /**
  * The yield simulator, for any signed-in user: one cycle of a pool with the

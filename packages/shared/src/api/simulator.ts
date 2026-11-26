@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { MAX_APR_BPS, MAX_BPS, MAX_WEEKS, MIN_WEEKS } from "../economics";
+import { MAX_DEPOSIT } from "./payments";
 
 /** A whole number written in decimal in a query string, within `min` and `max`. */
 const queryInt = (min: number, max: number) =>
@@ -8,20 +10,17 @@ const queryInt = (min: number, max: number) =>
     .transform(Number)
     .pipe(z.number().int().min(min).max(max));
 
-/** The most Rupiah the simulator takes as a pool's value. */
-export const MAX_SIM_POOL_VALUE = 1_000_000_000_000;
-
 /**
  * `GET /simulator`: a pool's value in whole Rupiah, how much of it is lent
  * out, the share of that written down, the APR (at most the contract's 36%)
  * and the term in weeks.
  */
 export const SimulatorQuery = z.strictObject({
-  poolValue: queryInt(1, MAX_SIM_POOL_VALUE),
-  utilizationBps: queryInt(0, 10_000),
-  lossRateBps: queryInt(0, 10_000),
-  aprBps: queryInt(0, 3600),
-  termWeeks: queryInt(2, 12),
+  poolValue: queryInt(1, MAX_DEPOSIT),
+  utilizationBps: queryInt(0, MAX_BPS),
+  lossRateBps: queryInt(0, MAX_BPS),
+  aprBps: queryInt(0, MAX_APR_BPS),
+  termWeeks: queryInt(MIN_WEEKS, MAX_WEEKS),
 });
 export type SimulatorQuery = z.infer<typeof SimulatorQuery>;
 

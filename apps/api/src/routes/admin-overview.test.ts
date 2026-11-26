@@ -5,6 +5,7 @@ import { fiatDeposits } from "../db/schema";
 import { ADMIN_DID, seedKoperasi } from "../test/app";
 import { type TestChain, testChain } from "../test/chain";
 import { createLoanFlow, json, type LoanFlow } from "../test/loan-flow";
+import { poolPauser } from "../test/pool-pause";
 
 const skip = process.env.LOKARTHA_SKIP_CHAIN === "1";
 const UNITS = 100n;
@@ -96,7 +97,7 @@ describe.skipIf(skip)(
       });
     });
 
-    it("counts an open alarm and shows a pool's pause flag", async () => {
+    it("counts an open alarm and shows the pool's pause flag", async () => {
       const { applied } = await flow.activeLoan("ov-alarm");
       // A deposit the bank recorded days ago and nobody settled.
       const recorded = await flow.t.call(
@@ -119,6 +120,13 @@ describe.skipIf(skip)(
       expect(item).toMatchObject({
         openAlarms: 1,
         lastReconciliation: { status: "mismatch" },
+        paused: false,
+        globalPaused: false,
+      });
+      await poolPauser(chain, flow.clients.public).pause(applied.pool);
+      expect((await overview()).koperasi[0]).toMatchObject({
+        paused: true,
+        globalPaused: false,
       });
     });
 

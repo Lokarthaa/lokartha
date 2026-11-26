@@ -1,10 +1,10 @@
 import {
+  floorRupiah,
   fromUnits,
   koperasiPoolAbi,
   koperasiPoolFactoryAbi,
   PoolRead,
   poolGovernanceAbi,
-  UNITS_PER_RUPIAH,
 } from "@lokartha/shared";
 import { Hono } from "hono";
 import { getAddress, type PublicClient, zeroHash } from "viem";
@@ -103,10 +103,10 @@ export function poolRoutes(deps: {
             serviceFeeBps: params.serviceFeeBps,
           },
           offRamp,
-          idleCash: Number(idleCash / UNITS_PER_RUPIAH),
+          idleCash: floorRupiah(idleCash),
           idleCashUnits: idleCash.toString(),
           pendingWithdrawals: fromUnits(pendingWithdrawals),
-          outstandingPrincipal: Number(outstanding / UNITS_PER_RUPIAH),
+          outstandingPrincipal: floorRupiah(outstanding),
           outstandingPrincipalUnits: outstanding.toString(),
           recoveredAt: recoveredAt === 0n ? null : isoOfSeconds(recoveredAt),
           pendingRecovery:

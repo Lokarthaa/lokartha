@@ -1,8 +1,8 @@
 import {
+  floorRupiah,
   KoperasiOverview,
   koperasiPoolAbi,
   koperasiPoolFactoryAbi,
-  UNITS_PER_RUPIAH,
 } from "@lokartha/shared";
 import { asc, count, desc, isNull } from "drizzle-orm";
 import { type Address, getAddress, type PublicClient } from "viem";
@@ -16,8 +16,6 @@ import {
 
 /** How many pools are read from the chain at once. */
 const POOL_READ_BATCH = 20;
-
-const floorRupiah = (units: bigint): number => Number(units / UNITS_PER_RUPIAH);
 
 interface PoolFigures {
   paused: boolean;
