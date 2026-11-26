@@ -416,12 +416,12 @@ export async function simulateRogueOperator(deps: {
       });
     } catch (thrown) {
       const revert = revertOf(thrown);
-      if (revert) {
-        reverted = true;
-        error = revert.name;
-        if (revert.name === "InvalidStatus") {
-          detail = LOAN_STATUS_NAMES[Number(revert.args[0])] ?? null;
-        }
+      // The node failing is no refusal by the pool: the global handler logs it.
+      if (!revert) throw thrown;
+      reverted = true;
+      error = revert.name;
+      if (revert.name === "InvalidStatus") {
+        detail = LOAN_STATUS_NAMES[Number(revert.args[0])] ?? null;
       }
     }
     results.push({

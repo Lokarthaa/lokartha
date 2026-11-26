@@ -6,6 +6,7 @@ import {
   zeroAddress,
   zeroHash,
 } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
 import {
   afterAll,
   afterEach,
@@ -279,7 +280,12 @@ describe.skipIf(skip)("the demo scenarios", { timeout: 120_000 }, () => {
       ]);
       // No address of a signer or of the pool is in the answer.
       const text = JSON.stringify(attempts).toLowerCase();
-      for (const address of [setup.pool, setup.governance]) {
+      const signers = [setup.officerKey, setup.managerKey, setup.supervisorKey];
+      for (const address of [
+        setup.pool,
+        setup.governance,
+        ...signers.map((key) => privateKeyToAccount(key).address),
+      ]) {
         expect(text).not.toContain(address.toLowerCase());
       }
 
@@ -369,6 +375,50 @@ describe.skipIf(skip)("the demo scenarios", { timeout: 120_000 }, () => {
           attempts:
             "disburse_unapproved,redirect_offramp_to_relayer,withdraw_forged_signatures,withdraw_officer_as_manager,withdraw_without_supervisor",
         });
+      } finally {
+        await t.close();
+      }
+    });
+
+    it("answers 500 and logs when the node fails with something that is no revert", async () => {
+      const info = vi.spyOn(logger, "info").mockImplementation(() => {});
+      const error = vi.spyOn(logger, "error").mockImplementation(() => {});
+      const stub = {
+        getBlock: async () => ({ number: 1n, timestamp: 1_000n }),
+        readContract: async ({ functionName }: { functionName: string }) =>
+          STUB_READS[functionName] ?? 0n,
+        simulateContract: async () => {
+          throw new BaseError("the node is down");
+        },
+      };
+      const t = await testApp(
+        { allowSimClock: true, chain: flow.chainConfig },
+        undefined,
+        undefined,
+        { client: stub as never },
+      );
+      try {
+        const koperasi = await seedKoperasi(t, "scn-down");
+        await seedPool(t, koperasi.koperasiId);
+        const response = await t.call(ADMIN_DID, "POST", ROGUE, {
+          koperasiId: koperasi.koperasiId,
+        });
+        expect(response.status).toBe(500);
+        expect(await response.json()).toEqual({ error: "INTERNAL" });
+        // Not a call that "went through": the failure itself is logged.
+        expect(info).toHaveBeenCalledWith("unhandled_error", {
+          name: "BaseError",
+        });
+        expect(error).not.toHaveBeenCalledWith(
+          "rogue_operator_unusable_result",
+          expect.anything(),
+        );
+        expect(
+          await t.db
+            .select()
+            .from(auditLog)
+            .where(eq(auditLog.action, "scenario.rogue_operator")),
+        ).toEqual([]);
       } finally {
         await t.close();
       }
