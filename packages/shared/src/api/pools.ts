@@ -1,12 +1,8 @@
 import { z } from "zod";
-import { BindingRef } from "../proofs/types";
 import { CHANGE_KINDS } from "./changes";
-import { Rupiah, Units } from "./common";
+import { Rupiah, SignedUnits, Units } from "./common";
 import { CHAIN_LOAN_STATUSES } from "./loans";
 import { RECONCILIATION_RUN_STATUSES } from "./reconciliation";
-
-/** An exact amount in token units that may be negative, as a decimal string. */
-const SignedUnits = z.string().regex(/^-?\d+$/);
 
 /** The most items one page of a pool's history holds. */
 export const POOL_HISTORY_PAGE = 100;
@@ -149,10 +145,3 @@ export const PoolTransparency = z.strictObject({
   reconciliation: PoolReconciliation.nullable(),
 });
 export type PoolTransparency = z.infer<typeof PoolTransparency>;
-
-/** What `GET /applications/:id/proof-binding` returns, for the borrower who owns the application: the two references a source proof must carry. */
-export const ProofBinding = z.strictObject({
-  applicationRef: BindingRef,
-  applicantRef: BindingRef,
-});
-export type ProofBinding = z.infer<typeof ProofBinding>;

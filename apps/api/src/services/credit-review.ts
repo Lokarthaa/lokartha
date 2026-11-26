@@ -7,6 +7,7 @@ import {
   IcsResultSchema,
   type IdebFacility,
   IdebReport,
+  MAX_BPS,
   toUnits,
   weeklyInstallmentUnits,
 } from "@lokartha/shared";
@@ -38,7 +39,6 @@ export type CreditFlag = (typeof OVERRIDE_FLAGS)[number] | "GRADE_D";
 /** The iDeb reports listed in a review, newest first. */
 export const MAX_IDEB_REPORTS = 20;
 const COLLECTIBILITY_WATCH = 3;
-const MAX_BPS = 10_000;
 /** Observed loan debits cover a 91-day window; a month is taken as 30 days. */
 const WINDOW_DAYS = 91n;
 const MONTH_DAYS = 30n;

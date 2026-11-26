@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Rupiah, Units, Uuid } from "./common";
+import { Rupiah, SignedUnits, Units, Uuid } from "./common";
 
 export const RECONCILIATION_RUN_STATUSES = ["ok", "mismatch"] as const;
 export const RECONCILIATION_ALARM_KINDS = [
@@ -7,9 +7,6 @@ export const RECONCILIATION_ALARM_KINDS = [
   "deposit_held",
   "qris_gap",
 ] as const;
-
-/** An exact amount in token units that may be negative, as a decimal string. */
-const SignedUnits = z.string().regex(/^-?\d+$/);
 
 /** The most runs a listing returns. */
 export const RECONCILIATION_PAGE = 200;
@@ -20,7 +17,11 @@ export const ReconciliationRunBody = z.strictObject({
 });
 export type ReconciliationRunBody = z.infer<typeof ReconciliationRunBody>;
 
-/** `GET /admin/reconciliation?koperasiId&status&alarms&limit`: `alarms` is `open` (the default) or `all`, the resolved ones too. */
+/**
+ * `GET /admin/reconciliation?koperasiId&status&alarms&limit`: `alarms` is
+ * `open` (the default) or `all`, the resolved ones too. A listing holds 50
+ * runs and alarms unless `limit` asks for more, up to {@link RECONCILIATION_PAGE} (200).
+ */
 export const ReconciliationQuery = z.strictObject({
   koperasiId: Uuid.optional(),
   status: z.enum(RECONCILIATION_RUN_STATUSES).optional(),

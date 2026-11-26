@@ -1,4 +1,9 @@
-import { fromUnits, generatePersona, mulberry32 } from "@lokartha/shared";
+import {
+  fromUnits,
+  generatePersona,
+  MAX_BPS,
+  mulberry32,
+} from "@lokartha/shared";
 import { concat, type Hex, keccak256, stringToHex } from "viem";
 
 /** The persona whose sales pattern every simulated warung follows. */
@@ -7,7 +12,6 @@ const PERSONA = "warung_qris_lancar";
 /** A day's sales vary uniformly by this share around the daily mean. */
 export const QRIS_NOISE = 0.3;
 
-const BPS = 10_000;
 const WEEK_SECONDS = 604_800n;
 
 let cachedMean: number | undefined;
@@ -74,6 +78,6 @@ export function splitCut(input: {
   shortfall: number;
   due: number;
 }): number {
-  const share = Math.floor((input.gross * input.bps) / BPS);
+  const share = Math.floor((input.gross * input.bps) / MAX_BPS);
   return Math.max(0, Math.min(share, input.shortfall, input.due));
 }

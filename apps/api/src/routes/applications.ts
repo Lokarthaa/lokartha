@@ -1,3 +1,4 @@
+import { MAX_WEEKS, MIN_WEEKS } from "@lokartha/shared";
 import { Hono } from "hono";
 import type { PublicClient } from "viem";
 import { z } from "zod";
@@ -25,7 +26,7 @@ const ONE_MINUTE_MS = 60_000;
 const CreateApplication = z.strictObject({
   koperasiId: z.uuid(),
   amount: z.number().int().min(1).max(MAX_AMOUNT),
-  tenorWeeks: z.number().int().min(2).max(12),
+  tenorWeeks: z.number().int().min(MIN_WEEKS).max(MAX_WEEKS),
   purpose: z.string().trim().min(1).max(200),
 });
 

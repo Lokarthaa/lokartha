@@ -10,6 +10,7 @@ export * from "./payments";
 export * from "./pool";
 export * from "./pool-recovery";
 export * from "./pools";
+export * from "./proofs";
 export * from "./reconciliation";
 export * from "./recovery-approvals";
 export * from "./scenarios";

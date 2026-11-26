@@ -1,5 +1,6 @@
 import {
   ALL_NOTIFICATION_KINDS,
+  APPLICATION_STATUSES,
   CHANGE_KINDS,
   CHANGE_STATUSES,
   COLLECTION_STAGES,
@@ -21,6 +22,7 @@ import * as schema from "./schema";
 /** The shared API schemas hold their own copies of the database's enums: they must not drift. */
 describe("the shared API enums", () => {
   it.each([
+    ["APPLICATION_STATUSES", APPLICATION_STATUSES, schema.APPLICATION_STATUSES],
     ["REPAYMENT_SOURCES", REPAYMENT_SOURCES, schema.REPAYMENT_SOURCES],
     ["REPAYMENT_STATUSES", REPAYMENT_STATUSES, schema.REPAYMENT_STATUSES],
     ["COLLECTION_STAGES", COLLECTION_STAGES, schema.COLLECTION_STAGES],

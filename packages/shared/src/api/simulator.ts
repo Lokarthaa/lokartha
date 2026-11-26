@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { MAX_APR_BPS, MAX_BPS, MAX_WEEKS, MIN_WEEKS } from "../economics";
+import { SignedUnits, Units } from "./common";
 import { MAX_DEPOSIT } from "./payments";
 
 /** A whole number written in decimal in a query string, within `min` and `max`. */
@@ -24,18 +25,15 @@ export const SimulatorQuery = z.strictObject({
 });
 export type SimulatorQuery = z.infer<typeof SimulatorQuery>;
 
-/** An exact amount in token units that may be negative, as a decimal string. */
-const SignedUnits = z.string().regex(/^-?\d+$/);
-
 /**
  * One cycle's projection, in whole Rupiah (rounded down) and exact units. The
  * net return is negative when the losses exceed the interest.
  */
 export const SimulatorResult = z.strictObject({
   interestEarned: z.number().int().nonnegative(),
-  interestEarnedUnits: z.string().regex(/^\d+$/),
+  interestEarnedUnits: Units,
   lossWrittenDown: z.number().int().nonnegative(),
-  lossWrittenDownUnits: z.string().regex(/^\d+$/),
+  lossWrittenDownUnits: Units,
   netReturn: z.number().int(),
   netReturnUnits: SignedUnits,
 });

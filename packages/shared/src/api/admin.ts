@@ -2,6 +2,21 @@ import { z } from "zod";
 import { Rupiah, Units, Uuid } from "./common";
 import { RECONCILIATION_RUN_STATUSES } from "./reconciliation";
 
+/** The statuses of an application in the database, in the order of its life. */
+export const APPLICATION_STATUSES = [
+  "draft",
+  "submitted",
+  "under_review",
+  "approved",
+  "rejected",
+  "cancelled",
+  "active",
+  "repaid",
+  "restructured",
+  "defaulted",
+  "written_off",
+] as const;
+
 /** The last reconciliation run of a koperasi, as the overview shows it. */
 export const OverviewReconciliation = z.strictObject({
   status: z.enum(RECONCILIATION_RUN_STATUSES),
@@ -25,7 +40,10 @@ export const KoperasiOverviewItem = z.strictObject({
   idleCashUnits: Units.nullable(),
   outstandingPrincipal: Rupiah.nullable(),
   outstandingPrincipalUnits: Units.nullable(),
-  loans: z.record(z.string(), z.number().int().positive()),
+  loans: z.partialRecord(
+    z.enum(APPLICATION_STATUSES),
+    z.number().int().positive(),
+  ),
   openAlarms: z.number().int().nonnegative(),
   lastReconciliation: OverviewReconciliation.nullable(),
 });
