@@ -370,6 +370,19 @@ describe.skipIf(skip)(
       expect(
         await post(escrowA, "koperasi_deposit", AMOUNT, rejected),
       ).toContain(UNBOUND);
+      // A job whose kind is not its function, though a settled deposit names it.
+      const wrongJobKind = await copyOf(depositA, { kind: "approve" });
+      await flow.t.admin.insert(fiatDeposits).values({
+        koperasiId: a.koperasiId,
+        amount: AMOUNT,
+        ref: `ref:${randomUUID()}`,
+        status: "settled",
+        recordedBy: managerId,
+        settleJobId: wrongJobKind.id,
+      });
+      expect(
+        await post(escrowA, "koperasi_deposit", AMOUNT, wrongJobKind),
+      ).toContain(UNBOUND);
       // The mint of a deposit of A credits A's escrow, for that deposit's amount.
       const right = await copyOf(depositA);
       await flow.t.admin.insert(fiatDeposits).values({
@@ -450,6 +463,15 @@ describe.skipIf(skip)(
       expect(await post(borrowerA, "repayment_va", -AMOUNT, loose)).toContain(
         UNBOUND,
       );
+      // A job whose kind is not its function, though a repayment names it.
+      const wrongKind = await copyOf(repayA, { kind: "approve" });
+      await repaymentOf(wrongKind, a, "va_manual");
+      expect(
+        await post(borrowerA, "repayment_va", -AMOUNT, wrongKind),
+      ).toContain(UNBOUND);
+      expect(await post(escrowA, "repayment_va", AMOUNT, wrongKind)).toContain(
+        UNBOUND,
+      );
       // Both legs of the right amount and parties stand.
       expect(await post(borrowerA, "repayment_va", -AMOUNT, va)).toBe(
         "accepted",
@@ -516,6 +538,23 @@ describe.skipIf(skip)(
       ] as const) {
         expect(await post(account, kind, amount, job)).toContain(UNBOUND);
       }
+      // A job whose kind is not its function, though a withdrawal names it.
+      const wrongKind = await copyOf(burnA, { kind: "approve" });
+      await flow.t.admin.insert(withdrawals).values({
+        koperasiId: a.koperasiId,
+        amount: AMOUNT,
+        payoutRef: `0x${randomBytes(32).toString("hex")}`,
+        accountRef: "rek-lb",
+        status: "paid",
+        requestedBy: managerId,
+        burnJobId: wrongKind.id,
+      });
+      expect(await post(koperasiA, "withdrawal", AMOUNT, wrongKind)).toContain(
+        UNBOUND,
+      );
+      expect(
+        await post(escrowA, "withdrawal_escrow", -AMOUNT, wrongKind),
+      ).toContain(UNBOUND);
       expect(await post(escrowA, "withdrawal_escrow", -AMOUNT, burn)).toBe(
         "accepted",
       );
