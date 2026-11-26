@@ -6,7 +6,7 @@ import {
   type SourceKind,
   toUnits,
 } from "@lokartha/shared";
-import { eq } from "drizzle-orm";
+import { eq, ne } from "drizzle-orm";
 import {
   type Address,
   type Hex,
@@ -20,7 +20,7 @@ import { chainClients } from "../chain/clients";
 import { loanIdOf } from "../chain/ids";
 import { fixedClock } from "../clock";
 import type { ApiConfig } from "../config";
-import { applications, borrowers } from "../db/schema";
+import { applications, borrowers, relayerJobs } from "../db/schema";
 import { drain } from "../relayer/drain";
 import { createHandlerRegistry } from "../relayer/handlers";
 import type { JobKind } from "../relayer/jobs";
@@ -383,12 +383,28 @@ export async function createLoanFlow(
   }
 
   async function drainAll(): Promise<void> {
-    expect(await drainRaw()).toMatchObject({
-      reverted: 0,
-      failed: 0,
-      needsReconcile: 0,
-      retried: 0,
-    });
+    const result = await drainRaw();
+    const clean =
+      result.reverted === 0 &&
+      result.failed === 0 &&
+      result.needsReconcile === 0 &&
+      result.retried === 0;
+    // A drain that did not confirm everything names the jobs that did not.
+    const unconfirmed = clean
+      ? []
+      : await t.admin
+          .select({
+            kind: relayerJobs.kind,
+            functionName: relayerJobs.functionName,
+            status: relayerJobs.status,
+            lastError: relayerJobs.lastError,
+          })
+          .from(relayerJobs)
+          .where(ne(relayerJobs.status, "confirmed"));
+    expect(
+      result,
+      `the drain left jobs unconfirmed: ${JSON.stringify(unconfirmed)}`,
+    ).toMatchObject({ reverted: 0, failed: 0, needsReconcile: 0, retried: 0 });
   }
 
   async function apply(setup: PoolSetup, slug: string): Promise<Applied> {
