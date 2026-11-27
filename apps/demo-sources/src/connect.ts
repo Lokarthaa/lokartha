@@ -29,8 +29,8 @@ export const BANK_PROFILES = [
   },
   {
     id: "pekerja_informal_bergaji",
-    label: "Gaji kecil",
-    expected: { passes: true, grade: "B" },
+    label: "Gaji kecil, tanpa penjualan QRIS",
+    expected: { passes: false, grade: "B" },
   },
   {
     id: "warung_transfer_berputar",
@@ -190,12 +190,17 @@ export async function connectedProofs(input: {
   const { choice, binding, config, baseUrl } = input;
   const data = accountOf(choice, input.personaData);
   const timestampS = Math.floor(input.nowMs / 1000);
-  const proofOf = (prefix: "bank" | "ideb") => {
+  const proofOf = (prefix: "bank" | "ideb" | "qris") => {
     const service = SERVICES.find((row) => row.prefix === prefix);
     if (!service) throw new Error(`no ${prefix} service`);
     return signServiceProof({
       service,
-      payload: prefix === "bank" ? data.statement : data.ideb,
+      payload:
+        prefix === "bank"
+          ? data.statement
+          : prefix === "ideb"
+            ? data.ideb
+            : (data.qris as NonNullable<PersonaData["qris"]>),
       request: binding,
       baseUrl,
       timestampS,
@@ -226,6 +231,8 @@ export async function connectedProofs(input: {
   return {
     proof: await proofOf("bank"),
     creditProof: await proofOf("ideb"),
+    // QRIS sales, when the account has any: grade B asks for them.
+    ...(data.qris ? { qrisProof: await proofOf("qris") } : {}),
     ...(invoiceProof ? { invoiceProof } : {}),
   };
 }
@@ -356,7 +363,7 @@ ${number("pemasukan", "Uang masuk per bulan (Rp)", choice.pemasukan ? String(cho
 <section><h2>Transaksi terbaru</h2><table>${rows}</table></section>
 ${invoice}
 <section><h2>Lokartha meminta izin</h2>
-<small>Yang dibagikan: mutasi rekening 3 bulan, riwayat pinjaman${choice.product === "invoice" ? ", dan faktur di atas" : ""}. Kata sandimu tidak ikut.</small>
+<small>Yang dibagikan: mutasi rekening 3 bulan, penjualan QRIS bila ada, riwayat pinjaman${choice.product === "invoice" ? ", dan faktur di atas" : ""}. Kata sandimu tidak ikut.</small>
 <button type="submit" class="primary">Izinkan Lokartha mengambil data</button>
 </section>
 </form>

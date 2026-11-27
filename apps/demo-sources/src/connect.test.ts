@@ -96,13 +96,27 @@ async function verified(h: Harness, code: string) {
   const credit = await verifier.verify(body.creditProof, expected);
   if (!bank.ok || bank.source.kind !== "bank") throw new Error("bank proof");
   if (!credit.ok || credit.source.kind !== "ideb") throw new Error("credit");
+  const sales = body.qrisProof
+    ? await verifier.verify(body.qrisProof, {
+        ...expected,
+        trustedWitnesses: {
+          ...expected.trustedWitnesses,
+          qris: [privateKeyToAccount(h.config.signerKeys.qris).address],
+        },
+      })
+    : undefined;
   const invoice = body.invoiceProof
     ? await verifyInvoiceProof(body.invoiceProof, {
         ...expected,
         trustedWitnesses: witnesses("bank"),
       })
     : undefined;
-  return { statement: bank.source.data, credit: credit.source.data, invoice };
+  return {
+    statement: bank.source.data,
+    credit: credit.source.data,
+    invoice,
+    sales,
+  };
 }
 
 describe("opening the connection", () => {
@@ -255,10 +269,11 @@ describe("the data handed over", () => {
 describe("what each account condition leads to", () => {
   it.each(BANK_PROFILES)("$label", async ({ id, expected }) => {
     const h = harness({ rollToToday: true });
-    const { statement, credit } = await verified(
+    const { statement, credit, sales } = await verified(
       h,
       await allow(h, { kondisi: id }),
     );
+    if (sales) expect(sales).toMatchObject({ ok: true });
     const features = new RuleBasedExtractor().extract({
       statement,
       applicant: {
@@ -274,6 +289,8 @@ describe("what each account condition leads to", () => {
       tenorDays: 28,
       defaultedBefore: false,
       externalCheck: externalCheckOf(credit),
+      // Grade B also needs QRIS sales, shared when the account has them.
+      salesEvidence: sales !== undefined,
     });
     expect([result.rejectReason === null, result.grade]).toEqual([
       expected.passes,
