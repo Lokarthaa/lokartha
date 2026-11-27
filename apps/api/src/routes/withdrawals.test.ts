@@ -43,7 +43,11 @@ import {
   settleRevertedWithdrawals,
   settleStuckWithdrawal,
 } from "../services/withdrawal-sweep";
-import { signCancel, withdrawalApproval } from "../services/withdrawals";
+import {
+  signCancel,
+  signWithdrawal,
+  withdrawalApproval,
+} from "../services/withdrawals";
 import { ADMIN_DID, bindTestWallet } from "../test/app";
 import { type TestChain, testChain } from "../test/chain";
 import {
@@ -641,6 +645,43 @@ describe.skipIf(skip)("pool withdrawals", () => {
     expect(await json(refused)).toEqual({ error: "INVALID_STATUS" });
     expect(await statusOf(waiting.id)).toBe("pending");
     expect(await idleCash(s)).toBe(CASH - AMOUNT);
+  });
+
+  it("refuses and voids a signature that arrives after the withdrawal was dropped", async () => {
+    const s = await funded();
+    const created = await requested(s);
+    const path = `${base(s)}/${created.id}`;
+    const stale = await row(created.id);
+    const prepared = await json<PreparedBody>(
+      await flow.t.call(s.managerDid, "POST", `${path}/prepare`),
+    );
+    // The discard lands after the sign request read the status, before its signature is kept.
+    expect((await discard(s, created.id, s.officerDid)).status).toBe(200);
+    await expect(
+      signWithdrawal(
+        {
+          db: flow.t.db,
+          config: { chain: flow.chainConfig },
+          clock: flow.t.clock,
+          client: flow.clients.public,
+        },
+        {
+          withdrawal: stale,
+          userId: await flow.t.userId(s.managerDid),
+          role: "manager",
+          nonce: prepared.nonce,
+          signature: await signRaw(s.managerKey, prepared),
+        },
+      ),
+    ).rejects.toMatchObject({ status: 409, code: "INVALID_STATUS" });
+    const signatures = await flow.t.db
+      .select()
+      .from(poolSignedApprovals)
+      .where(eq(poolSignedApprovals.subjectId, created.id));
+    expect(signatures).toHaveLength(1);
+    expect(signatures[0]?.voidedAt).not.toBeNull();
+    expect(await statusOf(created.id)).toBe("cancelled");
+    expect((await row(created.id)).requestJobId).toBeNull();
   });
 
   it("never queues a dropped withdrawal, even with both signatures stored", async () => {

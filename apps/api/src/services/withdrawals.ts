@@ -237,7 +237,7 @@ export async function signWithdrawal(
   requireStatus(withdrawal, ["signing"]);
   // Before the signature is taken, so a signer is not left holding one the pool cannot use.
   const pool = await requireRequestable(ctx, withdrawal);
-  await signPoolApproval(ctx, {
+  const { approval } = await signPoolApproval(ctx, {
     koperasiId: withdrawal.koperasiId,
     userId: input.userId,
     subjectKind: "withdrawal",
@@ -248,6 +248,21 @@ export async function signWithdrawal(
     nonce: input.nonce,
     signature: input.signature,
   });
+  // A discard may have come between the status read and the signature: the signature is void then.
+  const dropped = await ctx.db.transaction(async (tx) => {
+    await tx.execute(lockOf(withdrawal.id));
+    const [current] = await tx
+      .select({ status: withdrawals.status })
+      .from(withdrawals)
+      .where(eq(withdrawals.id, withdrawal.id));
+    if (current?.status === "signing") return false;
+    await tx
+      .update(poolSignedApprovals)
+      .set({ voidedAt: sql`now()` })
+      .where(eq(poolSignedApprovals.id, approval.id));
+    return true;
+  });
+  if (dropped) throw new ApiError(409, "INVALID_STATUS");
   return queueRequest(ctx, withdrawal, pool);
 }
 

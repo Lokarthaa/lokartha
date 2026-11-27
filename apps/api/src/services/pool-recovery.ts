@@ -631,6 +631,7 @@ export async function cancelSigned(
         or(
           and(
             isNull(poolSignedApprovals.consumedByJobId),
+            isNull(poolSignedApprovals.voidedAt),
             gt(poolSignedApprovals.deadline, new Date(nowMs)),
           ),
           carried,
