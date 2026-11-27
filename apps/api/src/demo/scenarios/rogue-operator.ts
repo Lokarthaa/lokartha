@@ -4,7 +4,12 @@ import { ADMIN_DID } from "../../test/app";
 import { rupiah } from "../narrate";
 import type { Figures, Scenario } from "../scenario";
 import type { DemoStack } from "../stack";
-import { ensureEscrowMatchesCash, send } from "../steps";
+import {
+  depositNarrated,
+  ensureEscrowMatchesCash,
+  provisionNarrated,
+  send,
+} from "../steps";
 
 const NAME = "Operator jahat ditolak kontrak";
 const SLUG = "koperasi-operator-jahat";
@@ -43,14 +48,8 @@ async function play(stack: DemoStack): Promise<Figures> {
   const { flow, narrator: say } = stack;
   stack.cast = { person: "Pak Dedi", warung: "Warung Pak Dedi" };
 
-  say.step(
-    "Admin membuat koperasi baru beserta kas pinjamannya; petugas, pengurus, dan pengawasnya mendaftarkan kunci tanda tangan mereka",
-  );
-  const setup = await flow.provision(SLUG);
-  say.step(
-    `Pengurus mencatat setoran ${rupiah(DEPOSIT)}, lalu admin menyelesaikannya`,
-  );
-  await flow.deposit(setup, DEPOSIT, "BANK-DEMO-0004");
+  const setup = await provisionNarrated(stack, SLUG);
+  await depositNarrated(stack, setup, DEPOSIT, "BANK-DEMO-0004");
   ensureEqual(
     await ensureEscrowMatchesCash(flow, setup),
     DEPOSIT,

@@ -8,8 +8,10 @@ import { MAS_JOSJIS, rupiah } from "../narrate";
 import type { Figures, Scenario } from "../scenario";
 import type { DemoStack } from "../stack";
 import {
+  depositNarrated,
   ensureEscrowMatchesCash,
   payManually,
+  provisionNarrated,
   runNextDay,
   runToday,
   shortCode,
@@ -28,10 +30,7 @@ async function play(stack: DemoStack): Promise<Figures> {
   const { t } = flow;
   stack.cast = MAS_JOSJIS;
 
-  say.step(
-    "Admin membuat koperasi beserta kas pinjamannya; petugas, pengurus, dan pengawas mendaftarkan kunci tanda tangan mereka",
-  );
-  const setup = await flow.provision(SLUG, signers);
+  const setup = await provisionNarrated(stack, SLUG, signers);
   ensureEqual(await flow.idleCash(setup.pool), 0n, "the new pool's cash");
   say.detail("Kas pinjaman koperasi: Rp0");
 
@@ -43,10 +42,7 @@ async function play(stack: DemoStack): Promise<Figures> {
     .set({ qrisSplitBps: SPLIT_BPS })
     .where(eq(koperasi.id, setup.koperasiId));
 
-  say.step(
-    `Pengurus mencatat setoran ${rupiah(DEPOSIT)}, lalu admin menyelesaikannya`,
-  );
-  await flow.deposit(setup, DEPOSIT, "BANK-DEMO-0001");
+  await depositNarrated(stack, setup, DEPOSIT, "BANK-DEMO-0001");
   ensureEqual(
     fromUnits(await flow.idleCash(setup.pool)),
     DEPOSIT,

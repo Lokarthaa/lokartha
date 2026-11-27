@@ -5,10 +5,16 @@ import type { PersonaChoice } from "../../devkit/persona-time";
 import { rupiah } from "../narrate";
 import type { Figures, Scenario } from "../scenario";
 import type { DemoStack } from "../stack";
-import { read } from "../steps";
+import {
+  depositNarrated,
+  ensureEscrowMatchesCash,
+  provisionNarrated,
+  read,
+} from "../steps";
 
 const NAME = "Arus kas bagus, tetapi riwayat kredit macet: pinjaman ditolak";
 const SLUG = "koperasi-riwayat-kredit";
+const DEPOSIT = 20_000_000;
 const AMOUNT = 5_000_000;
 const PERSONA: PersonaChoice = { id: "warung_kol3_arus_kas_bagus", seed: 1 };
 const REASON =
@@ -34,17 +40,10 @@ async function play(stack: DemoStack): Promise<Figures> {
   const { flow, narrator: say } = stack;
   stack.cast = { person: "Pak Hendra", warung: "Warung Pak Hendra" };
 
-  say.step(
-    "Admin membuat koperasi baru beserta kas pinjamannya; petugas, pengurus, dan pengawasnya mendaftarkan kunci tanda tangan mereka",
-  );
-  const setup = await flow.provision(SLUG);
+  const setup = await provisionNarrated(stack, SLUG);
+  await depositNarrated(stack, setup, DEPOSIT, "BANK-DEMO-0002");
   const applied = await flow.apply(setup, SLUG, AMOUNT, PERSONA);
   const limit = await flow.scored(applied);
-
-  say.step(
-    "Warung Pak Hendra juga mengirim laporan riwayat kredit (iDeb) dari sumber datanya",
-  );
-  await flow.prove(applied, "ideb");
 
   const score = await read<Score>(
     flow,
@@ -59,6 +58,11 @@ async function play(stack: DemoStack): Promise<Figures> {
   say.detail(
     `Penilaian arus kas: nilai ${score.grade}, batas pinjaman yang disarankan ${rupiah(limit)}`,
   );
+
+  say.step(
+    "Warung Pak Hendra juga mengirim laporan riwayat kredit (iDeb) dari sumber datanya",
+  );
+  await flow.prove(applied, "ideb");
 
   say.step("Petugas koperasi memulai peninjauan dengan tanda tangannya");
   await flow.recover(applied, "StartReview");
@@ -91,6 +95,7 @@ async function play(stack: DemoStack): Promise<Figures> {
     "Petugas menolak pinjaman dengan alasan tertulis dan menandatanganinya; kas pinjaman tidak tersentuh",
   );
   const cashBefore = await flow.idleCash(applied.pool);
+  ensureEqual(fromUnits(cashBefore), DEPOSIT, "the pool's cash before");
   await flow.recover(applied, "Reject", { reason: REASON });
   ensureEqual(await flow.dbStatus(applied), "rejected", "the loan's status");
   ensureEqual(
@@ -99,6 +104,7 @@ async function play(stack: DemoStack): Promise<Figures> {
     "the loan's status on chain",
   );
   ensureEqual(await flow.idleCash(applied.pool), cashBefore, "the pool's cash");
+  await ensureEscrowMatchesCash(flow, applied);
   say.detail(`Alasan penolakan: ${REASON}`);
   say.detail(`Kas pinjaman koperasi: ${rupiah(fromUnits(cashBefore))}`);
 

@@ -1,4 +1,5 @@
 import {
+  fromUnits,
   type ReconciliationAlarmView,
   ReconciliationList,
 } from "@lokartha/shared";
@@ -8,7 +9,14 @@ import { ADMIN_DID } from "../../test/app";
 import { rupiah } from "../narrate";
 import type { Figures, Scenario } from "../scenario";
 import type { DemoStack } from "../stack";
-import { ensureEscrowMatchesCash, read, runNextDay, send } from "../steps";
+import {
+  ensureEscrowMatchesCash,
+  escrowOf,
+  provisionNarrated,
+  read,
+  runNextDay,
+  send,
+} from "../steps";
 
 const NAME = "Selisih setoran terdeteksi lalu tertutup sendiri";
 const SLUG = "koperasi-setoran-tertahan";
@@ -33,10 +41,7 @@ async function alarmsOf(
 async function play(stack: DemoStack): Promise<Figures> {
   const { flow, narrator: say } = stack;
 
-  say.step(
-    "Admin membuat koperasi baru beserta kas pinjamannya; petugas, pengurus, dan pengawasnya mendaftarkan kunci tanda tangan mereka",
-  );
-  const setup = await flow.provision(SLUG);
+  const setup = await provisionNarrated(stack, SLUG);
 
   say.step(
     `Setoran ${rupiah(AMOUNT)} dicatat tetapi sengaja dibiarkan menunggu, seperti kiriman bank yang tidak ada yang menyelesaikan`,
@@ -71,10 +76,16 @@ async function play(stack: DemoStack): Promise<Figures> {
   say.detail(
     `Peringatan terbuka: setoran ${rupiah(alarm.amount)} sudah dicatat tetapi belum masuk ke pool lebih dari satu hari`,
   );
+  // Nothing reached the escrow either: it has no account until the deposit is settled.
   ensureEqual(
-    await ensureEscrowMatchesCash(flow, setup),
+    fromUnits(await flow.idleCash(setup.pool)),
     0,
     "the cash while the deposit is held",
+  );
+  ensureEqual(
+    await escrowOf(flow, setup.koperasiId),
+    undefined,
+    "the escrow while the deposit is held",
   );
 
   say.step("Admin menyelesaikan setoran itu; uangnya masuk ke pool");

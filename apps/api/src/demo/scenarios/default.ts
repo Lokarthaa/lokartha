@@ -9,8 +9,10 @@ import { rupiah } from "../narrate";
 import type { Figures, Scenario } from "../scenario";
 import type { DemoStack } from "../stack";
 import {
+  depositNarrated,
   ensureEscrowMatchesCash,
   payManually,
+  provisionNarrated,
   read,
   runNextDay,
 } from "../steps";
@@ -110,10 +112,7 @@ async function play(stack: DemoStack): Promise<Figures> {
   const { t } = flow;
   stack.cast = { person: "Bu Ratna", warung: "Warung Bu Ratna" };
 
-  say.step(
-    "Admin membuat koperasi baru beserta kas pinjamannya; petugas, pengurus, dan pengawasnya mendaftarkan kunci tanda tangan mereka",
-  );
-  const setup = await flow.provision(SLUG);
+  const setup = await provisionNarrated(stack, SLUG);
   say.step(
     "Koperasi ini tidak memotong penjualan QRIS, dan Bu Ratna tidak akan membayar sama sekali",
   );
@@ -121,10 +120,7 @@ async function play(stack: DemoStack): Promise<Figures> {
     .update(koperasi)
     .set({ qrisSplitBps: 0 })
     .where(eq(koperasi.id, setup.koperasiId));
-  say.step(
-    `Pengurus mencatat setoran ${rupiah(DEPOSIT)}, lalu admin menyelesaikannya`,
-  );
-  await flow.deposit(setup, DEPOSIT, "BANK-DEMO-0003");
+  await depositNarrated(stack, setup, DEPOSIT, "BANK-DEMO-0003");
 
   const applied = await flow.apply(setup, SLUG, AMOUNT, PERSONA);
   const limit = await flow.scored(applied);
@@ -178,6 +174,11 @@ async function play(stack: DemoStack): Promise<Figures> {
   const final = await flow.loanOf(applied);
   ensureEqual(final.paid, afterWriteDown.paid + toUnits(LATE_PAYMENT), "paid");
   ensureEqual(final.status, CHAIN_STATUS.WrittenOff, "the status after paying");
+  ensureEqual(
+    await flow.dbStatus(applied),
+    "written_off",
+    "the loan's status after paying",
+  );
   const payments = await t.db
     .select({ source: repayments.source, amount: repayments.amount })
     .from(repayments)

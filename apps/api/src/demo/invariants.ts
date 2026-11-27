@@ -1,13 +1,17 @@
+import { ReconciliationList } from "@lokartha/shared";
 import { isNotNull } from "drizzle-orm";
 import { getAddress } from "viem";
 import { koperasi } from "../db/schema";
+import { ensure } from "../devkit/ensure";
 import { assertLedgerConsistent } from "../fiat/ledger";
+import { ADMIN_DID } from "../test/app";
 import type { DemoStack } from "./stack";
-import { ensureEscrowMatchesCash } from "./steps";
+import { ensureEscrowMatchesCash, read, send } from "./steps";
 
 /**
  * What must hold when the scenarios are done, whatever they did: the ledger
- * adds up, and every koperasi's escrow equals the cash its pool holds.
+ * adds up, every koperasi's escrow equals the cash its pool holds, and a
+ * reconciliation over all koperasi leaves no alarm open.
  */
 export async function ensureGlobalInvariants(stack: DemoStack): Promise<void> {
   const { flow } = stack;
@@ -28,4 +32,24 @@ export async function ensureGlobalInvariants(stack: DemoStack): Promise<void> {
       `the escrow of ${slug} against its pool's cash`,
     );
   }
+  await send(
+    flow,
+    ADMIN_DID,
+    "/admin/reconciliation/run",
+    {},
+    200,
+    "reconcile every koperasi",
+  );
+  const { alarms } = ReconciliationList.parse(
+    await read(
+      flow,
+      ADMIN_DID,
+      "/admin/reconciliation?alarms=open",
+      "read the open alarms",
+    ),
+  );
+  ensure(
+    alarms.length === 0,
+    `the reconciliation left alarms open: ${alarms.map(({ kind }) => kind).join(", ")}`,
+  );
 }

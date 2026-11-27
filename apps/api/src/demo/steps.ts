@@ -7,9 +7,12 @@ import {
   json,
   type LoanFlow,
   type PoolSetup,
+  type SignerKeys,
 } from "../devkit/loan-flow";
 import type { SimDayResult } from "../services/sim-day";
 import { ADMIN_DID } from "../test/app";
+import { rupiah } from "./narrate";
+import type { DemoStack } from "./stack";
 
 /** A verification code shown to the reader: the start and end of a transaction hash. */
 export function shortCode(hash: string | null | undefined): string {
@@ -65,11 +68,11 @@ export async function payManually(
   await flow.drainAll();
 }
 
-/** The koperasi's escrow balance in Rupiah (zero while it has no account yet). */
+/** The koperasi's escrow balance in Rupiah; undefined while it has no account. */
 export async function escrowOf(
   flow: LoanFlow,
   koperasiId: string,
-): Promise<number> {
+): Promise<number | undefined> {
   const [row] = await flow.t.db
     .select({ balance: fiatAccounts.balance })
     .from(fiatAccounts)
@@ -79,18 +82,45 @@ export async function escrowOf(
         eq(fiatAccounts.koperasiId, koperasiId),
       ),
     );
-  return row?.balance ?? 0;
+  return row?.balance;
 }
 
-/** Throws unless the koperasi's escrow equals the cash its pool holds. */
+/** Throws unless the koperasi has an escrow account and it equals the cash its pool holds. */
 export async function ensureEscrowMatchesCash(
   flow: LoanFlow,
   setup: Pick<PoolSetup, "koperasiId" | "pool">,
   what = "the escrow against the pool's cash",
 ): Promise<number> {
   const cash = fromUnits(await flow.idleCash(setup.pool));
-  ensureEqual(await escrowOf(flow, setup.koperasiId), cash, what);
+  const escrow = await escrowOf(flow, setup.koperasiId);
+  ensure(escrow !== undefined, `${what}: the koperasi has no escrow account`);
+  ensureEqual(escrow, cash, what);
   return cash;
+}
+
+/** Admin creates a koperasi with its pool, and its officer, manager and supervisor register their signing keys. */
+export function provisionNarrated(
+  stack: DemoStack,
+  slug: string,
+  signers?: SignerKeys,
+): Promise<PoolSetup> {
+  stack.narrator.step(
+    "Admin membuat koperasi baru beserta kas pinjamannya; petugas, pengurus, dan pengawasnya mendaftarkan kunci tanda tangan mereka",
+  );
+  return stack.flow.provision(slug, signers);
+}
+
+/** The manager records a deposit, the admin settles it, and the cash reaches the pool. */
+export async function depositNarrated(
+  stack: DemoStack,
+  setup: PoolSetup,
+  amount: number,
+  bankRef: string,
+): Promise<void> {
+  stack.narrator.step(
+    `Pengurus mencatat setoran ${rupiah(amount)}, lalu admin menyelesaikannya`,
+  );
+  await stack.flow.deposit(setup, amount, bankRef);
 }
 
 /** A GET that must answer 200, read as JSON. */

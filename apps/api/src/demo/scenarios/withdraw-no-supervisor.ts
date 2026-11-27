@@ -10,7 +10,13 @@ import { signRaw } from "../../test/withdrawal-signing";
 import { rupiah } from "../narrate";
 import type { Figures, Scenario } from "../scenario";
 import type { DemoStack } from "../stack";
-import { ensureEscrowMatchesCash, read, send } from "../steps";
+import {
+  depositNarrated,
+  ensureEscrowMatchesCash,
+  provisionNarrated,
+  read,
+  send,
+} from "../steps";
 
 const NAME = "Penarikan kas tanpa pengawas ditolak";
 const SLUG = "koperasi-tarik-kas";
@@ -26,14 +32,8 @@ async function play(stack: DemoStack): Promise<Figures> {
   const { flow, narrator: say, chain } = stack;
   const { t } = flow;
 
-  say.step(
-    "Admin membuat koperasi baru beserta kas pinjamannya; petugas, pengurus, dan pengawasnya mendaftarkan kunci tanda tangan mereka",
-  );
-  const setup = await flow.provision(SLUG);
-  say.step(
-    `Pengurus mencatat setoran ${rupiah(DEPOSIT)}, lalu admin menyelesaikannya`,
-  );
-  await flow.deposit(setup, DEPOSIT, "BANK-DEMO-0005");
+  const setup = await provisionNarrated(stack, SLUG);
+  await depositNarrated(stack, setup, DEPOSIT, "BANK-DEMO-0005");
   const cashBefore = await ensureEscrowMatchesCash(flow, setup);
   ensureEqual(cashBefore, DEPOSIT, "the pool's cash after the deposit");
 
