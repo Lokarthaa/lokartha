@@ -108,9 +108,9 @@ export async function demoProof(
     | ({ directLoanId: string; applicationId?: never } & {
         service: string;
         persona: string;
-        /** Which sample invoice, for the invoice service. */
-        sample?: string;
-      }),
+      })
+    /** What a bank connection allowed, for the request it is for. */
+    | { directLoanId: string; code: string },
 ): Promise<Record<string, unknown>> {
   const response = await fetch("/api/demo-proof", {
     method: "POST",

@@ -4,12 +4,11 @@ import {
   PAYOUT_DESTINATION_CODES,
   PAYOUT_DESTINATIONS,
 } from "@lokartha/shared";
+import QRCode from "qrcode";
 import { useEffect, useState } from "react";
 import { nextInstallment } from "@/lib/borrower";
 import {
   AMOUNT,
-  DEMO_INVOICES,
-  DEMO_SHOPS,
   type DirectLoan,
   directQuote,
   INVOICE_CLOSES_DAYS,
@@ -18,7 +17,11 @@ import {
 } from "@/lib/direct";
 import { formatBps, formatDay, formatRupiah } from "@/lib/loan";
 import { useApi } from "@/lib/use-api";
+import { TOPUP, type WalletView } from "@/lib/wallet";
 import type { Run } from "../borrower/run";
+import { type QrCode, QrPay } from "./qr-pay";
+
+const QRIS_MAX = TOPUP.max;
 
 /** Everyday words for each grade (PRD §4.2). */
 export const GRADE_WORD = {
@@ -110,9 +113,10 @@ const BANK_NAMES = PAYOUT_DESTINATION_CODES.filter(
 
 /**
  * Which account to check. With the real check set up, the bank's own page
- * opens; in demo mode each bank is simulated with sample data and says so.
+ * opens; in demo mode each bank opens a mock bank site, and says so.
  */
 export function BankPicker({
+  product,
   demo,
   connect,
   busy,
@@ -120,6 +124,7 @@ export function BankPicker({
   onConnect,
   onBack,
 }: {
+  product: DirectLoan["product"];
   demo: boolean;
   connect: boolean;
   busy: string | null;
@@ -127,6 +132,8 @@ export function BankPicker({
   onConnect: () => void;
   onBack: () => void;
 }) {
+  const [agreed, setAgreed] = useState(false);
+  const locked = busy !== null || !agreed;
   return (
     <section className="task">
       <h1>Pilih bank</h1>
@@ -134,11 +141,23 @@ export function BankPicker({
         Pilih rekening tempat uang usahamu masuk. Kata sandinya tidak pernah
         masuk ke Lokartha.
       </p>
+      <label className="agree">
+        <input
+          type="checkbox"
+          checked={agreed}
+          onChange={(event) => setAgreed(event.target.checked)}
+        />
+        <span>
+          Saya setuju Lokartha membaca mutasi rekening 3 bulan
+          {product === "invoice" ? ", faktur," : ""} dan riwayat pinjaman saya,
+          hanya untuk menilai pengajuan ini.
+        </span>
+      </label>
       {connect ? (
         <button
           type="button"
           className="button primary block"
-          disabled={busy !== null}
+          disabled={locked}
           onClick={onConnect}
         >
           {busy === "connect" ? "Membuka…" : "Hubungkan lewat halaman bank"}
@@ -151,7 +170,7 @@ export function BankPicker({
               <button
                 type="button"
                 className="button block"
-                disabled={busy !== null}
+                disabled={locked}
                 onClick={() => onSimulate(bank)}
               >
                 <strong>{bank}</strong>
@@ -168,129 +187,10 @@ export function BankPicker({
       </ul>
       {demo ? (
         <p className="muted small">
-          Pilihan bertanda simulasi memakai data contoh, bukan rekening asli.
+          Pilihan bertanda simulasi membuka bank tiruan: kamu masuk di situs
+          bank itu, mengatur datanya, lalu mengizinkan Lokartha membacanya.
         </p>
       ) : null}
-      <button
-        type="button"
-        className="link"
-        disabled={busy !== null}
-        onClick={onBack}
-      >
-        Kembali
-      </button>
-    </section>
-  );
-}
-
-export function DemoBankCard({
-  bank,
-  persona,
-  onPersona,
-  busy,
-  onRead,
-  onBack,
-}: {
-  bank: string;
-  persona: string;
-  onPersona: (id: string) => void;
-  busy: string | null;
-  onRead: () => void;
-  onBack: () => void;
-}) {
-  return (
-    <section className="task">
-      <h1>Rekening {bank} (simulasi)</h1>
-      <p className="muted">
-        Kami akan membaca mutasi 3 bulan terakhir dari data contoh. Nggak ada
-        uang atau rekening sungguhan di sini.
-      </p>
-      <div className="form">
-        <label>
-          Contoh data
-          <select
-            value={persona}
-            onChange={(event) => onPersona(event.target.value)}
-          >
-            {DEMO_SHOPS.map((shop) => (
-              <option key={shop.id} value={shop.id}>
-                {shop.label}
-              </option>
-            ))}
-          </select>
-          <span className="muted">
-            Ganti contoh buat nyoba hasil lolos atau ditolak.
-          </span>
-        </label>
-      </div>
-      <button
-        type="button"
-        className="button primary block"
-        disabled={busy !== null}
-        onClick={onRead}
-      >
-        {busy === "demo-proof" ? "Membaca…" : "Baca mutasi contoh"}
-      </button>
-      <button
-        type="button"
-        className="link"
-        disabled={busy !== null}
-        onClick={onBack}
-      >
-        Kembali
-      </button>
-    </section>
-  );
-}
-
-export function DemoInvoiceCard({
-  bank,
-  sample,
-  onSample,
-  busy,
-  onRead,
-  onBack,
-}: {
-  bank: string;
-  sample: string;
-  onSample: (id: string) => void;
-  busy: string | null;
-  onRead: () => void;
-  onBack: () => void;
-}) {
-  return (
-    <section className="task">
-      <h1>Faktur dan rekening {bank} (simulasi)</h1>
-      <p className="muted">
-        Kami akan membaca satu faktur dan mutasi 3 bulan terakhir dari data
-        contoh. Nggak ada faktur atau rekening sungguhan di sini.
-      </p>
-      <div className="form">
-        <label>
-          Contoh faktur
-          <select
-            value={sample}
-            onChange={(event) => onSample(event.target.value)}
-          >
-            {DEMO_INVOICES.map((row) => (
-              <option key={row.id} value={row.id}>
-                {row.label}
-              </option>
-            ))}
-          </select>
-          <span className="muted">
-            Ganti contoh buat nyoba hasil lolos atau ditolak.
-          </span>
-        </label>
-      </div>
-      <button
-        type="button"
-        className="button primary block"
-        disabled={busy !== null}
-        onClick={onRead}
-      >
-        {busy === "demo-proof" ? "Membaca…" : "Baca faktur contoh"}
-      </button>
       <button
         type="button"
         className="link"
@@ -350,18 +250,26 @@ export function ScoringCard({ invoice = false }: { invoice?: boolean }) {
   );
 }
 
-export function ScoreResultCard({
+/** The score and the terms it allows; nothing is listed until agreed. */
+export function OfferCard({
   loan,
-  onDone,
+  busy,
+  onAccept,
+  onDecline,
 }: {
   loan: DirectLoan;
-  onDone: () => void;
+  busy: string | null;
+  onAccept: () => void;
+  onDecline: () => void;
 }) {
+  const [agreed, setAgreed] = useState(false);
+  const weeks = Math.max(1, Math.ceil(loan.tenorDays / 7));
   return (
     <section className="task">
       <h1>Hasil penilaian</h1>
       <p className="muted">
-        Pengajuanmu lolos. Ini yang dilihat pendana sebelum memutuskan.
+        Pengajuanmu lolos. Cek tawarannya; pendana baru melihatnya setelah kamu
+        setuju.
       </p>
       {loan.grade ? <GradeBadge grade={loan.grade} /> : null}
       {loan.invoice ? (
@@ -378,18 +286,58 @@ export function ScoreResultCard({
               ? `${formatRupiah(loan.monthlyIncome)} per bulan`
               : "—"}
           </dd>
-          <dt>Batas pinjaman</dt>
-          <dd>{formatRupiah(loan.amount)}</dd>
+          <dt>Kamu terima</dt>
+          <dd>
+            <strong>{formatRupiah(loan.amount)}</strong>
+          </dd>
           <dt>Bunga</dt>
           <dd>{formatBps(loan.aprBps)} per tahun</dd>
+          <dt>Cicilan</dt>
+          <dd>
+            ± {formatRupiah(Math.round(loan.totalDue / weeks))} per minggu,{" "}
+            {weeks} minggu
+          </dd>
+          <dt>Total dibayar</dt>
+          <dd>{formatRupiah(loan.totalDue)}</dd>
           <dt>Kemampuan bayar</dt>
           <dd>
             {loan.dscr !== null ? `${loan.dscr.toFixed(1)}× cicilan` : "—"}
           </dd>
         </dl>
       )}
-      <button type="button" className="button primary block" onClick={onDone}>
-        Cari pendana
+      {loan.amount < loan.requested ? (
+        <p className="muted small">
+          Kamu mengajukan {formatRupiah(loan.requested)}. Jumlahnya disesuaikan
+          dengan pemasukan usahamu.
+        </p>
+      ) : null}
+      <p className="notice">
+        Telat bayar kena denda 0,1% per hari dari jumlah yang telat, paling
+        banyak 5% dari pinjaman. Lewat 90 hari tercatat gagal bayar.
+      </p>
+      <label className="agree">
+        <input
+          type="checkbox"
+          checked={agreed}
+          onChange={(event) => setAgreed(event.target.checked)}
+        />
+        <span>Saya setuju dengan jumlah, bunga, jadwal, dan dendanya.</span>
+      </label>
+      <button
+        type="button"
+        className="button primary block"
+        disabled={busy !== null || !agreed}
+        onClick={onAccept}
+      >
+        {busy === "accept" ? "Mengirim…" : "Setuju, cari pendana"}
+      </button>
+      <button
+        type="button"
+        className="link"
+        disabled={busy !== null}
+        onClick={onDecline}
+      >
+        {busy === "cancel" ? "Membatalkan…" : "Tidak jadi"}
       </button>
     </section>
   );
@@ -874,9 +822,9 @@ function PayForm({
       <button
         type="button"
         className="link"
-        onClick={() => setAmount(String(loan.outstanding))}
+        onClick={() => setAmount(String(loan.outstanding + loan.lateFee))}
       >
-        Lunasi semua ({formatRupiah(loan.outstanding)})
+        Lunasi semua ({formatRupiah(loan.outstanding + loan.lateFee)})
       </button>
       <button
         type="submit"
@@ -895,20 +843,51 @@ function Repayment({
   run,
   balance,
   onTopUp,
+  wallet = null,
+  demoTools = false,
 }: {
   loan: DirectLoan;
   busy: string | null;
   run: Run;
   balance: number | null;
   onTopUp?: () => void;
+  wallet?: WalletView | null;
+  demoTools?: boolean;
 }) {
+  const call = useApi();
   const [paying, setPaying] = useState(false);
+  const [qr, setQr] = useState<QrCode | null>(null);
   const next = nextInstallment(loan.installments);
   const today = new Date().toISOString().slice(0, 10);
   const late = next !== null && next.dueDate < today;
   const invoice = loan.invoice;
-  const suggested = next?.amount ?? loan.outstanding;
+  // What is due now: the oldest installment and any late fee.
+  const suggested = (next?.amount ?? loan.outstanding) + loan.lateFee;
   const short = balance !== null && balance < suggested;
+  const payByQr = () =>
+    run("qris", async () => {
+      const created = await call<{ id: string; qrString: string }>(
+        `/direct-loans/${loan.id}/payments/qris`,
+        { body: { amount: suggested } },
+      );
+      setQr({
+        id: created.id,
+        image: await QRCode.toDataURL(created.qrString, {
+          margin: 1,
+          width: 240,
+        }),
+      });
+    });
+  const qrButton = (primary: boolean) => (
+    <button
+      type="button"
+      className={primary ? "button primary block" : "button block"}
+      disabled={busy !== null}
+      onClick={payByQr}
+    >
+      {busy === "qris" ? "Membuat kode…" : "Bayar pakai QRIS"}
+    </button>
+  );
 
   return (
     <>
@@ -927,6 +906,13 @@ function Repayment({
           <span>Jatuh tempo {formatDay(next.dueDate)}</span>
         </div>
       ) : null}
+      {loan.lateFee > 0 || loan.daysLate > 0 ? (
+        <p className="notice error" role="alert">
+          Pengingat: pembayaranmu lewat {loan.daysLate} hari. Denda berjalan{" "}
+          {formatRupiah(loan.lateFee)} (0,1% per hari, paling banyak 5% dari
+          pinjaman).
+        </p>
+      ) : null}
       {balance !== null ? (
         <p className="muted">
           Saldo kamu {formatRupiah(balance)}
@@ -934,13 +920,12 @@ function Repayment({
         </p>
       ) : null}
       {short ? (
-        <button
-          type="button"
-          className="button primary block"
-          onClick={onTopUp}
-        >
-          Isi saldo dulu
-        </button>
+        <>
+          {qrButton(true)}
+          <button type="button" className="link" onClick={onTopUp}>
+            Isi saldo dulu
+          </button>
+        </>
       ) : paying ? (
         <PayForm
           key={suggested}
@@ -951,14 +936,34 @@ function Repayment({
           onDone={() => setPaying(false)}
         />
       ) : (
-        <button
-          type="button"
-          className="button primary block"
-          onClick={() => setPaying(true)}
-        >
-          {invoice ? "Bayar tagihan" : "Bayar cicilan"}
-        </button>
+        <>
+          <button
+            type="button"
+            className="button primary block"
+            onClick={() => setPaying(true)}
+          >
+            {invoice ? "Bayar tagihan" : "Bayar cicilan"}
+          </button>
+          {qrButton(false)}
+        </>
       )}
+      {qr ? (
+        <QrPay
+          qr={qr}
+          wallet={wallet}
+          busy={busy}
+          run={run}
+          demoTools={demoTools}
+          label="Kode QR untuk membayar pinjaman"
+          paidText="Pembayaran diterima dan sudah dipakai membayar."
+        />
+      ) : null}
+      {suggested > QRIS_MAX ? (
+        <p className="muted small">
+          Satu kode QRIS paling banyak {formatRupiah(QRIS_MAX)}; sisanya bisa
+          dibayar dengan kode berikutnya.
+        </p>
+      ) : null}
       {invoice ? (
         <p className="muted small">
           Setelah {invoice.buyerName} membayar fakturmu, lunasi di sini. Boleh
@@ -993,12 +998,16 @@ export function RepayingCard({
   run,
   balance = null,
   onTopUp,
+  wallet,
+  demoTools,
 }: {
   loan: DirectLoan;
   busy: string | null;
   run: Run;
   balance?: number | null;
   onTopUp?: () => void;
+  wallet?: WalletView | null;
+  demoTools?: boolean;
 }) {
   const justPaidOut =
     balance !== null &&
@@ -1022,6 +1031,8 @@ export function RepayingCard({
         run={run}
         balance={balance}
         onTopUp={onTopUp}
+        wallet={wallet}
+        demoTools={demoTools}
       />
     </section>
   );
@@ -1033,12 +1044,16 @@ export function DefaultedCard({
   run,
   balance = null,
   onTopUp,
+  wallet,
+  demoTools,
 }: {
   loan: DirectLoan;
   busy: string | null;
   run: Run;
   balance?: number | null;
   onTopUp?: () => void;
+  wallet?: WalletView | null;
+  demoTools?: boolean;
 }) {
   return (
     <section className="task">
@@ -1056,6 +1071,8 @@ export function DefaultedCard({
         run={run}
         balance={balance}
         onTopUp={onTopUp}
+        wallet={wallet}
+        demoTools={demoTools}
       />
     </section>
   );

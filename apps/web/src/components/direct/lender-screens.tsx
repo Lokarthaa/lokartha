@@ -7,7 +7,9 @@ import {
   type DirectLoan,
   type DirectOverview,
   defaultContribution,
+  expectedBack,
   fundedStatus,
+  lenderRateBps,
   lendingTotals,
   MIN_CONTRIBUTION,
 } from "@/lib/direct";
@@ -55,10 +57,10 @@ function RequestCard({
       {loan.invoice ? (
         <>
           <p className="muted">
-            <span className="tag">Faktur</span> Kembali{" "}
-            {formatRupiah(loan.totalDue)} sekali bayar pada{" "}
+            <span className="tag">Faktur</span> Kembali ke pendana{" "}
+            {formatRupiah(loan.lenderDue)} sekali bayar pada{" "}
             {formatDay(loan.invoice.dueDate)} ({loan.tenorDays} hari), bunga{" "}
-            {formatBps(loan.aprBps)} per tahun.
+            {formatBps(lenderRateBps(loan))} per tahun untuk pendana.
           </p>
           <p className="verified">
             ✓ Faktur {formatRupiah(loan.invoice.amount)} ke{" "}
@@ -72,8 +74,9 @@ function RequestCard({
         </>
       ) : (
         <p className="muted">
-          Kembali {formatRupiah(loan.totalDue)} dalam {weeks} minggu, bunga{" "}
-          {formatBps(loan.aprBps)} per tahun.
+          Kembali ke pendana {formatRupiah(loan.lenderDue)} dalam {weeks}{" "}
+          minggu, bunga {formatBps(lenderRateBps(loan))} per tahun untuk
+          pendana.
         </p>
       )}
       {loan.monthlyIncome !== null ? (
@@ -106,30 +109,14 @@ function RequestCard({
           Isi saldo dulu
         </button>
       ) : confirming ? (
-        <div className="confirm">
-          <p>
-            Danai <strong>{formatRupiah(amount)}</strong> untuk{" "}
-            {loan.businessName}?
-          </p>
-          <div className="actions">
-            <button
-              type="button"
-              className="button primary"
-              disabled={busy !== null || !valid}
-              onClick={() => onFund(loan.id, amount)}
-            >
-              {busy === `fund:${loan.id}` ? "Memproses…" : "Ya, danai"}
-            </button>
-            <button
-              type="button"
-              className="button"
-              disabled={busy !== null}
-              onClick={() => setConfirming(false)}
-            >
-              Batal
-            </button>
-          </div>
-        </div>
+        <FundConfirm
+          amount={amount}
+          businessName={loan.businessName}
+          busy={busy === `fund:${loan.id}`}
+          locked={busy !== null || !valid}
+          onConfirm={() => onFund(loan.id, amount)}
+          onBack={() => setConfirming(false)}
+        />
       ) : (
         <>
           <div className="form">
@@ -165,10 +152,7 @@ function RequestCard({
 
 function FundedRow({ loan }: { loan: DirectLoan }) {
   const back = loan.received;
-  const expected =
-    loan.amount > 0
-      ? Math.round(loan.totalDue * (loan.myShare / loan.amount))
-      : 0;
+  const expected = expectedBack(loan);
   const next = nextInstallment(loan.installments);
   const share = expected > 0 ? Math.round((back / expected) * 100) : 0;
   return (
@@ -192,6 +176,64 @@ function FundedRow({ loan }: { loan: DirectLoan }) {
           : ""}
       </p>
     </li>
+  );
+}
+
+/** The last step before money moves: what can go wrong, agreed in words. */
+export function FundConfirm({
+  amount,
+  businessName,
+  busy,
+  locked,
+  onConfirm,
+  onBack,
+}: {
+  amount: number;
+  businessName: string;
+  busy: boolean;
+  /** Another action is running, or the amount is no longer valid. */
+  locked: boolean;
+  onConfirm: () => void;
+  onBack: () => void;
+}) {
+  const [agreed, setAgreed] = useState(false);
+  return (
+    <div className="confirm">
+      <p>
+        Danai <strong>{formatRupiah(amount)}</strong> untuk {businessName}?
+      </p>
+      <p className="notice">
+        Tidak ada jaminan. Kalau peminjam telat atau tidak membayar, uangmu bisa
+        kembali sebagian atau tidak sama sekali. Bunga yang tertulis bukan
+        janji.
+      </p>
+      <label className="agree">
+        <input
+          type="checkbox"
+          checked={agreed}
+          onChange={(event) => setAgreed(event.target.checked)}
+        />
+        <span>Saya paham risikonya dan tetap mau mendanai.</span>
+      </label>
+      <div className="actions">
+        <button
+          type="button"
+          className="button primary"
+          disabled={locked || !agreed}
+          onClick={onConfirm}
+        >
+          {busy ? "Memproses…" : "Ya, danai"}
+        </button>
+        <button
+          type="button"
+          className="button"
+          disabled={busy}
+          onClick={onBack}
+        >
+          Batal
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -220,7 +262,8 @@ export function LenderHome({
         <p className="muted">
           Pilih pengajuan, isi nominal yang mau kamu danai, lalu terima
           pembayarannya kembali beserta bunga. Beberapa pendana bisa berbagi
-          satu pengajuan.
+          satu pengajuan. Dari bunga peminjam, platform mengambil 1,5% per
+          tahun.
         </p>
         {overview.lending.length > 0 ? (
           <div className="totals">

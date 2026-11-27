@@ -1,7 +1,6 @@
 /** Renders every level 1 screen and checks what a person can read on it. */
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { DEMO_INVOICES, DEMO_SHOPS } from "../../lib/direct";
 import { JARGON, visibleText } from "../../test/plain-words";
 import { borrowerFixtures, lenderFixtures } from "./fixtures";
 
@@ -74,7 +73,8 @@ describe("the next thing to do is on screen", () => {
       expect(text).toContain(bank);
     }
     expect(text).toMatch(/simulasi/i);
-    expect(textOf("demo-bank")).toMatch(/BCA.*simulasi/i);
+    // Nothing is picked from a list here: the data lives at the bank.
+    expect(text).toMatch(/masuk di (situs|halaman) bank/i);
     expect(textOf("bank-picker-unavailable")).toMatch(/belum tersedia/i);
     expect(textOf("bank-picker-unavailable")).not.toMatch(/simulasi/i);
   });
@@ -90,6 +90,41 @@ describe("the next thing to do is on screen", () => {
     expect(quoted).toMatch(/tanda tangani/i);
   });
 
+  it("asks the borrower to agree to the offer, late fee included", () => {
+    const text = textOf("offer");
+    expect(text).toMatch(/Saya setuju/);
+    expect(text).toContain("5.072.000");
+    expect(text).toMatch(/0,1% per hari/);
+    expect(text).toMatch(/5%/);
+  });
+
+  it("asks permission before any data is read", () => {
+    expect(textOf("bank-picker")).toMatch(/Saya setuju.*mutasi rekening/);
+    expect(textOf("bank-picker")).not.toMatch(/faktur/i);
+    expect(textOf("bank-picker-invoice")).toMatch(/Saya setuju.*faktur/);
+  });
+
+  it("reminds a late borrower what the delay costs, and offers QRIS", () => {
+    const text = textOf("repaying-late");
+    expect(text).toMatch(/lewat 3 hari/);
+    expect(text).toContain("3.775");
+    expect(text).toMatch(/Bayar pakai QRIS/);
+    expect(textOf("repaying")).not.toMatch(/denda berjalan/i);
+  });
+
+  it("warns a lender that nothing guarantees the money", () => {
+    const text = textOf("fund-confirm", lenderFixtures);
+    expect(text).toMatch(/tidak ada jaminan/i);
+    expect(text).toMatch(/Saya paham/);
+  });
+
+  it("tells a lender their rate after the platform's part", () => {
+    const text = textOf("home", lenderFixtures);
+    expect(text).toContain("7,5% per tahun");
+    expect(text).toContain("5.060.000");
+    expect(text).toMatch(/platform/i);
+  });
+
   it("sends a lender without money to top up first", () => {
     expect(textOf("home-without-saldo", lenderFixtures)).toMatch(
       /Isi saldo dulu/,
@@ -103,7 +138,7 @@ describe("the next thing to do is on screen", () => {
   });
 
   it("tells an invoice borrower what arrives, and what is paid once", () => {
-    for (const name of ["invoice-result", "invoice-waiting"]) {
+    for (const name of ["invoice-offer", "invoice-waiting"]) {
       const text = textOf(name);
       expect(text).toContain("PT Sinar Ritel Nusantara");
       expect(text).toContain("56.000.000");
@@ -119,11 +154,6 @@ describe("the next thing to do is on screen", () => {
     expect(textOf("invoice-rejected-small")).toMatch(/25 juta/);
   });
 
-  it("offers every sample invoice", () => {
-    const text = textOf("invoice-sample");
-    for (const row of DEMO_INVOICES) expect(text).toContain(row.label);
-  });
-
   it("shows a lender who owes the invoice and when it is repaid", () => {
     const text = textOf("home-invoice", lenderFixtures);
     expect(text).toContain("PT Sinar Ritel Nusantara");
@@ -131,10 +161,5 @@ describe("the next thing to do is on screen", () => {
     expect(text).toMatch(/Faktur/);
     expect(text).toMatch(/sekali bayar|sekaligus/i);
     expect(text).not.toMatch(/minggu/i);
-  });
-
-  it("offers exactly the sample shops whose labels are tested", () => {
-    const text = textOf("demo-bank");
-    for (const shop of DEMO_SHOPS) expect(text).toContain(shop.label);
   });
 });

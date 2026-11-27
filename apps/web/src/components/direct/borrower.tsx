@@ -4,9 +4,9 @@ import { usePrivy } from "@privy-io/react-auth";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, demoProof, type LendingParams } from "@/lib/api";
 import {
+  bankConnectPath,
   borrowerStage,
   type DirectLoan,
-  INVOICE_SHOP,
   showWallet,
 } from "@/lib/direct";
 import { Loading } from "../loading";
@@ -15,14 +15,12 @@ import {
   BankPicker,
   ChooseProduct,
   DefaultedCard,
-  DemoBankCard,
-  DemoInvoiceCard,
   IdentityCard,
   InvoiceApplyForm,
+  OfferCard,
   RejectedCard,
   RepaidCard,
   RepayingCard,
-  ScoreResultCard,
   ScoringCard,
   VerifyCard,
   WaitingCard,
@@ -49,14 +47,9 @@ function Borrowing() {
   const [identity, setIdentity] = useState<IdentityStatus | null>(null);
   const [demoTools, setDemoTools] = useState(false);
   const [chosen, setChosen] = useState<DirectLoan["product"] | null>(null);
-  const [demoInvoice, setDemoInvoice] = useState<string>("faktur_lancar");
-  const [bankStep, setBankStep] = useState<
-    "pick" | "confirm" | "reading" | null
-  >(null);
-  const [simulatedBank, setSimulatedBank] = useState("");
-  /** The request that waited for proof in this visit; its score is shown once. */
-  const [unreadScore, setUnreadScore] = useState<string | null>(null);
-  const [demoPersona, setDemoPersona] = useState("warung_qris_lancar");
+  const [bankStep, setBankStep] = useState<"pick" | "reading" | null>(null);
+  /** What the mock bank sent the browser back with, until it is used. */
+  const [bankCode, setBankCode] = useState<string | null>(null);
 
   const loadIdentity = useCallback(
     () =>
@@ -79,9 +72,33 @@ function Borrowing() {
   const verifyingId = overview?.borrowing.find(
     (loan) => loan.status === "verifying",
   )?.id;
+
+  // Back from the mock bank: keep the code, and take it out of the address bar.
   useEffect(() => {
-    if (verifyingId) setUnreadScore(verifyingId);
-  }, [verifyingId]);
+    const code = new URLSearchParams(window.location.search).get("bank_code");
+    if (!code) return;
+    setBankCode(code);
+    window.history.replaceState({}, "", "/apply");
+  }, []);
+
+  // Once the request is loaded, collect what the bank allowed and score it.
+  useEffect(() => {
+    if (!bankCode || !verifyingId) return;
+    setBankCode(null);
+    setBankStep("reading");
+    run("bank-data", async () => {
+      const token = await getAccessToken();
+      if (!token) throw new ApiError(401, "UNAUTHENTICATED");
+      const proofs = await demoProof(token, {
+        directLoanId: verifyingId,
+        code: bankCode,
+      });
+      await call(`/direct-loans/${verifyingId}/demo/proof`, {
+        // The bank can only be reached after agreeing on the bank list.
+        body: { ...proofs, dataConsent: true },
+      });
+    }).finally(() => setBankStep(null));
+  }, [bankCode, verifyingId, run, call, getAccessToken]);
 
   // Back from the KTP check: the result arrives by callback a moment later.
   useEffect(() => {
@@ -115,7 +132,7 @@ function Borrowing() {
     );
   }
 
-  const current = borrowerStage(overview.borrowing, dismissed, unreadScore);
+  const current = borrowerStage(overview.borrowing, dismissed);
   const topUp = () =>
     document.getElementById("saldo")?.scrollIntoView({ behavior: "smooth" });
   const startOver = (loanId: string) => {
@@ -193,66 +210,29 @@ function Borrowing() {
     case "verify": {
       const id = current.loan.id;
       const invoice = current.loan.product === "invoice";
-      const readSample = async () => {
-        setBankStep("reading");
-        await run("demo-proof", async () => {
-          const token = await getAccessToken();
-          if (!token) throw new ApiError(401, "UNAUTHENTICATED");
-          const sample = (service: "bank" | "ideb" | "invoice") =>
-            demoProof(token, {
-              directLoanId: id,
-              service,
-              persona: invoice ? INVOICE_SHOP : demoPersona,
-              ...(service === "invoice" ? { sample: demoInvoice } : {}),
-            });
-          // Everything the score reads is checked together.
-          const [proof, creditProof, invoiceProof] = await Promise.all([
-            sample("bank"),
-            sample("ideb"),
-            invoice ? sample("invoice") : undefined,
-          ]);
-          await call(`/direct-loans/${id}/demo/proof`, {
-            body: { proof, creditProof, invoiceProof },
-          });
-        });
-        // On success the page has already moved on to the result.
-        setBankStep(null);
-      };
       screen =
         bankStep === "reading" ? (
           <ScoringCard invoice={invoice} />
-        ) : bankStep === "confirm" && invoice ? (
-          <DemoInvoiceCard
-            bank={simulatedBank}
-            sample={demoInvoice}
-            onSample={setDemoInvoice}
-            busy={busy}
-            onRead={readSample}
-            onBack={() => setBankStep("pick")}
-          />
-        ) : bankStep === "confirm" ? (
-          <DemoBankCard
-            bank={simulatedBank}
-            persona={demoPersona}
-            onPersona={setDemoPersona}
-            busy={busy}
-            onRead={readSample}
-            onBack={() => setBankStep("pick")}
-          />
         ) : bankStep === "pick" ? (
           <BankPicker
+            product={current.loan.product}
             demo={demoTools}
             connect={connect && !invoice}
             busy={busy}
-            onSimulate={(bank) => {
-              setSimulatedBank(bank);
-              setBankStep("confirm");
-            }}
+            onSimulate={(bank) =>
+              window.location.assign(
+                bankConnectPath({
+                  bank,
+                  product: current.loan.product,
+                  origin: window.location.origin,
+                }),
+              )
+            }
             onConnect={() =>
               run("connect", async () => {
                 const session = await call<{ requestUrl: string }>(
                   `/direct-loans/${id}/reclaim`,
-                  { body: {} },
+                  { body: { dataConsent: true } },
                 );
                 window.location.assign(session.requestUrl);
               })
@@ -278,14 +258,30 @@ function Borrowing() {
         );
       break;
     }
-    case "result":
+    case "offer": {
+      const id = current.loan.id;
       screen = (
-        <ScoreResultCard
+        <OfferCard
           loan={current.loan}
-          onDone={() => setUnreadScore(null)}
+          busy={busy}
+          onAccept={() =>
+            run("accept", async () => {
+              await call(`/direct-loans/${id}/accept`, {
+                body: { accept: true },
+              });
+            })
+          }
+          onDecline={() =>
+            run("cancel", async () => {
+              await call(`/direct-loans/${id}/cancel`, { body: {} });
+              setChosen(null);
+              setBankStep(null);
+            })
+          }
         />
       );
       break;
+    }
     case "waiting":
       screen = (
         <WaitingCard
@@ -310,6 +306,8 @@ function Borrowing() {
           run={run}
           balance={wallet?.balance ?? null}
           onTopUp={topUp}
+          wallet={wallet}
+          demoTools={demoTools}
         />
       );
       break;
@@ -321,6 +319,8 @@ function Borrowing() {
           run={run}
           balance={wallet?.balance ?? null}
           onTopUp={topUp}
+          wallet={wallet}
+          demoTools={demoTools}
         />
       );
       break;

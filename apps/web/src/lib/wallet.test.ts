@@ -59,6 +59,18 @@ describe("transferTitle", () => {
   });
 });
 
+it("names a code that paid a loan", () => {
+  expect(
+    transferTitle({
+      kind: "topup",
+      forLoan: true,
+      bank: null,
+      accountHolder: null,
+      accountLast4: null,
+    }),
+  ).toBe("Bayar pinjaman lewat QRIS");
+});
+
 it("names a top-up that came from USDC", () => {
   expect(
     transferTitle({

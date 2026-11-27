@@ -2,11 +2,11 @@
 
 import QRCode from "qrcode";
 import { useState } from "react";
-import { pendingTopup } from "@/lib/direct";
 import { formatRupiah } from "@/lib/loan";
 import { useApi } from "@/lib/use-api";
 import { TOPUP, transferTitle, type WalletView } from "@/lib/wallet";
 import type { Run } from "../borrower/run";
+import { QrPay } from "./qr-pay";
 import { SendForm } from "./send-form";
 
 /** Saldo, top-up by QR, and withdrawal to a bank account. */
@@ -82,39 +82,16 @@ export function WalletPanel({
         </button>
       ) : null}
 
-      {qr && pendingTopup(wallet, qr.id) ? (
-        <figure className="qr">
-          {/* A data URL made in the browser: next/image adds nothing here. */}
-          <img
-            src={qr.image}
-            alt="Kode QR untuk membayar isi saldo"
-            width={240}
-          />
-          <figcaption className="muted">
-            Pindai dengan aplikasi bank atau dompet digital. Saldo masuk sendiri
-            setelah dibayar.
-          </figcaption>
-          {demoTools ? (
-            <button
-              type="button"
-              className="button small"
-              disabled={busy !== null}
-              onClick={() =>
-                run("topup-sim", async () => {
-                  await call(`/wallet/topups/${qr.id}/simulate`, { body: {} });
-                })
-              }
-            >
-              {busy === "topup-sim"
-                ? "Memproses…"
-                : "Mode tes: tandai terbayar"}
-            </button>
-          ) : null}
-        </figure>
-      ) : qr ? (
-        <p className="notice success">
-          Pembayaran diterima, saldo sudah masuk.
-        </p>
+      {qr ? (
+        <QrPay
+          qr={qr}
+          wallet={wallet}
+          busy={busy}
+          run={run}
+          demoTools={demoTools}
+          label="Kode QR untuk membayar isi saldo"
+          paidText="Pembayaran diterima, saldo sudah masuk."
+        />
       ) : null}
 
       {showWithdraw ? (

@@ -6,19 +6,17 @@ import {
   BankPicker,
   ChooseProduct,
   DefaultedCard,
-  DemoBankCard,
-  DemoInvoiceCard,
   IdentityCard,
   InvoiceApplyForm,
+  OfferCard,
   RejectedCard,
   RepaidCard,
   RepayingCard,
-  ScoreResultCard,
   ScoringCard,
   VerifyCard,
   WaitingCard,
 } from "./borrower-screens";
-import { LenderHome } from "./lender-screens";
+import { FundConfirm, LenderHome } from "./lender-screens";
 import { SendForm } from "./send-form";
 import { SignIn } from "./sign-in";
 import { UsdcTopupView } from "./usdc-topup";
@@ -38,6 +36,8 @@ function loan(patch: Partial<DirectLoan> = {}): DirectLoan {
     aprBps: 1_200,
     tenorDays: 28,
     totalDue: 5_072_000,
+    lenderDue: 5_060_000,
+    lateFee: 0,
     outstanding: 0,
     monthlyIncome: 18_400_000,
     requested: 5_000_000,
@@ -106,6 +106,8 @@ function invoiceLoan(patch: Partial<DirectLoan> = {}): DirectLoan {
     aprBps: 1_050,
     tenorDays: 45,
     totalDue: 56_724_932,
+    lenderDue: 56_621_000,
+    lateFee: 0,
     grade: "B",
     score: 77,
     dscr: 1.41,
@@ -190,26 +192,6 @@ export const borrowerFixtures: Fixture[] = [
       onPickBank: noop,
       onRefresh: noop,
       onCancel: noop,
-    }),
-    primary: 1,
-  },
-  {
-    name: "invoice-sample",
-    element: createElement(DemoInvoiceCard, {
-      bank: "BCA",
-      sample: "faktur_lancar",
-      onSample: noop,
-      busy: null,
-      onRead: noop,
-      onBack: noop,
-    }),
-    primary: 1,
-  },
-  {
-    name: "invoice-result",
-    element: createElement(ScoreResultCard, {
-      loan: invoiceLoan(),
-      onDone: noop,
     }),
     primary: 1,
   },
@@ -309,6 +291,7 @@ export const borrowerFixtures: Fixture[] = [
   {
     name: "bank-picker",
     element: createElement(BankPicker, {
+      product: "cashflow",
       demo: true,
       connect: false,
       busy: null,
@@ -321,6 +304,7 @@ export const borrowerFixtures: Fixture[] = [
   {
     name: "bank-picker-connected",
     element: createElement(BankPicker, {
+      product: "cashflow",
       demo: false,
       connect: true,
       busy: null,
@@ -333,6 +317,7 @@ export const borrowerFixtures: Fixture[] = [
   {
     name: "bank-picker-unavailable",
     element: createElement(BankPicker, {
+      product: "cashflow",
       demo: false,
       connect: false,
       busy: null,
@@ -343,14 +328,52 @@ export const borrowerFixtures: Fixture[] = [
     primary: 0,
   },
   {
-    name: "demo-bank",
-    element: createElement(DemoBankCard, {
-      bank: "BCA",
-      persona: "warung_qris_lancar",
-      onPersona: noop,
+    name: "bank-picker-invoice",
+    element: createElement(BankPicker, {
+      product: "invoice",
+      demo: true,
+      connect: false,
       busy: null,
-      onRead: noop,
+      onSimulate: noop,
+      onConnect: noop,
       onBack: noop,
+    }),
+    primary: 0,
+  },
+  {
+    name: "offer",
+    element: createElement(OfferCard, {
+      loan: loan({ status: "offered" }),
+      busy: null,
+      onAccept: noop,
+      onDecline: noop,
+    }),
+    primary: 1,
+  },
+  {
+    name: "invoice-offer",
+    element: createElement(OfferCard, {
+      loan: invoiceLoan({ status: "offered" }),
+      busy: null,
+      onAccept: noop,
+      onDecline: noop,
+    }),
+    primary: 1,
+  },
+  {
+    name: "repaying-late",
+    element: createElement(RepayingCard, {
+      loan: loan({
+        status: "active",
+        installments: schedule,
+        outstanding: 3_767_300,
+        daysLate: 3,
+        lateFee: 3_775,
+      }),
+      busy: null,
+      run,
+      balance: 5_000_000,
+      onTopUp: noop,
     }),
     primary: 1,
   },
@@ -358,14 +381,6 @@ export const borrowerFixtures: Fixture[] = [
     name: "scoring",
     element: createElement(ScoringCard),
     primary: 0,
-  },
-  {
-    name: "score-result",
-    element: createElement(ScoreResultCard, {
-      loan: loan({ status: "open" }),
-      onDone: noop,
-    }),
-    primary: 1,
   },
   {
     name: "waiting",
@@ -531,7 +546,7 @@ export const lenderFixtures: Fixture[] = [
       overview: {
         borrowing: [],
         open: [
-          loan(),
+          loan({ aprBps: 900 }),
           loan({
             id: "l2",
             businessName: "Kios Pak Budi",
@@ -574,6 +589,18 @@ export const lenderFixtures: Fixture[] = [
       busy: null,
       onFund: noop,
       onTopUp: noop,
+    }),
+    primary: 1,
+  },
+  {
+    name: "fund-confirm",
+    element: createElement(FundConfirm, {
+      amount: 2_000_000,
+      businessName: "Warung Bu Sari",
+      busy: false,
+      locked: false,
+      onConfirm: noop,
+      onBack: noop,
     }),
     primary: 1,
   },

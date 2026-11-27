@@ -56,7 +56,10 @@ function Lending() {
         }
         onFund={(id, amount) =>
           run(`fund:${id}`, async () => {
-            await call(`/direct-loans/${id}/fund`, { body: { amount } });
+            // "Ya, danai" is only pressable after agreeing to the risk.
+            await call(`/direct-loans/${id}/fund`, {
+              body: { amount, riskAccepted: true },
+            });
           })
         }
       >

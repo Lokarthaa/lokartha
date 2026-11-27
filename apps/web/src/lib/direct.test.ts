@@ -1,25 +1,14 @@
-import {
-  addDays,
-  externalCheckOf,
-  generatePersona,
-  INVOICE_SAMPLES,
-  type PersonaId,
-  RuleBasedExtractor,
-  sampleInvoice,
-  scoreDirect,
-  scoreInvoice,
-} from "@lokartha/shared";
 import { describe, expect, it } from "vitest";
 import {
+  bankConnectPath,
   borrowerStage,
   contributionProblem,
-  DEMO_INVOICES,
-  DEMO_SHOPS,
   type DirectLoan,
   defaultContribution,
   directQuote,
+  expectedBack,
   fundedStatus,
-  INVOICE_SHOP,
+  lenderRateBps,
   lendingTotals,
   pendingTopup,
   RATES,
@@ -40,6 +29,8 @@ function loan(patch: Partial<DirectLoan>): DirectLoan {
     aprBps: 1_200,
     tenorDays: 28,
     totalDue: 5_060_000,
+    lenderDue: 5_050_000,
+    lateFee: 0,
     outstanding: 0,
     monthlyIncome: null,
     requested: 5_000_000,
@@ -160,58 +151,29 @@ describe("received", () => {
   });
 });
 
-describe("showing the score once", () => {
-  it("shows the result right after the request was scored in this visit", () => {
-    const open = loan({ id: "n", status: "open" });
-    expect(borrowerStage([open], null, "n")).toEqual({
-      stage: "result",
-      loan: open,
+describe("an offer waiting for an answer", () => {
+  it("comes before waiting for lenders", () => {
+    const offered = loan({ id: "n", status: "offered" });
+    expect(borrowerStage([offered], null)).toEqual({
+      stage: "offer",
+      loan: offered,
     });
-  });
-
-  it("waits for lenders once the result is read, or on a later visit", () => {
-    const open = loan({ id: "n", status: "open" });
-    expect(borrowerStage([open], null, null).stage).toBe("waiting");
-  });
-
-  it("still asks for proof while it has not been scored", () => {
-    const fresh = loan({ id: "n", status: "verifying" });
-    expect(borrowerStage([fresh], null, "n").stage).toBe("verify");
-  });
-});
-
-describe("sample shops offered in demo mode", () => {
-  it.each(DEMO_SHOPS)("$label is scored the way its label says", (shop) => {
-    const { statement } = generatePersona(shop.id as PersonaId, 1);
-    const features = new RuleBasedExtractor().extract({
-      statement,
-      applicant: {
-        ekycName: statement.accountHolderName,
-        applicationDate: addDays(statement.periodEnd, 1),
-        accountReusedByOtherApplicant: false,
-      },
-    });
-    const result = scoreDirect({
-      statement,
-      features,
-      requested: 5_000_000,
-      tenorDays: 28,
-      defaultedBefore: false,
-      externalCheck: externalCheckOf(
-        generatePersona(shop.id as PersonaId, 1).ideb,
-      ),
-    });
-    expect(result.rejectReason === null).toBe(shop.passes);
-    expect(result.grade).toBe(shop.grade);
-    expect(shop.label).toMatch(shop.passes ? /lolos/ : /ditolak/);
-  });
-});
-
-describe("sample shops cover every outcome", () => {
-  it("includes one refused for a bad loan elsewhere", () => {
-    expect(DEMO_SHOPS.map((shop) => shop.id)).toContain(
-      "warung_kol3_arus_kas_bagus",
+    expect(borrowerStage([loan({ status: "open" })], null).stage).toBe(
+      "waiting",
     );
+  });
+});
+
+describe("what a lender earns", () => {
+  it("is their share of what lenders get, at the rate less the platform's", () => {
+    const funded = loan({
+      amount: 5_000_000,
+      aprBps: 900,
+      lenderDue: 5_050_000,
+      myShare: 1_000_000,
+    });
+    expect(expectedBack(funded)).toBe(1_010_000);
+    expect(lenderRateBps(funded)).toBe(750);
   });
 });
 
@@ -306,37 +268,16 @@ describe("saldo", () => {
   });
 });
 
-describe("sample invoices offered in demo mode", () => {
-  const { statement, ideb } = generatePersona(INVOICE_SHOP, 1);
-  const today = addDays(statement.periodEnd, 1);
-  const features = new RuleBasedExtractor().extract({
-    statement,
-    applicant: {
-      ekycName: statement.accountHolderName,
-      applicationDate: today,
-      accountReusedByOtherApplicant: false,
-    },
-  });
-
-  it.each(DEMO_INVOICES)("$label is decided the way its label says", (row) => {
-    const result = scoreInvoice({
-      statement,
-      features,
-      invoice: sampleInvoice({
-        sample: row.id,
-        sellerName: statement.accountHolderName,
-        today,
-        serial: "s",
+describe("connecting a bank", () => {
+  it("goes through the app to the chosen bank and back to the form", () => {
+    expect(
+      bankConnectPath({
+        bank: "CIMB Niaga",
+        product: "invoice",
+        origin: "http://localhost:3001",
       }),
-      today,
-      defaultedBefore: false,
-      externalCheck: externalCheckOf(ideb),
-    });
-    expect(result.rejectReason === null).toBe(row.passes);
-    expect(row.label).toMatch(row.passes ? /lolos/ : /ditolak/);
-  });
-
-  it("offers every sample", () => {
-    expect(DEMO_INVOICES.map((row) => row.id)).toEqual([...INVOICE_SAMPLES]);
+    ).toBe(
+      "/api/demo-proof?bank=CIMB+Niaga&product=invoice&return=http%3A%2F%2Flocalhost%3A3001%2Fapply",
+    );
   });
 });

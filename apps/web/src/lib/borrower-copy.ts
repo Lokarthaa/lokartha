@@ -61,6 +61,8 @@ const MESSAGES: Record<string, string> = {
   DEMO_NOT_CONFIGURED: "Data contoh sedang tidak tersedia.",
   DEMO_LOGIN_FAILED: "Data contoh sedang tidak tersedia.",
   DEMO_PROOF_FAILED: "Data contoh gagal diambil. Coba lagi.",
+  BANK_CODE_EXPIRED:
+    "Izin dari bank sudah kedaluwarsa. Pilih bank dan izinkan lagi.",
 };
 
 export function borrowerErrorMessage(error: unknown): string {

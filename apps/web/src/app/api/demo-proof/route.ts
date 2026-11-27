@@ -1,14 +1,13 @@
 import { callApi } from "@lokartha/server/next";
-import {
-  INVOICE_SAMPLES,
-  type InvoiceSampleId,
-  PERSONA_IDS,
-  type PersonaId,
-} from "@lokartha/shared";
+import { PERSONA_IDS, type PersonaId } from "@lokartha/shared";
 
 const SOURCES_URL = process.env.DEMO_SOURCES_URL;
 const SOURCES_PASSWORD = process.env.DEMO_SOURCES_LOGIN_PASSWORD;
 const TIMEOUT_MS = 10_000;
+/** Where the browser reaches the mock bank, when it differs from the server's way in. */
+const PUBLIC_URL = process.env.DEMO_SOURCES_PUBLIC_URL ?? SOURCES_URL;
+
+const trimmed = (url: string) => url.replace(/\/+$/, "");
 
 /** Demo-source service prefix to the source kind its proof carries. */
 const SERVICES = {
@@ -16,7 +15,6 @@ const SERVICES = {
   qris: "qris",
   hr: "payroll",
   ideb: "ideb",
-  invoice: "invoice",
 } as const;
 type Service = keyof typeof SERVICES;
 
@@ -72,16 +70,57 @@ function isPersona(value: unknown): value is PersonaId {
   );
 }
 
-function isSample(value: unknown): value is InvoiceSampleId {
-  return (
-    typeof value === "string" &&
-    (INVOICE_SAMPLES as readonly string[]).includes(value)
-  );
-}
-
 async function apiGet<T>(token: string, path: string): Promise<T | null> {
   const response = await callApi(token, path);
   return response.ok ? ((await response.json()) as T) : null;
+}
+
+/**
+ * Starts a bank connection: sends the browser to the mock bank, which asks the
+ * owner to log in and allow it, then returns to `return` with a code.
+ */
+export function GET(request: Request): Response {
+  if (!PUBLIC_URL) return fail(500, "DEMO_NOT_CONFIGURED");
+  const query = new URL(request.url).searchParams;
+  const asked = {
+    bank: query.get("bank"),
+    product: query.get("product"),
+    return: query.get("return"),
+  };
+  if (!asked.bank || !asked.product || !asked.return) {
+    return fail(400, "INVALID_REQUEST");
+  }
+  const target = new URL(`${trimmed(PUBLIC_URL)}/bank/connect`);
+  for (const [name, value] of Object.entries(asked)) {
+    target.searchParams.set(name, value as string);
+  }
+  // The mock bank checks where it may send the browser back.
+  return Response.redirect(target, 302);
+}
+
+/** Collects the proofs a bank connection allowed, bound to the caller's request. */
+async function connected(
+  token: string,
+  directLoanId: string,
+  code: string,
+): Promise<Response> {
+  const binding = await apiGet<Binding>(
+    token,
+    `/direct-loans/${encodeURIComponent(directLoanId)}/demo/binding`,
+  );
+  if (!binding) return fail(404, "NOT_FOUND");
+  const response = await fetch(
+    `${trimmed(SOURCES_URL as string)}/bank/api/connected-proofs`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code, ...binding }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    },
+  );
+  if (response.status === 401) return fail(409, "BANK_CODE_EXPIRED");
+  if (!response.ok) return fail(502, "DEMO_PROOF_FAILED");
+  return Response.json(await response.json());
 }
 
 /**
@@ -105,20 +144,24 @@ export async function POST(request: Request): Promise<Response> {
     directLoanId?: unknown;
     service?: unknown;
     persona?: unknown;
-    sample?: unknown;
+    code?: unknown;
   };
   try {
     body = await request.json();
   } catch {
     return fail(400, "INVALID_REQUEST");
   }
-  const { applicationId, directLoanId, service, persona, sample } = body;
+  const { applicationId, directLoanId, service, persona, code } = body;
+  if (typeof code === "string") {
+    return typeof directLoanId === "string"
+      ? connected(token, directLoanId, code)
+      : fail(400, "INVALID_REQUEST");
+  }
   if (
     (typeof applicationId === "string") ===
       (typeof directLoanId === "string") ||
     !isService(service) ||
-    !isPersona(persona) ||
-    (service === "invoice" && !isSample(sample))
+    !isPersona(persona)
   ) {
     return fail(400, "INVALID_REQUEST");
   }
@@ -134,9 +177,7 @@ export async function POST(request: Request): Promise<Response> {
   if (!binding) return fail(404, "NOT_FOUND");
 
   const base = SOURCES_URL.replace(/\/+$/, "");
-  // The sample e-Faktur is served by the bank source.
-  const source = service === "invoice" ? "bank" : service;
-  const login = await fetch(`${base}/${source}/login`, {
+  const login = await fetch(`${base}/${service}/login`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -152,13 +193,10 @@ export async function POST(request: Request): Promise<Response> {
     .find((value) => value?.startsWith("tiruan_session="));
   if (!cookie) return fail(502, "DEMO_LOGIN_FAILED");
 
-  const path = service === "invoice" ? "invoice-proof" : "dev-proof";
-  const proof = await fetch(`${base}/${source}/api/${path}`, {
+  const proof = await fetch(`${base}/${service}/api/dev-proof`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Cookie: cookie },
-    body: JSON.stringify(
-      service === "invoice" ? { ...binding, sample } : binding,
-    ),
+    body: JSON.stringify(binding),
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   if (!proof.ok) return fail(proof.status, "DEMO_PROOF_FAILED");

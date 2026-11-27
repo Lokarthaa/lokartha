@@ -1,5 +1,9 @@
 /** Level 1 lending (a business borrows straight from a lender): types and pure helpers. */
-import { buildSchedule, GRADE_APR_BPS } from "@lokartha/shared";
+import {
+  buildSchedule,
+  GRADE_APR_BPS,
+  PLATFORM_FEE_BPS,
+} from "@lokartha/shared";
 import type { WalletView } from "./wallet";
 
 export interface DirectLoan {
@@ -15,6 +19,8 @@ export interface DirectLoan {
   } | null;
   status:
     | "verifying"
+    /** Scored; waits for the borrower's yes before lenders see it. */
+    | "offered"
     | "rejected"
     | "open"
     | "active"
@@ -27,6 +33,10 @@ export interface DirectLoan {
   aprBps: number;
   tenorDays: number;
   totalDue: number;
+  /** What lenders get of it; the platform keeps 1,5 points of the rate. */
+  lenderDue: number;
+  /** Late fee still owed. */
+  lateFee: number;
   outstanding: number;
   /** Average money in per month, from the verified bank statement; null before. */
   monthlyIncome: number | null;
@@ -82,8 +92,8 @@ export type BorrowerStage =
   | { stage: "apply" }
   | {
       stage:
-        | "result"
         | "verify"
+        | "offer"
         | "waiting"
         | "repaying"
         | "defaulted"
@@ -96,22 +106,18 @@ export type BorrowerStage =
 export function borrowerStage(
   loans: DirectLoan[],
   dismissedId: string | null,
-  /** A request that was waiting for proof in this visit and has an unread score. */
-  unreadScoreId: string | null = null,
 ): BorrowerStage {
-  const verifying = loans.find((loan) => loan.status === "verifying");
-  if (verifying) return { stage: "verify", loan: verifying };
-  const open = loans.find((loan) => loan.status === "open");
-  if (open) {
-    return {
-      stage: open.id === unreadScoreId ? "result" : "waiting",
-      loan: open,
-    };
+  const unfinished = [
+    ["verifying", "verify"],
+    ["offered", "offer"],
+    ["open", "waiting"],
+    ["active", "repaying"],
+    ["defaulted", "defaulted"],
+  ] as const;
+  for (const [status, stage] of unfinished) {
+    const loan = loans.find((row) => row.status === status);
+    if (loan) return { stage, loan };
   }
-  const active = loans.find((loan) => loan.status === "active");
-  if (active) return { stage: "repaying", loan: active };
-  const defaulted = loans.find((loan) => loan.status === "defaulted");
-  if (defaulted) return { stage: "defaulted", loan: defaulted };
   const newest = loans[0];
   if (newest && newest.id !== dismissedId) {
     if (newest.status === "repaid") return { stage: "repaid", loan: newest };
@@ -143,81 +149,37 @@ export function directQuote(
   };
 }
 
+/** The platform's part of the rate; lenders earn the rest. */
+export const lenderRateBps = (loan: Pick<DirectLoan, "aprBps">): number =>
+  loan.aprBps - PLATFORM_FEE_BPS;
+
+/** What a lender's share should bring back, before any late fee. */
+export const expectedBack = (
+  loan: Pick<DirectLoan, "amount" | "lenderDue" | "myShare">,
+): number =>
+  loan.amount > 0
+    ? Math.round((loan.lenderDue * loan.myShare) / loan.amount)
+    : 0;
+
 /** What the lender has been paid back so far. */
 export function received(loan: DirectLoan): number {
   return loan.installments.reduce((sum, row) => sum + row.paid, 0);
 }
 
-/**
- * Sample bank accounts for demo mode, with how each one scores for a Rp5 juta,
- * 4 week request. A test checks every label against the real score.
- */
-export const DEMO_SHOPS = [
-  {
-    id: "warung_qris_lancar",
-    label: "Warung lancar: lolos, nilai A",
-    passes: true,
-    grade: "A",
-  },
-  {
-    id: "pekerja_informal_bergaji",
-    label: "Gaji kecil: lolos, nilai B, batas kecil",
-    passes: true,
-    grade: "B",
-  },
-  {
-    id: "warung_transfer_berputar",
-    label: "Transfer berputar: lolos, dibatasi nilai C",
-    passes: true,
-    grade: "C",
-  },
-  {
-    id: "warung_tanpa_qris",
-    label: "Pengeluaran besar: ditolak",
-    passes: false,
-    grade: "C",
-  },
-  {
-    id: "warung_kol3_arus_kas_bagus",
-    label: "Pinjaman lain macet: ditolak",
-    passes: false,
-    grade: "D",
-  },
-  {
-    id: "warung_celah_10_hari",
-    label: "Data bolong 10 hari: ditolak",
-    passes: false,
-    grade: "D",
-  },
-] as const;
-
-/** The sample bank account that goes with every sample invoice. */
-export const INVOICE_SHOP = "warung_qris_lancar";
-
-/** Sample invoices for demo mode; a test checks every label against the real decision. */
-export const DEMO_INVOICES = [
-  { id: "faktur_lancar", label: "Faktur lancar: lolos", passes: true },
-  {
-    id: "faktur_lunas",
-    label: "Faktur sudah dibayar: ditolak",
-    passes: false,
-  },
-  {
-    id: "faktur_pembeli_baru",
-    label: "Pembeli belum pernah bayar: ditolak",
-    passes: false,
-  },
-  {
-    id: "faktur_mepet",
-    label: "Jatuh tempo 10 hari lagi: ditolak",
-    passes: false,
-  },
-  {
-    id: "faktur_kecil",
-    label: "Faktur Rp30 juta, terlalu kecil: ditolak",
-    passes: false,
-  },
-] as const;
+/** The link that opens a bank connection and comes back to the borrower's page. */
+export function bankConnectPath(input: {
+  bank: string;
+  product: DirectLoan["product"];
+  /** The origin the borrower is browsing. */
+  origin: string;
+}): string {
+  const query = new URLSearchParams({
+    bank: input.bank,
+    product: input.product,
+    return: `${input.origin}/apply`,
+  });
+  return `/api/demo-proof?${query}`;
+}
 
 /** An invoice stops taking money this many days before it is due (same as the server). */
 export const INVOICE_CLOSES_DAYS = 7;

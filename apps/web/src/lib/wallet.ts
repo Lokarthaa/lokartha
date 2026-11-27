@@ -18,6 +18,8 @@ export interface WalletEntry {
 export interface WalletTransfer {
   id: string;
   kind: "topup" | "withdraw";
+  /** A code that paid a loan. */
+  forLoan?: boolean;
   status: "pending" | "succeeded" | "failed";
   amount: number;
   qrString: string | null;
@@ -64,8 +66,12 @@ export function transferProblem(input: {
 
 /** One line of saldo history. */
 export function transferTitle(
-  row: Pick<WalletTransfer, "kind" | "bank" | "accountHolder" | "accountLast4">,
+  row: Pick<
+    WalletTransfer,
+    "kind" | "forLoan" | "bank" | "accountHolder" | "accountLast4"
+  >,
 ): string {
+  if (row.forLoan) return "Bayar pinjaman lewat QRIS";
   if (row.kind === "topup") {
     return row.bank === "USDC" ? "Isi saldo dari USDC" : "Isi saldo";
   }
