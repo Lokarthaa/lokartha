@@ -25,6 +25,7 @@
     "contracts:deploy:local": ". scripts/anvil-env.sh && cd contracts && forge script script/Deploy.s.sol --rpc-url http://127.0.0.1:8545 --broadcast",
     "contracts:demo:local": ". scripts/anvil-env.sh && cd contracts && forge script script/Demo.s.sol --rpc-url http://127.0.0.1:8545 --broadcast",
     "demo-sources:dev": "bun run --filter @lokartha/demo-sources dev",
+    "demo": "bun run --filter @lokartha/api demo",
     "api:dev": "bun run --filter @lokartha/api dev",
     "api:dev:local": ". scripts/anvil-env.sh && ALLOW_SIM_CLOCK=true CHAIN_RPC_URL=http://127.0.0.1:8545 CHAIN_ID=31337 DEPLOYMENTS_FILE=$PWD/contracts/deployments/31337.json FEE_RECIPIENT_ADDRESS=$(cast wallet address --mnemonic \"$ANVIL_MNEMONIC\" --mnemonic-index 11) bun run --filter @lokartha/api dev",
     "db:generate": "bun run --filter @lokartha/api db:generate",

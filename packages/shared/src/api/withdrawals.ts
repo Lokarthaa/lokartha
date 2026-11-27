@@ -59,3 +59,10 @@ export const WithdrawalCreated = z.object({
   status: z.literal("signing"),
 });
 export type WithdrawalCreated = z.infer<typeof WithdrawalCreated>;
+
+/** The answer to `POST /koperasi/:id/withdrawals/:wid/discard`: the withdrawal, dropped before anything was sent on chain. */
+export const WithdrawalDiscarded = z.object({
+  id: z.uuid(),
+  status: z.literal("cancelled"),
+});
+export type WithdrawalDiscarded = z.infer<typeof WithdrawalDiscarded>;

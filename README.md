@@ -63,6 +63,29 @@ Run from the repository root with `bun run <script>`.
 | `demo-sources:dev`       | Serve the mock data sources (bank, QRIS merchant, HR portal, credit bureau) with synthetic data; fill in the `DEMO_SOURCES_*` variables in `.env` first |
 | `api:dev`                | Serve the API (Hono on Bun); fill in the API variables in `.env` first                                                                                  |
 | `api:dev:local`          | Like `api:dev`, against a local anvil node: fills in the chain variables and the anvil role keys, and turns on the simulated clock (deploy first)       |
+| `demo`                   | Run the whole loan story on a throwaway local chain and database, one command and no setup (see [Demo](#demo))                                          |
+
+## Demo
+
+One command runs the loan story end to end on a throwaway local setup. It needs Bun and [Foundry](https://book.getfoundry.sh) (`forge`, `anvil`, `cast`) on your `PATH`, in a clone with submodules (see [Getting started](#getting-started)), and nothing else: no Docker and no `.env`.
+
+```sh
+bun install
+bun run demo
+```
+
+The demo starts its own anvil chain on a random port, deploys the contracts, creates an in-memory database with every migration and runs the API in the same process. The actors (admin, officer, manager, supervisor and the borrowers) are synthetic. The narration is in plain Indonesian, step by step, followed by a summary table. It takes about 20 seconds (longer the first time, while the contracts compile).
+
+It runs six scenarios in order, each in a koperasi of its own:
+
+1. A reliable warung (small shop) borrows, repays part of its installments by hand and the rest through its QRIS sales, and the loan ends fully repaid.
+2. A warung with a strong cash flow but a bad credit history scores well, and the officer still rejects the loan.
+3. A loan nobody pays is declared a default after more than 90 days past due and partly written off; a late payment is still recorded.
+4. A rogue operator tries five calls with the relayer key; the contracts refuse every one.
+5. A manager asks for a withdrawal without the supervisor: nothing is sent, the pool would refuse it, and the manager drops the request.
+6. A deposit left unsettled raises a reconciliation alarm after two days, and settling it closes the alarm.
+
+The exit code is 0 when every scenario passes and 1 when any fails or the setup cannot run. Some figures (the QRIS shares, for example) differ from run to run because the loan references are random; the totals are checked on every run. The same runner runs as an end-to-end test in the test suite, which also checks the ledger and every koperasi's escrow against its pool afterwards, and that a reconciliation leaves no alarm open.
 
 ## Running the contracts locally
 
@@ -101,7 +124,7 @@ A broadcast writes `contracts/deployments/<chainId>.json`.
 
 Cash and settings of a koperasi's pool change only with the signers' EIP-712 approvals; the API prepares what to sign, checks each signature against the signer's bound wallet and on-chain role, and the relayer sends the call. `GET /koperasi/:id/pool` shows the pool as the chain holds it (pause flags, parameters, off-ramp, idle cash, pending withdrawals, outstanding principal, the last recovery and any recovery waiting).
 
-- **Withdrawals.** The manager asks for an amount (`POST /koperasi/:id/withdrawals`); the manager and the supervisor each prepare and sign it. The relayer sends the request, then executes it once the pool's withdrawal delay is over, and the bridge pays out to the koperasi's bank account. Any signer (officer, manager or supervisor) can cancel while it waits. Statuses: `signing`, `requesting`, `pending`, `executing`, `paying_out`, `paid`, `cancelling`, `cancelled`, `rejected`, and `blocked`, which means the pool refused its execution (for example because the payout account changed while it waited, or it kept reverting); a blocked withdrawal can only be cancelled. If the final burn reverts, an admin sends it again with `POST /admin/withdrawals/:id/retry-burn` once the cause is gone.
+- **Withdrawals.** The manager asks for an amount (`POST /koperasi/:id/withdrawals`); the manager and the supervisor each prepare and sign it. The relayer sends the request, then executes it once the pool's withdrawal delay is over, and the bridge pays out to the koperasi's bank account. Any signer (officer, manager or supervisor) can cancel while it waits, and can drop a withdrawal that is still being signed with `POST /koperasi/:id/withdrawals/:wid/discard` (nothing was sent on chain, so no signature and no transaction is needed). Statuses: `signing`, `requesting`, `pending`, `executing`, `paying_out`, `paid`, `cancelling`, `cancelled`, `rejected`, and `blocked`, which means the pool refused its execution (for example because the payout account changed while it waited, or it kept reverting); a blocked withdrawal can only be cancelled. If the final burn reverts, an admin sends it again with `POST /admin/withdrawals/:id/retry-burn` once the cause is gone.
 - **Delayed changes.** Five kinds: add a signer, remove a signer, set the pool parameters, set the withdrawal account, set the off-ramp. The manager and the supervisor sign a proposal, and the change runs 72 hours later. Any signer can cancel it while it waits, except the signer a removal is about. Changing the withdrawal account or the off-ramp is refused for 7 days after a recovery. A role's last signer cannot be removed, so add the new signer first and remove the old one after that executes.
 - **Emergency recovery.** If signers are lost, the admin proposes a new signer set (`POST /admin/koperasi/:id/recovery/transaction` returns a transaction; the admin wallet sends it and, once the transaction is mined, posts the hash to `POST /admin/koperasi/:id/recovery`). It waits 7 days, and one manager or supervisor of the old set can cancel it in that time. Executing replaces every signer with the new set. It cancels the withdrawals still being signed, supersedes the open changes, and voids the signatures no transaction carries yet; withdrawals the pool already holds stay as they are. Koperasi memberships are not touched, so the admin should update them to match the new signers after a recovery. The API never holds the admin key. If a recovery shows `lastError` `RecoveryMismatch` or `ExecutedOutOfBand`, the chain changed outside the API: check the governance on chain before doing anything else.
 - **Emergency pause.** The admin wallet pauses one pool or all pools (`/admin/koperasi/:id/pause`, `/admin/pause-all`, and the matching unpause routes each return a transaction to send, then take its hash once the transaction is mined). While a pool is paused, requests for new applications, reviews, approvals, disbursements and withdrawals answer `POOL_PAUSED`. Withdrawal, change and recovery executions wait until the pool is unpaused. Repayments, QRIS splits and cancellations keep working.
@@ -119,6 +142,18 @@ Cash and settings of a koperasi's pool change only with the signers' EIP-712 app
   - A person who is not an admin gets a plain 404 from every scenario route.
 - **Simulator.** `GET /simulator?poolValue&utilizationBps&lossRateBps&aprBps&termWeeks` is open to any signed-in user. It projects one lending cycle of a pool with the contract's interest arithmetic and no service fee, and returns interest earned, loss written down and net return in Rupiah (rounded down, with the exact units; the net return can be negative). `poolValue` is whole Rupiah from 1 to 1,000,000,000,000, the rates are 0 to 10000 basis points (`aprBps` at most 3600) and `termWeeks` is 2 to 12.
 - **Known limitations.** A manual reconciliation run between two simulated days can briefly open a `qris_gap` that closes on the next day. QRIS sales are refused for a day the database clock has not reached.
+
+## Security notes
+
+This is an MVP for a testnet, not production software.
+
+- **Testnet only, synthetic data.** It runs on Base Sepolia (or a local node) with test tokens and generated data. Do not use real funds, real personal data or real third-party sessions.
+- **Secrets.** They live in `.env`, which is never committed. Production would hold signing keys in a KMS or an HSM, not in environment variables.
+- **Custody fence.** Pool funds leave only to the koperasi-approved off-ramp and with the koperasi's signed approvals, and that holds on the token side only. Moving Rupiah at the bank is not controlled by the contracts, so every bank instruction must cite an on-chain action; the daily reconciliation simulates that check by comparing the escrow ledger with the pools.
+- **Database login.** The API's database login is a trust boundary. The ledger and audit triggers protect against bugs in the application, not against someone who holds that login.
+- **Admin and pauser keys.** The admin wallet holds them; the API never does.
+- **Demo keys.** The demo and the local scripts use anvil's public development keys. Never point them at a real network; the demo refuses any chain but 31337.
+- **No audit.** The contracts and the API are not a substitute for a professional security audit.
 
 ## Contracts
 

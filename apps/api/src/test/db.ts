@@ -116,7 +116,8 @@ function asSessionUser(client: PGlite): PGlite {
   });
 }
 
-async function pgliteTestDb(): Promise<TestDb> {
+/** A fresh in-memory PGlite database, whatever `TEST_DATABASE_URL` says. */
+export async function pgliteTestDb(): Promise<TestDb> {
   const client = new PGlite();
   await migrate(drizzlePglite(client, { schema }));
   await client.exec(CREATE_APP_LOGIN);

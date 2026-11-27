@@ -130,15 +130,20 @@ export interface TestApp {
  * `icsDb`, when given, is the connection the ICS store uses.
  * `options.simClock: false` starts the app as it runs with the simulated clock
  * off (`ALLOW_SIM_CLOCK` unset): it is handed none. `options.client` stands in
- * for the chain reader, for tests whose pool addresses are not on any chain.
+ * for the chain reader, for tests whose pool addresses are not on any chain. `options.database` is the
+ * database to run on, instead of the one `testDb()` picks.
  */
 export async function testApp(
   overrides: Partial<ApiConfig> = {},
   now: number | Clock = TEST_NOW_MS,
   icsDb?: Db,
-  options: { simClock?: boolean; client?: PublicClient } = {},
+  options: {
+    simClock?: boolean;
+    client?: PublicClient;
+    database?: TestDb;
+  } = {},
 ): Promise<TestApp> {
-  const t: TestDb = await testDb();
+  const t: TestDb = options.database ?? (await testDb());
   const frozen = typeof now === "number" ? fixedClock(now) : now;
   const clock = await createSimClock(t.db, frozen);
   const nowSeconds = (): number => Math.floor(frozen.nowMs() / 1000);

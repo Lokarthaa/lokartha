@@ -42,6 +42,7 @@ describe("the shared API module", () => {
         "TxHashBody",
         "WithdrawalCreated",
         "WithdrawalDetail",
+        "WithdrawalDiscarded",
         "WithdrawalList",
         "WithdrawalRequestBody",
         "WithdrawalSummary",
