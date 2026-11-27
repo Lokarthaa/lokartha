@@ -12,6 +12,7 @@ import { efakturRoutes } from "./efaktur";
 import { bankStatementPage, homePage, loginPage } from "./pages";
 import { DevProofRequest, signServiceProof, supportsMonth } from "./proofs";
 import { createLoginLimiter } from "./rate-limit";
+import { rollStatement } from "./roll";
 import { payloadFor, SERVICES, type ServiceDef } from "./services";
 import { readSession, SESSION_TTL_MS, signSession } from "./session";
 
@@ -88,7 +89,9 @@ export function createApp(
       data = generatePersona(id, seed);
       personas.set(key, data);
     }
-    return data;
+    if (!config.rollToToday) return data;
+    const today = new Date(now()).toISOString().slice(0, 10);
+    return { ...data, statement: rollStatement(data.statement, today) };
   };
 
   const app = new Hono({ strict: false });

@@ -20,6 +20,11 @@ export interface DemoSourcesConfig {
   publicBaseUrl?: string;
   /** Clock in epoch milliseconds; tests inject it. Defaults to `Date.now`. */
   now?: () => number;
+  /**
+   * Moves bank statements forward by whole weeks so they end in the past week;
+   * the sample data has fixed dates. The running server sets it.
+   */
+  rollToToday?: boolean;
 }
 
 export const DEFAULT_PORT = 4100;
