@@ -52,10 +52,30 @@ function RequestCard({
         ) : null}
       </div>
       <p className="request-amount">{formatRupiah(loan.amount)}</p>
-      <p className="muted">
-        Kembali {formatRupiah(loan.totalDue)} dalam {weeks} minggu, bunga{" "}
-        {formatBps(loan.aprBps)} per tahun.
-      </p>
+      {loan.invoice ? (
+        <>
+          <p className="muted">
+            <span className="tag">Faktur</span> Kembali{" "}
+            {formatRupiah(loan.totalDue)} sekali bayar pada{" "}
+            {formatDay(loan.invoice.dueDate)} ({loan.tenorDays} hari), bunga{" "}
+            {formatBps(loan.aprBps)} per tahun.
+          </p>
+          <p className="verified">
+            ✓ Faktur {formatRupiah(loan.invoice.amount)} ke{" "}
+            {loan.invoice.buyerName}
+            <span className="muted">
+              {" "}
+              · pembeli ini sudah {loan.invoice.buyerPayments}× membayar usaha
+              ini
+            </span>
+          </p>
+        </>
+      ) : (
+        <p className="muted">
+          Kembali {formatRupiah(loan.totalDue)} dalam {weeks} minggu, bunga{" "}
+          {formatBps(loan.aprBps)} per tahun.
+        </p>
+      )}
       {loan.monthlyIncome !== null ? (
         <p className="verified">
           ✓ Uang masuk ± {formatRupiah(loan.monthlyIncome)} per bulan
@@ -166,7 +186,9 @@ function FundedRow({ loan }: { loan: DirectLoan }) {
         Porsi kamu {formatRupiah(loan.myShare)} · sudah kembali{" "}
         {formatRupiah(back)} dari ± {formatRupiah(expected)}
         {next && loan.status === "active"
-          ? ` · cicilan berikutnya ${formatDay(next.dueDate)}`
+          ? loan.invoice
+            ? ` · dibayar sekaligus ${formatDay(next.dueDate)} oleh usaha ini, dari faktur ke ${loan.invoice.buyerName}`
+            : ` · cicilan berikutnya ${formatDay(next.dueDate)}`
           : ""}
       </p>
     </li>
@@ -197,7 +219,8 @@ export function LenderHome({
         <h1>Danai usaha</h1>
         <p className="muted">
           Pilih pengajuan, isi nominal yang mau kamu danai, lalu terima
-          cicilannya tiap minggu. Beberapa pendana bisa berbagi satu pengajuan.
+          pembayarannya kembali beserta bunga. Beberapa pendana bisa berbagi
+          satu pengajuan.
         </p>
         {overview.lending.length > 0 ? (
           <div className="totals">

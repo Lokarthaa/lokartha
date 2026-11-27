@@ -1,19 +1,25 @@
 import {
   addDays,
+  externalCheckOf,
   generatePersona,
+  INVOICE_SAMPLES,
   type PersonaId,
   RuleBasedExtractor,
+  sampleInvoice,
   scoreDirect,
+  scoreInvoice,
 } from "@lokartha/shared";
 import { describe, expect, it } from "vitest";
 import {
   borrowerStage,
   contributionProblem,
+  DEMO_INVOICES,
   DEMO_SHOPS,
   type DirectLoan,
   defaultContribution,
   directQuote,
   fundedStatus,
+  INVOICE_SHOP,
   lendingTotals,
   pendingTopup,
   RATES,
@@ -25,6 +31,8 @@ import {
 function loan(patch: Partial<DirectLoan>): DirectLoan {
   return {
     id: "l1",
+    product: "cashflow",
+    invoice: null,
     status: "open",
     businessName: "Warung Bu Sari",
     purpose: "Stok",
@@ -189,10 +197,21 @@ describe("sample shops offered in demo mode", () => {
       requested: 5_000_000,
       tenorDays: 28,
       defaultedBefore: false,
+      externalCheck: externalCheckOf(
+        generatePersona(shop.id as PersonaId, 1).ideb,
+      ),
     });
     expect(result.rejectReason === null).toBe(shop.passes);
     expect(result.grade).toBe(shop.grade);
     expect(shop.label).toMatch(shop.passes ? /lolos/ : /ditolak/);
+  });
+});
+
+describe("sample shops cover every outcome", () => {
+  it("includes one refused for a bad loan elsewhere", () => {
+    expect(DEMO_SHOPS.map((shop) => shop.id)).toContain(
+      "warung_kol3_arus_kas_bagus",
+    );
   });
 });
 
@@ -284,5 +303,40 @@ describe("saldo", () => {
     );
     // Just created: the list may not have it yet.
     expect(pendingTopup(wallet(0, []), "a")).toBe(true);
+  });
+});
+
+describe("sample invoices offered in demo mode", () => {
+  const { statement, ideb } = generatePersona(INVOICE_SHOP, 1);
+  const today = addDays(statement.periodEnd, 1);
+  const features = new RuleBasedExtractor().extract({
+    statement,
+    applicant: {
+      ekycName: statement.accountHolderName,
+      applicationDate: today,
+      accountReusedByOtherApplicant: false,
+    },
+  });
+
+  it.each(DEMO_INVOICES)("$label is decided the way its label says", (row) => {
+    const result = scoreInvoice({
+      statement,
+      features,
+      invoice: sampleInvoice({
+        sample: row.id,
+        sellerName: statement.accountHolderName,
+        today,
+        serial: "s",
+      }),
+      today,
+      defaultedBefore: false,
+      externalCheck: externalCheckOf(ideb),
+    });
+    expect(result.rejectReason === null).toBe(row.passes);
+    expect(row.label).toMatch(row.passes ? /lolos/ : /ditolak/);
+  });
+
+  it("offers every sample", () => {
+    expect(DEMO_INVOICES.map((row) => row.id)).toEqual([...INVOICE_SAMPLES]);
   });
 });

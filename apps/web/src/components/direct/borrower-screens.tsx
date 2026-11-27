@@ -1,12 +1,18 @@
 "use client";
 
+import {
+  PAYOUT_DESTINATION_CODES,
+  PAYOUT_DESTINATIONS,
+} from "@lokartha/shared";
 import { useEffect, useState } from "react";
 import { nextInstallment } from "@/lib/borrower";
 import {
   AMOUNT,
+  DEMO_INVOICES,
   DEMO_SHOPS,
   type DirectLoan,
   directQuote,
+  INVOICE_CLOSES_DAYS,
   RATES,
   WEEKS,
 } from "@/lib/direct";
@@ -98,13 +104,94 @@ export function IdentityCard({
   );
 }
 
+const BANK_NAMES = PAYOUT_DESTINATION_CODES.filter(
+  (code) => !PAYOUT_DESTINATIONS[code].wallet,
+).map((code) => PAYOUT_DESTINATIONS[code].name);
+
+/**
+ * Which account to check. With the real check set up, the bank's own page
+ * opens; in demo mode each bank is simulated with sample data and says so.
+ */
+export function BankPicker({
+  demo,
+  connect,
+  busy,
+  onSimulate,
+  onConnect,
+  onBack,
+}: {
+  demo: boolean;
+  connect: boolean;
+  busy: string | null;
+  onSimulate: (bank: string) => void;
+  onConnect: () => void;
+  onBack: () => void;
+}) {
+  return (
+    <section className="task">
+      <h1>Pilih bank</h1>
+      <p className="muted">
+        Pilih rekening tempat uang usahamu masuk. Kata sandinya tidak pernah
+        masuk ke Lokartha.
+      </p>
+      {connect ? (
+        <button
+          type="button"
+          className="button primary block"
+          disabled={busy !== null}
+          onClick={onConnect}
+        >
+          {busy === "connect" ? "Membuka…" : "Hubungkan lewat halaman bank"}
+        </button>
+      ) : null}
+      <ul className="bank-list">
+        {BANK_NAMES.map((bank) => (
+          <li key={bank}>
+            {demo ? (
+              <button
+                type="button"
+                className="button block"
+                disabled={busy !== null}
+                onClick={() => onSimulate(bank)}
+              >
+                <strong>{bank}</strong>
+                <span className="tag">Simulasi</span>
+              </button>
+            ) : (
+              <span className="bank-off">
+                <strong>{bank}</strong>
+                <span className="muted">Belum tersedia</span>
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+      {demo ? (
+        <p className="muted small">
+          Pilihan bertanda simulasi memakai data contoh, bukan rekening asli.
+        </p>
+      ) : null}
+      <button
+        type="button"
+        className="link"
+        disabled={busy !== null}
+        onClick={onBack}
+      >
+        Kembali
+      </button>
+    </section>
+  );
+}
+
 export function DemoBankCard({
+  bank,
   persona,
   onPersona,
   busy,
   onRead,
   onBack,
 }: {
+  bank: string;
   persona: string;
   onPersona: (id: string) => void;
   busy: string | null;
@@ -113,10 +200,10 @@ export function DemoBankCard({
 }) {
   return (
     <section className="task">
-      <h1>Rekening contoh</h1>
+      <h1>Rekening {bank} (simulasi)</h1>
       <p className="muted">
-        Kami akan membaca mutasi 3 bulan terakhir dari rekening contoh. Nggak
-        ada uang atau rekening sungguhan di sini.
+        Kami akan membaca mutasi 3 bulan terakhir dari data contoh. Nggak ada
+        uang atau rekening sungguhan di sini.
       </p>
       <div className="form">
         <label>
@@ -156,16 +243,86 @@ export function DemoBankCard({
   );
 }
 
+export function DemoInvoiceCard({
+  bank,
+  sample,
+  onSample,
+  busy,
+  onRead,
+  onBack,
+}: {
+  bank: string;
+  sample: string;
+  onSample: (id: string) => void;
+  busy: string | null;
+  onRead: () => void;
+  onBack: () => void;
+}) {
+  return (
+    <section className="task">
+      <h1>Faktur dan rekening {bank} (simulasi)</h1>
+      <p className="muted">
+        Kami akan membaca satu faktur dan mutasi 3 bulan terakhir dari data
+        contoh. Nggak ada faktur atau rekening sungguhan di sini.
+      </p>
+      <div className="form">
+        <label>
+          Contoh faktur
+          <select
+            value={sample}
+            onChange={(event) => onSample(event.target.value)}
+          >
+            {DEMO_INVOICES.map((row) => (
+              <option key={row.id} value={row.id}>
+                {row.label}
+              </option>
+            ))}
+          </select>
+          <span className="muted">
+            Ganti contoh buat nyoba hasil lolos atau ditolak.
+          </span>
+        </label>
+      </div>
+      <button
+        type="button"
+        className="button primary block"
+        disabled={busy !== null}
+        onClick={onRead}
+      >
+        {busy === "demo-proof" ? "Membaca…" : "Baca faktur contoh"}
+      </button>
+      <button
+        type="button"
+        className="link"
+        disabled={busy !== null}
+        onClick={onBack}
+      >
+        Kembali
+      </button>
+    </section>
+  );
+}
+
+const INVOICE_STEPS = [
+  "Membaca faktur",
+  "Mengecek pembayaran dari pembeli",
+  "Mengecek riwayat pinjaman",
+  "Menentukan jumlah cair dan bunga",
+] as const;
+
 const SCORING_STEPS = [
   "Membaca mutasi 3 bulan terakhir",
   "Menghitung pemasukan dan pengeluaran",
+  "Mengecek riwayat pinjaman",
   "Menilai kelayakan dan menentukan bunga",
 ] as const;
 
-export function ScoringCard() {
+export function ScoringCard({ invoice = false }: { invoice?: boolean }) {
+  const steps = invoice ? INVOICE_STEPS : SCORING_STEPS;
   const [step, setStep] = useState(0);
   useEffect(() => {
     const timer = window.setInterval(
+      // Both lists have the same number of steps.
       () => setStep((value) => Math.min(value + 1, SCORING_STEPS.length - 1)),
       900,
     );
@@ -173,12 +330,12 @@ export function ScoringCard() {
   }, []);
   return (
     <section className="task" aria-live="polite">
-      <h1>Membaca mutasi</h1>
+      <h1>{invoice ? "Memeriksa faktur" : "Membaca mutasi"}</h1>
       <p className="muted">
         Sebentar, kami baca datanya dan hitung kelayakan usahamu.
       </p>
       <ol className="scoring">
-        {SCORING_STEPS.map((label, index) => (
+        {steps.map((label, index) => (
           <li
             key={label}
             className={
@@ -207,24 +364,30 @@ export function ScoreResultCard({
         Pengajuanmu lolos. Ini yang dilihat pendana sebelum memutuskan.
       </p>
       {loan.grade ? <GradeBadge grade={loan.grade} /> : null}
-      <dl className="facts">
-        <dt>Skor</dt>
-        <dd>
-          <strong>{loan.score ?? "—"}</strong> dari 100
-        </dd>
-        <dt>Pemasukan rata-rata</dt>
-        <dd>
-          {loan.monthlyIncome !== null
-            ? `${formatRupiah(loan.monthlyIncome)} per bulan`
-            : "—"}
-        </dd>
-        <dt>Batas pinjaman</dt>
-        <dd>{formatRupiah(loan.amount)}</dd>
-        <dt>Bunga</dt>
-        <dd>{formatBps(loan.aprBps)} per tahun</dd>
-        <dt>Kemampuan bayar</dt>
-        <dd>{loan.dscr !== null ? `${loan.dscr.toFixed(1)}× cicilan` : "—"}</dd>
-      </dl>
+      {loan.invoice ? (
+        <InvoiceFacts loan={loan} />
+      ) : (
+        <dl className="facts">
+          <dt>Skor</dt>
+          <dd>
+            <strong>{loan.score ?? "—"}</strong> dari 100
+          </dd>
+          <dt>Pemasukan rata-rata</dt>
+          <dd>
+            {loan.monthlyIncome !== null
+              ? `${formatRupiah(loan.monthlyIncome)} per bulan`
+              : "—"}
+          </dd>
+          <dt>Batas pinjaman</dt>
+          <dd>{formatRupiah(loan.amount)}</dd>
+          <dt>Bunga</dt>
+          <dd>{formatBps(loan.aprBps)} per tahun</dd>
+          <dt>Kemampuan bayar</dt>
+          <dd>
+            {loan.dscr !== null ? `${loan.dscr.toFixed(1)}× cicilan` : "—"}
+          </dd>
+        </dl>
+      )}
       <button type="button" className="button primary block" onClick={onDone}>
         Cari pendana
       </button>
@@ -232,7 +395,14 @@ export function ScoreResultCard({
   );
 }
 
-export function ChooseProduct({ onLoan }: { onLoan: () => void }) {
+export function ChooseProduct({
+  onLoan,
+  onInvoice,
+}: {
+  onLoan: () => void;
+  /** Left out while invoices cannot be checked. */
+  onInvoice?: () => void;
+}) {
   return (
     <section className="task">
       <h1>Mau dana untuk apa?</h1>
@@ -240,8 +410,8 @@ export function ChooseProduct({ onLoan }: { onLoan: () => void }) {
         <article className="choice">
           <h2>Pinjaman</h2>
           <p className="muted">
-            Uang tunai untuk tambah stok atau biaya usaha. Dicicil tiap minggu
-            selama 2–12 minggu.
+            Uang tunai untuk tambah stok atau biaya usaha, Rp2 juta sampai Rp25
+            juta. Dicicil tiap minggu selama 2–12 minggu.
           </p>
           <button
             type="button"
@@ -254,14 +424,118 @@ export function ChooseProduct({ onLoan }: { onLoan: () => void }) {
         <article className="choice">
           <h2>Tagihan</h2>
           <p className="muted">
-            Cairkan tagihan yang belum dibayar pembeli. Belum tersedia.
+            Pembeli belum bayar fakturmu? Cairkan 70% dulu, Rp25 juta sampai
+            Rp150 juta. Bayar sekaligus saat faktur jatuh tempo.
           </p>
-          <button type="button" className="button block" disabled>
-            Segera hadir
+          <button
+            type="button"
+            className="button block"
+            disabled={!onInvoice}
+            onClick={onInvoice}
+          >
+            {onInvoice ? "Cairkan tagihan" : "Belum tersedia"}
           </button>
         </article>
       </div>
     </section>
+  );
+}
+
+export function InvoiceApplyForm({
+  busy,
+  onSubmit,
+}: {
+  busy: string | null;
+  onSubmit: (body: {
+    product: "invoice";
+    businessName: string;
+    purpose: string;
+  }) => void;
+}) {
+  const [businessName, setBusinessName] = useState("");
+  const [purpose, setPurpose] = useState("Beli bahan baku");
+  return (
+    <section className="task">
+      <h1>Cairkan tagihan</h1>
+      <p className="muted">
+        Untuk faktur yang belum dibayar pembeli dan jatuh tempo 30 sampai 180
+        hari lagi.
+      </p>
+      <ul className="promise">
+        <li>Cair 70% dari nilai faktur, paling banyak Rp150 juta.</li>
+        <li>Bayar sekaligus saat jatuh tempo, boleh lebih cepat.</li>
+        <li>Bunga 9–10,5% per tahun sesuai penilaian.</li>
+      </ul>
+      <form
+        className="form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          onSubmit({
+            product: "invoice",
+            businessName: businessName.trim(),
+            purpose: purpose.trim(),
+          });
+        }}
+      >
+        <label>
+          Nama usaha
+          <input
+            required
+            maxLength={120}
+            value={businessName}
+            onChange={(e) => setBusinessName(e.target.value)}
+            placeholder="Kafe Senja"
+          />
+        </label>
+        <label>
+          Untuk apa?
+          <input
+            required
+            maxLength={300}
+            value={purpose}
+            onChange={(e) => setPurpose(e.target.value)}
+          />
+          <span className="muted">Dilihat pendana saat memilih.</span>
+        </label>
+        <button
+          type="submit"
+          className="button primary block"
+          disabled={busy !== null || businessName.trim() === ""}
+        >
+          {busy === "apply" ? "Mengirim…" : "Lanjut cek faktur"}
+        </button>
+      </form>
+    </section>
+  );
+}
+
+/** What an invoice request is worth, for the result and the waiting screen. */
+function InvoiceFacts({ loan }: { loan: DirectLoan }) {
+  const { invoice } = loan;
+  if (!invoice) return null;
+  return (
+    <dl className="facts">
+      <dt>Cair</dt>
+      <dd>
+        <strong>{formatRupiah(loan.amount)}</strong>
+      </dd>
+      <dt>Faktur</dt>
+      <dd>
+        {formatRupiah(invoice.amount)} ke {invoice.buyerName}
+      </dd>
+      <dt>Bunga</dt>
+      <dd>{formatBps(loan.aprBps)} per tahun</dd>
+      <dt>Sekali bayar</dt>
+      <dd>
+        {formatRupiah(loan.totalDue)} pada {formatDay(invoice.dueDate)}
+      </dd>
+      {loan.score !== null ? (
+        <>
+          <dt>Skor</dt>
+          <dd>{loan.score} dari 100</dd>
+        </>
+      ) : null}
+    </dl>
   );
 }
 
@@ -379,98 +653,76 @@ export function ApplyForm({
  */
 export function VerifyCard({
   loan,
+  available,
   connect,
-  demo,
   busy,
-  onConnect,
-  onDemo,
+  onPickBank,
   onRefresh,
   onCancel,
 }: {
   loan: DirectLoan;
-  /** The real bank check is set up. */
+  /** Some bank can be checked, for real or simulated. */
+  available: boolean;
+  /** The real bank check is set up, so a result may arrive from outside. */
   connect: boolean;
-  /** Demo tools are on, so the sample bank can stand in. */
-  demo?: boolean;
   busy: string | null;
-  onConnect: () => void;
-  onDemo?: () => void;
+  onPickBank: () => void;
   onRefresh: () => void;
   onCancel: () => void;
 }) {
+  const invoice = loan.product === "invoice";
   return (
     <section className="task">
-      <h1>Cek pemasukan usaha</h1>
+      <h1>{invoice ? "Cek faktur dan pemasukan" : "Cek pemasukan usaha"}</h1>
       <p className="muted">
-        Kami cek mutasi rekening bank 3 bulan terakhir langsung dari banknya,
-        lalu langsung menilai kelayakanmu. Nilainya menentukan bunga dan batas
-        pinjaman.
+        {invoice
+          ? "Kami cek fakturmu di e-Faktur, mutasi rekening bank 3 bulan terakhir, dan riwayat pinjamanmu. Hasilnya menentukan bunga dan jumlah yang bisa cair."
+          : "Kami cek mutasi rekening bank 3 bulan terakhir dan riwayat pinjamanmu, lalu langsung menilai kelayakanmu. Nilainya menentukan bunga dan batas pinjaman."}
       </p>
       <ul className="promise">
         <li>Kata sandi bankmu tidak kami lihat atau simpan.</li>
-        <li>Pendana hanya melihat nilai dan rata-rata pemasukanmu.</li>
+        <li>
+          {invoice
+            ? "Pendana melihat nilai usahamu, nama pembeli, jumlah dan tanggal faktur."
+            : "Pendana hanya melihat nilai dan rata-rata pemasukanmu."}
+        </li>
       </ul>
 
-      {connect ? (
-        <>
-          <button
-            type="button"
-            className="button primary block"
-            disabled={busy !== null}
-            onClick={onConnect}
-          >
-            {busy === "connect" ? "Membuka…" : "Hubungkan ke bank"}
-          </button>
-          <div className="followup">
-            <p className="muted">
-              Kamu akan pindah ke halaman bank. Setelah selesai, kembali ke
-              sini; halaman ini memeriksa sendiri.
-            </p>
-            <button
-              type="button"
-              className="button small"
-              disabled={busy !== null}
-              onClick={onRefresh}
-            >
-              {busy === "refresh" ? "Memeriksa…" : "Periksa lagi"}
-            </button>
-          </div>
-        </>
-      ) : demo && onDemo ? (
-        <>
-          <button
-            type="button"
-            className="button primary block"
-            disabled={busy !== null}
-            onClick={onDemo}
-          >
-            {busy === "demo-proof"
-              ? "Mengecek mutasi contoh…"
-              : "Coba pakai rekening contoh"}
-          </button>
-          <p className="muted small">
-            Mode demo: data contoh, bukan rekening asli. Buat nyoba alur dari
-            awal sampai lunas.{" "}
-            <a
-              className="link"
-              href="/bank/login"
-              target="_blank"
-              rel="noreferrer"
-            >
-              Lihat contoh mutasi
-            </a>
-          </p>
-        </>
+      {available ? (
+        <button
+          type="button"
+          className="button primary block"
+          disabled={busy !== null}
+          onClick={onPickBank}
+        >
+          Pilih bank
+        </button>
       ) : (
         <p className="notice">
           Pemeriksaan rekening bank belum tersedia saat ini. Coba lagi nanti;
           pengajuanmu aman tersimpan.
         </p>
       )}
+      {connect ? (
+        <div className="followup">
+          <p className="muted">
+            Sudah selesai di halaman bank? Halaman ini memeriksa sendiri.
+          </p>
+          <button
+            type="button"
+            className="button small"
+            disabled={busy !== null}
+            onClick={onRefresh}
+          >
+            {busy === "refresh" ? "Memeriksa…" : "Periksa lagi"}
+          </button>
+        </div>
+      ) : null}
 
       <p className="muted small">
-        Pengajuan {loan.businessName} {formatRupiah(loan.amount)} belum dilihat
-        pendana sampai langkah ini selesai.
+        Pengajuan {loan.businessName}
+        {invoice ? "" : ` ${formatRupiah(loan.amount)}`} belum dilihat pendana
+        sampai langkah ini selesai.
       </p>
       <button
         type="button"
@@ -497,6 +749,25 @@ export function WaitingCard({
   const weekly = loan.amount > 0 ? Math.round(loan.totalDue / weeks) : 0;
   const share =
     loan.amount > 0 ? Math.round((loan.funded / loan.amount) * 100) : 0;
+  if (loan.invoice && loan.tenorDays < INVOICE_CLOSES_DAYS) {
+    return (
+      <section className="task">
+        <h1>Pendanaan sudah ditutup</h1>
+        <p className="muted">
+          Fakturnya hampir jatuh tempo, jadi tidak bisa didanai lagi. Batalkan
+          pengajuan; uang pendana yang sempat masuk dikembalikan.
+        </p>
+        <button
+          type="button"
+          className="button primary block"
+          disabled={busy !== null}
+          onClick={onCancel}
+        >
+          {busy === "cancel" ? "Membatalkan…" : "Batalkan pengajuan"}
+        </button>
+      </section>
+    );
+  }
   return (
     <section className="task">
       <h1>Menunggu pendana</h1>
@@ -508,25 +779,34 @@ export function WaitingCard({
         {loan.grade && loan.grade !== "D" ? (
           <GradeBadge grade={loan.grade} />
         ) : null}
-        <dl className="facts">
-          <dt>Pinjaman</dt>
-          <dd>
-            <strong>{formatRupiah(loan.amount)}</strong>
-          </dd>
-          <dt>Bunga</dt>
-          <dd>{formatBps(loan.aprBps)} per tahun</dd>
-          <dt>Cicilan</dt>
-          <dd>
-            ± {formatRupiah(weekly)} per minggu, {weeks} minggu
-          </dd>
-          {loan.monthlyIncome !== null ? (
-            <>
-              <dt>Pemasukan</dt>
-              <dd>± {formatRupiah(loan.monthlyIncome)} per bulan</dd>
-            </>
-          ) : null}
-        </dl>
-        {loan.amount < loan.requested ? (
+        {loan.invoice ? (
+          <InvoiceFacts loan={loan} />
+        ) : (
+          <dl className="facts">
+            <dt>Pinjaman</dt>
+            <dd>
+              <strong>{formatRupiah(loan.amount)}</strong>
+            </dd>
+            <dt>Bunga</dt>
+            <dd>{formatBps(loan.aprBps)} per tahun</dd>
+            <dt>Cicilan</dt>
+            <dd>
+              ± {formatRupiah(weekly)} per minggu, {weeks} minggu
+            </dd>
+            {loan.monthlyIncome !== null ? (
+              <>
+                <dt>Pemasukan</dt>
+                <dd>± {formatRupiah(loan.monthlyIncome)} per bulan</dd>
+              </>
+            ) : null}
+          </dl>
+        )}
+        {loan.invoice ? (
+          <p className="muted small">
+            Pendanaan ditutup {INVOICE_CLOSES_DAYS} hari sebelum jatuh tempo.
+          </p>
+        ) : null}
+        {!loan.invoice && loan.amount < loan.requested ? (
           <p className="muted small">
             Kamu mengajukan {formatRupiah(loan.requested)}. Jumlahnya
             disesuaikan dengan pemasukan usahamu.
@@ -626,6 +906,7 @@ function Repayment({
   const next = nextInstallment(loan.installments);
   const today = new Date().toISOString().slice(0, 10);
   const late = next !== null && next.dueDate < today;
+  const invoice = loan.invoice;
   const suggested = next?.amount ?? loan.outstanding;
   const short = balance !== null && balance < suggested;
 
@@ -634,7 +915,13 @@ function Repayment({
       {next ? (
         <div className={late ? "next-due late" : "next-due"}>
           <span className="muted">
-            {late ? "Cicilan terlambat" : "Cicilan berikutnya"}
+            {invoice
+              ? late
+                ? "Pembayaran terlambat"
+                : "Bayar sekaligus"
+              : late
+                ? "Cicilan terlambat"
+                : "Cicilan berikutnya"}
           </span>
           <strong>{formatRupiah(next.amount)}</strong>
           <span>Jatuh tempo {formatDay(next.dueDate)}</span>
@@ -643,7 +930,7 @@ function Repayment({
       {balance !== null ? (
         <p className="muted">
           Saldo kamu {formatRupiah(balance)}
-          {short ? " · belum cukup untuk cicilan ini" : ""}.
+          {short ? " · belum cukup untuk pembayaran ini" : ""}.
         </p>
       ) : null}
       {short ? (
@@ -669,26 +956,33 @@ function Repayment({
           className="button primary block"
           onClick={() => setPaying(true)}
         >
-          Bayar cicilan
+          {invoice ? "Bayar tagihan" : "Bayar cicilan"}
         </button>
       )}
-      <details className="fold">
-        <summary>Jadwal cicilan</summary>
-        <ul className="rows">
-          {loan.installments.map((row) => (
-            <li key={row.seq}>
-              <span>
-                Minggu ke-{row.seq}
-                <span className="muted">
-                  {formatDay(row.dueDate)} ·{" "}
-                  {row.status === "paid" ? "✓ Lunas" : "Belum"}
+      {invoice ? (
+        <p className="muted small">
+          Setelah {invoice.buyerName} membayar fakturmu, lunasi di sini. Boleh
+          lebih cepat dari jatuh tempo.
+        </p>
+      ) : (
+        <details className="fold">
+          <summary>Jadwal cicilan</summary>
+          <ul className="rows">
+            {loan.installments.map((row) => (
+              <li key={row.seq}>
+                <span>
+                  Minggu ke-{row.seq}
+                  <span className="muted">
+                    {formatDay(row.dueDate)} ·{" "}
+                    {row.status === "paid" ? "✓ Lunas" : "Belum"}
+                  </span>
                 </span>
-              </span>
-              <span>{formatRupiah(row.principal + row.interest)}</span>
-            </li>
-          ))}
-        </ul>
-      </details>
+                <span>{formatRupiah(row.principal + row.interest)}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </>
   );
 }
@@ -712,12 +1006,14 @@ export function RepayingCard({
     loan.installments.every((row) => row.paid === 0);
   return (
     <section className="task">
-      <p className="muted">Sisa pinjaman</p>
+      <p className="muted">
+        {loan.invoice ? "Yang harus dibayar" : "Sisa pinjaman"}
+      </p>
       <h1 className="amount">{formatRupiah(loan.outstanding)}</h1>
       {justPaidOut ? (
         <p className="notice success">
-          Dana {formatRupiah(loan.amount)} sudah masuk saldo kamu. Tarik ke
-          rekening bank di bagian saldo di bawah.
+          Dana {formatRupiah(loan.amount)} sudah masuk saldo kamu. Bayar
+          supplier atau tarik ke rekeningmu di bagian saldo di bawah.
         </p>
       ) : null}
       <Repayment
@@ -748,9 +1044,9 @@ export function DefaultedCard({
     <section className="task">
       <h1>Pembayaran terlambat</h1>
       <p className="notice error" role="alert">
-        Cicilan sudah lewat {loan.daysLate} hari. Pinjaman ini tercatat gagal
-        bayar, dan pengajuan baru belum bisa diterima sampai sisa pinjaman
-        dilunasi.
+        {loan.invoice ? "Pembayaran" : "Cicilan"} sudah lewat {loan.daysLate}{" "}
+        hari. Pinjaman ini tercatat gagal bayar, dan pengajuan baru belum bisa
+        diterima sampai sisa pinjaman dilunasi.
       </p>
       <p className="muted">Sisa pinjaman</p>
       <h2 className="amount">{formatRupiah(loan.outstanding)}</h2>
@@ -787,6 +1083,8 @@ export function RepaidCard({
 }
 
 const REFUSAL: Record<NonNullable<DirectLoan["rejectReason"]>, string> = {
+  ARREARS:
+    "Ada pinjaman di tempat lain yang pembayarannya macet. Selesaikan dulu, lalu ajukan lagi.",
   DEFAULTED:
     "Ada pinjaman sebelumnya yang tercatat gagal bayar. Lunasi dulu sebelum mengajukan lagi.",
   ANOMALY:
@@ -796,6 +1094,26 @@ const REFUSAL: Record<NonNullable<DirectLoan["rejectReason"]>, string> = {
     "Pemasukan bersihmu belum cukup untuk cicilan pinjaman sebesar ini. Coba jumlah lebih kecil atau waktu lebih panjang.",
   BELOW_MINIMUM:
     "Pemasukan usahamu belum cukup untuk pinjaman paling kecil, Rp2 juta.",
+  SELLER_MISMATCH:
+    "Nama penjual di faktur tidak sama dengan nama pemilik rekening.",
+  INVOICE_PAID: "Faktur ini sudah dibayar, jadi tidak bisa dicairkan.",
+  INVOICE_TERM:
+    "Faktur harus jatuh tempo 30 sampai 180 hari lagi. Pakai faktur lain.",
+  BUYER_UNPROVEN:
+    "Pembeli di faktur ini belum cukup sering membayar ke rekeningmu. Minimal 2 kali dalam 3 bulan.",
+  GRADE_TOO_LOW:
+    "Nilai usahamu belum cukup untuk pencairan faktur. Kamu masih bisa mencoba pinjaman biasa.",
+};
+
+/** Reasons that read differently when an invoice is what was refused. */
+const INVOICE_REFUSAL: Partial<
+  Record<NonNullable<DirectLoan["rejectReason"]>, string>
+> = {
+  GRADE_D: "Hasil penilaian usahamu belum memenuhi syarat.",
+  DSCR_TOO_LOW:
+    "Dengan pinjaman lain yang sedang kamu bayar, faktur ini belum cukup untuk menutupnya.",
+  BELOW_MINIMUM:
+    "70% dari faktur ini masih di bawah Rp25 juta, jumlah paling kecil untuk tagihan.",
 };
 
 export function RejectedCard({
@@ -809,11 +1127,14 @@ export function RejectedCard({
     <section className="task">
       <h1>Belum bisa disetujui</h1>
       <p className="muted">
-        {loan.rejectReason ? REFUSAL[loan.rejectReason] : REFUSAL.GRADE_D}
+        {(loan.product === "invoice" && loan.rejectReason
+          ? INVOICE_REFUSAL[loan.rejectReason]
+          : undefined) ?? REFUSAL[loan.rejectReason ?? "GRADE_D"]}
       </p>
       <p className="muted">
-        Kamu bisa mengajukan lagi setelah pemasukan usahamu lebih stabil. Tidak
-        ada biaya apa pun.
+        {loan.product === "invoice"
+          ? "Kamu bisa mengajukan lagi dengan faktur lain. Tidak ada biaya apa pun."
+          : "Kamu bisa mengajukan lagi setelah pemasukan usahamu lebih stabil. Tidak ada biaya apa pun."}
       </p>
       <button type="button" className="button primary block" onClick={onNew}>
         Ajukan lagi

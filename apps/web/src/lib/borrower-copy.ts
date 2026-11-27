@@ -45,7 +45,9 @@ const MESSAGES: Record<string, string> = {
   FUTURE_TIMESTAMP: BAD_PROOF,
   INSUFFICIENT_BALANCE: "Saldo tidak cukup.",
   FUNDING_EXCEEDED: "Jumlahnya melebihi sisa yang masih dibutuhkan.",
-  PAYOUT_FAILED: "Penarikan gagal. Saldo kamu sudah dikembalikan.",
+  PAYOUT_FAILED: "Pengiriman gagal. Saldo kamu sudah dikembalikan.",
+  TRANSFER_LIMIT:
+    "Jumlahnya di luar batas tujuan ini. Cek minimal dan maksimalnya.",
   LOAN_NOT_ACTIVE: "Pinjaman ini sedang tidak berjalan.",
   LOAN_ALREADY_OPEN: "Kamu masih punya pinjaman yang belum selesai.",
   LOAN_NOT_OPEN: "Pengajuan ini sudah didanai orang lain atau dibatalkan.",

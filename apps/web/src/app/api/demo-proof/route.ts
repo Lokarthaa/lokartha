@@ -1,5 +1,10 @@
 import { callApi } from "@lokartha/server/next";
-import { PERSONA_IDS, type PersonaId } from "@lokartha/shared";
+import {
+  INVOICE_SAMPLES,
+  type InvoiceSampleId,
+  PERSONA_IDS,
+  type PersonaId,
+} from "@lokartha/shared";
 
 const SOURCES_URL = process.env.DEMO_SOURCES_URL;
 const SOURCES_PASSWORD = process.env.DEMO_SOURCES_LOGIN_PASSWORD;
@@ -11,6 +16,7 @@ const SERVICES = {
   qris: "qris",
   hr: "payroll",
   ideb: "ideb",
+  invoice: "invoice",
 } as const;
 type Service = keyof typeof SERVICES;
 
@@ -66,6 +72,13 @@ function isPersona(value: unknown): value is PersonaId {
   );
 }
 
+function isSample(value: unknown): value is InvoiceSampleId {
+  return (
+    typeof value === "string" &&
+    (INVOICE_SAMPLES as readonly string[]).includes(value)
+  );
+}
+
 async function apiGet<T>(token: string, path: string): Promise<T | null> {
   const response = await callApi(token, path);
   return response.ok ? ((await response.json()) as T) : null;
@@ -92,18 +105,20 @@ export async function POST(request: Request): Promise<Response> {
     directLoanId?: unknown;
     service?: unknown;
     persona?: unknown;
+    sample?: unknown;
   };
   try {
     body = await request.json();
   } catch {
     return fail(400, "INVALID_REQUEST");
   }
-  const { applicationId, directLoanId, service, persona } = body;
+  const { applicationId, directLoanId, service, persona, sample } = body;
   if (
     (typeof applicationId === "string") ===
       (typeof directLoanId === "string") ||
     !isService(service) ||
-    !isPersona(persona)
+    !isPersona(persona) ||
+    (service === "invoice" && !isSample(sample))
   ) {
     return fail(400, "INVALID_REQUEST");
   }
@@ -119,7 +134,9 @@ export async function POST(request: Request): Promise<Response> {
   if (!binding) return fail(404, "NOT_FOUND");
 
   const base = SOURCES_URL.replace(/\/+$/, "");
-  const login = await fetch(`${base}/${service}/login`, {
+  // The sample e-Faktur is served by the bank source.
+  const source = service === "invoice" ? "bank" : service;
+  const login = await fetch(`${base}/${source}/login`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -135,10 +152,13 @@ export async function POST(request: Request): Promise<Response> {
     .find((value) => value?.startsWith("tiruan_session="));
   if (!cookie) return fail(502, "DEMO_LOGIN_FAILED");
 
-  const proof = await fetch(`${base}/${service}/api/dev-proof`, {
+  const path = service === "invoice" ? "invoice-proof" : "dev-proof";
+  const proof = await fetch(`${base}/${source}/api/${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Cookie: cookie },
-    body: JSON.stringify(binding),
+    body: JSON.stringify(
+      service === "invoice" ? { ...binding, sample } : binding,
+    ),
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   if (!proof.ok) return fail(proof.status, "DEMO_PROOF_FAILED");

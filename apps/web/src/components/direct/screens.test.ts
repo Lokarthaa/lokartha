@@ -1,7 +1,7 @@
 /** Renders every level 1 screen and checks what a person can read on it. */
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { DEMO_SHOPS } from "../../lib/direct";
+import { DEMO_INVOICES, DEMO_SHOPS } from "../../lib/direct";
 import { JARGON, visibleText } from "../../test/plain-words";
 import { borrowerFixtures, lenderFixtures } from "./fixtures";
 
@@ -14,8 +14,17 @@ vi.mock("@privy-io/react-auth", () => ({
   }),
 }));
 
-/** Lenders may be crypto users and can sign in with a wallet; nothing else technical. */
-const LENDER_JARGON = new RegExp(JARGON.source.replace("wallet|", ""), "i");
+/**
+ * Lenders may be crypto users: a wallet sign-in, USDC and the name of the test
+ * network its faucet asks for are theirs to read; nothing else.
+ */
+const LENDER_JARGON = new RegExp(
+  ["wallet|", "\\bUSDC\\b|", "sepolia|"].reduce(
+    (source, word) => source.replace(word, ""),
+    JARGON.source,
+  ),
+  "i",
+);
 
 const primaryButtons = (html: string) =>
   html.match(/class="button primary[^"]*"/g)?.length ?? 0;
@@ -52,10 +61,76 @@ describe("the next thing to do is on screen", () => {
     expect(textOf("repaying")).not.toMatch(/sudah masuk saldo/);
   });
 
+  it("lets a borrower pay a supplier by bank or e-wallet", () => {
+    const text = textOf("send-money");
+    for (const word of ["Bayar supplier", "GoPay", "DANA", "BCA", "Mandiri"]) {
+      expect(text).toContain(word);
+    }
+  });
+
+  it("offers real banks, saying clearly that demo ones are simulated", () => {
+    const text = textOf("bank-picker");
+    for (const bank of ["BCA", "BRI", "Mandiri", "BNI", "BSI"]) {
+      expect(text).toContain(bank);
+    }
+    expect(text).toMatch(/simulasi/i);
+    expect(textOf("demo-bank")).toMatch(/BCA.*simulasi/i);
+    expect(textOf("bank-picker-unavailable")).toMatch(/belum tersedia/i);
+    expect(textOf("bank-picker-unavailable")).not.toMatch(/simulasi/i);
+  });
+
+  it("shows the live rate, then the exact Rupiah before signing", () => {
+    const open = textOf("usdc", lenderFixtures);
+    expect(open).toContain("18.385,62");
+    expect(open).toContain("20 USDC");
+    expect(open).toMatch(/jaringan uji/i);
+    expect(open).not.toMatch(/belum aktif/i);
+    const quoted = textOf("usdc-quoted", lenderFixtures);
+    expect(quoted).toContain("183.856");
+    expect(quoted).toMatch(/tanda tangani/i);
+  });
+
   it("sends a lender without money to top up first", () => {
     expect(textOf("home-without-saldo", lenderFixtures)).toMatch(
       /Isi saldo dulu/,
     );
+  });
+
+  it("offers invoice financing, and says when it is closed", () => {
+    expect(textOf("choose")).toMatch(/70%/);
+    expect(textOf("choose")).not.toMatch(/segera hadir|belum tersedia/i);
+    expect(textOf("choose-no-invoice")).toMatch(/belum tersedia/i);
+  });
+
+  it("tells an invoice borrower what arrives, and what is paid once", () => {
+    for (const name of ["invoice-result", "invoice-waiting"]) {
+      const text = textOf(name);
+      expect(text).toContain("PT Sinar Ritel Nusantara");
+      expect(text).toContain("56.000.000");
+      expect(text).toContain("56.724.932");
+      expect(text).toMatch(/sekali bayar|sekaligus/i);
+      expect(text).not.toMatch(/cicil|minggu/i);
+    }
+    const repaying = textOf("invoice-repaying");
+    expect(repaying).toMatch(/Bayar tagihan/);
+    expect(repaying).not.toMatch(/cicil|minggu/i);
+    expect(textOf("invoice-closed")).toMatch(/pendanaan sudah ditutup/i);
+    expect(textOf("invoice-rejected-paid")).toMatch(/sudah dibayar/i);
+    expect(textOf("invoice-rejected-small")).toMatch(/25 juta/);
+  });
+
+  it("offers every sample invoice", () => {
+    const text = textOf("invoice-sample");
+    for (const row of DEMO_INVOICES) expect(text).toContain(row.label);
+  });
+
+  it("shows a lender who owes the invoice and when it is repaid", () => {
+    const text = textOf("home-invoice", lenderFixtures);
+    expect(text).toContain("PT Sinar Ritel Nusantara");
+    expect(text).toContain("80.000.000");
+    expect(text).toMatch(/Faktur/);
+    expect(text).toMatch(/sekali bayar|sekaligus/i);
+    expect(text).not.toMatch(/minggu/i);
   });
 
   it("offers exactly the sample shops whose labels are tested", () => {

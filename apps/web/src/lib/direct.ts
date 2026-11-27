@@ -4,6 +4,15 @@ import type { WalletView } from "./wallet";
 
 export interface DirectLoan {
   id: string;
+  /** A cash-flow loan, or financing of one unpaid invoice. */
+  product: "cashflow" | "invoice";
+  /** Null for a cash-flow loan, and until the invoice is checked. */
+  invoice: {
+    buyerName: string;
+    amount: number;
+    dueDate: string;
+    buyerPayments: number;
+  } | null;
   status:
     | "verifying"
     | "rejected"
@@ -34,10 +43,16 @@ export interface DirectLoan {
   dscr: number | null;
   rejectReason:
     | "DEFAULTED"
+    | "ARREARS"
     | "ANOMALY"
     | "GRADE_D"
     | "DSCR_TOO_LOW"
     | "BELOW_MINIMUM"
+    | "SELLER_MISMATCH"
+    | "INVOICE_PAID"
+    | "INVOICE_TERM"
+    | "BUYER_UNPROVEN"
+    | "GRADE_TOO_LOW"
     | null;
   daysLate: number;
   createdAt: string;
@@ -146,9 +161,9 @@ export const DEMO_SHOPS = [
   },
   {
     id: "pekerja_informal_bergaji",
-    label: "Gaji kecil: lolos, nilai C, batas kecil",
+    label: "Gaji kecil: lolos, nilai B, batas kecil",
     passes: true,
-    grade: "C",
+    grade: "B",
   },
   {
     id: "warung_transfer_berputar",
@@ -163,12 +178,49 @@ export const DEMO_SHOPS = [
     grade: "C",
   },
   {
+    id: "warung_kol3_arus_kas_bagus",
+    label: "Pinjaman lain macet: ditolak",
+    passes: false,
+    grade: "D",
+  },
+  {
     id: "warung_celah_10_hari",
     label: "Data bolong 10 hari: ditolak",
     passes: false,
     grade: "D",
   },
 ] as const;
+
+/** The sample bank account that goes with every sample invoice. */
+export const INVOICE_SHOP = "warung_qris_lancar";
+
+/** Sample invoices for demo mode; a test checks every label against the real decision. */
+export const DEMO_INVOICES = [
+  { id: "faktur_lancar", label: "Faktur lancar: lolos", passes: true },
+  {
+    id: "faktur_lunas",
+    label: "Faktur sudah dibayar: ditolak",
+    passes: false,
+  },
+  {
+    id: "faktur_pembeli_baru",
+    label: "Pembeli belum pernah bayar: ditolak",
+    passes: false,
+  },
+  {
+    id: "faktur_mepet",
+    label: "Jatuh tempo 10 hari lagi: ditolak",
+    passes: false,
+  },
+  {
+    id: "faktur_kecil",
+    label: "Faktur Rp30 juta, terlalu kecil: ditolak",
+    passes: false,
+  },
+] as const;
+
+/** An invoice stops taking money this many days before it is due (same as the server). */
+export const INVOICE_CLOSES_DAYS = 7;
 
 /** The smallest share a lender may add, unless it completes the loan. */
 export const MIN_CONTRIBUTION = 100_000;

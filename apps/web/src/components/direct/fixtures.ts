@@ -3,10 +3,13 @@ import { createElement, type ReactElement } from "react";
 import type { DirectLoan } from "../../lib/direct";
 import {
   ApplyForm,
+  BankPicker,
   ChooseProduct,
   DefaultedCard,
   DemoBankCard,
+  DemoInvoiceCard,
   IdentityCard,
+  InvoiceApplyForm,
   RejectedCard,
   RepaidCard,
   RepayingCard,
@@ -16,7 +19,9 @@ import {
   WaitingCard,
 } from "./borrower-screens";
 import { LenderHome } from "./lender-screens";
+import { SendForm } from "./send-form";
 import { SignIn } from "./sign-in";
+import { UsdcTopupView } from "./usdc-topup";
 
 const noop = () => {};
 const run = async () => {};
@@ -24,6 +29,8 @@ const run = async () => {};
 function loan(patch: Partial<DirectLoan> = {}): DirectLoan {
   return {
     id: "l1",
+    product: "cashflow",
+    invoice: null,
     status: "open",
     businessName: "Warung Bu Sari",
     purpose: "Tambah stok dagangan",
@@ -88,6 +95,45 @@ const active = loan({
   outstanding: 3_767_300,
 });
 
+function invoiceLoan(patch: Partial<DirectLoan> = {}): DirectLoan {
+  return loan({
+    id: "inv",
+    product: "invoice",
+    businessName: "Kafe Senja",
+    purpose: "Beli bahan baku",
+    amount: 56_000_000,
+    requested: 56_000_000,
+    aprBps: 1_050,
+    tenorDays: 45,
+    totalDue: 56_724_932,
+    grade: "B",
+    score: 77,
+    dscr: 1.41,
+    invoice: {
+      buyerName: "PT Sinar Ritel Nusantara",
+      amount: 80_000_000,
+      dueDate: "2027-01-11",
+      buyerPayments: 3,
+    },
+    ...patch,
+  });
+}
+
+const invoiceActive = invoiceLoan({
+  status: "active",
+  outstanding: 56_724_932,
+  installments: [
+    {
+      seq: 1,
+      dueDate: "2027-01-11",
+      principal: 56_000_000,
+      interest: 724_932,
+      paid: 0,
+      status: "due",
+    },
+  ],
+});
+
 type Fixture = { name: string; element: ReactElement; primary: number };
 
 export const borrowerFixtures: Fixture[] = [
@@ -118,8 +164,101 @@ export const borrowerFixtures: Fixture[] = [
   },
   {
     name: "choose",
+    element: createElement(ChooseProduct, {
+      onLoan: noop,
+      onInvoice: noop,
+    }),
+    primary: 1,
+  },
+  {
+    name: "choose-no-invoice",
     element: createElement(ChooseProduct, { onLoan: noop }),
-    // The invoice product is not available yet, so only the loan is offered.
+    primary: 1,
+  },
+  {
+    name: "invoice-apply",
+    element: createElement(InvoiceApplyForm, { busy: null, onSubmit: noop }),
+    primary: 1,
+  },
+  {
+    name: "invoice-verify",
+    element: createElement(VerifyCard, {
+      loan: invoiceLoan({ status: "verifying", amount: 0, invoice: null }),
+      available: true,
+      connect: false,
+      busy: null,
+      onPickBank: noop,
+      onRefresh: noop,
+      onCancel: noop,
+    }),
+    primary: 1,
+  },
+  {
+    name: "invoice-sample",
+    element: createElement(DemoInvoiceCard, {
+      bank: "BCA",
+      sample: "faktur_lancar",
+      onSample: noop,
+      busy: null,
+      onRead: noop,
+      onBack: noop,
+    }),
+    primary: 1,
+  },
+  {
+    name: "invoice-result",
+    element: createElement(ScoreResultCard, {
+      loan: invoiceLoan(),
+      onDone: noop,
+    }),
+    primary: 1,
+  },
+  {
+    name: "invoice-waiting",
+    element: createElement(WaitingCard, {
+      loan: invoiceLoan({ funded: 20_000_000 }),
+      busy: null,
+      onCancel: noop,
+    }),
+    primary: 0,
+  },
+  {
+    name: "invoice-closed",
+    element: createElement(WaitingCard, {
+      loan: invoiceLoan({ tenorDays: 5 }),
+      busy: null,
+      onCancel: noop,
+    }),
+    primary: 1,
+  },
+  {
+    name: "invoice-repaying",
+    element: createElement(RepayingCard, {
+      loan: invoiceActive,
+      busy: null,
+      run,
+      balance: 60_000_000,
+      onTopUp: noop,
+    }),
+    primary: 1,
+  },
+  {
+    name: "invoice-rejected-paid",
+    element: createElement(RejectedCard, {
+      loan: invoiceLoan({ status: "rejected", rejectReason: "INVOICE_PAID" }),
+      onNew: noop,
+    }),
+    primary: 1,
+  },
+  {
+    name: "invoice-rejected-small",
+    element: createElement(RejectedCard, {
+      loan: invoiceLoan({
+        status: "rejected",
+        rejectReason: "BELOW_MINIMUM",
+      }),
+      onNew: noop,
+    }),
     primary: 1,
   },
   {
@@ -131,9 +270,10 @@ export const borrowerFixtures: Fixture[] = [
     name: "verify-online",
     element: createElement(VerifyCard, {
       loan: loan({ status: "verifying", monthlyIncome: null }),
+      available: true,
       connect: true,
       busy: null,
-      onConnect: noop,
+      onPickBank: noop,
       onRefresh: noop,
       onCancel: noop,
     }),
@@ -143,18 +283,69 @@ export const borrowerFixtures: Fixture[] = [
     name: "verify-offline",
     element: createElement(VerifyCard, {
       loan: loan({ status: "verifying", monthlyIncome: null }),
+      available: false,
       connect: false,
       busy: null,
-      onConnect: noop,
+      onPickBank: noop,
       onRefresh: noop,
       onCancel: noop,
     }),
-    // Nothing can be done until the bank check is set up.
+    // Nothing can be done until a bank check is set up.
+    primary: 0,
+  },
+  {
+    name: "verify-demo",
+    element: createElement(VerifyCard, {
+      loan: loan({ status: "verifying", monthlyIncome: null }),
+      available: true,
+      connect: false,
+      busy: null,
+      onPickBank: noop,
+      onRefresh: noop,
+      onCancel: noop,
+    }),
+    primary: 1,
+  },
+  {
+    name: "bank-picker",
+    element: createElement(BankPicker, {
+      demo: true,
+      connect: false,
+      busy: null,
+      onSimulate: noop,
+      onConnect: noop,
+      onBack: noop,
+    }),
+    primary: 0,
+  },
+  {
+    name: "bank-picker-connected",
+    element: createElement(BankPicker, {
+      demo: false,
+      connect: true,
+      busy: null,
+      onSimulate: noop,
+      onConnect: noop,
+      onBack: noop,
+    }),
+    primary: 1,
+  },
+  {
+    name: "bank-picker-unavailable",
+    element: createElement(BankPicker, {
+      demo: false,
+      connect: false,
+      busy: null,
+      onSimulate: noop,
+      onConnect: noop,
+      onBack: noop,
+    }),
     primary: 0,
   },
   {
     name: "demo-bank",
     element: createElement(DemoBankCard, {
+      bank: "BCA",
       persona: "warung_qris_lancar",
       onPersona: noop,
       busy: null,
@@ -173,20 +364,6 @@ export const borrowerFixtures: Fixture[] = [
     element: createElement(ScoreResultCard, {
       loan: loan({ status: "open" }),
       onDone: noop,
-    }),
-    primary: 1,
-  },
-  {
-    name: "verify-demo",
-    element: createElement(VerifyCard, {
-      loan: loan({ status: "verifying", monthlyIncome: null }),
-      connect: false,
-      demo: true,
-      busy: null,
-      onConnect: noop,
-      onDemo: noop,
-      onRefresh: noop,
-      onCancel: noop,
     }),
     primary: 1,
   },
@@ -330,6 +507,16 @@ export const borrowerFixtures: Fixture[] = [
     }),
     primary: 1,
   },
+  {
+    name: "send-money",
+    element: createElement(SendForm, {
+      balance: 5_000_000,
+      busy: null,
+      onSend: noop,
+      onCancel: noop,
+    }),
+    primary: 1,
+  },
 ];
 
 export const lenderFixtures: Fixture[] = [
@@ -376,6 +563,21 @@ export const lenderFixtures: Fixture[] = [
     primary: 2,
   },
   {
+    name: "home-invoice",
+    element: createElement(LenderHome, {
+      overview: {
+        borrowing: [],
+        open: [invoiceLoan({ funded: 20_000_000 })],
+        lending: [{ ...invoiceActive, myShare: 5_600_000 }],
+      },
+      saldo: 20_000_000,
+      busy: null,
+      onFund: noop,
+      onTopUp: noop,
+    }),
+    primary: 1,
+  },
+  {
     name: "home-without-saldo",
     element: createElement(LenderHome, {
       overview: { borrowing: [], open: [loan()], lending: [] },
@@ -394,6 +596,50 @@ export const lenderFixtures: Fixture[] = [
       busy: null,
       onFund: noop,
       onTopUp: noop,
+    }),
+    primary: 0,
+  },
+  {
+    name: "usdc",
+    element: createElement(UsdcTopupView, {
+      wallets: ["0x52908400098527886E0F7030069857D2E4169EE7"],
+      from: "0x52908400098527886E0F7030069857D2E4169EE7",
+      onFrom: noop,
+      info: {
+        chainId: 84532,
+        idrPerUsdc: 18_385.62,
+        updatedAt: "2026-11-27T10:00:00.000Z",
+        balance: "20000000",
+      },
+      raw: "10",
+      onRaw: noop,
+      busy: false,
+      message: null,
+      onQuote: noop,
+      onSwap: noop,
+      quote: null,
+    }),
+    primary: 0,
+  },
+  {
+    name: "usdc-quoted",
+    element: createElement(UsdcTopupView, {
+      wallets: ["0x52908400098527886E0F7030069857D2E4169EE7"],
+      from: "0x52908400098527886E0F7030069857D2E4169EE7",
+      onFrom: noop,
+      info: {
+        chainId: 84532,
+        idrPerUsdc: 18_385.62,
+        updatedAt: "2026-11-27T10:00:00.000Z",
+        balance: "20000000",
+      },
+      raw: "10",
+      onRaw: noop,
+      busy: false,
+      message: null,
+      onQuote: noop,
+      onSwap: noop,
+      quote: { idr: 183_856 },
     }),
     primary: 0,
   },

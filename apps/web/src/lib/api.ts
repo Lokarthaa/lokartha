@@ -108,6 +108,8 @@ export async function demoProof(
     | ({ directLoanId: string; applicationId?: never } & {
         service: string;
         persona: string;
+        /** Which sample invoice, for the invoice service. */
+        sample?: string;
       }),
 ): Promise<Record<string, unknown>> {
   const response = await fetch("/api/demo-proof", {

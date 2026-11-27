@@ -17,7 +17,7 @@ const COPY = {
   },
   lender: {
     title: "Danai usaha kecil",
-    body: "Pilih usaha yang sudah dinilai dari pemasukannya, danai, lalu terima cicilannya tiap minggu.",
+    body: "Pilih usaha yang sudah dinilai dari pemasukannya, danai, lalu terima pembayarannya kembali beserta bunga.",
     button: "Masuk untuk mendanai",
     hint: "Pakai wallet kamu, atau akun Google, email, atau nomor HP.",
   },
