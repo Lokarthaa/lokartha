@@ -20,5 +20,7 @@ export default defineConfig({
       "apps/*/src/**/*.test.ts",
       "tooling/**/*.test.ts",
     ],
+    // apps/api is kept from origin/main as a reference; this branch runs packages/server.
+    exclude: ["apps/api/**", "**/node_modules/**", "**/dist/**", "**/.next/**"],
   },
 });

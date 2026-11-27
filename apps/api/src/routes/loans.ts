@@ -1,0 +1,221 @@
+import {
+  floorRupiah,
+  fromUnits,
+  koperasiPoolAbi,
+  type LoanRead,
+  LoanReadSchema,
+  PaymentBody,
+  PaymentQueued,
+  PaymentView,
+  Uuid,
+} from "@lokartha/shared";
+import { desc, eq } from "drizzle-orm";
+import type { Context } from "hono";
+import { Hono } from "hono";
+import { getAddress, type PublicClient } from "viem";
+import type { AppEnv } from "../auth/context";
+import {
+  type ApplicationRow,
+  requireBorrowerOf,
+  requireStaffOf,
+  STAFF_ROLES,
+} from "../auth/guards";
+import { loanIdOf } from "../chain/ids";
+import { disbursedStatusOf } from "../chain/loan-status";
+import type { Clock } from "../clock";
+import type { ApiConfig } from "../config";
+import type { Db } from "../db/client";
+import {
+  collectionCases,
+  koperasi,
+  relayerJobs,
+  repayments,
+} from "../db/schema";
+import { ApiError, NotFound } from "../errors";
+import { limitBody, parseBody, rateLimit } from "../http";
+import { repaymentOf, requestPayment } from "../services/repayments";
+import { DAY_MS } from "../util/time";
+
+const MAX_PER_MINUTE = 30;
+const ONE_MINUTE_MS = 60_000;
+
+/** The application statuses of a loan that has been paid out. */
+const DISBURSED = [
+  "active",
+  "repaid",
+  "restructured",
+  "defaulted",
+  "written_off",
+] as const;
+
+/** The UTC date `YYYY-MM-DD` of a day count since the epoch. */
+const isoDate = (days: number): string =>
+  new Date(days * DAY_MS).toISOString().slice(0, 10);
+
+/** The borrower who owns the application, or active staff of its koperasi. */
+async function requireReaderOf(
+  c: Context<AppEnv>,
+  applicationId: string,
+): Promise<ApplicationRow> {
+  try {
+    return await requireBorrowerOf(c, applicationId);
+  } catch (error) {
+    if (!(error instanceof NotFound)) throw error;
+    return requireStaffOf(c, applicationId, STAFF_ROLES);
+  }
+}
+
+/**
+ * A borrower's own loan: paying an installment from their Rupiah account
+ * (queued as a mint to the pool; the ledger moves when the chain confirms it)
+ * and reading what became of a payment.
+ */
+export function loanRoutes(deps: {
+  config: ApiConfig;
+  clock: Clock;
+  client: PublicClient;
+}): Hono<AppEnv> {
+  const { config, clock, client } = deps;
+  const limiter = rateLimit({
+    key: (c) => c.var.user.id,
+    max: MAX_PER_MINUTE,
+    windowMs: ONE_MINUTE_MS,
+    clock,
+  });
+
+  return new Hono<AppEnv>()
+    .post("/loans/:applicationId/payments", limitBody(), limiter, async (c) => {
+      const application = await requireBorrowerOf(
+        c,
+        c.req.param("applicationId"),
+      );
+      const body = await parseBody(c, PaymentBody);
+      const queued = await requestPayment(
+        {
+          db: c.var.db,
+          client,
+          token: config.chain.deployments.mockIdrx,
+        },
+        { application, userId: c.var.user.id, amount: body.amount },
+      );
+      return c.json(PaymentQueued.parse(queued), 202);
+    })
+    .get("/loans/:applicationId", limitBody(), limiter, async (c) => {
+      const application = await requireReaderOf(
+        c,
+        c.req.param("applicationId"),
+      );
+      return c.json(await readLoan(c.var.db, client, application));
+    })
+    .get(
+      "/loans/:applicationId/payments/:repaymentId",
+      limitBody(),
+      limiter,
+      async (c) => {
+        const application = await requireBorrowerOf(
+          c,
+          c.req.param("applicationId"),
+        );
+        const repaymentId = c.req.param("repaymentId");
+        if (!Uuid.safeParse(repaymentId).success) throw new NotFound();
+        return c.json(
+          PaymentView.parse(
+            await repaymentOf(c.var.db, application, repaymentId),
+          ),
+        );
+      },
+    );
+}
+
+/** The loan of a disbursed application: the chain's figures, the payments and the case. */
+async function readLoan(
+  db: Db,
+  client: PublicClient,
+  application: ApplicationRow,
+): Promise<LoanRead> {
+  if (!DISBURSED.some((status) => status === application.status)) {
+    throw new ApiError(409, "INVALID_STATUS");
+  }
+  const [pool] = await db
+    .select({ address: koperasi.poolAddress })
+    .from(koperasi)
+    .where(eq(koperasi.id, application.koperasiId));
+  if (!pool?.address) throw new ApiError(409, "POOL_NOT_READY");
+  const address = getAddress(pool.address);
+  const loanId = loanIdOf(application.applicationRef);
+
+  // What is on its way is read before the chain: a payment that confirms in
+  // between is then counted as paid twice (the loan shows less due), never
+  // missed (the loan shows more due than it owes).
+  const rows = await db
+    .select({
+      id: repayments.id,
+      source: repayments.source,
+      amount: repayments.amount,
+      status: repayments.status,
+      jobStatus: relayerJobs.status,
+      simDay: repayments.simDay,
+      createdAt: repayments.createdAt,
+    })
+    .from(repayments)
+    .leftJoin(relayerJobs, eq(relayerJobs.id, repayments.relayerJobId))
+    .where(eq(repayments.applicationId, application.id))
+    .orderBy(desc(repayments.createdAt), desc(repayments.id));
+  // The chain refused a payment whose job reverted, whether or not the row is
+  // marked yet (it is, the next time the borrower asks for a payment).
+  const payments = rows.map(({ jobStatus, ...row }) => ({
+    ...row,
+    status:
+      row.status === "minting" && jobStatus === "reverted"
+        ? "rejected"
+        : row.status,
+  }));
+  const onItsWay = payments
+    .filter((payment) => payment.status === "minting")
+    .reduce((sum, payment) => sum + payment.amount, 0);
+  const [stage] = await db
+    .select({ stage: collectionCases.stage })
+    .from(collectionCases)
+    .where(eq(collectionCases.applicationId, application.id));
+  const loan = await client.readContract({
+    address,
+    abi: koperasiPoolAbi,
+    functionName: "getLoan",
+    args: [loanId],
+  });
+  const dpd = await client.readContract({
+    address,
+    abi: koperasiPoolAbi,
+    functionName: "daysPastDue",
+    args: [loanId],
+  });
+  const status = disbursedStatusOf(loan.status);
+  if (!status) throw new ApiError(409, "INVALID_STATUS");
+  const remaining = loan.principal - loan.principalRepaid - loan.writtenDown;
+
+  return LoanReadSchema.parse({
+    applicationId: application.id,
+    status,
+    principal: fromUnits(loan.principal),
+    totalDue: fromUnits(loan.totalDue),
+    paid: fromUnits(loan.paid),
+    weeklyInstallment: fromUnits(loan.weeklyInstallment),
+    scheduleStart: new Date(Number(loan.scheduleStart) * 1000).toISOString(),
+    scheduleWeeks: loan.scheduleWeeks,
+    daysPastDue: Number(dpd),
+    restructureCount: loan.restructureCount,
+    principalRepaid: floorRupiah(loan.principalRepaid),
+    principalRepaidUnits: loan.principalRepaid.toString(),
+    writtenDown: fromUnits(loan.writtenDown),
+    remainingPrincipal: floorRupiah(remaining),
+    remainingPrincipalUnits: remaining.toString(),
+    // The payments still on their way can be on chain already: never below zero.
+    remainingDue: Math.max(0, fromUnits(loan.totalDue - loan.paid) - onItsWay),
+    payments: payments.map(({ createdAt, simDay, ...payment }) => ({
+      ...payment,
+      ...(simDay === null ? {} : { simDay: isoDate(simDay) }),
+      createdAt: createdAt.toISOString(),
+    })),
+    collectionStage: stage?.stage ?? null,
+  });
+}

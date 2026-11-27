@@ -12,7 +12,8 @@
       "!contracts/lib",
       "!contracts/out",
       "!contracts/cache",
-      "!docs"
+      "!docs",
+      "!apps/api"
     ]
   },
   "formatter": {

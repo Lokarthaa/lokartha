@@ -1,0 +1,370 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1795237041624,
+      "tag": "0000_schema",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795237042257,
+      "tag": "0001_roles_grants_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795237820341,
+      "tag": "0002_business_address",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795240759666,
+      "tag": "0003_kyc_single_row",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795248695925,
+      "tag": "0004_assessment_uniques",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795251452437,
+      "tag": "0005_credit_review_override_reason",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795265811104,
+      "tag": "0006_audit_log_action_index",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795265812028,
+      "tag": "0007_revoke_scored_updates",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795271350561,
+      "tag": "0008_relayer_jobs",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795272583909,
+      "tag": "0009_relayer_signed_tx",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795273513111,
+      "tag": "0010_relayer_superseded_hashes",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1795275296452,
+      "tag": "0011_wallet_and_pool_provisioning",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1795311434676,
+      "tag": "0012_pool_provisioning_hashes",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795312372549,
+      "tag": "0013_chain_commitments_attestations",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1795317151524,
+      "tag": "0014_signed_scores",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1795317961258,
+      "tag": "0015_chain_commitment_versions",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1795318239206,
+      "tag": "0016_koperasi_approvals",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1795329443473,
+      "tag": "0017_prepared_approval_reason",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1795330170623,
+      "tag": "0018_field_visits",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1795330916886,
+      "tag": "0019_field_visit_photo_index",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1795331183425,
+      "tag": "0020_decisions",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1795332609812,
+      "tag": "0021_late_signers",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1795333390115,
+      "tag": "0022_fiat_bridge_terms",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1795334569139,
+      "tag": "0023_fiat_balance_integrity",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1795335456114,
+      "tag": "0024_fiat_ledger_hardening",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1795348349123,
+      "tag": "0025_fiat_double_entry",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1795348985981,
+      "tag": "0026_relayer_handler_failed",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1795349982961,
+      "tag": "0027_hardening_reasons_ledger_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1795353459982,
+      "tag": "0028_sim_clock",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1795355505886,
+      "tag": "0029_repayments",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1795397092698,
+      "tag": "0030_narrow_ledger_exemptions",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1795398027552,
+      "tag": "0031_ledger_exempt_owner",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1795398189305,
+      "tag": "0032_qris_sales",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1795400420788,
+      "tag": "0033_qris_refunds",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1795401869649,
+      "tag": "0034_bound_qris_refunds",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1795405658714,
+      "tag": "0035_collections_notifications",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1795418585792,
+      "tag": "0036_recovery_actions",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1795424418871,
+      "tag": "0037_pool_approvals_notices",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1795425271779,
+      "tag": "0038_tighten_notice_check",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1795425996733,
+      "tag": "0039_withdrawals",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1795428133337,
+      "tag": "0040_withdrawal_recovery",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1795439069852,
+      "tag": "0041_pool_changes",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1795441346766,
+      "tag": "0042_pool_recoveries",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1795442655138,
+      "tag": "0043_recovery_binding",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1795443796169,
+      "tag": "0044_recovery_retry_after",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1795444510100,
+      "tag": "0045_pool_pause_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1795445904071,
+      "tag": "0046_pause_event_chain_time",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1795511283537,
+      "tag": "0047_bind_ledger_entries",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1795513680906,
+      "tag": "0048_bind_ledger_amounts",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1795515167217,
+      "tag": "0049_reconciliation",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1795521479610,
+      "tag": "0050_deposit_recorded_sim_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1795524120342,
+      "tag": "0051_pause_event_recorded_at",
+      "breakpoints": true
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "name": "@lokartha/api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --watch src/main.ts",
+    "start": "bun src/main.ts",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "bun src/db/migrate-cli.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "~0.5.17",
+    "@lokartha/shared": "workspace:*",
+    "drizzle-kit": "~0.31.11",
+    "drizzle-orm": "~0.45.4",
+    "hono": "~4.13.19",
+    "jose": "~6.2.18",
+    "postgres": "~4.1.1",
+    "viem": "~2.57",
+    "zod": "~4.6"
+  },
+  "devDependencies": {
+    "@types/bun": "~1.4.5"
+  }
+}

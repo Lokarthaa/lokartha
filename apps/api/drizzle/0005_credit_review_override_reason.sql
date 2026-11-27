@@ -1,0 +1,1 @@
+ALTER TABLE "credit_reviews" ADD COLUMN "override_reason" text;
