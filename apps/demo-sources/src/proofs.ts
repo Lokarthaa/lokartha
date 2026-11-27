@@ -1,7 +1,6 @@
 import {
   BindingRef,
   type DevProof,
-  INVOICE_SAMPLES,
   type SourceKind,
   signDevProof,
 } from "@lokartha/shared";
@@ -18,13 +17,6 @@ export const DevProofRequest = z.strictObject({
   month: z.string().regex(MONTH).optional(),
 });
 export type DevProofRequest = z.infer<typeof DevProofRequest>;
-
-/** Body of `POST /bank/api/invoice-proof`. */
-export const InvoiceProofRequest = z.strictObject({
-  applicationRef: BindingRef,
-  applicantRef: BindingRef,
-  sample: z.enum(INVOICE_SAMPLES),
-});
 
 /** Sources whose data endpoint accepts a `month` query. */
 export function supportsMonth(kind: SourceKind): boolean {

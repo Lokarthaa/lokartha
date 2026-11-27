@@ -18,6 +18,8 @@ export interface DemoSourcesConfig {
   production: boolean;
   /** Origin the signed proof urls point at; defaults to localhost on the default port. */
   publicBaseUrl?: string;
+  /** App origins a bank connection may return to, besides this machine. */
+  appOrigins?: string[];
   /** Clock in epoch milliseconds; tests inject it. Defaults to `Date.now`. */
   now?: () => number;
   /**
@@ -182,6 +184,9 @@ export function loadConfig(
     signerKeys,
     personaSeed: values.DEMO_SOURCES_PERSONA_SEED,
     anyLogin: env.DEMO_SOURCES_ANY_LOGIN === "true",
+    appOrigins: [originOf(present(env.PUBLIC_APP_URL) ?? "")].filter(
+      (origin): origin is string => origin !== undefined,
+    ),
     production: env.NODE_ENV === "production",
     publicBaseUrl: resolvePublicBaseUrl(
       values.DEMO_SOURCES_PUBLIC_URL,

@@ -46,6 +46,8 @@ export function loginPage(
   service: ServiceDef,
   error?: string,
   anyLogin = false,
+  /** Where to go after logging in. */
+  next?: string,
 ): string {
   const notice = error
     ? `<p class="error" role="alert">${escapeHtml(error)}</p>`
@@ -58,6 +60,7 @@ export function loginPage(
     `<p>${escapeHtml(service.description)} ${hint}</p>
 ${notice}
 <form method="post" action="/${service.prefix}/login">
+${next ? `<input type="hidden" name="next" value="${escapeHtml(next)}">` : ""}
 <label for="username">Username</label>
 <input id="username" name="username" type="text" autocomplete="username" required>
 <label for="password">Password</label>

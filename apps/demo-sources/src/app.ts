@@ -1,11 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import {
-  generatePersona,
-  PERSONA_IDS,
-  type PersonaId,
-  sampleInvoice,
-  signInvoiceProof,
-} from "@lokartha/shared";
+import { generatePersona, PERSONA_IDS, type PersonaId } from "@lokartha/shared";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getCookie, setCookie } from "hono/cookie";
@@ -14,14 +8,18 @@ import {
   type DemoSourcesConfig,
   resolvePublicBaseUrl,
 } from "./config";
+import {
+  allowedReturn,
+  Choice,
+  ConnectedRequest,
+  connectedProofs,
+  connectPage,
+  readCode,
+  signCode,
+} from "./connect";
 import { efakturRoutes } from "./efaktur";
 import { bankStatementPage, homePage, loginPage } from "./pages";
-import {
-  DevProofRequest,
-  InvoiceProofRequest,
-  signServiceProof,
-  supportsMonth,
-} from "./proofs";
+import { DevProofRequest, signServiceProof, supportsMonth } from "./proofs";
 import { createLoginLimiter } from "./rate-limit";
 import { rollStatement } from "./roll";
 import { payloadFor, SERVICES, type ServiceDef } from "./services";
@@ -77,6 +75,16 @@ function isPersonaId(value: string): value is PersonaId {
   return (PERSONA_IDS as readonly string[]).includes(value);
 }
 
+/** No scripts; forms stay here, plus the one origin a connection returns to. */
+const policy = (returnOrigin?: string): string =>
+  `default-src 'none'; style-src 'unsafe-inline'; form-action 'self'${returnOrigin ? ` ${returnOrigin}` : ""}; frame-ancestors 'none'`;
+
+/** The only places a login may continue to. */
+const nextPage = (value: unknown): string | undefined =>
+  typeof value === "string" && value.startsWith("/bank/connect?")
+    ? value
+    : undefined;
+
 export function createApp(
   config: DemoSourcesConfig,
   options: AppOptions = {},
@@ -110,10 +118,10 @@ export function createApp(
     await next();
     c.header("Cache-Control", "no-store");
     c.header("X-Content-Type-Options", "nosniff");
-    c.header(
-      "Content-Security-Policy",
-      "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
-    );
+    // The connection page names the app its form may lead back to.
+    if (!c.res.headers.has("Content-Security-Policy")) {
+      c.header("Content-Security-Policy", policy());
+    }
   });
 
   for (const service of SERVICES) {
@@ -153,11 +161,80 @@ export function createApp(
       : undefined;
   }
 
+  /** Connecting the account to the app: see `connect.ts`. */
+  function connectionRoutes(routes: Hono, service: ServiceDef): void {
+    routes.get("/connect", (c) => {
+      const query = c.req.query();
+      const returnTo = allowedReturn(query.return, config);
+      const choice = Choice.safeParse(query);
+      if (!returnTo || !choice.success) {
+        return c.text("Permintaan tidak valid.", 400);
+      }
+      if (!sessionPersona(c, service)) {
+        const { pathname, search } = new URL(c.req.url);
+        const next = new URLSearchParams({ next: `${pathname}${search}` });
+        return c.redirect(`/bank/login?${next}`, 302);
+      }
+      c.header("Content-Security-Policy", policy(returnTo.origin));
+      return c.html(
+        connectPage({ choice: choice.data, returnTo, personaData }),
+      );
+    });
+
+    routes.post("/connect", limitBody, async (c) => {
+      if (!sessionPersona(c, service)) {
+        return c.json({ error: "UNAUTHENTICATED" }, 401);
+      }
+      const form = await c.req.parseBody().catch(() => undefined);
+      const returnTo = allowedReturn(String(form?.return ?? ""), config);
+      const choice = Choice.safeParse(form);
+      if (!returnTo || !choice.success) {
+        return c.text("Permintaan tidak valid.", 400);
+      }
+      returnTo.searchParams.set(
+        "bank_code",
+        signCode(config.sessionSecret, choice.data, now()),
+      );
+      // Chrome applies form-action to the redirect too.
+      c.header("Content-Security-Policy", policy(returnTo.origin));
+      return c.redirect(returnTo.toString(), 303);
+    });
+
+    // Server to server: the code the owner brought back is the permission.
+    routes.post("/api/connected-proofs", limitBody, async (c) => {
+      if (!isJson(c)) return c.json({ error: "UNSUPPORTED_MEDIA_TYPE" }, 415);
+      const request = ConnectedRequest.safeParse(
+        await c.req.json().catch(() => undefined),
+      );
+      if (!request.success) return c.json({ error: "INVALID_REQUEST" }, 400);
+      const { code, ...binding } = request.data;
+      const choice = readCode(config.sessionSecret, code, now());
+      if (!choice) return c.json({ error: "UNAUTHENTICATED" }, 401);
+      return c.json(
+        await connectedProofs({
+          choice,
+          binding,
+          personaData,
+          config,
+          baseUrl,
+          nowMs: now(),
+        }),
+      );
+    });
+  }
+
   function serviceRoutes(service: ServiceDef): Hono {
     const routes = new Hono({ strict: false });
 
     routes.get("/login", (c) =>
-      c.html(loginPage(service, undefined, config.anyLogin === true)),
+      c.html(
+        loginPage(
+          service,
+          undefined,
+          config.anyLogin === true,
+          nextPage(c.req.query("next")),
+        ),
+      ),
     );
 
     routes.post("/login", limitBody, async (c) => {
@@ -172,12 +249,14 @@ export function createApp(
       const form = await c.req.parseBody().catch(() => undefined);
       const username = form?.username;
       const password = form?.password;
+      const next = nextPage(form?.next);
       if (typeof username !== "string" || typeof password !== "string") {
         return c.html(
           loginPage(
             service,
             "Permintaan tidak valid.",
             config.anyLogin === true,
+            next,
           ),
           400,
         );
@@ -193,6 +272,7 @@ export function createApp(
             service,
             "Username atau password salah.",
             config.anyLogin === true,
+            next,
           ),
           401,
         );
@@ -214,7 +294,7 @@ export function createApp(
           maxAge: SESSION_TTL_MS / 1000,
         },
       );
-      return c.redirect(`/${service.prefix}/`, 302);
+      return c.redirect(next ?? `/${service.prefix}/`, 302);
     });
 
     routes.get("/", (c) => {
@@ -303,39 +383,7 @@ export function createApp(
       },
     );
 
-    // ASSUMPTION (demo): the bank's account also signs its sample e-Faktur,
-    // so the invoice needs no key of its own.
-    if (service.kind === "bank") {
-      routes.post("/api/invoice-proof", limitBody, async (c) => {
-        const persona = sessionPersona(c, service);
-        if (!persona) return c.json({ error: "UNAUTHENTICATED" }, 401);
-        if (!isJson(c)) {
-          return c.json({ error: "UNSUPPORTED_MEDIA_TYPE" }, 415);
-        }
-        const body = await c.req.json().catch(() => undefined);
-        const request = InvoiceProofRequest.safeParse(body);
-        if (!request.success) {
-          return c.json({ error: "INVALID_REQUEST" }, 400);
-        }
-        const { sample, ...binding } = request.data;
-        const nowMs = now();
-        return c.json(
-          await signInvoiceProof({
-            url: `${baseUrl.replace(/\/+$/, "")}/bank/api/invoice-proof`,
-            payload: sampleInvoice({
-              sample,
-              sellerName: personaData(persona).statement.accountHolderName,
-              today: new Date(nowMs).toISOString().slice(0, 10),
-              // One invoice per request, so two demo users never share one.
-              serial: binding.applicationRef,
-            }),
-            binding,
-            timestampS: Math.floor(nowMs / 1000),
-            privateKey: config.signerKeys.bank,
-          }),
-        );
-      });
-    }
+    if (service.kind === "bank") connectionRoutes(routes, service);
 
     for (const endpoint of service.endpoints) {
       routes.get(endpoint.path, serveData(endpoint.path.endsWith(".json")));
