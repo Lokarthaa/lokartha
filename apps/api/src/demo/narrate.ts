@@ -14,15 +14,18 @@ export const FLOW_STEP_TEXT: Record<FlowStep, string> = {
   membership:
     "Mas Josjis mendaftar jadi anggota koperasi dan pengurus menyetujuinya",
   kyc: "Identitas Mas Josjis dicocokkan lewat eKYC (KTP dan swafoto)",
-  consents: "Warung memberi dua persetujuan data: arus kas dan riwayat kredit",
+  consents:
+    "Warung Mas Josjis memberi dua persetujuan data: arus kas dan riwayat kredit",
   application: "Mas Josjis mengajukan pinjaman",
   proofs:
-    "Warung mengirim bukti mutasi rekening bank dan penjualan QRIS dari sumber datanya",
+    "Warung Mas Josjis mengirim bukti mutasi rekening bank dan penjualan QRIS dari sumber datanya",
   features: "Sistem menghitung ciri-ciri arus kas dari bukti itu",
-  score: "Sistem menilai kelayakan warung dan menandatangani skornya",
+  score:
+    "Sistem menilai kelayakan Warung Mas Josjis dan menandatangani skornya",
   start_review: "Petugas koperasi memulai peninjauan dengan tanda tangannya",
   credit_review: "Petugas memeriksa riwayat kredit dan mencatat tinjauannya",
-  field_visit: "Petugas mengunjungi warung dan mengisi hasil kunjungan",
+  field_visit:
+    "Petugas mengunjungi Warung Mas Josjis dan mengisi hasil kunjungan",
   decision: "Petugas memutuskan menyetujui pinjaman",
   approval_signature:
     "Petugas menandatangani persetujuan, lalu kas pinjaman mencatatnya",

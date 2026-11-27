@@ -1,4 +1,4 @@
-import { failureMessage, type Scenario, type ScenarioResult } from "./scenario";
+import type { Scenario, ScenarioResult } from "./scenario";
 import type { DemoStack } from "./stack";
 
 /**
@@ -11,13 +11,13 @@ export async function runDemo(
   scenarios: Scenario[],
 ): Promise<ScenarioResult[]> {
   const results: ScenarioResult[] = [];
-  for (const scenario of scenarios) {
-    stack.narrator.scenario(scenario.name);
+  for (const { name, run } of scenarios) {
+    stack.narrator.scenario(name);
     try {
-      results.push(await scenario.run(stack));
+      results.push({ name, ok: true, figures: await run(stack) });
     } catch (thrown) {
-      const error = failureMessage(thrown);
-      results.push({ name: scenario.name, ok: false, figures: {}, error });
+      const error = thrown instanceof Error ? thrown.message : String(thrown);
+      results.push({ name, ok: false, figures: {}, error });
     }
   }
   stack.narrator.summary(results);

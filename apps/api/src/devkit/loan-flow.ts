@@ -557,7 +557,7 @@ export async function createLoanFlow(
     );
     await ensureStatus(score, 201, "score");
     const body = await json<{ signed: boolean; limit: number }>(score);
-    ensure(body.signed, "the score was not signed");
+    ensure(body.signed === true, "the score was not signed");
     return body.limit;
   }
 

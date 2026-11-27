@@ -1,6 +1,11 @@
 import { fromUnits, toUnits } from "@lokartha/shared";
 import { and, desc, eq } from "drizzle-orm";
-import { fiatAccounts, relayerJobs, repayments } from "../../db/schema";
+import {
+  fiatAccounts,
+  koperasi,
+  relayerJobs,
+  repayments,
+} from "../../db/schema";
 import { ensure, ensureEqual, ensureStatus } from "../../devkit/ensure";
 import {
   type Applied,
@@ -13,13 +18,15 @@ import { assertLedgerConsistent } from "../../fiat/ledger";
 import type { SimDayResult } from "../../services/sim-day";
 import { ADMIN_DID } from "../../test/app";
 import { rupiah } from "../narrate";
-import { attempt, type Figures, type Scenario } from "../scenario";
+import type { Figures, Scenario } from "../scenario";
 import type { DemoStack } from "../stack";
 
 const NAME = "Mas Josjis lancar sampai lunas";
 const SLUG = "koperasi-maju";
 const DEPOSIT = 50_000_000;
 const AMOUNT = 5_000_000;
+/** The share of the warung's QRIS sales the koperasi collects: 5 percent, in basis points. */
+const SPLIT_BPS = 500;
 const DAYS_PER_WEEK = 7;
 
 /** A verification code shown to the reader: the start and end of a transaction hash. */
@@ -103,6 +110,14 @@ async function play(stack: DemoStack): Promise<Figures> {
   say.detail("Kas pinjaman koperasi: Rp0");
 
   say.step(
+    `Koperasi ini memotong ${SPLIT_BPS / 100}% penjualan QRIS Warung Mas Josjis untuk cicilan; kekurangannya dibayar sendiri oleh peminjam`,
+  );
+  await t.admin
+    .update(koperasi)
+    .set({ qrisSplitBps: SPLIT_BPS })
+    .where(eq(koperasi.id, setup.koperasiId));
+
+  say.step(
     `Pengurus mencatat setoran ${rupiah(DEPOSIT)}, lalu admin menyelesaikannya`,
   );
   await flow.deposit(setup, DEPOSIT, "BANK-DEMO-0001");
@@ -126,11 +141,15 @@ async function play(stack: DemoStack): Promise<Figures> {
   say.detail(`Pinjaman disetujui: ${rupiah(principal)}`);
 
   say.step(
-    "Mas Josjis membaca syarat pinjaman dan menyetujuinya; pinjaman dicairkan ke rekening warung",
+    "Mas Josjis membaca syarat pinjaman dan menyetujuinya; pinjaman dicairkan ke rekening Warung Mas Josjis",
   );
-  const terms = await json<{ weeklyInstallment: number }>(
-    await t.call(applied.did, "GET", flow.appPath(applied, "/terms")),
+  const termsResponse = await t.call(
+    applied.did,
+    "GET",
+    flow.appPath(applied, "/terms"),
   );
+  await ensureStatus(termsResponse, 200, "read the terms");
+  const terms = await json<{ weeklyInstallment: number }>(termsResponse);
   say.detail(`Cicilan per minggu: ${rupiah(terms.weeklyInstallment)}`);
   await flow.confirmTerms(applied);
   const [disbursement] = await t.db
@@ -153,8 +172,10 @@ async function play(stack: DemoStack): Promise<Figures> {
   const installment = fromUnits(start.weeklyInstallment);
   const weeks = start.scheduleWeeks;
   say.step(
-    `Hari demi hari berjalan selama ${weeks} minggu: sebagian penjualan QRIS warung dipotong untuk cicilan, dan kekurangan tiap minggu dibayar Mas Josjis sendiri`,
+    `Hari demi hari berjalan selama ${weeks} minggu: ${SPLIT_BPS / 100}% penjualan QRIS dipotong untuk cicilan, dan kekurangan tiap minggu dibayar Mas Josjis sendiri`,
   );
+  const totalDue = fromUnits(start.totalDue);
+  let weekStart = 0;
   let income = 0;
   for (let day = 0; day < weeks * DAYS_PER_WEEK; day++) {
     const ran = day === 0 ? await runToday(flow) : await runNextDay(flow);
@@ -162,17 +183,18 @@ async function play(stack: DemoStack): Promise<Figures> {
     await flow.drainAll();
     if (day % DAYS_PER_WEEK !== DAYS_PER_WEEK - 1) continue;
     const week = (day + 1) / DAYS_PER_WEEK;
-    const lacking =
-      installment * week - fromUnits((await flow.loanOf(applied)).paid);
-    if (lacking > 0) await payManually(flow, applied, lacking);
-    const paid = fromUnits((await flow.loanOf(applied)).paid);
-    const shortfall =
-      lacking > 0
-        ? `kekurangan ${rupiah(lacking)} dibayar sendiri`
-        : "cicilan tercukupi dari potongan QRIS";
-    say.detail(
-      `Minggu ${week}: ${shortfall}; terbayar ${rupiah(paid)} dari ${rupiah(fromUnits(start.totalDue))}`,
+    const afterSplits = fromUnits((await flow.loanOf(applied)).paid);
+    // What the week's installments still lack, never more than the loan still owes.
+    const lacking = Math.max(
+      0,
+      Math.min(installment * week - afterSplits, totalDue - afterSplits),
     );
+    if (lacking > 0) await payManually(flow, applied, lacking);
+    const paid = afterSplits + lacking;
+    say.detail(
+      `Minggu ${week}: potongan QRIS ${rupiah(afterSplits - weekStart)}, dibayar sendiri ${rupiah(lacking)}; terbayar ${rupiah(paid)} dari ${rupiah(totalDue)}`,
+    );
+    weekStart = paid;
   }
 
   say.step("Pinjaman lunas; semua catatan diperiksa");
@@ -206,6 +228,8 @@ async function play(stack: DemoStack): Promise<Figures> {
     payments
       .filter((row) => row.source === source)
       .reduce((sum, row) => sum + row.amount, 0);
+  ensure(by("va_manual") > 0, "the borrower paid no shortfall by hand");
+  ensure(by("qris_split") > 0, "no QRIS split was collected");
   say.detail(
     `Kas pinjaman koperasi: ${rupiah(cash)} (setoran ${rupiah(DEPOSIT)} + bunga ${rupiah(interest)})`,
   );
@@ -215,13 +239,10 @@ async function play(stack: DemoStack): Promise<Figures> {
     "Bunga diterima koperasi": rupiah(interest),
     "Dipotong dari QRIS": rupiah(by("qris_split")),
     "Dibayar sendiri": rupiah(by("va_manual")),
-    "Sisa penjualan QRIS untuk warung": rupiah(income),
+    "Sisa penjualan QRIS untuk Warung Mas Josjis": rupiah(income),
     "Kas pinjaman akhir": rupiah(cash),
   };
 }
 
 /** Mas Josjis, a warung with steady QRIS sales, takes a loan and pays it off. */
-export const happyPath: Scenario = {
-  name: NAME,
-  run: (stack) => attempt(NAME, () => play(stack)),
-};
+export const happyPath: Scenario = { name: NAME, run: play };

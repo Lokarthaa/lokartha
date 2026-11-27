@@ -29,6 +29,8 @@ export interface DemoStack {
 export interface DemoStackOptions {
   /** No narration: for tests. */
   quiet?: boolean;
+  /** Where the narration goes, one line at a time; the console by default. */
+  write?: (text: string) => void;
 }
 
 const FOUNDRY_TOOLS = ["forge", "anvil", "cast"];
@@ -76,9 +78,12 @@ async function chainIdOf(rpcUrl: string): Promise<number> {
 export async function startDemoStack(
   options: DemoStackOptions = {},
 ): Promise<DemoStack> {
-  const narrator = createNarrator({ quiet: options.quiet ?? false });
+  const narrator = createNarrator({
+    quiet: options.quiet ?? false,
+    ...(options.write ? { write: options.write } : {}),
+  });
   narrator.note(
-    "Menyiapkan jaringan lokal dan kontrak (sekitar setengah menit)",
+    "Menyiapkan jaringan lokal dan kontrak (sekitar sepuluh detik)",
   );
   await requireFoundry();
 
@@ -91,13 +96,19 @@ export async function startDemoStack(
     await Promise.allSettled([anvil.stop(), database.close()]);
   };
   try {
+    // Before anything is deployed or signed: the demo runs on the local chain only.
+    const live = await chainIdOf(anvil.rpcUrl);
+    if (live !== LOCAL_CHAIN_ID) {
+      throw new Error(
+        `Demo hanya boleh berjalan di jaringan lokal (chainId ${LOCAL_CHAIN_ID}), bukan ${live}.`,
+      );
+    }
     const deployments = parseDeployments(
       JSON.parse(await deployContracts(anvil.rpcUrl)),
     );
-    const live = await chainIdOf(anvil.rpcUrl);
-    if (live !== LOCAL_CHAIN_ID || deployments.chainId !== LOCAL_CHAIN_ID) {
+    if (deployments.chainId !== LOCAL_CHAIN_ID) {
       throw new Error(
-        `Demo hanya boleh berjalan di jaringan lokal (chainId ${LOCAL_CHAIN_ID}), bukan ${live}/${deployments.chainId}.`,
+        `Kontrak ter-deploy di chainId ${deployments.chainId}, bukan jaringan lokal.`,
       );
     }
     const keys = KeysFile.parse(await roleKeys());

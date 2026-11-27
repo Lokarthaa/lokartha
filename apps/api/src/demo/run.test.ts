@@ -17,7 +17,7 @@ describe("runDemo", () => {
       },
       {
         name: "baik",
-        run: async () => ({ name: "baik", ok: true, figures: { a: "1" } }),
+        run: async () => ({ a: "1" }),
       },
     ];
     expect(await runDemo(stack, scenarios)).toEqual([
