@@ -2,74 +2,70 @@ import Link from "next/link";
 
 const steps = [
   {
-    title: "Masuk tanpa sandi",
-    body: "Login dengan Google, email, atau SMS. Dompet ERC-4337 dibuat otomatis, tanpa frasa pemulihan dan tanpa biaya gas.",
+    title: "Usaha mengajukan",
+    body: "Pilih jumlah dan lama cicilan. Cicilan per minggunya langsung kelihatan.",
   },
   {
-    title: "Buktikan arus kas",
-    body: "Hubungkan mutasi bank, kasir/QRIS, atau e-Faktur. Bukti zkTLS dibuat tanpa membagikan kata sandi.",
+    title: "Buktikan dan dinilai",
+    body: "Hubungkan rekening bank. Pemasukan 3 bulan terakhir dinilai, hasilnya menentukan bunga dan batas pinjaman.",
   },
   {
-    title: "Dinilai & disetujui",
-    body: "Mesin ICS memberi grade A–D. Grade A disetujui otomatis; B dan C diverifikasi lapangan oleh koperasi.",
+    title: "Pendana memilih",
+    body: "Siapa pun bisa jadi pendana: pilih usaha yang mau didanai, lalu danai sebagian atau seluruhnya.",
   },
   {
-    title: "Didanai bertingkat",
-    body: "Koperasi menanggung 15–20% sebagai Junior first-loss, Senior Pool investor mendanai sisanya.",
-  },
-  {
-    title: "Cair ke kartu Neobank",
-    body: "Dana masuk ke kartu virtual dalam Rupiah. Cicilan bisa dipotong otomatis 10% dari penjualan QRIS.",
+    title: "Dicicil tiap minggu",
+    body: "Usaha membayar cicilan, pendana melihat uangnya kembali sampai lunas.",
   },
 ];
 
-const segments = [
-  [
-    "Usaha mikro",
-    "Warung, pedagang pasar, kios, peternak",
-    "Rp2–25 juta · 14–90 hari · cicilan mingguan",
-  ],
-  [
-    "Usaha kecil",
-    "Kafe, toko retail, distributor, bengkel",
-    "Rp25–150 juta · 30–180 hari · 70% nilai faktur",
-  ],
-];
-
-const grades = [
-  ["A", "80–100", "9% / tahun", "Disetujui otomatis"],
-  ["B", "65–79", "10,5% / tahun", "Validasi bukti tambahan"],
-  [
-    "C",
-    "50–64",
-    "12% / tahun",
-    "Khusus mikro: tanggung renteng 3–5 anggota atau survei ulang",
-  ],
-  ["D", "< 50", "–", "Ditolak"],
+const terms = [
+  ["Jumlah", "Rp2 juta – Rp25 juta"],
+  ["Lama cicilan", "2 – 12 minggu"],
+  ["Bunga", "9% – 12% per tahun"],
+  ["Jaminan", "Tidak perlu"],
 ];
 
 export default function Home() {
   return (
     <main>
       <header className="hero">
-        <h1>Modal kerja untuk usaha mikro.</h1>
+        <h1>Modal usaha, langsung dari pendana.</h1>
         <p className="lead">
-          Pembiayaan UMKM lewat koperasi, tanpa agunan fisik. Kelayakan dinilai
-          dari arus kas terverifikasi; bunga 9–12% per tahun.
+          Usaha kecil mengajukan pinjaman atau tagihan, dinilai dari
+          pemasukannya, lalu pendana memilih yang mau didanai. Bunga 9–12% per
+          tahun.
         </p>
-        <p className="status-pill">Base Sepolia · testnet</p>
-        <div className="actions">
+        <div className="actions choose-side">
           <Link className="button primary" href="/apply">
-            Ajukan pinjaman
+            Saya butuh modal
           </Link>
-          <Link className="button" href="/koperasi">
-            Untuk koperasi
-          </Link>
-          <Link className="button" href="/investor">
-            Untuk investor
+          <Link className="button" href="/lend">
+            Saya mau mendanai
           </Link>
         </div>
       </header>
+
+      <section aria-labelledby="products">
+        <h2 id="products">Dua cara dapat dana</h2>
+        <div className="term-grid">
+          <div>
+            <h3>Pinjaman</h3>
+            <p>
+              Untuk menambah stok atau biaya usaha. Dicicil tiap minggu selama
+              2–12 minggu, dari Rp2 juta sampai Rp25 juta.
+            </p>
+          </div>
+          <div>
+            <h3>Tagihan</h3>
+            <p>
+              Untuk usaha yang punya tagihan tempo dari pembeli. Tagihan
+              dibuktikan dulu, lalu dicairkan sebagian dan dibayar sekali saat
+              jatuh tempo.
+            </p>
+          </div>
+        </div>
+      </section>
 
       <section aria-labelledby="how">
         <h2 id="how">Cara kerja</h2>
@@ -83,53 +79,22 @@ export default function Home() {
         </ol>
       </section>
 
-      <section aria-labelledby="segments">
-        <h2 id="segments">Segmen</h2>
-        <ul className="segments">
-          {segments.map(([title, who, terms]) => (
-            <li key={title}>
-              <div>
-                <h3>{title}</h3>
-                <p className="muted">{who}</p>
-              </div>
-              <p className="terms">{terms}</p>
-            </li>
+      <section aria-labelledby="terms">
+        <h2 id="terms">Ketentuan</h2>
+        <dl className="term-grid">
+          {terms.map(([label, value]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
           ))}
-        </ul>
-      </section>
-
-      <section aria-labelledby="grades">
-        <h2 id="grades">Peringkat kredit</h2>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Grade</th>
-                <th>Skor</th>
-                <th>Bunga</th>
-                <th>Ketentuan</th>
-              </tr>
-            </thead>
-            <tbody>
-              {grades.map(([grade, score, rate, rule]) => (
-                <tr key={grade}>
-                  <td>
-                    <span className={`grade grade-${grade}`}>{grade}</span>
-                  </td>
-                  <td className="text-left">{score}</td>
-                  <td>{rate}</td>
-                  <td className="text-left">{rule}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        </dl>
       </section>
 
       <footer>
         <p>
-          Prototipe MVP dengan uang dan data sintetis. Bukan layanan keuangan
-          yang berizin.
+          Dana disalurkan lewat rekening bank atas nama usaha. Baca syarat dan
+          ketentuan sebelum mengajukan.
         </p>
       </footer>
     </main>

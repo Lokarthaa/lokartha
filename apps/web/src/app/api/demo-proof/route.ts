@@ -24,6 +24,33 @@ interface MeView {
   memberships: Array<{ koperasiId: string; applicantRef: string | null }>;
 }
 
+interface Binding {
+  applicationRef: string;
+  applicantRef: string;
+}
+
+/** A koperasi application's references, readable by its own borrower only. */
+async function applicationBinding(
+  token: string,
+  applicationId: string,
+): Promise<Binding | null> {
+  const [application, me] = await Promise.all([
+    apiGet<ApplicationView>(
+      token,
+      `/applications/${encodeURIComponent(applicationId)}`,
+    ),
+    apiGet<MeView>(token, "/me"),
+  ]);
+  const membership = me?.memberships.find(
+    (row) => row.koperasiId === application?.koperasiId,
+  );
+  if (!application || !membership?.applicantRef) return null;
+  return {
+    applicationRef: application.applicationRef,
+    applicantRef: membership.applicantRef,
+  };
+}
+
 function fail(status: number, error: string): Response {
   return Response.json({ error }, { status });
 }
@@ -60,15 +87,21 @@ export async function POST(request: Request): Promise<Response> {
   )?.[1];
   if (!token) return fail(401, "UNAUTHENTICATED");
 
-  let body: { applicationId?: unknown; service?: unknown; persona?: unknown };
+  let body: {
+    applicationId?: unknown;
+    directLoanId?: unknown;
+    service?: unknown;
+    persona?: unknown;
+  };
   try {
     body = await request.json();
   } catch {
     return fail(400, "INVALID_REQUEST");
   }
-  const { applicationId, service, persona } = body;
+  const { applicationId, directLoanId, service, persona } = body;
   if (
-    typeof applicationId !== "string" ||
+    (typeof applicationId === "string") ===
+      (typeof directLoanId === "string") ||
     !isService(service) ||
     !isPersona(persona)
   ) {
@@ -76,18 +109,14 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   // The API verifies the token: an invalid one reads nothing.
-  const [application, me] = await Promise.all([
-    apiGet<ApplicationView>(
-      token,
-      `/applications/${encodeURIComponent(applicationId)}`,
-    ),
-    apiGet<MeView>(token, "/me"),
-  ]);
-  if (!application) return fail(404, "NOT_FOUND");
-  const membership = me?.memberships.find(
-    (row) => row.koperasiId === application.koperasiId,
-  );
-  if (!membership?.applicantRef) return fail(403, "FORBIDDEN");
+  const binding: Binding | null =
+    typeof directLoanId === "string"
+      ? await apiGet<Binding>(
+          token,
+          `/direct-loans/${encodeURIComponent(directLoanId)}/demo/binding`,
+        )
+      : await applicationBinding(token, applicationId as string);
+  if (!binding) return fail(404, "NOT_FOUND");
 
   const base = SOURCES_URL.replace(/\/+$/, "");
   const login = await fetch(`${base}/${service}/login`, {
@@ -109,10 +138,7 @@ export async function POST(request: Request): Promise<Response> {
   const proof = await fetch(`${base}/${service}/api/dev-proof`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Cookie: cookie },
-    body: JSON.stringify({
-      applicationRef: application.applicationRef,
-      applicantRef: membership.applicantRef,
-    }),
+    body: JSON.stringify(binding),
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   if (!proof.ok) return fail(proof.status, "DEMO_PROOF_FAILED");

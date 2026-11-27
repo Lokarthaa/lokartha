@@ -715,6 +715,19 @@ export function lendingRoutes(deps: {
           .select()
           .from(seniorPositions)
           .where(eq(seniorPositions.userId, c.var.user.id));
+        const moved = await db
+          .select({
+            kind: seniorPoolLedger.kind,
+            total: sum(seniorPoolLedger.cash),
+          })
+          .from(seniorPoolLedger)
+          .where(
+            and(
+              eq(seniorPoolLedger.userId, c.var.user.id),
+              inArray(seniorPoolLedger.kind, ["deposit", "withdraw"]),
+            ),
+          )
+          .groupBy(seniorPoolLedger.kind);
         const active = await db
           .select({
             principal: loans.principal,
@@ -773,8 +786,13 @@ export function lendingRoutes(deps: {
           recoveredFromJunior: Number(losses?.total ?? 0),
           position: {
             shares: position?.shares ?? 0,
-            deposited: position?.deposited ?? 0,
-            withdrawn: position?.withdrawn ?? 0,
+            // The ledger signs withdrawals negative.
+            deposited: Number(
+              moved.find((r) => r.kind === "deposit")?.total ?? 0,
+            ),
+            withdrawn: -Number(
+              moved.find((r) => r.kind === "withdraw")?.total ?? 0,
+            ),
             value,
           },
         });

@@ -113,6 +113,34 @@
       "when": 1795340924548,
       "tag": "20261122094844_xendit",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1795776834379,
+      "tag": "20261127105354_direct_loans",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1795777215454,
+      "tag": "20261127110015_remove_duplicates",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1795780304612,
+      "tag": "20261127115144_direct_loan_scoring",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1795782956605,
+      "tag": "20261127123556_tense_gertrude_yorkes",
+      "breakpoints": true
     }
   ]
 }

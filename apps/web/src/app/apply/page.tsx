@@ -1,11 +1,11 @@
-import { BorrowerFlow } from "@/components/borrower-flow";
+import { DirectBorrower } from "@/components/direct/borrower";
 
-export const metadata = { title: "Pinjaman saya · Lokartha" };
+export const metadata = { title: "Pinjam modal · Lokartha" };
 
 export default function ApplyPage() {
   return (
     <main>
-      <BorrowerFlow />
+      <DirectBorrower />
     </main>
   );
 }

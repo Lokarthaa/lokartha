@@ -1,4 +1,4 @@
-import type { PersonaId } from "@lokartha/shared";
+import type { BankStatement, PersonaId } from "@lokartha/shared";
 import type { ServiceDef } from "./services";
 
 export const SYNTHETIC_LABEL = "TIRUAN — data sintetis";
@@ -42,16 +42,23 @@ ${body}
 `;
 }
 
-export function loginPage(service: ServiceDef, error?: string): string {
+export function loginPage(
+  service: ServiceDef,
+  error?: string,
+  anyLogin = false,
+): string {
   const notice = error
     ? `<p class="error" role="alert">${escapeHtml(error)}</p>`
     : "";
+  const hint = anyLogin
+    ? "Demo: masukkan username dan password apa saja."
+    : "Masuk dengan id persona sebagai username dan password demo.";
   return layout(
     service,
-    `<p>${escapeHtml(service.description)} Masuk dengan id persona sebagai username dan password demo.</p>
+    `<p>${escapeHtml(service.description)} ${hint}</p>
 ${notice}
 <form method="post" action="/${service.prefix}/login">
-<label for="username">Username (id persona)</label>
+<label for="username">Username</label>
 <input id="username" name="username" type="text" autocomplete="username" required>
 <label for="password">Password</label>
 <input id="password" name="password" type="password" autocomplete="current-password" required>
@@ -74,4 +81,124 @@ export function homePage(service: ServiceDef, persona: PersonaId): string {
 ${links}
 </ul>`,
   );
+}
+
+const BANK_STYLE = `
+.bank-top{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:1rem 1.25rem;background:#0b3d2e;color:#fff;border-radius:.75rem}
+.bank-top strong{font-size:1.1rem;letter-spacing:.02em}
+.bank-top .demo{font-size:.72rem;font-weight:600;padding:.25rem .5rem;border:1px solid rgba(255,255,255,.45);border-radius:999px;opacity:.85}
+.account{display:grid;grid-template-columns:1fr auto;gap:.25rem 1rem;margin:1rem 0;padding:1rem 1.25rem;border:1px solid #dcd8cd;border-radius:.75rem;background:#fff}
+.account .label{color:#5a665f;font-size:.8rem}
+.account .name{font-size:1.05rem;font-weight:700}
+.account .number{color:#5a665f;font-variant-numeric:tabular-nums}
+.account .balance{grid-row:span 3;text-align:right;align-self:center}
+.account .balance strong{display:block;font-size:1.5rem;font-variant-numeric:tabular-nums}
+.statement{width:100%;border-collapse:collapse;font-size:.9rem}
+.statement th,.statement td{padding:.55rem .4rem;border-bottom:1px solid #e7e3d8;text-align:left;vertical-align:top}
+.statement th{color:#5a665f;font-size:.75rem;text-transform:uppercase;letter-spacing:.04em}
+.statement td.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.statement .in{color:#0b6b3a;font-weight:600}
+.statement .out{color:#8a2b1e}
+.statement .meta{display:block;color:#5a665f;font-size:.78rem}
+.toolbar{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:1rem 0}
+.toolbar a{color:#0b3d2e;font-weight:600;text-decoration:none}
+.toolbar .pill{font-size:.8rem;font-weight:600;padding:.35rem .6rem;border:1px solid #c6c1b3;border-radius:999px;background:#fff;color:#0b3d2e}
+.toolbar .pill.on{background:#0b3d2e;border-color:#0b3d2e;color:#fff}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:.75rem;margin:1rem 0}
+.stats>div{padding:.75rem 1rem;border:1px solid #dcd8cd;border-radius:.6rem;background:#fff}
+.stats .label{display:block;color:#5a665f;font-size:.75rem}
+.stats strong{display:block;margin-top:.2rem;font-variant-numeric:tabular-nums}
+.stats .in{color:#0b6b3a}.stats .out{color:#8a2b1e}
+.foot{color:#5a665f;font-size:.78rem;margin-top:1rem}
+@media(max-width:560px){.account{grid-template-columns:1fr}.account .balance{grid-row:auto;text-align:left}.statement th:nth-child(2),.statement td:nth-child(2){display:none}}
+`;
+
+const rupiah = (value: number): string => `Rp${value.toLocaleString("id-ID")}`;
+const shortDate = (iso: string): string =>
+  new Date(`${iso}T00:00:00Z`).toLocaleDateString("id-ID", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+
+function maskedAccount(persona: PersonaId, seed: number): string {
+  let state = 7 + seed;
+  for (const char of persona)
+    state = (state * 31 + char.charCodeAt(0)) % 10_000;
+  return `•••• •••• ${String(state).padStart(4, "0")}`;
+}
+
+const VARIANTS: ReadonlyArray<{ id: PersonaId; label: string }> = [
+  { id: "warung_qris_lancar", label: "Lancar" },
+  { id: "warung_tanpa_qris", label: "Tanpa QRIS" },
+  { id: "warung_celah_10_hari", label: "Ada celah" },
+  { id: "warung_transfer_berputar", label: "Transfer berputar" },
+];
+
+/** A realistic-looking bank statement page for the demo. */
+export function bankStatementPage(
+  service: ServiceDef,
+  persona: PersonaId,
+  statement: BankStatement,
+  options: { seed: number; anyLogin: boolean },
+): string {
+  const last = statement.transactions.at(-1);
+  const balance = last?.balanceAfter ?? statement.openingBalance;
+  const totalIn = statement.transactions
+    .filter((tx) => tx.direction === "in")
+    .reduce((sum, tx) => sum + tx.amount, 0);
+  const totalOut = statement.transactions
+    .filter((tx) => tx.direction === "out")
+    .reduce((sum, tx) => sum + tx.amount, 0);
+  const nextSeed = options.seed + 1;
+  const variantLinks = VARIANTS.map(
+    (variant) =>
+      `<a class="pill${variant.id === persona ? " on" : ""}" href="/${service.prefix}?variant=${variant.id}&seed=${options.seed}">${escapeHtml(variant.label)}</a>`,
+  ).join("");
+  const rows = statement.transactions
+    .map((tx) => {
+      const credit = tx.direction === "in";
+      return `<tr>
+<td>${escapeHtml(shortDate(tx.date))}</td>
+<td>${escapeHtml(tx.description)}<span class="meta">${escapeHtml(tx.counterpartyName)}</span></td>
+<td class="num ${credit ? "in" : "out"}">${credit ? rupiah(tx.amount) : "—"}</td>
+<td class="num ${credit ? "out" : "in"}">${credit ? "—" : rupiah(tx.amount)}</td>
+<td class="num">${rupiah(tx.balanceAfter)}</td>
+</tr>`;
+    })
+    .join("");
+  return `<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(service.name)}</title>
+<style>${STYLE}${BANK_STYLE}</style>
+</head>
+<body>
+<div class="bank-top"><strong>${escapeHtml(service.name)}</strong><span class="demo">Data contoh</span></div>
+<div class="account">
+<div><span class="label">Pemilik rekening</span><div class="name">${escapeHtml(statement.accountHolderName)}</div></div>
+<div><span class="label">Nomor rekening</span><div class="number">${maskedAccount(persona, options.seed)}</div></div>
+<div><span class="label">Periode</span><div class="number">${escapeHtml(shortDate(statement.periodStart))} – ${escapeHtml(shortDate(statement.periodEnd))}</div></div>
+<div class="balance"><span class="label">Saldo akhir</span><strong>${rupiah(balance)}</strong></div>
+</div>
+<div class="stats">
+<div><span class="label">Uang masuk</span><strong class="in">${rupiah(totalIn)}</strong></div>
+<div><span class="label">Uang keluar</span><strong class="out">${rupiah(totalOut)}</strong></div>
+<div><span class="label">Transaksi</span><strong>${statement.transactions.length}</strong></div>
+</div>
+<div class="toolbar">
+<span class="muted">Mutasi rekening</span>
+${variantLinks}
+<a class="pill" href="/${service.prefix}?variant=${persona}&seed=${nextSeed}">Ganti data</a>
+<a href="/${service.prefix}/api/statement?variant=${persona}&seed=${options.seed}">Unduh mutasi (JSON)</a>
+</div>
+<table class="statement">
+<thead><tr><th>Tanggal</th><th>Keterangan</th><th class="num">Masuk</th><th class="num">Keluar</th><th class="num">Saldo</th></tr></thead>
+<tbody>${rows}</tbody>
+</table>
+<p class="foot" data-persona="${escapeHtml(persona)}">${escapeHtml(SYNTHETIC_LABEL)}. Bukan rekening atau bank sungguhan.</p>
+</body>
+</html>`;
 }

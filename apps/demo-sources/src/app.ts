@@ -8,7 +8,8 @@ import {
   type DemoSourcesConfig,
   resolvePublicBaseUrl,
 } from "./config";
-import { homePage, loginPage } from "./pages";
+import { efakturRoutes } from "./efaktur";
+import { bankStatementPage, homePage, loginPage } from "./pages";
 import { DevProofRequest, signServiceProof, supportsMonth } from "./proofs";
 import { createLoginLimiter } from "./rate-limit";
 import { payloadFor, SERVICES, type ServiceDef } from "./services";
@@ -76,12 +77,16 @@ export function createApp(
     windowMs: LOGIN_WINDOW_MS,
     now,
   });
-  const personas = new Map<PersonaId, ReturnType<typeof generatePersona>>();
-  const personaData = (id: PersonaId): ReturnType<typeof generatePersona> => {
-    let data = personas.get(id);
+  const personas = new Map<string, ReturnType<typeof generatePersona>>();
+  const personaData = (
+    id: PersonaId,
+    seed = config.personaSeed,
+  ): ReturnType<typeof generatePersona> => {
+    const key = `${id}:${seed}`;
+    let data = personas.get(key);
     if (!data) {
-      data = generatePersona(id, config.personaSeed);
-      personas.set(id, data);
+      data = generatePersona(id, seed);
+      personas.set(key, data);
     }
     return data;
   };
@@ -100,7 +105,29 @@ export function createApp(
   for (const service of SERVICES) {
     app.route(`/${service.prefix}`, serviceRoutes(service));
   }
+  app.route("/efaktur", efakturRoutes({ personaData, now }));
   return app;
+
+  function variantOf(
+    value: string | undefined,
+    fallback: PersonaId,
+  ): PersonaId {
+    return value !== undefined && isPersonaId(value) ? value : fallback;
+  }
+
+  function seedOf(value: string | undefined): number | undefined {
+    if (value === undefined) return undefined;
+    const seed = Number(value);
+    return Number.isSafeInteger(seed) && seed >= 0 ? seed : undefined;
+  }
+
+  function personaFrom(username: string): PersonaId {
+    let hash = 7;
+    for (const char of username.trim().toLowerCase()) {
+      hash = (hash * 31 + char.charCodeAt(0)) % 1_000_003;
+    }
+    return PERSONA_IDS[hash % PERSONA_IDS.length] ?? PERSONA_IDS[0];
+  }
 
   function sessionPersona(
     c: Context,
@@ -115,7 +142,9 @@ export function createApp(
   function serviceRoutes(service: ServiceDef): Hono {
     const routes = new Hono({ strict: false });
 
-    routes.get("/login", (c) => c.html(loginPage(service)));
+    routes.get("/login", (c) =>
+      c.html(loginPage(service, undefined, config.anyLogin === true)),
+    );
 
     routes.post("/login", limitBody, async (c) => {
       const ip = clientIp(c);
@@ -130,18 +159,36 @@ export function createApp(
       const username = form?.username;
       const password = form?.password;
       if (typeof username !== "string" || typeof password !== "string") {
-        return c.html(loginPage(service, "Permintaan tidak valid."), 400);
+        return c.html(
+          loginPage(
+            service,
+            "Permintaan tidak valid.",
+            config.anyLogin === true,
+          ),
+          400,
+        );
       }
-      const passwordOk = passwordMatches(password, config.loginPassword);
-      if (!passwordOk || !isPersonaId(username)) {
+      const anyLogin = config.anyLogin === true;
+      const passwordOk =
+        anyLogin || passwordMatches(password, config.loginPassword);
+      const known = isPersonaId(username);
+      if (!passwordOk || !(anyLogin ? username.trim().length > 0 : known)) {
         limiter.recordFailure(ip);
-        return c.html(loginPage(service, "Username atau password salah."), 401);
+        return c.html(
+          loginPage(
+            service,
+            "Username atau password salah.",
+            config.anyLogin === true,
+          ),
+          401,
+        );
       }
+      const persona = known ? username : personaFrom(username);
       setCookie(
         c,
         SESSION_COOKIE,
         signSession(config.sessionSecret, {
-          persona: username,
+          persona,
           svc: service.prefix,
           nowMs: now(),
         }),
@@ -158,9 +205,19 @@ export function createApp(
 
     routes.get("/", (c) => {
       const persona = sessionPersona(c, service);
-      return persona
-        ? c.html(homePage(service, persona))
-        : c.redirect(`/${service.prefix}/login`, 302);
+      if (!persona) return c.redirect(`/${service.prefix}/login`, 302);
+      const variant = variantOf(c.req.query("variant"), persona);
+      const seed = seedOf(c.req.query("seed")) ?? config.personaSeed;
+      return service.kind === "bank"
+        ? c.html(
+            bankStatementPage(
+              service,
+              variant,
+              personaData(variant, seed).statement,
+              { seed, anyLogin: config.anyLogin === true },
+            ),
+          )
+        : c.html(homePage(service, persona));
     });
 
     const serveData =
@@ -170,9 +227,11 @@ export function createApp(
         if (!persona) {
           return c.json({ error: "UNAUTHENTICATED" }, 401);
         }
+        const variant = variantOf(c.req.query("variant"), persona);
+        const seed = seedOf(c.req.query("seed")) ?? config.personaSeed;
         const result = payloadFor(
           service.kind,
-          personaData(persona),
+          personaData(variant, seed),
           c.req.query("month"),
         );
         if (!result.ok) {

@@ -1,0 +1,775 @@
+import {
+  addDays,
+  buildSchedule,
+  DIRECT_RULES,
+  type DirectRejectReason,
+  type DirectScore,
+  GRADE_APR_BPS,
+  type ProofVerifier,
+  RuleBasedExtractor,
+  SEGMENT_PARAMS,
+  scoreDirect,
+} from "@lokartha/shared";
+import { and, asc, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
+import type { ApiConfig } from "../config";
+import { decryptJson, hmacHex } from "../crypto";
+import type { Db } from "../db/client";
+import { isUniqueViolation } from "../db/errors";
+import {
+  blacklist,
+  directContributions,
+  directIdentities,
+  directInstallments,
+  directLoans,
+  walletEntries,
+} from "../db/schema";
+import { ApiError, InvalidRequest, NotFound } from "../errors";
+import { audit } from "./audit";
+import { credit, debit, lockWallet, walletBalance } from "./wallet";
+
+const LIST_LIMIT = 50;
+/** The smallest share a lender may add, unless it completes the loan. */
+export const MIN_CONTRIBUTION = 100_000;
+
+type LoanRow = typeof directLoans.$inferSelect;
+type InstallmentRow = typeof directInstallments.$inferSelect;
+type ContributionRow = typeof directContributions.$inferSelect;
+
+export interface DirectLoanView {
+  id: string;
+  status: string;
+  businessName: string;
+  purpose: string;
+  /** What is lent, in whole Rupiah. */
+  amount: number;
+  aprBps: number;
+  tenorDays: number;
+  /** Principal plus interest over the whole term. */
+  totalDue: number;
+  /** What is still owed; 0 until funded and once repaid. */
+  outstanding: number;
+  /** Average business income per month from the verified bank statement; null before. */
+  monthlyIncome: number | null;
+  requested: number;
+  funded: number;
+  grade: string | null;
+  score: number | null;
+  /** PRD §4.1 debt service coverage of the sized loan. */
+  dscr: number | null;
+  rejectReason: string | null;
+  /** What the caller put in, and got back, if they lent to this loan. */
+  myShare: number;
+  received: number;
+  daysLate: number;
+  createdAt: string;
+  installments: Array<{
+    seq: number;
+    dueDate: string;
+    principal: number;
+    interest: number;
+    paid: number;
+    status: "due" | "paid";
+  }>;
+}
+
+const isoDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+
+const daysBetween = (from: string, to: string): number =>
+  Math.round(
+    (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) /
+      86_400_000,
+  );
+
+function scheduleOf(
+  loan: Pick<LoanRow, "principal" | "aprBps" | "tenorDays">,
+  startDate: string,
+) {
+  return buildSchedule({
+    principal: loan.principal,
+    aprBps: loan.aprBps,
+    tenorDays: loan.tenorDays,
+    repayment: "weekly",
+    startDate,
+  });
+}
+
+const sum = (values: readonly number[]) => values.reduce((a, b) => a + b, 0);
+
+/** Never includes who the borrower or lender is: other users read this. */
+function view(
+  loan: LoanRow,
+  rows: InstallmentRow[],
+  contributions: ContributionRow[],
+  received: number,
+  viewerId: string,
+  today: string,
+): DirectLoanView {
+  const installments = rows.map((row) => ({
+    seq: row.seq,
+    dueDate: row.dueDate,
+    principal: row.principal,
+    interest: row.interest,
+    paid: row.paid,
+    status:
+      row.paid >= row.principal + row.interest
+        ? ("paid" as const)
+        : ("due" as const),
+  }));
+  // Before funding there is no schedule yet: quote the one it would get today.
+  const priced = rows.length > 0 ? rows : scheduleOf(loan, today);
+  const totalDue = priced.reduce(
+    (total, row) => total + row.principal + row.interest,
+    0,
+  );
+  const outstanding = installments.reduce(
+    (total, row) => total + row.principal + row.interest - row.paid,
+    0,
+  );
+  const oldestDue = installments.find(
+    (row) => row.paid < row.principal + row.interest,
+  )?.dueDate;
+  const daysLate =
+    outstanding > 0 &&
+    oldestDue !== undefined &&
+    (loan.status === "active" || loan.status === "defaulted")
+      ? Math.max(0, daysBetween(oldestDue, today))
+      : 0;
+  return {
+    id: loan.id,
+    status: loan.status,
+    businessName: loan.businessName,
+    purpose: loan.purpose,
+    amount: loan.principal,
+    aprBps: loan.aprBps,
+    tenorDays: loan.tenorDays,
+    totalDue,
+    outstanding,
+    monthlyIncome: loan.monthlyIncome,
+    requested: loan.requested,
+    funded: sum(contributions.map((row) => row.amount)),
+    grade: loan.grade,
+    score: loan.score,
+    dscr: loan.dscrBps === null ? null : loan.dscrBps / 10_000,
+    rejectReason: loan.rejectReason,
+    myShare: sum(
+      contributions
+        .filter((row) => row.lenderUserId === viewerId)
+        .map((row) => row.amount),
+    ),
+    received,
+    daysLate,
+    createdAt: loan.createdAt.toISOString(),
+    installments,
+  };
+}
+
+/** Marks a loan in default once its oldest unpaid installment is over 90 days late (PRD §7.2). */
+async function settleDefault(
+  db: Db,
+  loans: LoanRow[],
+  rows: InstallmentRow[],
+  today: string,
+  nowMs: number,
+): Promise<void> {
+  for (const loan of loans) {
+    if (loan.status !== "active") continue;
+    const own = rows.filter((row) => row.loanId === loan.id);
+    const oldest = own.find(
+      (row) => row.paid < row.principal + row.interest,
+    )?.dueDate;
+    if (oldest === undefined) continue;
+    if (daysBetween(oldest, today) <= 90) continue;
+    await db
+      .update(directLoans)
+      .set({ status: "defaulted", defaultedAt: new Date(nowMs) })
+      .where(
+        and(eq(directLoans.id, loan.id), eq(directLoans.status, "active")),
+      );
+    loan.status = "defaulted";
+    loan.defaultedAt = new Date(nowMs);
+    // A defaulted loan stops charging interest: the borrower settles the
+    // remaining principal, so a late payment can still clear the loan (PRD §7.2).
+    for (const row of own) {
+      if (row.paid < row.principal + row.interest) row.interest = 0;
+    }
+    await db
+      .update(directInstallments)
+      .set({ interest: 0 })
+      .where(
+        and(
+          eq(directInstallments.loanId, loan.id),
+          sql`${directInstallments.paid} < ${directInstallments.principal} + ${directInstallments.interest}`,
+        ),
+      );
+  }
+}
+
+async function views(
+  db: Db,
+  loans: LoanRow[],
+  viewerId: string,
+  nowMs: number,
+): Promise<DirectLoanView[]> {
+  if (loans.length === 0) return [];
+  const ids = loans.map((loan) => loan.id);
+  const rows = await db
+    .select()
+    .from(directInstallments)
+    .where(inArray(directInstallments.loanId, ids))
+    .orderBy(asc(directInstallments.seq));
+  const today = isoDay(nowMs);
+  await settleDefault(db, loans, rows, today, nowMs);
+  const contributions = await db
+    .select()
+    .from(directContributions)
+    .where(inArray(directContributions.loanId, ids));
+  const returns = await db
+    .select({ loanId: walletEntries.loanId, amount: walletEntries.amount })
+    .from(walletEntries)
+    .where(
+      and(
+        eq(walletEntries.userId, viewerId),
+        eq(walletEntries.kind, "return"),
+        inArray(walletEntries.loanId, ids),
+      ),
+    );
+  return loans.map((loan) =>
+    view(
+      loan,
+      rows.filter((row) => row.loanId === loan.id),
+      contributions.filter((row) => row.loanId === loan.id),
+      sum(
+        returns
+          .filter((row) => row.loanId === loan.id)
+          .map((row) => row.amount),
+      ),
+      viewerId,
+      today,
+    ),
+  );
+}
+
+async function one(db: Db, loan: LoanRow, viewerId: string, nowMs: number) {
+  const [result] = await views(db, [loan], viewerId, nowMs);
+  if (!result) throw new Error("loan view is missing");
+  return result;
+}
+
+/** The caller's own loans, everyone else's open requests, and what they funded. */
+export async function directOverview(db: Db, userId: string, nowMs: number) {
+  const list = (where: ReturnType<typeof and>) =>
+    db
+      .select()
+      .from(directLoans)
+      .where(where)
+      .orderBy(desc(directLoans.createdAt), desc(directLoans.id))
+      .limit(LIST_LIMIT);
+  const funded = await db
+    .select({ loanId: directContributions.loanId })
+    .from(directContributions)
+    .where(eq(directContributions.lenderUserId, userId));
+  const lending = await list(
+    inArray(
+      directLoans.id,
+      funded.length > 0
+        ? funded.map((row) => row.loanId)
+        : ["00000000-0000-4000-8000-000000000000"],
+    ),
+  );
+  return {
+    borrowing: await views(
+      db,
+      await list(eq(directLoans.borrowerUserId, userId)),
+      userId,
+      nowMs,
+    ),
+    open: await views(
+      db,
+      await list(
+        and(
+          eq(directLoans.status, "open"),
+          ne(directLoans.borrowerUserId, userId),
+        ),
+      ),
+      userId,
+      nowMs,
+    ),
+    lending: await views(db, lending, userId, nowMs),
+  };
+}
+
+export async function requestDirectLoan(
+  db: Db,
+  input: {
+    userId: string;
+    businessName: string;
+    purpose: string;
+    amount: number;
+    tenorDays: number;
+    nowMs: number;
+  },
+): Promise<DirectLoanView> {
+  const [identity] = await db
+    .select({ status: directIdentities.status })
+    .from(directIdentities)
+    .where(eq(directIdentities.userId, input.userId));
+  if (identity?.status !== "verified") {
+    throw new ApiError(409, "EKYC_REQUIRED");
+  }
+  try {
+    const loan = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .insert(directLoans)
+        .values({
+          borrowerUserId: input.userId,
+          businessName: input.businessName,
+          purpose: input.purpose,
+          requested: input.amount,
+          principal: input.amount,
+          aprBps: GRADE_APR_BPS.C,
+          tenorDays: input.tenorDays,
+          createdAt: new Date(input.nowMs),
+        })
+        .returning();
+      if (!row) throw new Error("direct loan insert returned no row");
+      await audit(tx, {
+        actorUserId: input.userId,
+        action: "direct_loan.requested",
+        objectType: "direct_loan",
+        objectId: row.id,
+      });
+      return row;
+    });
+    return one(db, loan, input.userId, input.nowMs);
+  } catch (error) {
+    if (isUniqueViolation(error, ["direct_loans_one_unfinished"])) {
+      throw new ApiError(409, "LOAN_ALREADY_OPEN");
+    }
+    throw error;
+  }
+}
+
+/** Locks the row, so funding, cancelling and paying cannot cross each other. */
+async function lock(tx: Db, loanId: string): Promise<LoanRow> {
+  const [loan] = await tx
+    .select()
+    .from(directLoans)
+    .where(eq(directLoans.id, loanId))
+    .for("update");
+  if (!loan) throw new NotFound();
+  return loan;
+}
+
+async function contributionsOf(
+  tx: Db,
+  loanId: string,
+): Promise<ContributionRow[]> {
+  return tx
+    .select()
+    .from(directContributions)
+    .where(eq(directContributions.loanId, loanId))
+    .orderBy(asc(directContributions.createdAt), asc(directContributions.id));
+}
+
+/**
+ * One lender adds their share. The loan starts once the whole principal is in:
+ * the schedule is set and the borrower's wallet is credited.
+ */
+export async function fundDirectLoan(
+  db: Db,
+  input: { loanId: string; userId: string; amount: number; nowMs: number },
+): Promise<DirectLoanView> {
+  const funded = await db.transaction(async (tx) => {
+    const loan = await lock(tx, input.loanId);
+    if (loan.borrowerUserId === input.userId) {
+      throw new ApiError(409, "OWN_LOAN");
+    }
+    if (loan.status !== "open") throw new ApiError(409, "LOAN_NOT_OPEN");
+    const rows = await contributionsOf(tx, loan.id);
+    const already = sum(rows.map((row) => row.amount));
+    const remaining = loan.principal - already;
+    if (remaining <= 0 || input.amount > remaining) {
+      throw new ApiError(409, "FUNDING_EXCEEDED");
+    }
+    if (input.amount < MIN_CONTRIBUTION && input.amount !== remaining) {
+      throw new InvalidRequest();
+    }
+    await lockWallet(tx, input.userId);
+    if ((await walletBalance(tx, input.userId)) < input.amount) {
+      throw new ApiError(409, "INSUFFICIENT_BALANCE");
+    }
+    await tx.insert(directContributions).values({
+      loanId: loan.id,
+      lenderUserId: input.userId,
+      amount: input.amount,
+    });
+    await debit(tx, {
+      userId: input.userId,
+      kind: "fund",
+      amount: input.amount,
+      loanId: loan.id,
+    });
+    await audit(tx, {
+      actorUserId: input.userId,
+      action: "direct_loan.funded",
+      objectType: "direct_loan",
+      objectId: loan.id,
+    });
+    if (already + input.amount < loan.principal) return loan;
+
+    const [active] = await tx
+      .update(directLoans)
+      .set({
+        status: "active",
+        fundedAt: new Date(input.nowMs),
+      })
+      .where(eq(directLoans.id, loan.id))
+      .returning();
+    if (!active) throw new Error("direct loan update returned no row");
+    await tx.insert(directInstallments).values(
+      scheduleOf(active, isoDay(input.nowMs)).map((item) => ({
+        loanId: active.id,
+        seq: item.seq,
+        dueDate: item.dueDate,
+        principal: item.principal,
+        interest: item.interest,
+      })),
+    );
+    await credit(tx, {
+      userId: active.borrowerUserId,
+      kind: "disburse",
+      amount: active.principal,
+      loanId: active.id,
+    });
+    return active;
+  });
+  return one(db, funded, input.userId, input.nowMs);
+}
+
+/** Gives every lender their money back, and closes the request. */
+export async function cancelDirectLoan(
+  db: Db,
+  input: { loanId: string; userId: string; nowMs: number },
+): Promise<DirectLoanView> {
+  const cancelled = await db.transaction(async (tx) => {
+    const loan = await lock(tx, input.loanId);
+    if (loan.borrowerUserId !== input.userId) throw new NotFound();
+    if (loan.status !== "open" && loan.status !== "verifying") {
+      throw new ApiError(409, "LOAN_NOT_OPEN");
+    }
+    const rows = await contributionsOf(tx, loan.id);
+    for (const row of rows) {
+      await lockWallet(tx, row.lenderUserId);
+      await credit(tx, {
+        userId: row.lenderUserId,
+        kind: "refund",
+        amount: row.amount,
+        loanId: loan.id,
+      });
+    }
+    const [row] = await tx
+      .update(directLoans)
+      .set({ status: "cancelled", closedAt: new Date(input.nowMs) })
+      .where(eq(directLoans.id, loan.id))
+      .returning();
+    if (!row) throw new Error("direct loan update returned no row");
+    await audit(tx, {
+      actorUserId: input.userId,
+      action: "direct_loan.cancelled",
+      objectType: "direct_loan",
+      objectId: loan.id,
+    });
+    return row;
+  });
+  return one(db, cancelled, input.userId, input.nowMs);
+}
+
+/** Splits `amount` by share, in whole Rupiah, so the parts add up exactly. */
+export function splitByShare(
+  amount: number,
+  shares: readonly { lenderUserId: string; amount: number }[],
+): Array<{ lenderUserId: string; amount: number }> {
+  const total = sum(shares.map((row) => row.amount));
+  if (total <= 0 || amount <= 0) return [];
+  const parts = shares.map((row, index) => {
+    const exact = (amount * row.amount) / total;
+    return {
+      lenderUserId: row.lenderUserId,
+      index,
+      part: Math.floor(exact),
+      fraction: exact - Math.floor(exact),
+    };
+  });
+  let left = amount - sum(parts.map((row) => row.part));
+  const order = [...parts].sort(
+    (a, b) =>
+      b.fraction - a.fraction ||
+      a.lenderUserId.localeCompare(b.lenderUserId) ||
+      a.index - b.index,
+  );
+  for (const row of order) {
+    if (left <= 0) break;
+    row.part += 1;
+    left -= 1;
+  }
+  return parts
+    .filter((row) => row.part > 0)
+    .map((row) => ({ lenderUserId: row.lenderUserId, amount: row.part }));
+}
+
+/** Takes a payment from the borrower's wallet and shares it out to the lenders. */
+export async function payDirectLoan(
+  db: Db,
+  input: { loanId: string; userId: string; amount: number; nowMs: number },
+): Promise<DirectLoanView> {
+  const paid = await db.transaction(async (tx) => {
+    const loan = await lock(tx, input.loanId);
+    if (loan.borrowerUserId !== input.userId) throw new NotFound();
+    if (loan.status !== "active" && loan.status !== "defaulted") {
+      throw new ApiError(409, "LOAN_NOT_ACTIVE");
+    }
+    const rows = await tx
+      .select()
+      .from(directInstallments)
+      .where(eq(directInstallments.loanId, loan.id))
+      .orderBy(asc(directInstallments.seq));
+    const owed = sum(
+      rows.map((row) => Math.max(0, row.principal + row.interest - row.paid)),
+    );
+    const take = Math.min(input.amount, owed);
+    if (take <= 0) throw new ApiError(409, "LOAN_NOT_ACTIVE");
+    await lockWallet(tx, input.userId);
+    if ((await walletBalance(tx, input.userId)) < take) {
+      throw new ApiError(409, "INSUFFICIENT_BALANCE");
+    }
+    await debit(tx, {
+      userId: input.userId,
+      kind: "repay",
+      amount: take,
+      loanId: loan.id,
+    });
+    for (const share of splitByShare(
+      take,
+      await contributionsOf(tx, loan.id),
+    )) {
+      await lockWallet(tx, share.lenderUserId);
+      await credit(tx, {
+        userId: share.lenderUserId,
+        kind: "return",
+        amount: share.amount,
+        loanId: loan.id,
+      });
+    }
+
+    let left = take;
+    let remaining = 0;
+    for (const row of rows) {
+      const due = row.principal + row.interest - row.paid;
+      const part = Math.min(left, Math.max(0, due));
+      if (part > 0) {
+        await tx
+          .update(directInstallments)
+          .set({ paid: row.paid + part })
+          .where(eq(directInstallments.id, row.id));
+        left -= part;
+      }
+      remaining += Math.max(0, due - part);
+    }
+
+    await audit(tx, {
+      actorUserId: input.userId,
+      action: "direct_loan.paid",
+      objectType: "direct_loan",
+      objectId: loan.id,
+      meta: { repaid: remaining === 0 },
+    });
+    if (remaining > 0) return loan;
+    const [row] = await tx
+      .update(directLoans)
+      .set({ status: "repaid", closedAt: new Date(input.nowMs) })
+      .where(eq(directLoans.id, loan.id))
+      .returning();
+    if (!row) throw new Error("direct loan update returned no row");
+    return row;
+  });
+  return one(db, paid, input.userId, input.nowMs);
+}
+
+// ---------------------------------------------------------------- income proof and score
+
+/** The statement must end at most this many days ago. */
+const FRESH_DAYS = 30;
+/** A proof is fresh for a day after it was made. */
+const PROOF_MAX_AGE_S = 86_400;
+
+/** The references the owner's proof must carry. Owner only. */
+export async function directBinding(
+  db: Db,
+  input: { loanId: string; userId: string },
+): Promise<{ applicationRef: string; applicantRef: string }> {
+  const [loan] = await db
+    .select()
+    .from(directLoans)
+    .where(eq(directLoans.id, input.loanId));
+  if (!loan || loan.borrowerUserId !== input.userId) throw new NotFound();
+  return {
+    applicationRef: loan.applicationRef,
+    applicantRef: loan.applicantRef,
+  };
+}
+
+/**
+ * Checks a bank-statement proof for a request and, if it holds, lists the
+ * request for lenders with the PRD §4 score. Only the score, never the
+ * statement, is kept.
+ */
+export async function proveDirectIncome(
+  deps: {
+    db: Db;
+    config: Pick<ApiConfig, "devWitnesses" | "fingerprintKey" | "columnKey">;
+    nowMs: number;
+    verifier: ProofVerifier;
+  },
+  input: { loanId: string; proof: unknown; demo?: boolean },
+): Promise<DirectLoanView> {
+  const { db, config, nowMs, verifier } = deps;
+  try {
+    const proven = await db.transaction(async (tx) => {
+      const loan = await lock(tx, input.loanId);
+      if (loan.incomeClaimId !== null) {
+        throw new ApiError(409, "INCOME_ALREADY_VERIFIED");
+      }
+      if (loan.status !== "verifying") throw new ApiError(409, "LOAN_NOT_OPEN");
+
+      // Every demo source is trusted, so a proof of the wrong source is named as such.
+      const trusted = config.devWitnesses;
+      const result = await verifier.verify(input.proof, {
+        applicationRef: loan.applicationRef,
+        applicantRef: loan.applicantRef,
+        nowS: Math.floor(nowMs / 1000),
+        maxAgeS: PROOF_MAX_AGE_S,
+        trustedWitnesses: {
+          bank: trusted.bank ? [trusted.bank] : [],
+          qris: trusted.qris ? [trusted.qris] : [],
+          payroll: trusted.payroll ? [trusted.payroll] : [],
+          ideb: trusted.ideb ? [trusted.ideb] : [],
+        },
+      });
+      if (!result.ok) {
+        // The verifier requires the statement to cover at least 91 days.
+        if (result.reason === "INCOMPLETE") {
+          throw new ApiError(422, "INCOMPLETE_BANK_EVIDENCE");
+        }
+        throw new ApiError(422, result.reason);
+      }
+      if (result.source.kind !== "bank" || result.month !== null) {
+        throw new ApiError(422, "INCOMPLETE_BANK_EVIDENCE");
+      }
+      const statement = result.source.data;
+      if (statement.periodEnd < addDays(isoDay(nowMs), -FRESH_DAYS)) {
+        throw new ApiError(422, "STALE_DATA");
+      }
+      const accountHmac = hmacHex(
+        config.fingerprintKey,
+        statement.accountFingerprint,
+      );
+      // A rejected or cancelled request does not reserve the account: only a
+      // request that went on to be funded counts as reuse.
+      const [elsewhere] = await tx
+        .select({ id: directLoans.id })
+        .from(directLoans)
+        .where(
+          and(
+            eq(directLoans.accountHmac, accountHmac),
+            ne(directLoans.borrowerUserId, loan.borrowerUserId),
+            inArray(directLoans.status, [
+              "open",
+              "active",
+              "repaid",
+              "defaulted",
+            ]),
+          ),
+        )
+        .limit(1);
+      const [identity] = await tx
+        .select({ nameEnc: directIdentities.nameEnc })
+        .from(directIdentities)
+        .where(eq(directIdentities.userId, loan.borrowerUserId));
+      const ekycName =
+        input.demo || !identity?.nameEnc
+          ? statement.accountHolderName
+          : decryptJson<string>(config.columnKey, identity.nameEnc);
+      const features = new RuleBasedExtractor().extract({
+        statement,
+        applicant: {
+          ekycName,
+          applicationDate: addDays(statement.periodEnd, 1),
+          accountReusedByOtherApplicant: !input.demo && elsewhere !== undefined,
+        },
+      });
+      const [defaulted] = await tx
+        .select({ id: directLoans.id })
+        .from(directLoans)
+        .where(
+          and(
+            eq(directLoans.borrowerUserId, loan.borrowerUserId),
+            isNotNull(directLoans.defaultedAt),
+          ),
+        )
+        .limit(1);
+      const [banned] = await tx
+        .select({ userId: blacklist.userId })
+        .from(blacklist)
+        .where(eq(blacklist.userId, loan.borrowerUserId))
+        .limit(1);
+      const score: DirectScore = scoreDirect({
+        statement,
+        features,
+        requested: loan.requested,
+        tenorDays: loan.tenorDays,
+        defaultedBefore: defaulted !== undefined || banned !== undefined,
+      });
+      const rejected = score.rejectReason !== null;
+
+      const [row] = await tx
+        .update(directLoans)
+        .set({
+          status: rejected ? "rejected" : "open",
+          principal: score.principal,
+          aprBps: score.aprBps,
+          grade: score.grade,
+          score: score.score,
+          dscrBps: Math.round(score.dscr * 10_000),
+          subscores: score.subscores,
+          rulesVersion: score.rulesVersion,
+          monthlyIncome: score.monthlyRevenue,
+          rejectReason: score.rejectReason as DirectRejectReason | null,
+          accountHmac,
+          incomeClaimId: result.claimIdentifier,
+          verifiedAt: new Date(nowMs),
+          ...(rejected ? { closedAt: new Date(nowMs) } : {}),
+        })
+        .where(eq(directLoans.id, loan.id))
+        .returning();
+      if (!row) throw new Error("direct loan update returned no row");
+      await audit(tx, {
+        actorUserId: loan.borrowerUserId,
+        action: "direct_loan.verified",
+        objectType: "direct_loan",
+        objectId: loan.id,
+        meta: { grade: score.grade, listed: !rejected },
+      });
+      return row;
+    });
+    return one(db, proven, proven.borrowerUserId, nowMs);
+  } catch (error) {
+    // The same proof sent for another request.
+    if (isUniqueViolation(error, ["direct_loans_income_claim_id_unique"])) {
+      throw new ApiError(409, "PROOF_REUSED");
+    }
+    throw error;
+  }
+}
+
+/** The score version the level 1 rules run under. */
+export const DIRECT_RULES_VERSION = DIRECT_RULES.version;

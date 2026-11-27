@@ -12,6 +12,8 @@ export interface DemoSourcesConfig {
   signerKeys: Record<SourceKind, Hex>;
   /** Seed passed to `generatePersona`. */
   personaSeed: number;
+  /** Demo only: any non-empty username and password logs in. */
+  anyLogin?: boolean;
   /** Adds `Secure` to session cookies. */
   production: boolean;
   /** Origin the signed proof urls point at; defaults to localhost on the default port. */
@@ -174,6 +176,7 @@ export function loadConfig(
     sessionSecret: values.DEMO_SOURCES_SESSION_SECRET,
     signerKeys,
     personaSeed: values.DEMO_SOURCES_PERSONA_SEED,
+    anyLogin: env.DEMO_SOURCES_ANY_LOGIN === "true",
     production: env.NODE_ENV === "production",
     publicBaseUrl: resolvePublicBaseUrl(
       values.DEMO_SOURCES_PUBLIC_URL,

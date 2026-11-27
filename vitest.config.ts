@@ -1,6 +1,14 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  // The web app's screens are rendered in tests: same path alias and JSX runtime as Next.
+  resolve: {
+    alias: {
+      "@": fileURLToPath(new URL("./apps/web/src", import.meta.url)),
+    },
+  },
+  oxc: { jsx: { runtime: "automatic" } },
   test: {
     // PGlite migrations per test file are slow under parallel load.
     testTimeout: 30_000,

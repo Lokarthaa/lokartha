@@ -7,7 +7,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Lokartha",
   description:
-    "Pembiayaan untuk usaha mikro melalui koperasi, dinilai dari arus kas yang diverifikasi zkTLS dan dicatat on-chain.",
+    "Pinjaman modal untuk usaha mikro dan kecil lewat koperasi, dinilai dari pemasukan usaha.",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

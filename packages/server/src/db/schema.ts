@@ -4,6 +4,7 @@ import {
   boolean,
   check,
   date,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -33,7 +34,6 @@ export const LOAN_EVENT_KINDS = [
   "decided",
   "funded",
   "disbursed",
-  "payment",
   "reminder",
   "field_visit",
   "reschedule",
@@ -334,6 +334,13 @@ export const applications = pgTable(
       sql`${t.applicationRef} ~ '^[A-Za-z0-9_-]{8,64}$'`,
     ),
     check("applications_status_check", inList("status", APPLICATION_STATUSES)),
+    // Target of `loans_application_fk`.
+    unique("applications_loan_key").on(
+      t.id,
+      t.koperasiId,
+      t.borrowerId,
+      t.segment,
+    ),
   ],
 );
 
@@ -596,10 +603,8 @@ export const loans = pgTable(
   "loans",
   {
     id: id(),
-    applicationId: uuid("application_id")
-      .notNull()
-      .unique()
-      .references(() => applications.id),
+    applicationId: uuid("application_id").notNull().unique(),
+    // Copies of the application's, kept for filtering; `loans_application_fk` keeps them equal.
     koperasiId: uuid("koperasi_id")
       .notNull()
       .references(() => koperasi.id),
@@ -623,9 +628,8 @@ export const loans = pgTable(
     juniorAmount: money("junior_amount").notNull(),
     seniorAmount: money("senior_amount").notNull(),
     seniorRateBps: integer("senior_rate_bps").notNull(),
+    /** Fixed when the loan is made; a later change of term does not change it. */
     seniorOwed: money("senior_owed").notNull(),
-    seniorPaid: money("senior_paid").notNull().default(0),
-    juniorPaid: money("junior_paid").notNull().default(0),
     disbursedAt: at("disbursed_at"),
     closedAt: at("closed_at"),
     createdAt: createdAt(),
@@ -634,6 +638,16 @@ export const loans = pgTable(
     check("loans_status_check", inList("status", LOAN_STATUSES)),
     check("loans_segment_check", inList("segment", SEGMENTS)),
     index("loans_koperasi_idx").on(t.koperasiId, t.createdAt),
+    foreignKey({
+      name: "loans_application_fk",
+      columns: [t.applicationId, t.koperasiId, t.borrowerId, t.segment],
+      foreignColumns: [
+        applications.id,
+        applications.koperasiId,
+        applications.borrowerId,
+        applications.segment,
+      ],
+    }),
   ],
 );
 
@@ -728,8 +742,6 @@ export const seniorPositions = pgTable("senior_positions", {
     .primaryKey()
     .references(() => users.id),
   shares: money("shares").notNull().default(0),
-  deposited: money("deposited").notNull().default(0),
-  withdrawn: money("withdrawn").notNull().default(0),
 });
 
 /** ERC-3525 credit tokens (PRD §3.3), recorded off-chain for now. */
@@ -741,9 +753,7 @@ export const sftTokens = pgTable("sft_tokens", {
     .references(() => loans.id),
   kind: text("kind").notNull(),
   slot: text("slot").notNull(),
-  value: money("value").notNull(),
   status: text("status").notNull().default("active"),
-  allocations: jsonb("allocations").notNull(),
   createdAt: createdAt(),
 });
 
@@ -753,7 +763,6 @@ export const neobankAccounts = pgTable("neobank_accounts", {
     .primaryKey()
     .references(() => users.id),
   accountNumber: text("account_number").notNull().unique(),
-  balance: money("balance").notNull().default(0),
   createdAt: createdAt(),
 });
 
@@ -848,4 +857,218 @@ export const xenditTransactions = pgTable(
     check("xendit_transactions_kind_check", inList("kind", XENDIT_KINDS)),
     index("xendit_transactions_loan_idx").on(t.loanId),
   ],
+);
+
+export const DIRECT_LOAN_STATUSES = [
+  "verifying",
+  "rejected",
+  "open",
+  "active",
+  "repaid",
+  "cancelled",
+  "defaulted",
+] as const;
+
+export const DIRECT_IDENTITY_STATUSES = [
+  "pending",
+  "verified",
+  "failed",
+] as const;
+
+/**
+ * Level 1 lending: a business asks, proves its income with a bank statement,
+ * is scored (PRD §4), then any other user funds it. No koperasi or contract is
+ * involved: this is the record of who owes whom.
+ */
+export const directLoans = pgTable(
+  "direct_loans",
+  {
+    id: id(),
+    borrowerUserId: uuid("borrower_user_id")
+      .notNull()
+      .references(() => users.id),
+    businessName: text("business_name").notNull(),
+    purpose: text("purpose").notNull(),
+    /** What the borrower asked for; `principal` is what the score allows. */
+    requested: money("requested").notNull(),
+    principal: money("principal").notNull(),
+    /** The top rate until scored, then the grade's rate (PRD §4.2). */
+    aprBps: integer("apr_bps").notNull(),
+    tenorDays: integer("tenor_days").notNull(),
+    status: text("status").notNull().default("verifying"),
+    /** Random references a proof must carry, so it cannot serve another request. */
+    applicationRef: text("application_ref")
+      .notNull()
+      .unique()
+      .default(sql`replace(gen_random_uuid()::text, '-', '')`),
+    applicantRef: text("applicant_ref")
+      .notNull()
+      .default(sql`replace(gen_random_uuid()::text, '-', '')`),
+    /** Average business income per month from the proven statement; the statement itself is not kept. */
+    monthlyIncome: money("monthly_income"),
+    grade: text("grade"),
+    score: integer("score"),
+    /** DSCR of the sized principal, in basis points (1.3x = 13000). */
+    dscrBps: integer("dscr_bps"),
+    /** PRD §4 subscores the grade was made from. */
+    subscores: jsonb("subscores").$type<{
+      stability: number;
+      cashflow: number;
+      utility: number;
+    }>(),
+    rulesVersion: text("rules_version"),
+    /** Why a scored request was refused: see `DirectRejectReason`. */
+    rejectReason: text("reject_reason"),
+    /** HMAC of the proven bank account, to spot one account used by two borrowers. */
+    accountHmac: text("account_hmac"),
+    /** The accepted proof's claim identifier: a proof counts once. */
+    incomeClaimId: text("income_claim_id").unique(),
+    verifiedAt: at("verified_at"),
+    fundedAt: at("funded_at"),
+    closedAt: at("closed_at"),
+    defaultedAt: at("defaulted_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check("direct_loans_status_check", inList("status", DIRECT_LOAN_STATUSES)),
+    // One unfinished loan per borrower, even under concurrent requests.
+    uniqueIndex("direct_loans_one_unfinished")
+      .on(t.borrowerUserId)
+      .where(sql`"status" in ('verifying', 'open', 'active', 'defaulted')`),
+    index("direct_loans_status_idx").on(t.status),
+    index("direct_loans_account_idx").on(t.accountHmac),
+  ],
+);
+
+/** What each lender put into a loan; several may share one. */
+export const directContributions = pgTable(
+  "direct_contributions",
+  {
+    id: id(),
+    loanId: uuid("loan_id")
+      .notNull()
+      .references(() => directLoans.id),
+    lenderUserId: uuid("lender_user_id")
+      .notNull()
+      .references(() => users.id),
+    amount: money("amount").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check("direct_contributions_amount_check", sql`"amount" > 0`),
+    index("direct_contributions_loan_idx").on(t.loanId),
+    index("direct_contributions_lender_idx").on(t.lenderUserId),
+  ],
+);
+
+/** A user's Didit KTP check. The name and NIK are kept encrypted (UU PDP). */
+export const directIdentities = pgTable(
+  "direct_identities",
+  {
+    userId: uuid("user_id")
+      .primaryKey()
+      .references(() => users.id),
+    status: text("status").notNull().default("pending"),
+    nameEnc: text("name_enc"),
+    nikEnc: text("nik_enc"),
+    sessionId: text("session_id"),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check(
+      "direct_identities_status_check",
+      inList("status", DIRECT_IDENTITY_STATUSES),
+    ),
+  ],
+);
+
+export const WALLET_ENTRY_KINDS = [
+  "topup",
+  "fund",
+  "refund",
+  "disburse",
+  "repay",
+  "return",
+  "withdraw",
+  "reversal",
+] as const;
+
+/**
+ * Every movement of wallet money, as a signed Rupiah amount. The balance is
+ * the sum, never a stored column. `(transfer_id, kind)` makes a provider
+ * callback count once.
+ */
+export const walletEntries = pgTable(
+  "wallet_entries",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    kind: text("kind").notNull(),
+    amount: money("amount").notNull(),
+    loanId: uuid("loan_id").references(() => directLoans.id),
+    transferId: uuid("transfer_id").references(() => walletTransfers.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check("wallet_entries_kind_check", inList("kind", WALLET_ENTRY_KINDS)),
+    unique("wallet_entries_transfer_kind_key").on(t.transferId, t.kind),
+    index("wallet_entries_user_idx").on(t.userId, t.createdAt),
+    index("wallet_entries_loan_idx").on(t.loanId),
+  ],
+);
+
+export const WALLET_TRANSFER_KINDS = ["topup", "withdraw"] as const;
+export const WALLET_TRANSFER_STATUSES = [
+  "pending",
+  "succeeded",
+  "failed",
+] as const;
+
+/** A QRIS top-up or a bank withdrawal, as Xendit sees it. No full account number. */
+export const walletTransfers = pgTable(
+  "wallet_transfers",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    kind: text("kind").notNull(),
+    amount: money("amount").notNull(),
+    status: text("status").notNull().default("pending"),
+    referenceId: text("reference_id").notNull().unique(),
+    providerId: text("provider_id"),
+    qrString: text("qr_string"),
+    bank: text("bank"),
+    accountHolder: text("account_holder"),
+    accountLast4: text("account_last4"),
+    failureCode: text("failure_code"),
+    createdAt: createdAt(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check("wallet_transfers_kind_check", inList("kind", WALLET_TRANSFER_KINDS)),
+    check(
+      "wallet_transfers_status_check",
+      inList("status", WALLET_TRANSFER_STATUSES),
+    ),
+    index("wallet_transfers_user_idx").on(t.userId, t.createdAt),
+  ],
+);
+
+export const directInstallments = pgTable(
+  "direct_installments",
+  {
+    id: id(),
+    loanId: uuid("loan_id")
+      .notNull()
+      .references(() => directLoans.id),
+    seq: integer("seq").notNull(),
+    dueDate: date("due_date", { mode: "string" }).notNull(),
+    principal: money("principal").notNull(),
+    interest: money("interest").notNull(),
+    paid: money("paid").notNull().default(0),
+  },
+  (t) => [unique("direct_installments_loan_seq_key").on(t.loanId, t.seq)],
 );

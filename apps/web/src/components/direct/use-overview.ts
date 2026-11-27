@@ -1,0 +1,58 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { borrowerErrorMessage } from "@/lib/borrower-copy";
+import type { DirectOverview } from "@/lib/direct";
+import { useApi } from "@/lib/use-api";
+import type { Run } from "../borrower/run";
+
+/** How often a waiting page checks for news, such as a lender stepping in. */
+const POLL_MS = 8_000;
+
+/**
+ * Loads `/direct-loans`, reloads after each action, and keeps checking while the
+ * tab is visible and nothing is in progress.
+ */
+export function useOverview() {
+  const call = useApi();
+  const [overview, setOverview] = useState<DirectOverview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+
+  const load = useCallback(async () => {
+    setOverview(await call<DirectOverview>("/direct-loans"));
+  }, [call]);
+
+  useEffect(() => {
+    load().catch((cause) => setError(borrowerErrorMessage(cause)));
+    const timer = window.setInterval(() => {
+      if (busyRef.current !== null || document.hidden) return;
+      load().catch(() => {});
+    }, POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [load]);
+
+  const run = useCallback<Run>(
+    async (label, action) => {
+      setBusy(label);
+      setError(null);
+      try {
+        await action();
+      } catch (cause) {
+        setError(borrowerErrorMessage(cause));
+      }
+      try {
+        await load();
+      } catch {
+        // The next check retries.
+      } finally {
+        setBusy(null);
+      }
+    },
+    [load],
+  );
+
+  return { overview, error, busy, run, call };
+}

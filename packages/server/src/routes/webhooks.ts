@@ -2,7 +2,7 @@ import type { SourceKind } from "@lokartha/shared";
 import { eq } from "drizzle-orm";
 import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
-import { applications, borrowers } from "../db/schema";
+import { applications, borrowers, users } from "../db/schema";
 import { ApiError, NotFound } from "../errors";
 import { limitBody } from "../http";
 import {
@@ -18,9 +18,11 @@ import {
 } from "../integrations/reclaim";
 import { verifyXenditToken } from "../integrations/xendit";
 import { Router } from "../router";
+import { recordDirectIdentity } from "../services/direct-identity";
 import { recordKyc } from "../services/kyc";
 import { settlePayout, settleQris } from "../services/lending";
 import { intakeProof } from "../services/proof-intake";
+import { settleWalletTopup, settleWalletWithdrawal } from "../services/wallet";
 
 const WEBHOOK_BODY_LIMIT = 256 * 1024;
 const RECLAIM_BODY_LIMIT = 2 * 1024 * 1024;
@@ -120,22 +122,39 @@ export function webhookRoutes(deps: {
             data.request_amount ||
             0;
           if (captured > 0) {
-            await settleQris(c.var.db, {
-              referenceId: data.reference_id,
-              amount: Math.round(captured),
-              nowMs,
-            });
+            if (data.reference_id.startsWith("wt-")) {
+              await settleWalletTopup(c.var.db, {
+                referenceId: data.reference_id,
+                amount: Math.round(captured),
+                nowMs,
+              });
+            } else {
+              await settleQris(c.var.db, {
+                referenceId: data.reference_id,
+                amount: Math.round(captured),
+                nowMs,
+              });
+            }
           }
         } else if (
           (event.startsWith("payout.") || event.startsWith("v3_payout.")) &&
           data.status
         ) {
-          await settlePayout(c.var.db, {
-            referenceId: data.reference_id,
-            status: data.status,
-            failureCode: data.failure_code ?? null,
-            nowMs,
-          });
+          if (data.reference_id.startsWith("wt-")) {
+            await settleWalletWithdrawal(c.var.db, {
+              referenceId: data.reference_id,
+              status: data.status,
+              failureCode: data.failure_code ?? null,
+              nowMs,
+            });
+          } else {
+            await settlePayout(c.var.db, {
+              referenceId: data.reference_id,
+              status: data.status,
+              failureCode: data.failure_code ?? null,
+              nowMs,
+            });
+          }
         }
         return c.json({ ok: true });
       })
@@ -163,6 +182,22 @@ export function webhookRoutes(deps: {
         const decision = await getDiditDecision(didit.apiKey, event.session_id);
         const borrowerId = decision.vendor_data ?? event.vendor_data;
         if (!borrowerId) return c.json({ ok: true });
+        // Level 1 identities are keyed by user, not by the older borrower row.
+        if (borrowerId.startsWith("direct:")) {
+          const userId = borrowerId.slice("direct:".length);
+          const [user] = await c.var.db
+            .select({ id: users.id })
+            .from(users)
+            .where(eq(users.id, userId));
+          if (!user) return c.json({ ok: true });
+          await recordDirectIdentity(c.var.db, config, {
+            userId: user.id,
+            sessionId: event.session_id,
+            decision,
+            nowMs: clock.nowMs(),
+          });
+          return c.json({ ok: true });
+        }
         const [borrower] = await c.var.db
           .select({ id: borrowers.id, userId: borrowers.userId })
           .from(borrowers)

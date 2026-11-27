@@ -86,6 +86,9 @@ export {
 } from "./features";
 export {
   type ConfidenceBand,
+  DIRECT_RULES,
+  type DirectRejectReason,
+  type DirectScore,
   type Grade,
   gradeForScore,
   ICS_RULES_HASH,
@@ -104,8 +107,10 @@ export {
   type Reason,
   type ReasonCode,
   type Recommendation,
+  scoreDirect,
   scoreIcs,
   toIcsInput,
+  utilityMonths,
 } from "./ics";
 export * from "./lending";
 export { fromUnits, isoDate, rupiah, toUnits, UNITS_PER_RUPIAH } from "./money";

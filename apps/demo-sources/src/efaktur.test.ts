@@ -1,0 +1,58 @@
+import { generatePersona } from "@lokartha/shared";
+import { describe, expect, it } from "vitest";
+import { get, harness } from "./test-harness";
+
+const { app, config } = harness();
+const seller = generatePersona("warung_qris_lancar", 1).statement
+  .accountHolderName;
+
+describe("e-Faktur Tiruan", () => {
+  it("serves one unpaid invoice for the demo seller", async () => {
+    const invoice = (await (
+      await get(app, "/efaktur/api/invoice?persona=warung_qris_lancar")
+    ).json()) as {
+      seller: { name: string };
+      buyer: { name: string };
+      number: string;
+      issueDate: string;
+      dueDate: string;
+      amount: number;
+      status: string;
+    };
+    expect(invoice.seller.name).toBe(seller);
+    expect(invoice.buyer.name).toMatch(/PT /);
+    expect(invoice.number).toMatch(/^\d{3}\./);
+    expect(invoice.issueDate < invoice.dueDate).toBe(true);
+    expect(
+      invoice.dueDate >
+        new Date(config.now?.() ?? 0).toISOString().slice(0, 10),
+    ).toBe(true);
+    expect(invoice.amount).toBe(80_000_000);
+    expect(invoice.status).toBe("BELUM_DIBAYAR");
+  });
+
+  it("shows mutations from the same buyer", async () => {
+    const body = (await (await get(app, "/efaktur/api/mutations")).json()) as {
+      accountHolderName: string;
+      transactions: Array<{
+        direction: string;
+        amount: number;
+        counterpartyName: string;
+      }>;
+    };
+    expect(body.accountHolderName).toBe(seller);
+    expect(body.transactions.length).toBeGreaterThan(0);
+    for (const row of body.transactions) {
+      expect(row.direction).toBe("in");
+      expect(row.amount).toBeGreaterThan(0);
+      expect(row.counterpartyName).toMatch(/PT /);
+    }
+  });
+
+  it("renders the demo page with its synthetic label", async () => {
+    const html = await (await get(app, "/efaktur")).text();
+    expect(html).toContain("TIRUAN");
+    expect(html).toContain("e-Faktur Tiruan");
+    expect(html).toContain("/efaktur/api/invoice");
+  });
+});

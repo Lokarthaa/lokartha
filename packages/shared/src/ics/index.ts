@@ -1,3 +1,10 @@
+export {
+  DIRECT_RULES,
+  type DirectRejectReason,
+  type DirectScore,
+  scoreDirect,
+  utilityMonths,
+} from "./direct";
 export { lin } from "./linear";
 export { ICS_RULES_HASH, ICS_RULES_V1, ICS_RULES_VERSION } from "./rules";
 export { IcsAnomalySchema, IcsInputSchema, IcsResultSchema } from "./schemas";

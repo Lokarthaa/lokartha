@@ -18,8 +18,12 @@ if (deployments && !isAbsolute(deployments)) {
   process.env.DEPLOYMENTS_FILE = resolve(ROOT, deployments);
 }
 
+// The dev server refuses its own assets to other hosts; allow the public (tunnel) one.
+const publicUrl = process.env.PUBLIC_APP_URL?.trim();
+
 const config: NextConfig = {
   reactStrictMode: true,
+  allowedDevOrigins: publicUrl ? [new URL(publicUrl).hostname] : [],
   transpilePackages: ["@lokartha/shared", "@lokartha/server"],
   serverExternalPackages: ["postgres", "@electric-sql/pglite"],
   // In demo mode the mock bank, QRIS, payroll and iDeb sites are served through this origin, so one

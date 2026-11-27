@@ -11,6 +11,7 @@ import { applicationRoutes } from "./routes/applications";
 import { assessmentRoutes } from "./routes/assessment";
 import { consentRoutes } from "./routes/consents";
 import { creditReviewRoutes } from "./routes/credit-review";
+import { directLoanRoutes, directLoanWebhooks } from "./routes/direct-loans";
 import { koperasiRoutes } from "./routes/koperasi";
 import { kycRoutes } from "./routes/kyc";
 import { lendingRoutes } from "./routes/lending";
@@ -19,6 +20,7 @@ import { membershipRoutes } from "./routes/memberships";
 import { proofRoutes } from "./routes/proofs";
 import { relayerJobRoutes } from "./routes/relayer-jobs";
 import { walletRoutes } from "./routes/wallet";
+import { walletMoneyRoutes } from "./routes/wallet-money";
 import { webhookRoutes } from "./routes/webhooks";
 
 export interface AppDeps {
@@ -53,10 +55,15 @@ export function createApp(deps: AppDeps): App {
   });
   // Third-party callbacks authenticate by signature, not by a user token.
   app.route("/", webhookRoutes({ config: deps.config, clock: deps.clock }));
+  app.route(
+    "/",
+    directLoanWebhooks({ config: deps.config, clock: deps.clock }),
+  );
   app.use(requireAuth(deps));
 
   app.route("/", meRoutes);
   app.route("/", walletRoutes(deps));
+  app.route("/", walletMoneyRoutes({ clock: deps.clock, config: deps.config }));
   app.route(
     "/",
     koperasiRoutes({
@@ -73,6 +80,7 @@ export function createApp(deps: AppDeps): App {
   app.route("/", creditReviewRoutes(deps));
   app.route("/", relayerJobRoutes);
   app.route("/", lendingRoutes({ clock: deps.clock, config: deps.config }));
+  app.route("/", directLoanRoutes({ clock: deps.clock, config: deps.config }));
 
   app.notFound((c) => c.json({ error: "NOT_FOUND" }, 404));
   app.onError(handleError);

@@ -100,7 +100,15 @@ export const API_URL = API_BASE;
  */
 export async function demoProof(
   token: string,
-  body: { applicationId: string; service: string; persona: string },
+  body:
+    | ({ applicationId: string; directLoanId?: never } & {
+        service: string;
+        persona: string;
+      })
+    | ({ directLoanId: string; applicationId?: never } & {
+        service: string;
+        persona: string;
+      }),
 ): Promise<Record<string, unknown>> {
   const response = await fetch("/api/demo-proof", {
     method: "POST",

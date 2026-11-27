@@ -257,6 +257,7 @@ describe("API_ERROR_CODES", () => {
   it("allows a non-literal code only where it forwards a stored code or a verifier reason", () => {
     expect(scanApi().dynamic).toEqual([
       "http.ts: error: error.code",
+      "services/direct-loans.ts: new ApiError(422, result.reason)",
       "services/proof-intake.ts: new ApiError(422, result.reason)",
     ]);
   });

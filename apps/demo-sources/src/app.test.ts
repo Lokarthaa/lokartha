@@ -208,7 +208,7 @@ describe("service home", () => {
     const html = await res.text();
     expect(html).toContain(LABEL);
     expect(html).toContain("warung_qris_lancar");
-    expect(html).toContain('href="/bank/api/statement"');
+    expect(html).toContain('href="/bank/api/statement');
   });
 
   it("sends visitors without a session to the login form", async () => {

@@ -129,6 +129,15 @@ async function neobankAccount(tx: Db, userId: string) {
   return row;
 }
 
+/** The card balance is the sum of its transactions. */
+async function neobankBalance(tx: Db, userId: string): Promise<number> {
+  const [row] = await tx
+    .select({ total: sum(neobankTransactions.amount) })
+    .from(neobankTransactions)
+    .where(eq(neobankTransactions.userId, userId));
+  return Number(row?.total ?? 0);
+}
+
 async function moveNeobank(
   tx: Db,
   userId: string,
@@ -137,13 +146,10 @@ async function moveNeobank(
   loanId: string | null,
   note?: string,
 ): Promise<number> {
-  const account = await neobankAccount(tx, userId);
-  const balance = account.balance + amount;
+  // The locked account row serialises moves, so the sum cannot change under us.
+  await neobankAccount(tx, userId);
+  const balance = (await neobankBalance(tx, userId)) + amount;
   if (balance < 0) throw new ApiError(409, "INSUFFICIENT_BALANCE");
-  await tx
-    .update(neobankAccounts)
-    .set({ balance })
-    .where(eq(neobankAccounts.userId, userId));
   await tx
     .insert(neobankTransactions)
     .values({ userId, kind, amount, loanId, note: note ?? null });
@@ -161,7 +167,7 @@ export async function neobankView(db: Db, userId: string) {
       .limit(50);
     return {
       accountNumber: account.accountNumber,
-      balance: account.balance,
+      balance: await neobankBalance(tx, userId),
       transactions: history.map((row) => ({
         id: row.id,
         kind: row.kind,
@@ -525,15 +531,6 @@ export async function fundLoan(
       slot: invoice
         ? `faktur:${invoice.number}`
         : `debitur:${application.applicantRef}`,
-      value: loan.principal,
-      allocations: [
-        {
-          holder: "junior",
-          koperasiId: loan.koperasiId,
-          value: loan.juniorAmount,
-        },
-        { holder: "senior_pool", value: loan.seniorAmount },
-      ],
     });
 
     const startDate = isoDay(nowMs);
@@ -834,13 +831,10 @@ export async function seniorDeposit(
     });
     await tx
       .insert(seniorPositions)
-      .values({ userId, shares, deposited: amount })
+      .values({ userId, shares })
       .onConflictDoUpdate({
         target: seniorPositions.userId,
-        set: {
-          shares: sql`${seniorPositions.shares} + ${shares}`,
-          deposited: sql`${seniorPositions.deposited} + ${amount}`,
-        },
+        set: { shares: sql`${seniorPositions.shares} + ${shares}` },
       });
     await audit(tx, {
       actorUserId: userId,
@@ -877,10 +871,7 @@ export async function seniorWithdraw(
     });
     await tx
       .update(seniorPositions)
-      .set({
-        shares: position.shares - burn,
-        withdrawn: position.withdrawn + amount,
-      })
+      .set({ shares: position.shares - burn })
       .where(eq(seniorPositions.userId, userId));
     await audit(tx, {
       actorUserId: userId,
@@ -894,6 +885,21 @@ export async function seniorWithdraw(
 // ---------------------------------------------------------------- repayment
 
 const owedOn = (row: InstallmentRow) => row.principal + row.interest - row.paid;
+
+/** What a loan has paid to each tranche so far, from its payments. */
+async function paidSplit(
+  tx: Db,
+  loanId: string,
+): Promise<{ senior: number; junior: number }> {
+  const [row] = await tx
+    .select({
+      senior: sum(loanPayments.seniorPart),
+      junior: sum(loanPayments.juniorPart),
+    })
+    .from(loanPayments)
+    .where(eq(loanPayments.loanId, loanId));
+  return { senior: Number(row?.senior ?? 0), junior: Number(row?.junior ?? 0) };
+}
 
 async function dueInstallments(tx: Db, loanId: string) {
   return tx
@@ -947,12 +953,10 @@ async function applyPayment(
   const applied = amount - left;
   if (applied <= 0) return 0;
 
-  const split = waterfall(applied, loan.seniorOwed, loan.seniorPaid);
-  const principalBefore = Math.min(loan.seniorPaid, loan.seniorAmount);
-  const principalAfter = Math.min(
-    loan.seniorPaid + split.senior,
-    loan.seniorAmount,
-  );
+  const { senior: seniorPaid } = await paidSplit(tx, loan.id);
+  const split = waterfall(applied, loan.seniorOwed, seniorPaid);
+  const principalBefore = Math.min(seniorPaid, loan.seniorAmount);
+  const principalAfter = Math.min(seniorPaid + split.senior, loan.seniorAmount);
   if (split.senior > 0) {
     await lockSeniorPool(tx);
     await tx.insert(seniorPoolLedger).values({
@@ -976,19 +980,6 @@ async function applyPayment(
     source,
     seniorPart: split.senior,
     juniorPart: split.junior,
-  });
-  await tx
-    .update(loans)
-    .set({
-      seniorPaid: loan.seniorPaid + split.senior,
-      juniorPaid: loan.juniorPaid + split.junior,
-    })
-    .where(eq(loans.id, loan.id));
-  await event(tx, loan.id, "payment", null, null, {
-    amount: applied,
-    source,
-    senior: split.senior,
-    junior: split.junior,
   });
 
   const remaining = await dueInstallments(tx, loan.id);
@@ -1088,10 +1079,6 @@ export async function qrisSale(
         loanId: active?.id ?? null,
         note: "Potongan otomatis 10% QRIS",
       });
-      await tx
-        .update(neobankAccounts)
-        .set({ balance: sql`${neobankAccounts.balance} - ${toInstallment}` })
-        .where(eq(neobankAccounts.userId, input.userId));
     }
     return { toBalance, toInstallment };
   });
@@ -1216,11 +1203,12 @@ export async function loanAction(
     } else if (action.kind === "default") {
       await lockKoperasiCapital(tx, loan.koperasiId);
       await lockSeniorPool(tx);
-      const shortfall = Math.max(0, loan.seniorOwed - loan.seniorPaid);
+      const { senior: seniorPaid } = await paidSplit(tx, loan.id);
+      const shortfall = Math.max(0, loan.seniorOwed - seniorPaid);
       const capital = await koperasiCapitalBalance(tx, loan.koperasiId);
       const covered = Math.min(shortfall, Math.max(0, capital));
       const principalLeft =
-        loan.seniorAmount - Math.min(loan.seniorPaid, loan.seniorAmount);
+        loan.seniorAmount - Math.min(seniorPaid, loan.seniorAmount);
       if (covered > 0) {
         await tx.insert(koperasiCapital).values({
           koperasiId: loan.koperasiId,
@@ -1332,6 +1320,28 @@ export async function loanView(db: Db, loan: LoanRow, nowMs: number) {
     db.select().from(sftTokens).where(eq(sftTokens.loanId, loan.id)),
   ]);
   const today = isoDay(nowMs);
+  const paidTo = (part: "seniorPart" | "juniorPart") =>
+    payments.reduce((total, row) => total + row[part], 0);
+  // Payments live in loan_payments only; the history shows them among the events.
+  const history = [
+    ...events.map((row) => ({
+      kind: row.kind,
+      note: row.note,
+      params: row.params as Record<string, unknown>,
+      createdAt: row.createdAt,
+    })),
+    ...payments.map((row) => ({
+      kind: "payment",
+      note: null,
+      params: {
+        amount: row.amount,
+        source: row.source,
+        senior: row.seniorPart,
+        junior: row.juniorPart,
+      },
+      createdAt: row.createdAt,
+    })),
+  ].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
   const due = rows.filter((row) => row.status === "due");
   const dpd = loan.status === "active" ? daysPastDue(due, today) : 0;
   return {
@@ -1356,8 +1366,8 @@ export async function loanView(db: Db, loan: LoanRow, nowMs: number) {
       senior: loan.seniorAmount,
       seniorRateBps: loan.seniorRateBps,
       seniorOwed: loan.seniorOwed,
-      seniorPaid: loan.seniorPaid,
-      juniorPaid: loan.juniorPaid,
+      seniorPaid: paidTo("seniorPart"),
+      juniorPaid: paidTo("juniorPart"),
     },
     outstanding: due.reduce((total, row) => total + owedOn(row), 0),
     daysPastDue: dpd,
@@ -1379,10 +1389,8 @@ export async function loanView(db: Db, loan: LoanRow, nowMs: number) {
       junior: row.juniorPart,
       createdAt: row.createdAt.toISOString(),
     })),
-    events: events.map((row) => ({
-      kind: row.kind,
-      note: row.note,
-      params: row.params,
+    events: history.map((row) => ({
+      ...row,
       createdAt: row.createdAt.toISOString(),
     })),
     sft: sft[0]
@@ -1390,9 +1398,16 @@ export async function loanView(db: Db, loan: LoanRow, nowMs: number) {
           tokenId: sft[0].tokenId,
           kind: sft[0].kind,
           slot: sft[0].slot,
-          value: sft[0].value,
+          value: loan.principal,
           status: sft[0].status,
-          allocations: sft[0].allocations,
+          allocations: [
+            {
+              holder: "junior",
+              koperasiId: loan.koperasiId,
+              value: loan.juniorAmount,
+            },
+            { holder: "senior_pool", value: loan.seniorAmount },
+          ],
         }
       : null,
   };

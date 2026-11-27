@@ -1,0 +1,166 @@
+/** Test helpers for level 1: identity, proof of income and wallet money. */
+import { createHmac } from "node:crypto";
+import {
+  DevProofVerifier,
+  generatePersona,
+  type PersonaId,
+} from "@lokartha/shared";
+import { eq } from "drizzle-orm";
+import { vi } from "vitest";
+import { directLoans, walletEntries } from "../db/schema";
+import { diditCanonicalJson } from "../integrations/didit";
+import { proveDirectIncome } from "../services/direct-loans";
+import { type TestApp, testConfig } from "./app";
+import { TEST_NOW_MS, TEST_NOW_S } from "./auth";
+import { DEV_WITNESSES, signProof } from "./proofs";
+
+export const DIDIT_SECRET = "didit-webhook-secret";
+export const XENDIT_TOKEN = "xendit-callback-token";
+export const SHOP: PersonaId = "warung_qris_lancar";
+
+export const DIRECT_OVERRIDES = {
+  devWitnesses: DEV_WITNESSES,
+  demoTools: true,
+  integrations: {
+    publicAppUrl: "https://lokartha.test",
+    didit: {
+      apiKey: "didit-key",
+      workflowId: "wf-1",
+      webhookSecret: DIDIT_SECRET,
+    },
+    reclaim: {
+      appId: "app",
+      appSecret: "secret",
+      providers: { bank: "prov-bank" },
+    },
+    xendit: { secretKey: "xnd_test", webhookToken: XENDIT_TOKEN },
+  },
+};
+
+/** The name on the sample shop's bank account. */
+export const holderName = (shop: PersonaId = SHOP): string =>
+  generatePersona(shop, 1).statement.accountHolderName;
+
+/** Answers provider calls by URL fragment; any other call fails the test. */
+export function stubProviders(routes: Record<string, unknown>): void {
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const url = String(input instanceof Request ? input.url : input);
+    const match = Object.keys(routes).find((part) => url.includes(part));
+    if (!match) throw new Error(`unexpected fetch ${url}`);
+    return Response.json(routes[match]);
+  });
+}
+
+function post(
+  t: TestApp,
+  path: string,
+  body: string,
+  headers: Record<string, string>,
+) {
+  return t.app.request(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...headers },
+    body,
+  });
+}
+
+/** Delivers a signed Didit webhook. */
+export function diditWebhook(t: TestApp, payload: unknown) {
+  const raw = JSON.stringify(payload);
+  return post(t, "/webhooks/didit", raw, {
+    "X-Signature-V2": createHmac("sha256", DIDIT_SECRET)
+      .update(diditCanonicalJson(raw))
+      .digest("hex"),
+    "X-Timestamp": String(TEST_NOW_S),
+  });
+}
+
+export function xenditWebhook(
+  t: TestApp,
+  payload: unknown,
+  token = XENDIT_TOKEN,
+) {
+  return post(t, "/webhooks/xendit", JSON.stringify(payload), {
+    "x-callback-token": token,
+  });
+}
+
+/** Runs the whole hosted identity check for `did`, ending verified under `name`. */
+export async function verifyIdentity(
+  t: TestApp,
+  did: string,
+  name: string = holderName(),
+): Promise<void> {
+  const userId = await t.userId(did);
+  stubProviders({
+    "/session/sess-1/decision/": {
+      session_id: "sess-1",
+      status: "Approved",
+      vendor_data: `direct:${userId}`,
+      id_verifications: [
+        {
+          status: "Approved",
+          full_name: name,
+          document_number: "3201010101010001",
+        },
+      ],
+    },
+    "verification.didit.me/v3/session/": {
+      session_id: "sess-1",
+      url: "https://verify.didit.me/s/1",
+      status: "Not Started",
+    },
+  });
+  const started = await t.call(did, "POST", "/identity/session", {});
+  if (started.status !== 201) throw new Error("identity session failed");
+  const done = await diditWebhook(t, {
+    session_id: "sess-1",
+    status: "Approved",
+  });
+  if (done.status !== 200) throw new Error("identity webhook failed");
+  vi.restoreAllMocks();
+}
+
+/** Accepts a sample bank statement for a request, as the Reclaim callback would. */
+export async function proveIncome(
+  t: TestApp,
+  loanId: string,
+  options: {
+    shop?: PersonaId;
+    payload?: unknown;
+    refs?: { applicationRef: string; applicantRef: string };
+    nowMs?: number;
+  } = {},
+) {
+  const [row] = await t.db
+    .select()
+    .from(directLoans)
+    .where(eq(directLoans.id, loanId));
+  if (!row) throw new Error("no loan");
+  const nowMs = options.nowMs ?? TEST_NOW_MS;
+  const proof = await signProof(
+    generatePersona(options.shop ?? SHOP, 1),
+    "bank",
+    options.refs ?? row,
+    {
+      timestampS: Math.floor(nowMs / 1000) - 60,
+      ...(options.payload === undefined ? {} : { payload: options.payload }),
+    },
+  );
+  return proveDirectIncome(
+    {
+      db: t.db,
+      config: { ...testConfig, devWitnesses: DEV_WITNESSES },
+      nowMs,
+      verifier: new DevProofVerifier(),
+    },
+    { loanId, proof },
+  );
+}
+
+/** Puts spendable money in a wallet, as a settled top-up would. */
+export async function giveMoney(t: TestApp, did: string, amount: number) {
+  await t.admin
+    .insert(walletEntries)
+    .values({ userId: await t.userId(did), kind: "topup", amount });
+}
