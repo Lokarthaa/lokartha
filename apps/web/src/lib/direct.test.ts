@@ -31,6 +31,7 @@ function loan(patch: Partial<DirectLoan>): DirectLoan {
     totalDue: 5_060_000,
     lenderDue: 5_050_000,
     lateFee: 0,
+    fundingEndsAt: null,
     outstanding: 0,
     monthlyIncome: null,
     requested: 5_000_000,
@@ -160,6 +161,27 @@ describe("an offer waiting for an answer", () => {
     });
     expect(borrowerStage([loan({ status: "open" })], null).stage).toBe(
       "waiting",
+    );
+  });
+});
+
+describe("after agreeing", () => {
+  it("waits for the buyer of an invoice", () => {
+    expect(borrowerStage([loan({ status: "confirming" })], null).stage).toBe(
+      "confirm",
+    );
+  });
+
+  it("says when nobody filled the request in time, until dismissed", () => {
+    const closed = loan({
+      id: "u",
+      status: "cancelled",
+      rejectReason: "UNFILLED",
+    });
+    expect(borrowerStage([closed], null).stage).toBe("expired");
+    expect(borrowerStage([closed], "u").stage).toBe("apply");
+    expect(borrowerStage([loan({ status: "cancelled" })], null).stage).toBe(
+      "apply",
     );
   });
 });

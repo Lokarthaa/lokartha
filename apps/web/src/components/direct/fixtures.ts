@@ -4,8 +4,10 @@ import type { DirectLoan } from "../../lib/direct";
 import {
   ApplyForm,
   BankPicker,
+  BuyerWaitCard,
   ChooseProduct,
   DefaultedCard,
+  ExpiredCard,
   IdentityCard,
   InvoiceApplyForm,
   OfferCard,
@@ -16,10 +18,14 @@ import {
   VerifyCard,
   WaitingCard,
 } from "./borrower-screens";
+import { InvoiceConfirmView } from "./confirm-screens";
 import { FundConfirm, LenderHome } from "./lender-screens";
+import { MetricsView } from "./metrics-view";
+import { PayCode } from "./pay-code";
 import { SendForm } from "./send-form";
 import { SignIn } from "./sign-in";
 import { UsdcTopupView } from "./usdc-topup";
+import { WalletPanel } from "./wallet-panel";
 
 const noop = () => {};
 const run = async () => {};
@@ -38,6 +44,7 @@ function loan(patch: Partial<DirectLoan> = {}): DirectLoan {
     totalDue: 5_072_000,
     lenderDue: 5_060_000,
     lateFee: 0,
+    fundingEndsAt: null,
     outstanding: 0,
     monthlyIncome: 18_400_000,
     requested: 5_000_000,
@@ -532,6 +539,89 @@ export const borrowerFixtures: Fixture[] = [
     }),
     primary: 1,
   },
+  {
+    name: "waiting-dated",
+    element: createElement(WaitingCard, {
+      loan: loan({ fundingEndsAt: "2026-12-05" }),
+      busy: null,
+      onCancel: noop,
+    }),
+    primary: 0,
+  },
+  {
+    name: "confirm-wait",
+    element: createElement(BuyerWaitCard, {
+      loan: invoiceLoan({ status: "confirming" }),
+      link: "https://contoh.test/confirm?loan=inv&kode=abc",
+      busy: null,
+      onCopy: noop,
+      onRefresh: noop,
+      onCancel: noop,
+    }),
+    primary: 1,
+  },
+  {
+    name: "expired",
+    element: createElement(ExpiredCard, {
+      loan: loan({ status: "cancelled", rejectReason: "UNFILLED" }),
+      onNew: noop,
+    }),
+    primary: 1,
+  },
+  {
+    name: "rejected-evidence",
+    element: createElement(RejectedCard, {
+      loan: loan({ status: "rejected", rejectReason: "EVIDENCE_NEEDED" }),
+      onNew: noop,
+    }),
+    primary: 1,
+  },
+  {
+    name: "rejected-buyer",
+    element: createElement(RejectedCard, {
+      loan: invoiceLoan({ status: "rejected", rejectReason: "BUYER_DENIED" }),
+      onNew: noop,
+    }),
+    primary: 1,
+  },
+  {
+    name: "saldo",
+    element: createElement(WalletPanel, {
+      wallet: {
+        balance: 1_000_000,
+        topupAvailable: true,
+        entries: [],
+        transfers: [],
+      },
+      busy: null,
+      run,
+    }),
+    primary: 1,
+  },
+  {
+    name: "pay-account",
+    element: createElement(PayCode, {
+      code: { id: "t1", bank: "BNI", accountNumber: "8808999998766541" },
+      wallet: null,
+      busy: null,
+      run,
+      demoTools: false,
+      label: "Pembayaran",
+      paidText: "Diterima.",
+    }),
+    primary: 0,
+  },
+  {
+    name: "identity-lender",
+    element: createElement(IdentityCard, {
+      side: "lender",
+      status: "pending",
+      busy: null,
+      onStart: noop,
+      onRefresh: noop,
+    }),
+    primary: 1,
+  },
 ];
 
 export const lenderFixtures: Fixture[] = [
@@ -667,6 +757,137 @@ export const lenderFixtures: Fixture[] = [
       onQuote: noop,
       onSwap: noop,
       quote: { idr: 183_856 },
+    }),
+    primary: 0,
+  },
+  {
+    name: "home-unverified",
+    element: createElement(LenderHome, {
+      overview: { borrowing: [], open: [loan()], lending: [] },
+      saldo: 5_000_000,
+      busy: null,
+      verified: false,
+      onFund: noop,
+      onTopUp: noop,
+    }),
+    primary: 1,
+  },
+  {
+    name: "metrics",
+    element: createElement(MetricsView, {
+      metrics: {
+        scored: 10,
+        passed: 7,
+        listed: 6,
+        filledInTime: 3,
+        disbursed: 3,
+        defaulted: 0,
+        due: 2,
+        repaidOnTime: 1,
+        hoursToDisburse: 30,
+      },
+    }),
+    primary: 0,
+  },
+];
+
+const buyerView = {
+  status: "waiting" as const,
+  mine: false,
+  sellerName: "Kafe Senja",
+  buyerName: "PT Sinar Ritel Nusantara",
+  invoiceAmount: 80_000_000,
+  issueDate: "2026-11-12",
+  dueDate: "2027-01-11",
+  owed: 0,
+  paying: false,
+  paid: false,
+  account: null,
+  demo: false,
+};
+
+export const buyerFixtures: Fixture[] = [
+  {
+    name: "buyer-waiting",
+    element: createElement(InvoiceConfirmView, {
+      invoice: { ...buyerView },
+      busy: null,
+      onAnswer: noop,
+      onPay: noop,
+      onSimulate: noop,
+    }),
+    primary: 1,
+  },
+  {
+    name: "buyer-confirmed",
+    element: createElement(InvoiceConfirmView, {
+      invoice: { ...buyerView, status: "confirmed", mine: true },
+      busy: null,
+      onAnswer: noop,
+      onPay: noop,
+      onSimulate: noop,
+    }),
+    primary: 0,
+  },
+  {
+    name: "buyer-pay",
+    element: createElement(InvoiceConfirmView, {
+      invoice: {
+        ...buyerView,
+        status: "confirmed",
+        mine: true,
+        paying: true,
+        owed: 56_000_000,
+      },
+      busy: null,
+      onAnswer: noop,
+      onPay: noop,
+      onSimulate: noop,
+    }),
+    primary: 1,
+  },
+  {
+    name: "buyer-account",
+    element: createElement(InvoiceConfirmView, {
+      invoice: {
+        ...buyerView,
+        status: "confirmed",
+        mine: true,
+        paying: true,
+        demo: true,
+        account: {
+          id: "t",
+          bank: "BNI",
+          accountNumber: "8808999998766541",
+          amount: 80_000_000,
+        },
+      },
+      busy: null,
+      onAnswer: noop,
+      onPay: noop,
+      onSimulate: noop,
+    }),
+    primary: 0,
+  },
+  {
+    name: "buyer-paid",
+    element: createElement(InvoiceConfirmView, {
+      invoice: { ...buyerView, status: "confirmed", mine: true, paid: true },
+      busy: null,
+      onAnswer: noop,
+      onPay: noop,
+      onSimulate: noop,
+    }),
+    primary: 0,
+  },
+  {
+    name: "buyer-closed",
+    element: createElement(InvoiceConfirmView, {
+      invoice: { ...buyerView, status: "closed" },
+      busy: null,
+      onAnswer: noop,
+      onPay: noop,
+      onSimulate: noop,
     }),
     primary: 0,
   },

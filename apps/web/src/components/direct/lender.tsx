@@ -1,9 +1,10 @@
 "use client";
 
 import { usePrivy } from "@privy-io/react-auth";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { LendingParams } from "@/lib/api";
 import { Loading } from "../loading";
+import { IdentityCard } from "./borrower-screens";
 import { LenderHome } from "./lender-screens";
 import { SignIn } from "./sign-in";
 import { UsdcTopup } from "./usdc-topup";
@@ -21,12 +22,23 @@ export function DirectLender() {
 function Lending() {
   const { overview, wallet, error, busy, run, call } = useOverview();
   const [demoTools, setDemoTools] = useState(false);
+  const [identity, setIdentity] = useState<
+    "pending" | "verified" | "failed" | null
+  >(null);
+  const loadIdentity = useCallback(
+    () =>
+      call<{ status: "pending" | "verified" | "failed" }>("/identity")
+        .then((value) => setIdentity(value.status))
+        .catch(() => setIdentity("pending")),
+    [call],
+  );
 
   useEffect(() => {
     call<LendingParams>("/lending/params")
       .then((params) => setDemoTools(params.demoTools))
       .catch(() => {});
-  }, [call]);
+    loadIdentity();
+  }, [call, loadIdentity]);
 
   if (!overview) {
     return error ? (
@@ -49,6 +61,7 @@ function Lending() {
         overview={overview}
         saldo={wallet?.balance ?? 0}
         busy={busy}
+        verified={identity === "verified"}
         onTopUp={() =>
           document
             .getElementById("saldo")
@@ -63,6 +76,39 @@ function Lending() {
           })
         }
       >
+        {identity !== null && identity !== "verified" ? (
+          <div id="identitas">
+            <IdentityCard
+              side="lender"
+              status={identity}
+              busy={busy}
+              onStart={() =>
+                run("identity", async () => {
+                  const here = window.location.origin;
+                  const session = await call<{ url: string }>(
+                    "/identity/session",
+                    {
+                      body: here.startsWith("https://")
+                        ? { returnUrl: `${here}/lend` }
+                        : {},
+                    },
+                  );
+                  window.location.assign(session.url);
+                })
+              }
+              onRefresh={() => run("refresh-identity", loadIdentity)}
+              {...(demoTools
+                ? {
+                    onDemo: () =>
+                      run("identity-demo", async () => {
+                        await call("/identity/demo", { body: {} });
+                        await loadIdentity();
+                      }),
+                  }
+                : {})}
+            />
+          </div>
+        ) : null}
         <WalletPanel
           wallet={wallet}
           busy={busy}

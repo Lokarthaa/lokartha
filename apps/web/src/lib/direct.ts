@@ -21,6 +21,8 @@ export interface DirectLoan {
     | "verifying"
     /** Scored; waits for the borrower's yes before lenders see it. */
     | "offered"
+    /** An accepted invoice, waiting for its buyer to confirm it. */
+    | "confirming"
     | "rejected"
     | "open"
     | "active"
@@ -37,6 +39,8 @@ export interface DirectLoan {
   lenderDue: number;
   /** Late fee still owed. */
   lateFee: number;
+  /** Last day lenders may fill a listed request. */
+  fundingEndsAt: string | null;
   outstanding: number;
   /** Average money in per month, from the verified bank statement; null before. */
   monthlyIncome: number | null;
@@ -63,6 +67,9 @@ export interface DirectLoan {
     | "INVOICE_TERM"
     | "BUYER_UNPROVEN"
     | "GRADE_TOO_LOW"
+    | "EVIDENCE_NEEDED"
+    | "BUYER_DENIED"
+    | "UNFILLED"
     | null;
   daysLate: number;
   createdAt: string;
@@ -94,7 +101,9 @@ export type BorrowerStage =
       stage:
         | "verify"
         | "offer"
+        | "confirm"
         | "waiting"
+        | "expired"
         | "repaying"
         | "defaulted"
         | "repaid"
@@ -110,6 +119,7 @@ export function borrowerStage(
   const unfinished = [
     ["verifying", "verify"],
     ["offered", "offer"],
+    ["confirming", "confirm"],
     ["open", "waiting"],
     ["active", "repaying"],
     ["defaulted", "defaulted"],
@@ -123,6 +133,9 @@ export function borrowerStage(
     if (newest.status === "repaid") return { stage: "repaid", loan: newest };
     if (newest.status === "rejected") {
       return { stage: "rejected", loan: newest };
+    }
+    if (newest.rejectReason === "UNFILLED") {
+      return { stage: "expired", loan: newest };
     }
   }
   return { stage: "apply" };

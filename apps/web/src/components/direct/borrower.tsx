@@ -13,8 +13,10 @@ import { Loading } from "../loading";
 import {
   ApplyForm,
   BankPicker,
+  BuyerWaitCard,
   ChooseProduct,
   DefaultedCard,
+  ExpiredCard,
   IdentityCard,
   InvoiceApplyForm,
   OfferCard,
@@ -72,6 +74,18 @@ function Borrowing() {
   const verifyingId = overview?.borrowing.find(
     (loan) => loan.status === "verifying",
   )?.id;
+
+  const confirmingId = overview?.borrowing.find(
+    (loan) => loan.status === "confirming",
+  )?.id;
+  const [buyerLink, setBuyerLink] = useState("");
+  useEffect(() => {
+    setBuyerLink("");
+    if (!confirmingId) return;
+    call<{ path: string }>(`/direct-loans/${confirmingId}/buyer-link`)
+      .then(({ path }) => setBuyerLink(`${window.location.origin}${path}`))
+      .catch(() => {});
+  }, [confirmingId, call]);
 
   // Back from the mock bank: keep the code, and take it out of the address bar.
   useEffect(() => {
@@ -282,6 +296,33 @@ function Borrowing() {
       );
       break;
     }
+    case "confirm": {
+      const id = current.loan.id;
+      screen = (
+        <BuyerWaitCard
+          loan={current.loan}
+          link={buyerLink}
+          busy={busy}
+          onCopy={() => navigator.clipboard.writeText(buyerLink)}
+          onRefresh={() => run("refresh", async () => {})}
+          onCancel={() =>
+            run("cancel", async () => {
+              await call(`/direct-loans/${id}/cancel`, { body: {} });
+              setChosen(null);
+            })
+          }
+        />
+      );
+      break;
+    }
+    case "expired":
+      screen = (
+        <ExpiredCard
+          loan={current.loan}
+          onNew={() => startOver(current.loan.id)}
+        />
+      );
+      break;
     case "waiting":
       screen = (
         <WaitingCard

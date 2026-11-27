@@ -4,7 +4,6 @@ import {
   PAYOUT_DESTINATION_CODES,
   PAYOUT_DESTINATIONS,
 } from "@lokartha/shared";
-import QRCode from "qrcode";
 import { useEffect, useState } from "react";
 import { nextInstallment } from "@/lib/borrower";
 import {
@@ -19,7 +18,13 @@ import { formatBps, formatDay, formatRupiah } from "@/lib/loan";
 import { useApi } from "@/lib/use-api";
 import { TOPUP, type WalletView } from "@/lib/wallet";
 import type { Run } from "../borrower/run";
-import { type QrCode, QrPay } from "./qr-pay";
+import { MethodSelect } from "./method-select";
+import {
+  type CreatedPayment,
+  PayCode,
+  type PaymentCode,
+  paymentCode,
+} from "./pay-code";
 
 const QRIS_MAX = TOPUP.max;
 
@@ -42,12 +47,14 @@ export function GradeBadge({ grade }: { grade: keyof typeof GRADE_WORD }) {
 }
 
 export function IdentityCard({
+  side = "borrower",
   status,
   busy,
   onStart,
   onRefresh,
   onDemo,
 }: {
+  side?: "borrower" | "lender";
   status: "pending" | "verified" | "failed";
   busy: string | null;
   onStart: () => void;
@@ -58,7 +65,8 @@ export function IdentityCard({
     <section className="task">
       <h1>Verifikasi KTP</h1>
       <p className="muted">
-        Kami perlu memastikan nama dan KTP kamu sebelum pengajuan bisa diproses.
+        Kami perlu memastikan nama dan KTP kamu sebelum{" "}
+        {side === "lender" ? "kamu bisa mendanai" : "pengajuan bisa diproses"}.
         Foto KTP dan swafoto dicek lewat layanan resmi, lalu hasilnya disimpan
         terenkripsi.
       </p>
@@ -101,7 +109,8 @@ export function IdentityCard({
         </button>
       ) : null}
       <p className="muted small">
-        Setelah KTP terverifikasi, kamu bisa mengajukan pinjaman.
+        Setelah KTP terverifikasi, kamu bisa{" "}
+        {side === "lender" ? "mendanai" : "mengajukan pinjaman"}.
       </p>
     </section>
   );
@@ -250,6 +259,82 @@ export function ScoringCard({ invoice = false }: { invoice?: boolean }) {
   );
 }
 
+/** An accepted invoice: the seller sends their buyer a link to confirm it. */
+export function BuyerWaitCard({
+  loan,
+  link,
+  busy,
+  onCopy,
+  onRefresh,
+  onCancel,
+}: {
+  loan: DirectLoan;
+  /** Empty until it is loaded. */
+  link: string;
+  busy: string | null;
+  onCopy: () => void;
+  onRefresh: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <section className="task">
+      <h1>Minta konfirmasi pembeli</h1>
+      <p className="muted">
+        Kirim tautan ini ke {loan.invoice?.buyerName ?? "pembeli"}. Pengajuanmu
+        dilihat pendana setelah mereka membenarkan fakturnya.
+      </p>
+      <p className="estimate address">{link || "Menyiapkan tautan…"}</p>
+      <button
+        type="button"
+        className="button primary block"
+        disabled={!link}
+        onClick={onCopy}
+      >
+        Salin tautan
+      </button>
+      <button
+        type="button"
+        className="button block"
+        disabled={busy !== null}
+        onClick={onRefresh}
+      >
+        {busy === "refresh" ? "Memeriksa…" : "Sudah dikonfirmasi? Periksa"}
+      </button>
+      <button
+        type="button"
+        className="link"
+        disabled={busy !== null}
+        onClick={onCancel}
+      >
+        {busy === "cancel" ? "Membatalkan…" : "Batalkan pengajuan"}
+      </button>
+    </section>
+  );
+}
+
+/** A request nobody filled in time: any money collected went back. */
+export function ExpiredCard({
+  loan,
+  onNew,
+}: {
+  loan: DirectLoan;
+  onNew: () => void;
+}) {
+  return (
+    <section className="task">
+      <h1>Pendanaan belum terpenuhi</h1>
+      <p className="muted">
+        Pengajuan {formatRupiah(loan.amount)} tidak terkumpul penuh dalam 7
+        hari, jadi ditutup. Uang pendana sudah dikembalikan dan kamu tidak kena
+        biaya apa pun.
+      </p>
+      <button type="button" className="button primary block" onClick={onNew}>
+        Ajukan lagi
+      </button>
+    </section>
+  );
+}
+
 /** The score and the terms it allows; nothing is listed until agreed. */
 export function OfferCard({
   loan,
@@ -268,8 +353,10 @@ export function OfferCard({
     <section className="task">
       <h1>Hasil penilaian</h1>
       <p className="muted">
-        Pengajuanmu lolos. Cek tawarannya; pendana baru melihatnya setelah kamu
-        setuju.
+        Pengajuanmu lolos. Cek tawarannya;{" "}
+        {loan.invoice
+          ? "setelah kamu setuju, pembeli diminta membenarkan fakturnya."
+          : "pendana baru melihatnya setelah kamu setuju."}
       </p>
       {loan.grade ? <GradeBadge grade={loan.grade} /> : null}
       {loan.invoice ? (
@@ -329,7 +416,11 @@ export function OfferCard({
         disabled={busy !== null || !agreed}
         onClick={onAccept}
       >
-        {busy === "accept" ? "Mengirim…" : "Setuju, cari pendana"}
+        {busy === "accept"
+          ? "Mengirim…"
+          : loan.invoice
+            ? "Setuju, minta konfirmasi pembeli"
+            : "Setuju, cari pendana"}
       </button>
       <button
         type="button"
@@ -767,6 +858,12 @@ export function WaitingCard({
       <p className="muted small">
         Terkumpul {formatRupiah(loan.funded)} dari {formatRupiah(loan.amount)}.
       </p>
+      {loan.fundingEndsAt ? (
+        <p className="muted small">
+          Ditutup {formatDay(loan.fundingEndsAt)}. Kalau belum penuh, dana
+          pendana dikembalikan.
+        </p>
+      ) : null}
       <p className="waiting-pulse" aria-live="polite">
         Mencari pendana…
       </p>
@@ -856,7 +953,8 @@ function Repayment({
 }) {
   const call = useApi();
   const [paying, setPaying] = useState(false);
-  const [qr, setQr] = useState<QrCode | null>(null);
+  const [code, setCode] = useState<PaymentCode | null>(null);
+  const [method, setMethod] = useState("");
   const next = nextInstallment(loan.installments);
   const today = new Date().toISOString().slice(0, 10);
   const late = next !== null && next.dueDate < today;
@@ -864,31 +962,33 @@ function Repayment({
   // What is due now: the oldest installment and any late fee.
   const suggested = (next?.amount ?? loan.outstanding) + loan.lateFee;
   const short = balance !== null && balance < suggested;
-  const payByQr = () =>
-    run("qris", async () => {
-      const created = await call<{ id: string; qrString: string }>(
+  const askCode = () =>
+    run("code", async () => {
+      const created = await call<CreatedPayment>(
         `/direct-loans/${loan.id}/payments/qris`,
-        { body: { amount: suggested } },
+        {
+          body: { amount: suggested, ...(method ? { bank: method } : {}) },
+        },
       );
-      setQr({
-        id: created.id,
-        image: await QRCode.toDataURL(created.qrString, {
-          margin: 1,
-          width: 240,
-        }),
-      });
+      setCode(await paymentCode(created));
     });
-  const qrButton = (primary: boolean) => (
-    <button
-      type="button"
-      className={primary ? "button primary block" : "button block"}
-      disabled={busy !== null}
-      onClick={payByQr}
-    >
-      {busy === "qris" ? "Membuat kode…" : "Bayar pakai QRIS"}
-    </button>
+  const codeButton = (primary: boolean) => (
+    <div className="form">
+      <MethodSelect value={method} onChange={setMethod} />
+      <button
+        type="button"
+        className={primary ? "button primary block" : "button block"}
+        disabled={busy !== null}
+        onClick={askCode}
+      >
+        {busy === "code"
+          ? "Membuat…"
+          : method
+            ? "Buat nomor transfer"
+            : "Bayar pakai QRIS"}
+      </button>
+    </div>
   );
-
   return (
     <>
       {next ? (
@@ -921,7 +1021,7 @@ function Repayment({
       ) : null}
       {short ? (
         <>
-          {qrButton(true)}
+          {codeButton(true)}
           <button type="button" className="link" onClick={onTopUp}>
             Isi saldo dulu
           </button>
@@ -944,24 +1044,24 @@ function Repayment({
           >
             {invoice ? "Bayar tagihan" : "Bayar cicilan"}
           </button>
-          {qrButton(false)}
+          {codeButton(false)}
         </>
       )}
-      {qr ? (
-        <QrPay
-          qr={qr}
+      {code ? (
+        <PayCode
+          code={code}
           wallet={wallet}
           busy={busy}
           run={run}
           demoTools={demoTools}
-          label="Kode QR untuk membayar pinjaman"
+          label="Pembayaran pinjaman"
           paidText="Pembayaran diterima dan sudah dipakai membayar."
         />
       ) : null}
-      {suggested > QRIS_MAX ? (
+      {suggested > QRIS_MAX && !method ? (
         <p className="muted small">
-          Satu kode QRIS paling banyak {formatRupiah(QRIS_MAX)}; sisanya bisa
-          dibayar dengan kode berikutnya.
+          Satu kode QRIS paling banyak {formatRupiah(QRIS_MAX)}; untuk sekali
+          bayar pilih transfer bank.
         </p>
       ) : null}
       {invoice ? (
@@ -1120,6 +1220,10 @@ const REFUSAL: Record<NonNullable<DirectLoan["rejectReason"]>, string> = {
     "Pembeli di faktur ini belum cukup sering membayar ke rekeningmu. Minimal 2 kali dalam 3 bulan.",
   GRADE_TOO_LOW:
     "Nilai usahamu belum cukup untuk pencairan faktur. Kamu masih bisa mencoba pinjaman biasa.",
+  EVIDENCE_NEEDED:
+    "Untuk nilai B kami juga perlu data penjualan QRIS usahamu. Hubungkan rekening yang menerima pembayaran QRIS.",
+  BUYER_DENIED: "Pembeli menyatakan faktur ini tidak benar.",
+  UNFILLED: "Pendanaan tidak terpenuhi dalam 7 hari.",
 };
 
 /** Reasons that read differently when an invoice is what was refused. */

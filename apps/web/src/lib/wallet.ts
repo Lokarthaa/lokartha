@@ -37,7 +37,13 @@ export interface WalletView {
   transfers: WalletTransfer[];
 }
 
-export const TOPUP = { min: 10_000, max: 25_000_000 };
+export const TOPUP = {
+  min: 10_000,
+  /** One QRIS code. */
+  max: 25_000_000,
+  /** One transfer to a virtual account. */
+  maxByTransfer: 200_000_000,
+};
 /** What is wrong with a transfer, in words for the sender; null when it can go. */
 export function transferProblem(input: {
   channel: PayoutDestination;

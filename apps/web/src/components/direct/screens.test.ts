@@ -2,7 +2,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { JARGON, visibleText } from "../../test/plain-words";
-import { borrowerFixtures, lenderFixtures } from "./fixtures";
+import { borrowerFixtures, buyerFixtures, lenderFixtures } from "./fixtures";
 
 vi.mock("@privy-io/react-auth", () => ({
   usePrivy: () => ({
@@ -27,6 +27,15 @@ const LENDER_JARGON = new RegExp(
 
 const primaryButtons = (html: string) =>
   html.match(/class="button primary[^"]*"/g)?.length ?? 0;
+
+describe.each(buyerFixtures)("buyer: $name", ({ element, primary }) => {
+  const html = renderToStaticMarkup(element);
+
+  it("renders with one clear action and plain words", () => {
+    expect(visibleText(html)).not.toMatch(JARGON);
+    expect(primaryButtons(html)).toBe(primary);
+  });
+});
 
 describe.each(borrowerFixtures)("borrower: $name", ({ element, primary }) => {
   const html = renderToStaticMarkup(element);
@@ -123,6 +132,53 @@ describe("the next thing to do is on screen", () => {
     expect(text).toContain("7,5% per tahun");
     expect(text).toContain("5.060.000");
     expect(text).toMatch(/platform/i);
+  });
+
+  it("shows when funding closes", () => {
+    expect(textOf("waiting-dated")).toMatch(/5 Des/);
+  });
+
+  it("gives an invoice borrower the link to send their buyer", () => {
+    const text = textOf("confirm-wait");
+    expect(text).toContain("https://contoh.test/confirm?loan=inv");
+    expect(text).toContain("kode=abc");
+    expect(text).toContain("PT Sinar Ritel Nusantara");
+    expect(textOf("expired")).toMatch(/7 hari/);
+    expect(textOf("rejected-evidence")).toMatch(/QRIS/);
+    expect(textOf("rejected-buyer")).toMatch(/pembeli/i);
+  });
+
+  it("offers top-up by QRIS or bank transfer, and shows the account", () => {
+    const text = textOf("saldo");
+    for (const word of ["QRIS", "BCA", "BNI", "BRI", "Mandiri"]) {
+      expect(text).toContain(word);
+    }
+    expect(textOf("pay-account")).toContain("8808999998766541");
+  });
+
+  it("asks the buyer to confirm, then to pay to an account", () => {
+    const waiting = textOf("buyer-waiting", buyerFixtures);
+    expect(waiting).toContain("Kafe Senja");
+    expect(waiting).toContain("80.000.000");
+    expect(waiting).toMatch(/Saya/);
+    expect(textOf("buyer-pay", buyerFixtures)).toMatch(/Buat nomor pembayaran/);
+    expect(textOf("buyer-account", buyerFixtures)).toContain(
+      "8808999998766541",
+    );
+    expect(textOf("buyer-paid", buyerFixtures)).toMatch(/sudah dibayar/i);
+    expect(textOf("buyer-closed", buyerFixtures)).toMatch(/tidak bisa/i);
+  });
+
+  it("keeps a lender from funding before the identity check", () => {
+    const text = textOf("home-unverified", lenderFixtures);
+    expect(text).toMatch(/Verifikasi KTP dulu/);
+    expect(textOf("identity-lender")).toMatch(/mendanai/);
+  });
+
+  it("shows the measures as counts and shares", () => {
+    const text = textOf("metrics", lenderFixtures);
+    expect(text).toContain("7 dari 10");
+    expect(text).toContain("50%");
   });
 
   it("sends a lender without money to top up first", () => {

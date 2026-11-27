@@ -1,12 +1,17 @@
 "use client";
 
-import QRCode from "qrcode";
 import { useState } from "react";
 import { formatRupiah } from "@/lib/loan";
 import { useApi } from "@/lib/use-api";
 import { TOPUP, transferTitle, type WalletView } from "@/lib/wallet";
 import type { Run } from "../borrower/run";
-import { QrPay } from "./qr-pay";
+import { MethodSelect } from "./method-select";
+import {
+  type CreatedPayment,
+  PayCode,
+  type PaymentCode,
+  paymentCode,
+} from "./pay-code";
 import { SendForm } from "./send-form";
 
 /** Saldo, top-up by QR, and withdrawal to a bank account. */
@@ -24,7 +29,10 @@ export function WalletPanel({
 }) {
   const call = useApi();
   const [amount, setAmount] = useState(String(TOPUP.min));
-  const [qr, setQr] = useState<{ id: string; image: string } | null>(null);
+  const [code, setCode] = useState<PaymentCode | null>(null);
+  /** "" is QRIS, otherwise the bank of a virtual account. */
+  const [method, setMethod] = useState("");
+  const max = method ? TOPUP.maxByTransfer : TOPUP.max;
   const [showWithdraw, setShowWithdraw] = useState(false);
   const topup = Number(amount.replace(/\D/g, "")) || 0;
   const balance = wallet?.balance ?? 0;
@@ -48,9 +56,10 @@ export function WalletPanel({
               onChange={(e) => setAmount(e.target.value)}
             />
             <span className="muted">
-              {formatRupiah(TOPUP.min)} sampai {formatRupiah(TOPUP.max)}
+              {formatRupiah(TOPUP.min)} sampai {formatRupiah(max)}
             </span>
           </label>
+          <MethodSelect value={method} onChange={setMethod} />
         </div>
       ) : (
         <p className="notice">Isi saldo belum tersedia.</p>
@@ -60,21 +69,13 @@ export function WalletPanel({
         <button
           type="button"
           className="button primary block"
-          disabled={busy !== null || topup < TOPUP.min || topup > TOPUP.max}
+          disabled={busy !== null || topup < TOPUP.min || topup > max}
           onClick={() =>
             run("topup", async () => {
-              const created = await call<{
-                id: string;
-                qrString: string;
-                amount: number;
-              }>("/wallet/topups", { body: { amount: topup } });
-              setQr({
-                id: created.id,
-                image: await QRCode.toDataURL(created.qrString, {
-                  margin: 1,
-                  width: 240,
-                }),
+              const created = await call<CreatedPayment>("/wallet/topups", {
+                body: { amount: topup, ...(method ? { bank: method } : {}) },
               });
+              setCode(await paymentCode(created));
             })
           }
         >
@@ -82,14 +83,14 @@ export function WalletPanel({
         </button>
       ) : null}
 
-      {qr ? (
-        <QrPay
-          qr={qr}
+      {code ? (
+        <PayCode
+          code={code}
           wallet={wallet}
           busy={busy}
           run={run}
           demoTools={demoTools}
-          label="Kode QR untuk membayar isi saldo"
+          label="Isi saldo"
           paidText="Pembayaran diterima, saldo sudah masuk."
         />
       ) : null}

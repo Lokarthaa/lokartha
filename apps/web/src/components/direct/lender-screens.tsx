@@ -22,12 +22,15 @@ function RequestCard({
   busy,
   onFund,
   onTopUp,
+  verified,
 }: {
   loan: DirectLoan;
   saldo: number;
   busy: string | null;
   onFund: (id: string, amount: number) => void;
   onTopUp: () => void;
+  /** The lender's identity has been checked. */
+  verified: boolean;
 }) {
   const [confirming, setConfirming] = useState(false);
   // Until the lender types, the field follows the saldo and what is left.
@@ -100,7 +103,22 @@ function RequestCard({
           </p>
         </>
       ) : null}
-      {broke ? (
+      {loan.fundingEndsAt ? (
+        <p className="muted small">Ditutup {formatDay(loan.fundingEndsAt)}.</p>
+      ) : null}
+      {!verified ? (
+        <button
+          type="button"
+          className="button primary block"
+          onClick={() =>
+            document
+              .getElementById("identitas")
+              ?.scrollIntoView({ behavior: "smooth" })
+          }
+        >
+          Verifikasi KTP dulu
+        </button>
+      ) : broke ? (
         <button
           type="button"
           className="button primary block"
@@ -243,6 +261,7 @@ export function LenderHome({
   busy,
   onFund,
   onTopUp,
+  verified = true,
   children,
 }: {
   overview: DirectOverview;
@@ -250,6 +269,8 @@ export function LenderHome({
   busy: string | null;
   onFund: (id: string, amount: number) => void;
   onTopUp: () => void;
+  /** The lender's identity has been checked. */
+  verified?: boolean;
   /** The saldo box, shown before the requests it pays for. */
   children?: ReactNode;
 }) {
@@ -298,6 +319,7 @@ export function LenderHome({
                 busy={busy}
                 onFund={onFund}
                 onTopUp={onTopUp}
+                verified={verified}
               />
             ))}
           </ul>

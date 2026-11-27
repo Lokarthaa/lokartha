@@ -6,6 +6,7 @@ import { usePrivy } from "@privy-io/react-auth";
 export const LOGIN_METHODS = {
   borrower: ["google", "email", "sms"],
   lender: ["wallet", "google", "email", "sms"],
+  buyer: ["google", "email", "sms"],
 } as const;
 
 const COPY = {
@@ -15,6 +16,12 @@ const COPY = {
     button: "Masuk untuk mengajukan",
     hint: "Pakai akun Google, email, atau nomor HP. Tidak perlu membuat kata sandi.",
   },
+  buyer: {
+    title: "Konfirmasi faktur",
+    body: "Penjual memintamu membenarkan sebuah faktur. Masuk dulu supaya jawabanmu tercatat atas namamu.",
+    button: "Masuk untuk melihat faktur",
+    hint: "Pakai akun Google, email, atau nomor HP.",
+  },
   lender: {
     title: "Danai usaha kecil",
     body: "Pilih usaha yang sudah dinilai dari pemasukannya, danai, lalu terima pembayarannya kembali beserta bunga.",
@@ -23,7 +30,7 @@ const COPY = {
   },
 };
 
-export function SignIn({ side }: { side: "borrower" | "lender" }) {
+export function SignIn({ side }: { side: keyof typeof LOGIN_METHODS }) {
   const { login } = usePrivy();
   const copy = COPY[side];
   return (
