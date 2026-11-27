@@ -70,3 +70,10 @@ export function payoutLimit(
     ? { max: limits.max }
     : null;
 }
+
+/**
+ * Banks a virtual account can be made at; each was created with the Xendit test
+ * key (channel `<code>_VIRTUAL_ACCOUNT`).
+ */
+export const VIRTUAL_ACCOUNT_BANKS = ["BCA", "BNI", "BRI", "MANDIRI"] as const;
+export type VirtualAccountBank = (typeof VIRTUAL_ACCOUNT_BANKS)[number];

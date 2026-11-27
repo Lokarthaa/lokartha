@@ -47,7 +47,9 @@ export type DirectRejectReason =
   | "ANOMALY"
   | "GRADE_D"
   | "DSCR_TOO_LOW"
-  | "BELOW_MINIMUM";
+  | "BELOW_MINIMUM"
+  /** PRD §4.2: grade B needs sales evidence besides the bank statement. */
+  | "EVIDENCE_NEEDED";
 
 export interface DirectScore {
   score: number;
@@ -172,6 +174,8 @@ export function scoreDirect(input: {
   defaultedBefore: boolean;
   /** The verdict of the check against other lenders, when one was made. */
   externalCheck?: "clear" | "special_mention" | "arrears";
+  /** Whether QRIS or till sales were shown too; `false` is a plain no. */
+  salesEvidence?: boolean;
 }): DirectScore {
   const { features, requested, tenorDays } = input;
   const { months, monthDays } = DIRECT_RULES;
@@ -219,6 +223,9 @@ export function scoreDirect(input: {
   if (arrears) return refuse("ARREARS");
   if (blocked) return refuse("ANOMALY");
   if (grade === "D") return refuse("GRADE_D");
+  if (grade === "B" && input.salesEvidence === false) {
+    return refuse("EVIDENCE_NEEDED");
+  }
 
   const aprBps = GRADE_APR_BPS[grade];
   const newServiceAllowed =

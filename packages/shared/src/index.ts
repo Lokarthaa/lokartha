@@ -127,6 +127,8 @@ export {
   PAYOUT_DESTINATIONS,
   type PayoutDestination,
   payoutLimit,
+  VIRTUAL_ACCOUNT_BANKS,
+  type VirtualAccountBank,
   validPayoutNumber,
 } from "./payouts";
 export {
