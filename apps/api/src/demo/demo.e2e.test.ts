@@ -45,6 +45,9 @@ describe.skipIf(skip)("the demo", { timeout: 600_000 }, () => {
       );
       expect(defaulted?.figures["Dibayar setelah penghapusan"]).not.toBe("Rp0");
       expect(rogue?.figures["Percobaan ditolak kontrak"]).toBe("5 dari 5");
+      expect(withdrawal?.figures["Status penarikan"]).toBe(
+        "ditarik kembali sebelum dikirim",
+      );
       expect(withdrawal?.figures["Kas yang berpindah"]).toBe("Rp0");
       expect(withdrawal?.figures["Penolakan kontrak"]).toMatch(
         /ApprovalCountMismatch/,

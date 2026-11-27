@@ -7,6 +7,7 @@ import {
   toUnits,
   WithdrawalCreated,
   WithdrawalDetail,
+  WithdrawalDiscarded,
   WithdrawalList,
 } from "@lokartha/shared";
 import { and, eq } from "drizzle-orm";
@@ -568,6 +569,121 @@ describe.skipIf(skip)("pool withdrawals", () => {
     expect(await json(signing)).toEqual({ error: "INVALID_STATUS" });
   });
 
+  const discard = (s: PoolSetup, id: string, did: string): Promise<Response> =>
+    flow.t.call(did, "POST", `${base(s)}/${id}/discard`);
+
+  it("lets any signer drop a withdrawal still being signed, with no call on chain", async () => {
+    const s = await funded();
+    for (const who of ["officer", "manager", "supervisor"] as const) {
+      const created = await requested(s);
+      // The manager has signed; the supervisor never will.
+      expect((await signRequest(s, created.id, "manager")).status).toBe(202);
+
+      const response = await discard(s, created.id, s[`${who}Did`]);
+      expect(response.status, who).toBe(200);
+      expect(WithdrawalDiscarded.parse(await response.json())).toEqual({
+        id: created.id,
+        status: "cancelled",
+      });
+
+      const dropped = await row(created.id);
+      expect(dropped).toMatchObject({
+        status: "cancelled",
+        requestJobId: null,
+        cancelJobId: null,
+      });
+      // What the manager signed can never be carried by a call.
+      const signatures = await flow.t.db
+        .select()
+        .from(poolSignedApprovals)
+        .where(eq(poolSignedApprovals.subjectId, created.id));
+      expect(signatures).toHaveLength(1);
+      expect(signatures[0]?.voidedAt).not.toBeNull();
+      expect(signatures[0]?.consumedByJobId).toBeNull();
+      const jobs = await flow.t.db
+        .select()
+        .from(relayerJobs)
+        .where(eq(relayerJobs.idempotencyKey, `withdraw-req:${created.id}`));
+      expect(jobs).toEqual([]);
+      const trail = await flow.t.db
+        .select()
+        .from(auditLog)
+        .where(
+          and(
+            eq(auditLog.action, "withdrawal.discarded"),
+            eq(auditLog.objectId, created.id),
+          ),
+        );
+      expect(trail).toHaveLength(1);
+      expect(trail[0]?.actorUserId).toBe(await flow.t.userId(s[`${who}Did`]));
+
+      // Dropped for good: nothing more is signed or dropped.
+      const again = await discard(s, created.id, s.officerDid);
+      expect(again.status).toBe(409);
+      expect(await json(again)).toEqual({ error: "INVALID_STATUS" });
+      const late = await flow.t.call(
+        s.supervisorDid,
+        "POST",
+        `${base(s)}/${created.id}/prepare`,
+      );
+      expect(late.status).toBe(409);
+    }
+    expect(await noticesOf(s, "withdrawal_cancelled")).toBe(9);
+    // Nothing was ever sent: the pool still holds all of its cash.
+    expect(await idleCash(s)).toBe(CASH);
+  });
+
+  it("drops only a withdrawal being signed", async () => {
+    const s = await funded();
+    const waiting = await pending(s);
+    const refused = await discard(s, waiting.id, s.officerDid);
+    expect(refused.status).toBe(409);
+    expect(await json(refused)).toEqual({ error: "INVALID_STATUS" });
+    expect(await statusOf(waiting.id)).toBe("pending");
+    expect(await idleCash(s)).toBe(CASH - AMOUNT);
+  });
+
+  it("never queues a dropped withdrawal, even with both signatures stored", async () => {
+    const s = await funded();
+    const created = await requested(s);
+    const path = `${base(s)}/${created.id}`;
+    expect((await signRequest(s, created.id, "manager")).status).toBe(202);
+    const prepared = await json<PreparedBody>(
+      await flow.t.call(s.supervisorDid, "POST", `${path}/prepare`),
+    );
+    const { pause, unpause } = poolPauser(chain, flow.clients.public);
+    await pause(s.pool);
+    try {
+      await signPoolApproval(
+        {
+          db: flow.t.db,
+          config: { chain: flow.chainConfig },
+          clock: flow.t.clock,
+          client: flow.clients.public,
+        },
+        {
+          koperasiId: s.koperasiId,
+          userId: await flow.t.userId(s.supervisorDid),
+          subjectKind: "withdrawal",
+          subjectId: created.id,
+          action: "Withdraw",
+          ...withdrawalApproval(await row(created.id)),
+          requiredRole: "supervisor",
+          nonce: prepared.nonce,
+          signature: await signRaw(s.supervisorKey, prepared),
+        },
+      );
+      expect((await discard(s, created.id, s.officerDid)).status).toBe(200);
+    } finally {
+      await unpause(s.pool);
+    }
+    expect(await sweep()).toMatchObject({ withdrawal_requests: 0 });
+    await flow.drainAll();
+    expect(await statusOf(created.id)).toBe("cancelled");
+    expect((await row(created.id)).requestJobId).toBeNull();
+    expect(await idleCash(s)).toBe(CASH);
+  });
+
   it("cancels while the pool is paused, and takes no new request", async () => {
     const s = await funded();
     const created = await pending(s);
@@ -743,6 +859,7 @@ describe.skipIf(skip)("pool withdrawals", () => {
       ["POST", `${path}/sign`, { nonce: "1", signature: "0x00" }],
       ["POST", `${path}/cancel/prepare`],
       ["POST", `${path}/cancel/sign`, { nonce: "1", signature: "0x00" }],
+      ["POST", `${path}/discard`],
     ];
     // Another koperasi's manager and officer, and someone with no part in any of them.
     for (const did of [stranger.managerDid, stranger.officerDid, borrowerDid]) {

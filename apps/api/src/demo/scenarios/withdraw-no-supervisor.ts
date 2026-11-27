@@ -131,19 +131,46 @@ async function play(stack: DemoStack): Promise<Figures> {
   );
 
   say.step(
-    "Permintaan dibiarkan menunggu: tanda tangan pengurus kedaluwarsa sendiri, dan uang koperasi tidak bergerak",
+    "Pengawas tidak kunjung menandatangani, jadi pengurus menarik kembali permintaan itu: belum ada yang dikirim, jadi tidak ada yang perlu dibatalkan di kontrak",
   );
+  await send(
+    flow,
+    setup.managerDid,
+    `${base}/${id}/discard`,
+    undefined,
+    200,
+    "discard the withdrawal",
+  );
+  const dropped = await read<Detail>(
+    flow,
+    setup.officerDid,
+    `${base}/${id}`,
+    "read the dropped withdrawal",
+  );
+  ensureEqual(dropped.status, "cancelled", "the dropped withdrawal's status");
+  const jobsAfter = await t.db
+    .select({ id: relayerJobs.id })
+    .from(relayerJobs)
+    .where(
+      and(
+        eq(relayerJobs.koperasiId, setup.koperasiId),
+        eq(relayerJobs.kind, "requestWithdrawal"),
+      ),
+    );
+  ensureEqual(jobsAfter.length, 0, "the withdrawal jobs after the discard");
   const cashAfter = await ensureEscrowMatchesCash(flow, setup);
   ensureEqual(cashAfter, cashBefore, "the pool's cash");
-  say.detail(`Kas pinjaman koperasi tetap ${rupiah(cashAfter)}`);
+  say.detail(
+    `Penarikan dibatalkan tanpa tugas ke kontrak; kas pinjaman koperasi tetap ${rupiah(cashAfter)}`,
+  );
 
   return {
     "Penarikan diajukan": rupiah(AMOUNT),
-    "Status penarikan": "menunggu tanda tangan pengawas",
+    "Status penarikan": "ditarik kembali sebelum dikirim",
     "Penolakan kontrak": "ApprovalCountMismatch (persetujuan kurang)",
     "Kas yang berpindah": rupiah(cashBefore - cashAfter),
   };
 }
 
-/** The manager asks for a withdrawal and signs; without the supervisor it is never sent, and the pool would refuse it. */
+/** The manager asks for a withdrawal and signs; without the supervisor it is never sent, the pool would refuse it, and the manager drops it. */
 export const withdrawNoSupervisor: Scenario = { name: NAME, run: play };

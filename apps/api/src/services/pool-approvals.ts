@@ -197,7 +197,7 @@ async function requireMembership(
   if (!membership) throw signerMismatch();
 }
 
-/** The signatures of a subject's action that no job carries yet and that have time left. */
+/** The signatures of a subject's action that no job carries yet, that are not void and that have time left. */
 function liveSignatures(
   tx: Db,
   subject: PoolApprovalSubject,
@@ -211,6 +211,7 @@ function liveSignatures(
         eq(poolSignedApprovals.subjectId, subject.subjectId),
         eq(poolSignedApprovals.action, subject.action),
         isNull(poolSignedApprovals.consumedByJobId),
+        isNull(poolSignedApprovals.voidedAt),
         gt(poolSignedApprovals.deadline, usableUntil),
       ),
     );
@@ -556,6 +557,7 @@ async function loadSignatures(
         eq(poolSignedApprovals.subjectId, subjectId),
         eq(poolSignedApprovals.action, action),
         isNull(poolSignedApprovals.consumedByJobId),
+        isNull(poolSignedApprovals.voidedAt),
         gt(poolSignedApprovals.deadline, liveUntil),
       ),
     )
@@ -594,6 +596,7 @@ export async function consumeSignatures(
       and(
         inArray(poolSignedApprovals.id, [...ids]),
         isNull(poolSignedApprovals.consumedByJobId),
+        isNull(poolSignedApprovals.voidedAt),
       ),
     )
     .returning({ id: poolSignedApprovals.id });

@@ -5,7 +5,7 @@ import {
   toUnits,
   WITHDRAWAL_PAGE,
 } from "@lokartha/shared";
-import { and, desc, eq, inArray, like, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, like, sql } from "drizzle-orm";
 import {
   type Address,
   encodeAbiParameters,
@@ -23,6 +23,7 @@ import { type AbiRef, abiOf, decodeArgs, enqueue } from "../relayer/jobs";
 import { DAY_MS } from "../util/time";
 import { lower } from "../util/values";
 import { audit } from "./audit";
+import { notifyPoolSigners } from "./notifier";
 import {
   type ApprovalSpec,
   approvalArg,
@@ -432,6 +433,58 @@ export async function signCancel(
       meta: { koperasiId: withdrawal.koperasiId, jobId: job.id },
     });
     return { jobId: job.id };
+  });
+}
+
+/**
+ * Drops a withdrawal that is still being signed, for any signer of the
+ * koperasi: nothing of it is on chain, so no call is made. Under the
+ * withdrawal's lock, so a request being queued and a discard cannot both win:
+ * 409 `INVALID_STATUS` unless it is `signing`. What was signed for it and no
+ * job carries is marked void, the signers are told, and the discard is audited.
+ */
+export async function discardWithdrawal(
+  ctx: Pick<PoolApprovalContext, "db" | "clock">,
+  input: { withdrawal: WithdrawalRow; userId: string },
+): Promise<{ id: string; status: "cancelled" }> {
+  const { id } = input.withdrawal;
+  return ctx.db.transaction(async (tx) => {
+    await tx.execute(lockOf(id));
+    const [row] = await tx
+      .update(withdrawals)
+      .set({ status: "cancelled", updatedAt: sql`now()` })
+      .where(and(eq(withdrawals.id, id), eq(withdrawals.status, "signing")))
+      .returning({
+        id: withdrawals.id,
+        koperasiId: withdrawals.koperasiId,
+        amount: withdrawals.amount,
+      });
+    if (!row) throw new ApiError(409, "INVALID_STATUS");
+    await tx
+      .update(poolSignedApprovals)
+      .set({ voidedAt: sql`now()` })
+      .where(
+        and(
+          eq(poolSignedApprovals.subjectId, id),
+          isNull(poolSignedApprovals.consumedByJobId),
+          isNull(poolSignedApprovals.voidedAt),
+        ),
+      );
+    await audit(tx, {
+      actorUserId: input.userId,
+      action: "withdrawal.discarded",
+      objectType: "withdrawal",
+      objectId: id,
+      meta: { koperasiId: row.koperasiId },
+    });
+    await notifyPoolSigners(tx, {
+      koperasiId: row.koperasiId,
+      kind: "withdrawal_cancelled",
+      subjectId: id,
+      simDay: simDayOf(ctx.clock),
+      payload: { amount: row.amount },
+    });
+    return { id, status: "cancelled" };
   });
 }
 
