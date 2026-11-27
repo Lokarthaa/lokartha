@@ -15,6 +15,7 @@ import {
   SEGMENT_PARAMS,
   scoreDirect,
   scoreInvoice,
+  type VirtualAccountBank,
   verifyInvoiceProof,
 } from "@lokartha/shared";
 import { and, asc, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
@@ -39,6 +40,7 @@ import {
   debit,
   lockWallet,
   MAX_TOPUP,
+  MAX_VA_TOPUP,
   MIN_TOPUP,
   settleWalletTopup,
   startTopup,
@@ -46,6 +48,8 @@ import {
 } from "./wallet";
 
 const LIST_LIMIT = 50;
+/** PRD §5.1: a request not filled within this many days is closed. */
+export const FUNDING_DAYS = 7;
 /** Which risk statement a lender agreed to. */
 const RISK_VERSION = "v1";
 /** The smallest share a lender may add, unless it completes the loan. */
@@ -86,6 +90,8 @@ export interface DirectLoanView {
   lenderDue: number;
   /** Fee for paying late, still owed (0,1% a day, at most 5% of the loan). */
   lateFee: number;
+  /** Last day lenders may fill a listed request; null otherwise. */
+  fundingEndsAt: string | null;
   /** What is still owed; 0 until funded and once repaid. */
   outstanding: number;
   /** Average business income per month from the verified bank statement; null before. */
@@ -146,6 +152,63 @@ function scheduleOf(
 
 const sum = (values: readonly number[]) => values.reduce((a, b) => a + b, 0);
 
+/** Rows listed before listing was recorded count from their score. */
+const listedSince = (
+  loan: Pick<LoanRow, "listedAt" | "verifiedAt" | "createdAt">,
+): Date => loan.listedAt ?? loan.verifiedAt ?? loan.createdAt;
+
+const unfilled = (loan: LoanRow, nowMs: number): boolean =>
+  loan.status === "open" &&
+  daysBetween(isoDay(listedSince(loan).getTime()), isoDay(nowMs)) >
+    FUNDING_DAYS;
+
+/** Gives every lender their share back. Call it while holding the loan's lock. */
+async function refund(tx: Db, loanId: string): Promise<void> {
+  for (const row of await contributionsOf(tx, loanId)) {
+    await lockWallet(tx, row.lenderUserId);
+    await credit(tx, {
+      userId: row.lenderUserId,
+      kind: "refund",
+      amount: row.amount,
+      loanId,
+    });
+  }
+}
+
+/** Closes requests whose funding window ended, returning what they collected. */
+async function expireUnfilled(
+  db: Db,
+  loans: LoanRow[],
+  nowMs: number,
+): Promise<void> {
+  for (const loan of loans) {
+    if (!unfilled(loan, nowMs)) continue;
+    const closed = await db.transaction(async (tx) => {
+      const current = await lock(tx, loan.id);
+      if (!unfilled(current, nowMs)) return current;
+      await refund(tx, current.id);
+      const [row] = await tx
+        .update(directLoans)
+        .set({
+          status: "cancelled",
+          rejectReason: "UNFILLED",
+          closedAt: new Date(nowMs),
+        })
+        .where(eq(directLoans.id, current.id))
+        .returning();
+      if (!row) throw new Error("direct loan update returned no row");
+      await audit(tx, {
+        actorUserId: null,
+        action: "direct_loan.unfilled",
+        objectType: "direct_loan",
+        objectId: current.id,
+      });
+      return row;
+    });
+    Object.assign(loan, closed);
+  }
+}
+
 /** A loan's repayments, oldest first, from the ledger. */
 async function repaymentsOf(
   db: Db,
@@ -199,10 +262,13 @@ function view(
   invoice: InvoiceRow | undefined,
   repayments: Repayment[],
 ): DirectLoanView {
-  // A scored request waits for the borrower's yes before lenders see it.
+  // A scored request waits for the borrower's yes, and an invoice then for its
+  // buyer's, before lenders see it.
   const status =
     loan.status === "verifying" && loan.incomeClaimId !== null
-      ? "offered"
+      ? loan.acceptedAt === null
+        ? "offered"
+        : "confirming"
       : loan.status;
   const installments = rows.map((row) => ({
     seq: row.seq,
@@ -257,12 +323,16 @@ function view(
     aprBps: loan.aprBps,
     // A listed invoice loses a day of term every day it waits for money.
     tenorDays:
-      invoice && (status === "open" || status === "offered")
+      invoice && ["open", "offered", "confirming"].includes(status)
         ? Math.max(0, daysBetween(today, invoice.dueDate))
         : loan.tenorDays,
     totalDue,
     lenderDue: lenderDue(totalDue - interest, interest, loan.aprBps),
     lateFee: owedFee,
+    fundingEndsAt:
+      status === "open"
+        ? isoDay(listedSince(loan).getTime() + FUNDING_DAYS * 86_400_000)
+        : null,
     outstanding,
     monthlyIncome: loan.monthlyIncome,
     requested: loan.requested,
@@ -317,6 +387,7 @@ async function views(
   nowMs: number,
 ): Promise<DirectLoanView[]> {
   if (loans.length === 0) return [];
+  await expireUnfilled(db, loans, nowMs);
   const ids = loans.map((loan) => loan.id);
   const rows = await db
     .select()
@@ -408,7 +479,11 @@ export async function directOverview(db: Db, userId: string, nowMs: number) {
         userId,
         nowMs,
       )
-    ).filter((loan) => !loan.invoice || loan.tenorDays >= INVOICE_CLOSES_DAYS),
+    ).filter(
+      (loan) =>
+        loan.status === "open" &&
+        (!loan.invoice || loan.tenorDays >= INVOICE_CLOSES_DAYS),
+    ),
     lending: await views(db, lending, userId, nowMs),
   };
 }
@@ -508,6 +583,19 @@ export async function fundDirectLoan(
   },
 ): Promise<DirectLoanView> {
   if (!input.riskAccepted) throw new ApiError(409, "CONSENT_REQUIRED");
+  const [identity] = await db
+    .select({ status: directIdentities.status })
+    .from(directIdentities)
+    .where(eq(directIdentities.userId, input.userId));
+  if (identity?.status !== "verified") {
+    throw new ApiError(409, "EKYC_REQUIRED");
+  }
+  // Closed first, outside the funding transaction, so the refunds are kept.
+  const [candidate] = await db
+    .select()
+    .from(directLoans)
+    .where(eq(directLoans.id, input.loanId));
+  if (candidate) await expireUnfilled(db, [candidate], input.nowMs);
   const funded = await db.transaction(async (tx) => {
     const loan = await lock(tx, input.loanId);
     if (loan.borrowerUserId === input.userId) {
@@ -602,16 +690,7 @@ export async function cancelDirectLoan(
     if (loan.status !== "open" && loan.status !== "verifying") {
       throw new ApiError(409, "LOAN_NOT_OPEN");
     }
-    const rows = await contributionsOf(tx, loan.id);
-    for (const row of rows) {
-      await lockWallet(tx, row.lenderUserId);
-      await credit(tx, {
-        userId: row.lenderUserId,
-        kind: "refund",
-        amount: row.amount,
-        loanId: loan.id,
-      });
-    }
+    await refund(tx, loan.id);
     const [row] = await tx
       .update(directLoans)
       .set({ status: "cancelled", closedAt: new Date(input.nowMs) })
@@ -640,7 +719,11 @@ export async function acceptDirectOffer(
   const accepted = await db.transaction(async (tx) => {
     const loan = await lock(tx, input.loanId);
     if (loan.borrowerUserId !== input.userId) throw new NotFound();
-    if (loan.status !== "verifying" || loan.incomeClaimId === null) {
+    if (
+      loan.status !== "verifying" ||
+      loan.incomeClaimId === null ||
+      loan.acceptedAt !== null
+    ) {
       throw new ApiError(409, "LOAN_NOT_OPEN");
     }
     const [invoice] = await tx
@@ -655,7 +738,11 @@ export async function acceptDirectOffer(
     }
     const [row] = await tx
       .update(directLoans)
-      .set({ status: "open" })
+      // An invoice is listed only after its buyer confirms it.
+      .set({
+        acceptedAt: new Date(input.nowMs),
+        ...(invoice ? {} : { status: "open", listedAt: new Date(input.nowMs) }),
+      })
       .where(eq(directLoans.id, loan.id))
       .returning();
     if (!row) throw new Error("direct loan update returned no row");
@@ -923,6 +1010,8 @@ export async function proveDirectIncome(
     creditProof?: unknown;
     /** The invoice to finance; an invoice request cannot be scored without it. */
     invoiceProof?: unknown;
+    /** QRIS sales, the extra evidence grade B needs. */
+    qrisProof?: unknown;
     demo?: boolean;
   },
 ): Promise<DirectLoanView> {
@@ -980,6 +1069,15 @@ export async function proveDirectIncome(
               key: config.fingerprintKey,
             })
           : null;
+      let salesEvidence = false;
+      if (input.qrisProof !== undefined) {
+        const sales = await verifier.verify(input.qrisProof, expected);
+        if (!sales.ok) throw new ApiError(422, sales.reason);
+        if (sales.source.kind !== "qris") {
+          throw new ApiError(422, "INCOMPLETE");
+        }
+        salesEvidence = true;
+      }
       if (statement.periodEnd < addDays(isoDay(nowMs), -FRESH_DAYS)) {
         throw new ApiError(422, "STALE_DATA");
       }
@@ -1027,7 +1125,8 @@ export async function proveDirectIncome(
         .where(
           and(
             eq(directLoans.borrowerUserId, loan.borrowerUserId),
-            isNotNull(directLoans.defaultedAt),
+            // The flag clears once the debt is paid (PRD §7).
+            eq(directLoans.status, "defaulted"),
           ),
         )
         .limit(1);
@@ -1073,6 +1172,7 @@ export async function proveDirectIncome(
           ...shared,
           requested: loan.requested,
           tenorDays: loan.tenorDays,
+          salesEvidence,
         });
       }
       const rejected = score.rejectReason !== null;
@@ -1122,7 +1222,17 @@ export async function proveDirectIncome(
 /** The score version the level 1 rules run under. */
 export const DIRECT_RULES_VERSION = DIRECT_RULES.version;
 
-// ---------------------------------------------------------------- repayment by QRIS
+/** What a running loan still takes: installments and late fee. */
+export async function loanOwed(
+  db: Db,
+  loan: LoanRow,
+  nowMs: number,
+): Promise<number> {
+  const current = await one(db, loan, loan.borrowerUserId, nowMs);
+  return current.outstanding + current.lateFee;
+}
+
+// ---------------------------------------------------------------- repayment by code
 
 const REPAYMENT_REFERENCE = /^wt-repay-([0-9a-f-]{36})-/;
 
@@ -1133,20 +1243,30 @@ const REPAYMENT_REFERENCE = /^wt-repay-([0-9a-f-]{36})-/;
 export async function startRepayment(
   db: Db,
   config: ApiConfig,
-  input: { loanId: string; userId: string; amount: number; nowMs: number },
-): Promise<{ id: string; qrString: string; amount: number }> {
+  input: {
+    loanId: string;
+    userId: string;
+    amount: number;
+    /** A virtual account at this bank; a QRIS code when left out. */
+    bank?: VirtualAccountBank;
+    nowMs: number;
+  },
+) {
   const [loan] = await db
     .select()
     .from(directLoans)
     .where(eq(directLoans.id, input.loanId));
   if (!loan || loan.borrowerUserId !== input.userId) throw new NotFound();
-  const current = await one(db, loan, input.userId, input.nowMs);
-  const owed = current.outstanding + current.lateFee;
+  const owed = await loanOwed(db, loan, input.nowMs);
   if (owed <= 0) throw new ApiError(409, "LOAN_NOT_ACTIVE");
   return startTopup(db, config, {
     userId: input.userId,
     // QRIS has its own floor and ceiling; anything extra stays as saldo.
-    amount: Math.max(MIN_TOPUP, Math.min(input.amount, owed, MAX_TOPUP)),
+    amount: Math.max(
+      MIN_TOPUP,
+      Math.min(input.amount, owed, input.bank ? MAX_VA_TOPUP : MAX_TOPUP),
+    ),
+    ...(input.bank ? { bank: input.bank } : {}),
     referenceId: `wt-repay-${loan.id}-${randomUUID()}`,
     description: "Bayar pinjaman Lokartha",
   });
@@ -1173,4 +1293,53 @@ export async function settleTopup(
   } catch (error) {
     if (!(error instanceof ApiError)) throw error;
   }
+}
+
+// ---------------------------------------------------------------- metrics
+
+/** What PRD §10 asks to measure before setting any target, as plain counts. */
+export async function directMetrics(db: Db, nowMs: number) {
+  const loans = await db.select().from(directLoans);
+  const installments = await db.select().from(directInstallments);
+  const scored = loans.filter((loan) => loan.incomeClaimId !== null);
+  const listed = loans.filter((loan) => loan.listedAt !== null);
+  const disbursed = loans.filter((loan) => loan.fundedAt !== null);
+  const today = isoDay(nowMs);
+  const lastDue = (loanId: string) =>
+    installments
+      .filter((row) => row.loanId === loanId)
+      .reduce((last, row) => (row.dueDate > last ? row.dueDate : last), "");
+  // Loans whose time is up, or that finished early.
+  const due = disbursed.filter(
+    (loan) => loan.status === "repaid" || lastDue(loan.id) < today,
+  );
+  return {
+    scored: scored.length,
+    passed: scored.filter((loan) => loan.status !== "rejected").length,
+    listed: listed.length,
+    filledInTime: listed.filter((loan) => loan.fundedAt !== null).length,
+    disbursed: disbursed.length,
+    defaulted: disbursed.filter((loan) => loan.defaultedAt !== null).length,
+    due: due.length,
+    repaidOnTime: due.filter(
+      (loan) =>
+        loan.status === "repaid" &&
+        loan.closedAt !== null &&
+        isoDay(loan.closedAt.getTime()) <= lastDue(loan.id),
+    ).length,
+    /** Mean hours from the request to the money, over disbursed loans. */
+    hoursToDisburse:
+      disbursed.length === 0
+        ? null
+        : Math.round(
+            sum(
+              disbursed.map(
+                (loan) =>
+                  (loan.fundedAt as Date).getTime() - loan.createdAt.getTime(),
+              ),
+            ) /
+              disbursed.length /
+              3_600_000,
+          ),
+  };
 }

@@ -1,5 +1,9 @@
 import { timingSafeEqual } from "node:crypto";
-import { PAYOUT_DESTINATIONS, type PayoutDestination } from "@lokartha/shared";
+import {
+  PAYOUT_DESTINATIONS,
+  type PayoutDestination,
+  type VirtualAccountBank,
+} from "@lokartha/shared";
 
 const BASE = "https://api.xendit.co";
 const TIMEOUT_MS = 15_000;
@@ -125,6 +129,44 @@ export async function createQrisPayment(
     paymentRequestId: created.payment_request_id,
     qrString: qr.value,
     status: created.status,
+  };
+}
+
+/** A virtual account that takes exactly `amount` by bank transfer. */
+export async function createVirtualAccount(
+  secretKey: string,
+  input: {
+    referenceId: string;
+    amount: number;
+    bank: VirtualAccountBank;
+    description: string;
+  },
+): Promise<{ paymentRequestId: string; accountNumber: string }> {
+  const created = await call<PaymentRequest>(
+    secretKey,
+    "/v3/payment_requests",
+    {
+      headers: { "api-version": PAYMENTS_API_VERSION },
+      body: {
+        reference_id: input.referenceId,
+        type: "PAY",
+        country: "ID",
+        currency: "IDR",
+        request_amount: input.amount,
+        capture_method: "AUTOMATIC",
+        channel_code: `${input.bank}_VIRTUAL_ACCOUNT`,
+        channel_properties: { display_name: "Lokartha" },
+        description: input.description,
+      },
+    },
+  );
+  const number = created.actions?.find(
+    (action) => action.descriptor === "VIRTUAL_ACCOUNT_NUMBER",
+  );
+  if (!number) throw new XenditError(502, "NO_ACCOUNT_NUMBER");
+  return {
+    paymentRequestId: created.payment_request_id,
+    accountNumber: number.value,
   };
 }
 

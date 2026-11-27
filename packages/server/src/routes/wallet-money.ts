@@ -1,4 +1,8 @@
-import { PAYOUT_DESTINATIONS, type PayoutDestination } from "@lokartha/shared";
+import {
+  PAYOUT_DESTINATIONS,
+  type PayoutDestination,
+  VIRTUAL_ACCOUNT_BANKS,
+} from "@lokartha/shared";
 import { type Address, type Hex, isAddress } from "viem";
 import { z } from "zod";
 import type { Clock } from "../clock";
@@ -17,6 +21,7 @@ import {
 } from "../services/usdc";
 import {
   MAX_TOPUP,
+  MAX_VA_TOPUP,
   MIN_TOPUP,
   refreshPendingTransfers,
   requestWithdrawal,
@@ -25,9 +30,13 @@ import {
   walletView,
 } from "../services/wallet";
 
-const Topup = z.strictObject({
-  amount: z.number().int().min(MIN_TOPUP).max(MAX_TOPUP),
-});
+const Topup = z
+  .strictObject({
+    amount: z.number().int().min(MIN_TOPUP).max(MAX_VA_TOPUP),
+    /** A virtual account at this bank; a QRIS code when left out. */
+    bank: z.enum(VIRTUAL_ACCOUNT_BANKS).optional(),
+  })
+  .refine((body) => body.bank !== undefined || body.amount <= MAX_TOPUP);
 
 const Withdrawal = z.strictObject({
   amount: z.number().int().positive(),
@@ -104,11 +113,12 @@ export const walletMoneyRoutes = ({
       return c.json(await walletView(c.var.db, config, c.var.user.id));
     })
     .post("/wallet/topups", limitBody(), limiter, async (c) => {
-      const { amount } = await parseBody(c, Topup);
+      const { amount, bank } = await parseBody(c, Topup);
       return c.json(
         await startTopup(c.var.db, config, {
           userId: c.var.user.id,
           amount,
+          ...(bank ? { bank } : {}),
         }),
         201,
       );

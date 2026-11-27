@@ -21,6 +21,7 @@ import { ApiError } from "../errors";
 import { type TestApp, testApp } from "../test/app";
 import {
   DIRECT_OVERRIDES,
+  demoIdentity,
   giveMoney,
   holderName,
   proveIncome,
@@ -113,11 +114,14 @@ async function listed(did = WARUNG): Promise<Loan> {
   return (await proveIncome(t, id)) as unknown as Loan;
 }
 
-const fund = (id: string, amount: number, did = LENDER) =>
-  t.call(did, "POST", `/direct-loans/${id}/fund`, {
+/** Funds as an identity-checked lender who accepts the risk. */
+const fund = async (id: string, amount: number, did = LENDER) => {
+  await demoIdentity(t, did);
+  return t.call(did, "POST", `/direct-loans/${id}/fund`, {
     amount,
     riskAccepted: true,
   });
+};
 const pay = (id: string, amount: number, did = WARUNG) =>
   t.call(did, "POST", `/direct-loans/${id}/payments`, { amount });
 const cancel = (id: string, did = WARUNG) =>
@@ -529,7 +533,7 @@ describe("repaying", () => {
       expect(await overdue(8)).toMatchObject({ status: "active", daysLate: 8 });
     });
 
-    it("declares default after 90 days and refuses the borrower's next request", async () => {
+    it("declares default after 90 days, and clears the flag once paid off", async () => {
       const loan = await overdue(91);
       expect(loan.status).toBe("defaulted");
       // Default changes the status only: the lenders are still owed their interest.
@@ -545,8 +549,8 @@ describe("repaying", () => {
       expect(paid.status).toBe("repaid");
       const again = await apply();
       expect(await proveIncome(t, again.id)).toMatchObject({
-        status: "rejected",
-        rejectReason: "DEFAULTED",
+        status: "open",
+        rejectReason: null,
       });
     });
   });
@@ -599,6 +603,7 @@ describe("agreeing before anything happens", () => {
   it("takes no money from a lender who has not accepted the risk", async () => {
     const loan = await listed();
     await giveMoney(t, LENDER, 1_000_000);
+    await demoIdentity(t, LENDER);
     await expectError(
       await t.call(LENDER, "POST", `/direct-loans/${loan.id}/fund`, {
         amount: 1_000_000,

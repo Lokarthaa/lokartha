@@ -928,6 +928,10 @@ export const directLoans = pgTable(
     /** The accepted proof's claim identifier: a proof counts once. */
     incomeClaimId: text("income_claim_id").unique(),
     verifiedAt: at("verified_at"),
+    /** The borrower's yes to the offer. */
+    acceptedAt: at("accepted_at"),
+    /** When lenders first saw it; the funding window runs from here. */
+    listedAt: at("listed_at"),
     fundedAt: at("funded_at"),
     closedAt: at("closed_at"),
     defaultedAt: at("defaulted_at"),
@@ -963,6 +967,8 @@ export const directInvoices = pgTable(
     /** How often the buyer had paid this seller in the statement's window. */
     buyerPayments: integer("buyer_payments").notNull(),
     claimId: text("claim_id").notNull().unique(),
+    /** The account that confirmed or denied the invoice as its buyer. */
+    buyerUserId: uuid("buyer_user_id").references(() => users.id),
     createdAt: createdAt(),
   },
   (t) => [

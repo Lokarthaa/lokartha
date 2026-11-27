@@ -3,6 +3,7 @@ import {
   PAYOUT_DESTINATIONS,
   type PayoutDestination,
   payoutLimit,
+  type VirtualAccountBank,
   validPayoutNumber,
 } from "@lokartha/shared";
 import { and, desc, eq, isNotNull, or, sql } from "drizzle-orm";
@@ -18,6 +19,7 @@ import { ApiError, InvalidRequest, NotFound } from "../errors";
 import {
   createPayout,
   createQrisPayment,
+  createVirtualAccount,
   findPayout,
   getPaymentRequest,
   getPayout,
@@ -29,7 +31,11 @@ import {
 /** Top-ups are whole Rupiah inside this range. */
 export const MIN_TOPUP = 10_000;
 export const MAX_TOPUP = 25_000_000;
+/** ASSUMPTION: enough to repay the largest invoice loan in one transfer. */
+export const MAX_VA_TOPUP = 200_000_000;
 
+/** Prefix of `bank` on a top-up made by virtual account. */
+export const VA_SOURCE = "VA:";
 /** Marks a top-up that came from a USDC swap rather than from Xendit. */
 export const SWAP_SOURCE = "USDC";
 
@@ -52,6 +58,8 @@ export interface WalletView {
     status: string;
     amount: number;
     qrString: string | null;
+    /** The virtual account to transfer to, for a top-up made that way. */
+    accountNumber: string | null;
     bank: string | null;
     accountHolder: string | null;
     accountLast4: string | null;
@@ -152,8 +160,9 @@ export async function walletView(
       forLoan: row.referenceId.startsWith("wt-repay-"),
       status: row.status,
       amount: row.amount,
-      qrString: row.qrString,
-      bank: row.bank,
+      qrString: row.bank?.startsWith(VA_SOURCE) ? null : row.qrString,
+      accountNumber: row.bank?.startsWith(VA_SOURCE) ? row.qrString : null,
+      bank: row.bank?.replace(VA_SOURCE, "") ?? null,
       accountHolder: row.accountHolder,
       accountLast4: row.accountLast4,
       failureCode: row.failureCode,
@@ -171,24 +180,47 @@ const xenditOf = (config: ApiConfig) => {
 
 const reference = (): string => `wt-${randomUUID()}`;
 
+/** Money in by a QRIS code, or by transfer to a virtual account. */
 export async function startTopup(
   db: Db,
   config: ApiConfig,
   input: {
     userId: string;
     amount: number;
-    /** Says what the code pays for; a plain top-up when left out. */
+    bank?: VirtualAccountBank;
+    /** Says what the money pays for; a plain top-up when left out. */
     referenceId?: string;
     description?: string;
   },
-): Promise<{ id: string; qrString: string; amount: number }> {
+): Promise<{
+  id: string;
+  amount: number;
+  qrString: string | null;
+  bank: VirtualAccountBank | null;
+  accountNumber: string | null;
+}> {
   const xendit = xenditOf(config);
   const ref = input.referenceId ?? reference();
-  const qris = await createQrisPayment(xendit.secretKey, {
+  const request = {
     referenceId: ref,
     amount: input.amount,
     description: input.description ?? "Isi saldo Lokartha",
-  });
+  };
+  let providerId: string;
+  /** The QR text, or the virtual account number: what the payer uses. */
+  let code: string;
+  if (input.bank) {
+    const account = await createVirtualAccount(xendit.secretKey, {
+      ...request,
+      bank: input.bank,
+    });
+    providerId = account.paymentRequestId;
+    code = account.accountNumber;
+  } else {
+    const qris = await createQrisPayment(xendit.secretKey, request);
+    providerId = qris.paymentRequestId;
+    code = qris.qrString;
+  }
   const [row] = await db
     .insert(walletTransfers)
     .values({
@@ -197,12 +229,19 @@ export async function startTopup(
       amount: input.amount,
       status: "pending",
       referenceId: ref,
-      providerId: qris.paymentRequestId,
-      qrString: qris.qrString,
+      providerId,
+      qrString: code,
+      ...(input.bank ? { bank: `${VA_SOURCE}${input.bank}` } : {}),
     })
     .returning();
   if (!row) throw new Error("wallet transfer insert returned no row");
-  return { id: row.id, qrString: qris.qrString, amount: row.amount };
+  return {
+    id: row.id,
+    amount: row.amount,
+    qrString: input.bank ? null : code,
+    bank: input.bank ?? null,
+    accountNumber: input.bank ? code : null,
+  };
 }
 
 export async function simulateTopup(

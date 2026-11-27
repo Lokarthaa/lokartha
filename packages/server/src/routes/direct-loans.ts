@@ -1,7 +1,12 @@
-import { DevProofVerifier, SEGMENT_PARAMS } from "@lokartha/shared";
+import {
+  DevProofVerifier,
+  SEGMENT_PARAMS,
+  VIRTUAL_ACCOUNT_BANKS,
+} from "@lokartha/shared";
 import { z } from "zod";
 import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
+import type { Db } from "../db/client";
 import { ApiError, InvalidRequest, NotFound } from "../errors";
 import { limitBody, parseBody, rateLimit } from "../http";
 import {
@@ -13,6 +18,13 @@ import {
 } from "../integrations/reclaim";
 import { Router } from "../router";
 import {
+  answerInvoice,
+  buyerInvoice,
+  buyerLink,
+  payInvoice,
+  simulateInvoicePayment,
+} from "../services/direct-buyer";
+import {
   directIdentity,
   startDirectIdentity,
   verifyDemoIdentity,
@@ -21,6 +33,7 @@ import {
   acceptDirectOffer,
   cancelDirectLoan,
   directBinding,
+  directMetrics,
   directOverview,
   fundDirectLoan,
   payDirectLoan,
@@ -52,6 +65,8 @@ const NewLoan = z.union([
 const Payment = z.strictObject({ amount: z.number().int().positive() });
 const Proof = z.strictObject({
   proof: z.unknown(),
+  /** QRIS sales, the extra evidence grade B needs. */
+  qrisProof: z.unknown().optional(),
   /** The credit history report, checked along with the statement. */
   creditProof: z.unknown().optional(),
   /** The invoice to finance, for an invoice request. */
@@ -61,6 +76,17 @@ const Proof = z.strictObject({
 });
 const DataConsent = z.strictObject({ dataConsent: z.boolean().optional() });
 const Acceptance = z.strictObject({ accept: z.literal(true) });
+const Repayment = z.strictObject({
+  amount: z.number().int().positive(),
+  bank: z.enum(VIRTUAL_ACCOUNT_BANKS).optional(),
+});
+const LinkToken = z.string().regex(/^[0-9a-f]{64}$/);
+const Answer = z.strictObject({ token: LinkToken, agree: z.boolean() });
+const BuyerPayment = z.strictObject({
+  token: LinkToken,
+  bank: z.enum(VIRTUAL_ACCOUNT_BANKS),
+});
+const Linked = z.strictObject({ token: LinkToken });
 const IdentitySession = z.strictObject({
   returnUrl: z.string().url().optional(),
 });
@@ -158,6 +184,7 @@ export const directLoanRoutes = ({
     windowMs: 60_000,
     clock,
   });
+  const buyerDeps = (db: Db) => ({ db, config, nowMs: clock.nowMs() });
 
   return (
     new Router()
@@ -201,13 +228,13 @@ export const directLoanRoutes = ({
       })
       .post(
         "/direct-loans/:id/demo/proof",
-        // Up to three proofs travel together here.
-        limitBody(PROOF_BODY_LIMIT * 3),
+        // Up to four proofs travel together here.
+        limitBody(PROOF_BODY_LIMIT * 4),
         limiter,
         async (c) => {
           if (!config.demoTools) throw new NotFound();
           const id = loanId(c.req.param("id"));
-          const { proof, creditProof, invoiceProof, dataConsent } =
+          const { proof, creditProof, invoiceProof, qrisProof, dataConsent } =
             await parseBody(c, Proof);
           if (!dataConsent) throw new ApiError(409, "CONSENT_REQUIRED");
           await recordDataConsent(c.var.db, {
@@ -217,6 +244,7 @@ export const directLoanRoutes = ({
               "bank",
               ...(creditProof === undefined ? [] : ["ideb"]),
               ...(invoiceProof === undefined ? [] : ["invoice"]),
+              ...(qrisProof === undefined ? [] : ["qris"]),
             ],
           });
           return c.json(
@@ -227,7 +255,14 @@ export const directLoanRoutes = ({
                 nowMs: clock.nowMs(),
                 verifier: new DevProofVerifier(),
               },
-              { loanId: id, proof, creditProof, invoiceProof, demo: true },
+              {
+                loanId: id,
+                proof,
+                creditProof,
+                invoiceProof,
+                qrisProof,
+                demo: true,
+              },
             ),
           );
         },
@@ -291,6 +326,63 @@ export const directLoanRoutes = ({
           }),
         );
       })
+      .get("/direct-loans/:id/buyer-link", async (c) =>
+        c.json(
+          await buyerLink(buyerDeps(c.var.db), {
+            loanId: loanId(c.req.param("id")),
+            userId: c.var.user.id,
+          }),
+        ),
+      )
+      // The buyer of an invoice: any signed-in account holding the link.
+      .get("/buyer-invoices/:id", limiter, async (c) => {
+        const token = LinkToken.safeParse(c.req.query("token"));
+        if (!token.success) throw new NotFound();
+        return c.json(
+          await buyerInvoice(buyerDeps(c.var.db), {
+            loanId: loanId(c.req.param("id")),
+            token: token.data,
+            userId: c.var.user.id,
+          }),
+        );
+      })
+      .post("/buyer-invoices/:id/answer", limitBody(), limiter, async (c) => {
+        const id = loanId(c.req.param("id"));
+        const body = await parseBody(c, Answer);
+        return c.json(
+          await answerInvoice(buyerDeps(c.var.db), {
+            loanId: id,
+            userId: c.var.user.id,
+            ...body,
+          }),
+        );
+      })
+      .post("/buyer-invoices/:id/pay", limitBody(), limiter, async (c) => {
+        const id = loanId(c.req.param("id"));
+        const body = await parseBody(c, BuyerPayment);
+        return c.json(
+          await payInvoice(buyerDeps(c.var.db), {
+            loanId: id,
+            userId: c.var.user.id,
+            ...body,
+          }),
+          201,
+        );
+      })
+      .post("/buyer-invoices/:id/simulate", limitBody(), limiter, async (c) => {
+        const id = loanId(c.req.param("id"));
+        const { token } = await parseBody(c, Linked);
+        await simulateInvoicePayment(buyerDeps(c.var.db), {
+          loanId: id,
+          token,
+          userId: c.var.user.id,
+        });
+        return c.json({ ok: true });
+      })
+      .get("/direct-metrics", async (c) => {
+        if (!c.var.user.isAdmin) throw new NotFound();
+        return c.json(await directMetrics(c.var.db, clock.nowMs()));
+      })
       .post("/direct-loans/:id/accept", limitBody(), limiter, async (c) => {
         const id = loanId(c.req.param("id"));
         await parseBody(c, Acceptance);
@@ -308,12 +400,13 @@ export const directLoanRoutes = ({
         limiter,
         async (c) => {
           const id = loanId(c.req.param("id"));
-          const { amount } = await parseBody(c, Payment);
+          const { amount, bank } = await parseBody(c, Repayment);
           return c.json(
             await startRepayment(c.var.db, config, {
               loanId: id,
               userId: c.var.user.id,
               amount,
+              ...(bank ? { bank } : {}),
               nowMs: clock.nowMs(),
             }),
             201,

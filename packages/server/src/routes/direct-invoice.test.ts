@@ -41,6 +41,7 @@ interface Body {
   installments: unknown[];
   open: Array<{ invoice: { buyerName: string } }>;
   borrowing: unknown[];
+  path: string;
   applicationRef: string;
   applicantRef: string;
 }
@@ -106,19 +107,33 @@ const send = (did: string, id: string, body: object) =>
   });
 const accept = (did: string, id: string) =>
   call(did, "POST", `/direct-loans/${id}/accept`, { accept: true });
-const fund = (did: string, id: string, amount: number) =>
-  call(did, "POST", `/direct-loans/${id}/fund`, {
+const fund = async (did: string, id: string, amount: number) => {
+  await call(did, "POST", "/identity/demo", {});
+  return call(did, "POST", `/direct-loans/${id}/fund`, {
     amount,
     riskAccepted: true,
   });
-
+};
+/** The buyer opens the seller's link and confirms the invoice. */
+async function confirmed(id: string, owner = OWNER) {
+  const [, link] = await call(owner, "GET", `/direct-loans/${id}/buyer-link`);
+  const token = new URL(link.path as string, "http://app").searchParams.get(
+    "kode",
+  );
+  await call("did:privy:buyer", "POST", `/buyer-invoices/${id}/answer`, {
+    token,
+    agree: true,
+  });
+}
 /** A scored invoice request, listed for lenders. */
 async function listed() {
   const made = await request();
   const [status] = await send(OWNER, made.id, await proofs(made.binding));
   expect(status).toBe(200);
-  const [, loan] = await accept(OWNER, made.id);
-  return { ...made, loan };
+  await accept(OWNER, made.id);
+  await confirmed(made.id);
+  const [, overviewNow] = await call(OWNER, "GET", "/direct-loans");
+  return { ...made, loan: overviewNow.borrowing[0] as unknown as Body };
 }
 
 const overview = async (did: string) =>

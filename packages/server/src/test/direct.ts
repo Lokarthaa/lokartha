@@ -166,6 +166,12 @@ export async function proveIncome(
   });
 }
 
+/** Marks `did` as identity-checked, as the demo KTP button does. */
+export async function demoIdentity(t: TestApp, did: string): Promise<void> {
+  const response = await t.call(did, "POST", "/identity/demo", {});
+  if (response.status !== 201) throw new Error("demo identity failed");
+}
+
 /** Puts spendable money in a wallet, as a settled top-up would. */
 export async function giveMoney(t: TestApp, did: string, amount: number) {
   await t.admin
