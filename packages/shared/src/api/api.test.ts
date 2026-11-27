@@ -79,6 +79,7 @@ describe("API_ERROR_CODES", () => {
     expect(codes.RECOVERY_PENDING).toEqual([409]);
     expect(codes.POOL_NOT_READY).toEqual([409]);
     expect(codes.SIM_CLOCK_DISABLED).toEqual([404]);
+    expect(codes.SCENARIO_DISABLED).toEqual([404]);
   });
 
   it("parses an error body by code and refuses an unknown code", () => {

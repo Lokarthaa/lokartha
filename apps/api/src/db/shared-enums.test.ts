@@ -1,5 +1,6 @@
 import {
   ALL_NOTIFICATION_KINDS,
+  APPLICATION_STATUSES,
   CHANGE_KINDS,
   CHANGE_STATUSES,
   COLLECTION_STAGES,
@@ -8,6 +9,8 @@ import {
   POOL_PAUSE_ACTIONS,
   POOL_PAUSE_SCOPES,
   POOL_PAUSE_STATUSES,
+  RECONCILIATION_ALARM_KINDS,
+  RECONCILIATION_RUN_STATUSES,
   RECOVERY_STATUSES,
   REPAYMENT_SOURCES,
   REPAYMENT_STATUSES,
@@ -19,6 +22,7 @@ import * as schema from "./schema";
 /** The shared API schemas hold their own copies of the database's enums: they must not drift. */
 describe("the shared API enums", () => {
   it.each([
+    ["APPLICATION_STATUSES", APPLICATION_STATUSES, schema.APPLICATION_STATUSES],
     ["REPAYMENT_SOURCES", REPAYMENT_SOURCES, schema.REPAYMENT_SOURCES],
     ["REPAYMENT_STATUSES", REPAYMENT_STATUSES, schema.REPAYMENT_STATUSES],
     ["COLLECTION_STAGES", COLLECTION_STAGES, schema.COLLECTION_STAGES],
@@ -40,6 +44,16 @@ describe("the shared API enums", () => {
     ["POOL_PAUSE_SCOPES", POOL_PAUSE_SCOPES, schema.POOL_PAUSE_SCOPES],
     ["POOL_PAUSE_ACTIONS", POOL_PAUSE_ACTIONS, schema.POOL_PAUSE_ACTIONS],
     ["POOL_PAUSE_STATUSES", POOL_PAUSE_STATUSES, schema.POOL_PAUSE_STATUSES],
+    [
+      "RECONCILIATION_RUN_STATUSES",
+      RECONCILIATION_RUN_STATUSES,
+      schema.RECONCILIATION_RUN_STATUSES,
+    ],
+    [
+      "RECONCILIATION_ALARM_KINDS",
+      RECONCILIATION_ALARM_KINDS,
+      schema.RECONCILIATION_ALARM_KINDS,
+    ],
   ] as const)(
     "%s equals the database's list, in order",
     (_name, shared, db) => {

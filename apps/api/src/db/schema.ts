@@ -8,6 +8,7 @@ import {
   index,
   integer,
   jsonb,
+  numeric,
   pgTable,
   text,
   timestamp,
@@ -1136,6 +1137,10 @@ export const fiatDeposits = pgTable(
     settleJobId: uuid("settle_job_id").references(() => relayerJobs.id),
     settledAt: timestamp("settled_at", { withTimezone: true }),
     createdAt: createdAt(),
+    /** When it was recorded by the app's clock (the simulated one, when the app runs it): what "held for a simulated day" counts from. Never changes. */
+    recordedSimAt: timestamp("recorded_sim_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
   },
   (t) => [
     check(
@@ -1240,6 +1245,7 @@ export const POOL_NOTIFICATION_KINDS = [
   "recovery_cancelled",
   "pool_paused",
   "pool_unpaused",
+  "reconciliation_alarm",
 ] as const;
 
 /** Every kind a notification can have, loan and pool. */
@@ -1625,6 +1631,8 @@ export const poolPauseEvents = pgTable(
       .notNull()
       .references(() => users.id),
     confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+    /** When the confirmation was recorded, by the database's clock: the one timeline every kind of event of a pool is ordered on (`confirmed_at` is the app's clock, which the simulation moves). */
+    recordedAt: timestamp("recorded_at", { withTimezone: true }),
     /** The chain's latest block time when the call was prepared: a transaction mined well before it is not this call's. */
     preparedAtChain: timestamp("prepared_at_chain", { withTimezone: true }),
     createdAt: createdAt(),
@@ -1652,6 +1660,116 @@ export const poolPauseEvents = pgTable(
       t.koperasiId,
       t.action,
       t.status,
+    ),
+  ],
+);
+
+export const RECONCILIATION_RUN_STATUSES = ["ok", "mismatch"] as const;
+export const RECONCILIATION_ALARM_KINDS = [
+  "escrow_mismatch",
+  "deposit_held",
+  "qris_gap",
+] as const;
+
+/**
+ * One koperasi's reconciliation for one simulated day: the pool's token
+ * balance (`pool_units`, read at one block) and the tokens still on their way
+ * to be burned (`in_flight_units`) against the escrow account
+ * (`escrow_units`, the ledger's Rupiah times 100), the deposits held back and
+ * the QRIS split not matched by repayments. Every amount in units is exact
+ * (100 per Rupiah); `difference_units` is escrow less pool and in flight, and
+ * `qris_gap_units` the day's splits less what the pool got and what was given
+ * back. Running a day again updates its row: only the figures, the status and
+ * the time of the update change.
+ */
+export const reconciliationRuns = pgTable(
+  "reconciliation_runs",
+  {
+    id: id(),
+    koperasiId: uuid("koperasi_id")
+      .notNull()
+      .references(() => koperasi.id),
+    simDay: date("sim_day", { mode: "string" }).notNull(),
+    status: text("status").notNull(),
+    poolUnits: numeric("pool_units", { precision: 40, scale: 0 }).notNull(),
+    inFlightUnits: numeric("in_flight_units", {
+      precision: 40,
+      scale: 0,
+    }).notNull(),
+    escrowUnits: numeric("escrow_units", {
+      precision: 40,
+      scale: 0,
+    }).notNull(),
+    differenceUnits: numeric("difference_units", {
+      precision: 40,
+      scale: 0,
+    }).notNull(),
+    heldDeposits: integer("held_deposits").notNull(),
+    qrisGapUnits: numeric("qris_gap_units", {
+      precision: 40,
+      scale: 0,
+    }).notNull(),
+    // Ids, counts and the block read: no names or personal data.
+    details: jsonb("details").notNull(),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    unique("reconciliation_runs_koperasi_day_key").on(t.koperasiId, t.simDay),
+    check(
+      "reconciliation_runs_status_check",
+      inList("status", RECONCILIATION_RUN_STATUSES),
+    ),
+    check(
+      "reconciliation_runs_amounts_check",
+      sql`${t.poolUnits} >= 0 and ${t.inFlightUnits} >= 0 and ${t.escrowUnits} >= 0 and ${t.heldDeposits} >= 0`,
+    ),
+  ],
+);
+
+/**
+ * A finding of a reconciliation run, open until resolved: by a later run that
+ * finds it gone (`resolved_by` null, note `auto`) or by an admin, who leaves a
+ * note. At most one alarm is open per koperasi, kind and `dedupe_key` (the
+ * deposit's id, the simulated day, or `escrow`), so running again does not
+ * open it twice. `amount` is Rupiah.
+ */
+export const reconciliationAlarms = pgTable(
+  "reconciliation_alarms",
+  {
+    id: id(),
+    koperasiId: uuid("koperasi_id")
+      .notNull()
+      .references(() => koperasi.id),
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => reconciliationRuns.id),
+    kind: text("kind").notNull(),
+    dedupeKey: text("dedupe_key").notNull(),
+    amount: bigint("amount", { mode: "number" }).notNull(),
+    details: jsonb("details").notNull(),
+    openedAt: timestamp("opened_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    resolvedBy: uuid("resolved_by").references(() => users.id),
+    note: text("note"),
+  },
+  (t) => [
+    uniqueIndex("reconciliation_alarms_open_key")
+      .on(t.koperasiId, t.kind, t.dedupeKey)
+      .where(sql`${t.resolvedAt} is null`),
+    index("reconciliation_alarms_koperasi_idx").on(t.koperasiId, t.openedAt),
+    check(
+      "reconciliation_alarms_kind_check",
+      inList("kind", RECONCILIATION_ALARM_KINDS),
+    ),
+    check("reconciliation_alarms_amount_check", sql`${t.amount} >= 0`),
+    check(
+      "reconciliation_alarms_resolved_check",
+      sql`(${t.resolvedAt} is null) = (${t.note} is null) and (${t.resolvedAt} is not null or ${t.resolvedBy} is null)`,
     ),
   ],
 );

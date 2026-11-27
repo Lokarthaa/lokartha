@@ -1,5 +1,6 @@
 import { isAddress, zeroAddress } from "viem";
 import { z } from "zod";
+import { MAX_APR_BPS } from "../economics";
 import { SigningState } from "./common";
 
 export const CHANGE_KINDS = [
@@ -29,7 +30,6 @@ export const CHANGE_PAGE = 100;
  * The contract's bounds of a pool parameter (`Limits`): a change outside them
  * would be refused by the governance, so the API refuses it first (400).
  */
-const MAX_APR_BPS = 3600;
 const MIN_WITHDRAW_DELAY_S = 300;
 const MIN_MAX_OVERRIDE_BPS = 10_000;
 const MAX_MAX_LOAN_BPS = 10_000;

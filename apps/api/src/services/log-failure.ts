@@ -4,7 +4,7 @@ const MESSAGE_LIMIT = 300;
 
 /** What a failure is about: the kind of record and its id. */
 export interface FailureSubject {
-  kind: "loan" | "withdrawal" | "change" | "recovery";
+  kind: "loan" | "withdrawal" | "change" | "recovery" | "koperasi";
   id: string;
 }
 

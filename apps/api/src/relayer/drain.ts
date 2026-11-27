@@ -16,8 +16,6 @@ import type { Sql } from "postgres";
 import {
   type Address,
   BaseError,
-  ContractFunctionRevertedError,
-  ContractFunctionZeroDataError,
   encodeFunctionData,
   type Hex,
   keccak256,
@@ -27,6 +25,7 @@ import {
 } from "viem";
 import type { ChainClients, SenderWallet } from "../chain/clients";
 import { SENDERS, type Sender } from "../chain/config";
+import { revertName } from "../chain/revert";
 import type { Clock } from "../clock";
 import type { Db } from "../db/client";
 import { rowsOf } from "../db/rows";
@@ -116,24 +115,6 @@ class MissingGasLimit extends Error {
 
 const isSender = (value: string): value is Sender =>
   (SENDERS as readonly string[]).includes(value);
-
-/**
- * The contract error name when `error` is a revert, so it is never retried.
- * Anything else (transport, timeout, node errors) is undefined and retried.
- */
-function revertName(error: unknown): string | undefined {
-  if (!(error instanceof BaseError)) return undefined;
-  const reverted = error.walk(
-    (e) => e instanceof ContractFunctionRevertedError,
-  );
-  if (reverted instanceof ContractFunctionRevertedError) {
-    return reverted.data?.errorName ?? "UnknownRevert";
-  }
-  if (error.walk((e) => e instanceof ContractFunctionZeroDataError)) {
-    return "NoContractCode";
-  }
-  return undefined;
-}
 
 /** The node already has this very transaction. */
 const ALREADY_KNOWN = /already known|already imported|known transaction/i;

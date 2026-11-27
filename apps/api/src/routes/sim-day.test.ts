@@ -211,6 +211,9 @@ describe.skipIf(skip)(
         casesUpdated: 1,
         notificationsWritten: 0,
         failed: [],
+        reconciled: 1,
+        alarmsOpened: 0,
+        reconcileFailed: [],
       });
 
       const [sales] = await salesOf(applied);
@@ -278,6 +281,9 @@ describe.skipIf(skip)(
         casesUpdated: 1,
         notificationsWritten: 0,
         failed: [],
+        reconciled: 1,
+        alarmsOpened: 0,
+        reconcileFailed: [],
       });
     });
 
@@ -311,6 +317,9 @@ describe.skipIf(skip)(
         casesUpdated: 0,
         notificationsWritten: 0,
         failed: [],
+        reconciled: 1,
+        alarmsOpened: 0,
+        reconcileFailed: [],
       });
       expect(await repaymentsOf(applied)).toHaveLength(1);
       const days = await salesOf(applied);
@@ -359,6 +368,9 @@ describe.skipIf(skip)(
         casesUpdated: 0,
         notificationsWritten: 0,
         failed: [],
+        reconciled: 1,
+        alarmsOpened: 0,
+        reconcileFailed: [],
       });
       expect(await count()).toEqual(before);
     });
@@ -413,6 +425,9 @@ describe.skipIf(skip)(
         casesUpdated: 1,
         notificationsWritten: 1,
         failed: [],
+        reconciled: 1,
+        alarmsOpened: 0,
+        reconcileFailed: [],
       });
       expect(sales?.split).toBe(0);
       expect(await repaymentsOf(applied)).toHaveLength(0);
@@ -456,6 +471,9 @@ describe.skipIf(skip)(
         casesUpdated: 0,
         notificationsWritten: 0,
         failed: [],
+        reconciled: 1,
+        alarmsOpened: 0,
+        reconcileFailed: [],
       });
       const rows = await repaymentsOf(applied);
       expect(rows.map((row) => row.status).sort()).toEqual([
@@ -582,7 +600,10 @@ describe.skipIf(skip)(
         refunded: 0,
         failed: [],
       });
-      expect(warn).not.toHaveBeenCalled();
+      // The only failure is the koperasi's own reconciliation, which reads the chain.
+      expect(warn.mock.calls.map(([event]) => event)).toEqual([
+        "reconcile_failed",
+      ]);
     });
 
     it("finds a rejected split on a repaid loan even when an earlier split of its day was refunded", async () => {
@@ -778,6 +799,9 @@ describe.skipIf(skip)(
         casesUpdated: 0,
         notificationsWritten: 0,
         failed: [applied.applicationId],
+        reconciled: 0,
+        alarmsOpened: 0,
+        reconcileFailed: [applied.koperasiId],
       });
       expect(warn).toHaveBeenCalledWith("sim_day_loan_failed", {
         subjectKind: "loan",
@@ -827,10 +851,12 @@ describe.skipIf(skip)(
         ),
       });
       const logged = warn.mock.calls.map(([, fields]) => fields);
-      // Each run logs the sales and the collection case of the loan.
+      // Each run logs the sales and the collection case of the loan, and the koperasi's reconciliation.
       expect(logged).toEqual([
         expect.objectContaining({ message: "HTTP request failed." }),
         expect.objectContaining({ message: "HTTP request failed." }),
+        expect.objectContaining({ message: "HTTP request failed." }),
+        expect.objectContaining({ message: "connection lost" }),
         expect.objectContaining({ message: "connection lost" }),
         expect.objectContaining({ message: "connection lost" }),
       ]);
@@ -1002,7 +1028,7 @@ describe.skipIf(skip)(
         .insert(qrisSales)
         .values({
           applicationId: applied.applicationId,
-          simDay: "2030-01-01",
+          simDay: "2026-01-01",
           gross: 1_000,
           split: 0,
           income: 1_000,

@@ -11,18 +11,13 @@ import {
   expect,
   it,
 } from "vitest";
-import { fixedClock } from "../clock";
 import { auditLog, fiatLedger, relayerJobs } from "../db/schema";
 import { assertLedgerConsistent } from "../fiat/ledger";
-import { drain } from "../relayer/drain";
-import { createHandlerRegistry } from "../relayer/handlers";
-import { registerJobHandlers } from "../relayer/register";
 import { ADMIN_DID } from "../test/app";
 import { type TestChain, testChain } from "../test/chain";
 import {
   type Applied,
   createLoanFlow,
-  FLOW_NOW_MS,
   json,
   type LoanFlow,
 } from "../test/loan-flow";
@@ -92,27 +87,6 @@ describe.skipIf(skip)("admin relayer controls", () => {
       .from(relayerJobs)
       .where(eq(relayerJobs.kind, kind))
       .orderBy(desc(relayerJobs.createdAt));
-
-  /** Drains until `stopAfter` is handled: the jobs that follow it stay queued. */
-  function drainUntil(stopAfter: string): ReturnType<typeof drain> {
-    const handlers = createHandlerRegistry();
-    registerJobHandlers(handlers, chain.deployments, fixedClock(FLOW_NOW_MS));
-    const stop = new AbortController();
-    const inner = handlers.get(stopAfter as never);
-    if (!inner) throw new Error(`no handler for ${stopAfter}`);
-    handlers.set(stopAfter as never, async (tx, job, receipt) => {
-      await inner(tx, job, receipt);
-      stop.abort();
-    });
-    return drain({
-      db: flow.t.db,
-      clients: flow.clients,
-      clock: fixedClock(FLOW_NOW_MS),
-      handlers,
-      signal: stop.signal,
-      receiptPollMs: 50,
-    });
-  }
 
   describe("GET /admin/relayer-jobs", () => {
     it("lists jobs for an admin, filtered, without arguments or receipts", async () => {
@@ -339,7 +313,7 @@ describe.skipIf(skip)("admin relayer controls", () => {
       const { applied, principal } = await flow.approvedLoan("adm-burn");
       expect((await agree(applied)).status).toBe(202);
       // Everything up to the disbursement; the burn is left queued.
-      await drainUntil("disburse");
+      await flow.drainUntil("disburse");
       expect(await flow.dbStatus(applied)).toBe("active");
       const [burn] = await jobsOf("burnFrom");
       expect(burn?.status).toBe("queued");

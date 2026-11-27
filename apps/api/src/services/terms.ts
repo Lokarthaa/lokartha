@@ -4,6 +4,7 @@ import {
   installmentSchedule,
   koperasiPoolAbi,
   loanTotals,
+  MAX_BPS,
   poolGovernanceAbi,
   toUnits,
 } from "@lokartha/shared";
@@ -33,8 +34,6 @@ import { requireAllConsents } from "./consents";
 /** The payment clause the borrower agrees to, word for word. */
 export const TERMS_CLAUSE =
   "Semua pembayaran wajib lewat potongan QRIS atau VA escrow koperasi.";
-
-const BPS = 10_000;
 
 export interface ScheduleItem {
   week: number;
@@ -115,7 +114,7 @@ const effectiveBps = (
 ): number =>
   Math.round(
     effectiveAnnualRate({ principal: principalUnits, installment, termWeeks }) *
-      BPS,
+      MAX_BPS,
   );
 
 /** The terms the borrower confirmed, as they were shown (the schedule is the stored one). */
@@ -274,8 +273,11 @@ export async function assertCanDisburse(
   if (idleCash < principalUnits) {
     throw new ApiError(409, "POOL_CASH_INSUFFICIENT");
   }
-  // The pool's own comparison, both sides scaled by BPS.
-  if (principalUnits * BigInt(BPS) > poolValue * BigInt(params.maxLoanBps)) {
+  // The pool's own comparison, both sides scaled by MAX_BPS.
+  if (
+    principalUnits * BigInt(MAX_BPS) >
+    poolValue * BigInt(params.maxLoanBps)
+  ) {
     throw new ApiError(409, "LOAN_EXCEEDS_POOL_SHARE");
   }
 }

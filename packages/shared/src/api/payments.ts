@@ -10,6 +10,10 @@ export const REPAYMENT_STATUSES = ["minting", "settled", "rejected"] as const;
 export const MIN_REPAYMENT = 1;
 export const MAX_REPAYMENT = 1_000_000_000_000;
 
+/** The smallest and largest cash deposit to a koperasi's virtual account, in whole Rupiah. */
+export const MIN_DEPOSIT = 1;
+export const MAX_DEPOSIT = 1_000_000_000_000;
+
 /** The body of `POST /loans/:applicationId/payments`. */
 export const PaymentBody = z.strictObject({
   amount: z.number().int().min(MIN_REPAYMENT).max(MAX_REPAYMENT),

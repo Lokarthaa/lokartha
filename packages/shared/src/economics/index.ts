@@ -4,6 +4,9 @@ export {
   type LoanState,
   type LoanTotals,
   loanTotals,
+  MAX_APR_BPS,
+  MAX_WEEKS,
+  MIN_WEEKS,
   mulDiv,
   type RepaymentSplit,
   type Rounding,
@@ -17,6 +20,7 @@ export {
   nominalAnnualRate,
 } from "./apr";
 export {
+  MAX_BPS,
   type PoolYield,
   type PoolYieldInput,
   projectPoolYield,

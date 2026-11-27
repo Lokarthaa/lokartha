@@ -46,3 +46,12 @@ export function fromUnits(u: bigint): number {
   }
   return Number(rp);
 }
+
+/**
+ * Whole Rupiah of `units`, rounded down (towards minus infinity, so also for a
+ * negative amount). Unlike {@link fromUnits} it accepts any amount of units.
+ */
+export function floorRupiah(units: bigint): number {
+  const whole = units / UNITS_PER_RUPIAH;
+  return Number(units % UNITS_PER_RUPIAH < 0n ? whole - 1n : whole);
+}

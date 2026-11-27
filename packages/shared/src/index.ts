@@ -22,6 +22,10 @@ export {
   type LoanState,
   type LoanTotals,
   loanTotals,
+  MAX_APR_BPS,
+  MAX_BPS,
+  MAX_WEEKS,
+  MIN_WEEKS,
   mulDiv,
   nominalAnnualRate,
   type PoolYield,
@@ -108,7 +112,14 @@ export {
   scoreIcs,
   toIcsInput,
 } from "./ics";
-export { fromUnits, isoDate, rupiah, toUnits, UNITS_PER_RUPIAH } from "./money";
+export {
+  floorRupiah,
+  fromUnits,
+  isoDate,
+  rupiah,
+  toUnits,
+  UNITS_PER_RUPIAH,
+} from "./money";
 export {
   generatePersona,
   mulberry32,

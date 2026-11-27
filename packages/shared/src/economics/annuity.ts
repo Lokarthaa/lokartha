@@ -9,9 +9,10 @@ const WAD = 10n ** 18n;
 const BPS_TIMES_WEEKS_PER_YEAR = 520_000n;
 /** Installments round up to whole Rupiah (100 token units). */
 const RUPIAH = 100n;
-const MIN_WEEKS = 2;
-const MAX_WEEKS = 12;
-const MAX_APR_BPS = 3600;
+/** The contract's bounds of a loan's term and APR (`Limits`). */
+export const MIN_WEEKS = 2;
+export const MAX_WEEKS = 12;
+export const MAX_APR_BPS = 3600;
 const MAX_UINT8 = 255;
 const SECONDS_PER_DAY = 86_400n;
 const SECONDS_PER_WEEK = 7n * SECONDS_PER_DAY;

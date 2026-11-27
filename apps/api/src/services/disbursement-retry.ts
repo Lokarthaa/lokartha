@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Address, PublicClient } from "viem";
 import type { Sender } from "../chain/config";
 import type { Clock } from "../clock";
@@ -120,7 +120,13 @@ export async function retryDisbursement(
         .select({ id: fiatLedger.id })
         .from(fiatLedger)
         .innerJoin(relayerJobs, eq(relayerJobs.id, fiatLedger.relayerJobId))
-        .where(eq(relayerJobs.applicationId, application.id))
+        .where(
+          and(
+            eq(relayerJobs.applicationId, application.id),
+            // A later QRIS split books its own rows on the same application.
+            inArray(fiatLedger.kind, ["disbursement", "disbursement_escrow"]),
+          ),
+        )
         .limit(1);
       if (credited) throw new ApiError(409, "INVALID_STATUS");
     }

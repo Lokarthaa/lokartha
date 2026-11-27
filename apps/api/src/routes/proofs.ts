@@ -1,4 +1,4 @@
-import { DevProofVerifier, IdebReport } from "@lokartha/shared";
+import { DevProofVerifier, IdebReport, ProofBinding } from "@lokartha/shared";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -23,7 +23,7 @@ const ProofBody = z.strictObject({
   month: z.string().max(32).optional(),
 });
 
-/** Proof intake and iDeb file upload, for the borrower who owns the application. */
+/** Proof intake, iDeb file upload and the references a proof must carry, for the borrower who owns the application. */
 export function proofRoutes(deps: {
   config: ApiConfig;
   clock: Clock;
@@ -52,6 +52,16 @@ export function proofRoutes(deps: {
   }
 
   return new Hono<AppEnv>()
+    .get("/applications/:id/proof-binding", limitBody(), limiter, async (c) => {
+      const application = await requireBorrowerOf(c, c.req.param("id"));
+      const borrower = await borrowerOf(c.var.db, application);
+      return c.json(
+        ProofBinding.parse({
+          applicationRef: application.applicationRef,
+          applicantRef: borrower.applicantRef,
+        }),
+      );
+    })
     .post(
       "/applications/:id/proofs",
       limitBody(PROOF_BODY_LIMIT_BYTES),

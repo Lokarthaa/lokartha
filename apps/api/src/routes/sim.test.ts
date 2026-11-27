@@ -131,6 +131,9 @@ describe("POST /admin/sim/advance", () => {
       casesUpdated: 0,
       notificationsWritten: 0,
       failed: [],
+      reconciled: 0,
+      alarmsOpened: 0,
+      reconcileFailed: [],
     });
     const rows = await t.db
       .select()
@@ -146,6 +149,9 @@ describe("POST /admin/sim/advance", () => {
       casesUpdated: 0,
       notificationsWritten: 0,
       failed: [],
+      reconciled: 0,
+      alarmsOpened: 0,
+      reconcileFailed: [],
     });
   });
 
@@ -181,6 +187,9 @@ describe("POST /admin/sim/advance", () => {
       casesUpdated: 0,
       notificationsWritten: 0,
       failed: [],
+      reconciled: 0,
+      alarmsOpened: 0,
+      reconcileFailed: [],
     });
     const advances = await t.db
       .select()

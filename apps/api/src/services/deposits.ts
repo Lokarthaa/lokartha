@@ -10,9 +10,6 @@ import type { JobHandler } from "../relayer/handlers";
 import { enqueue } from "../relayer/jobs";
 import { audit } from "./audit";
 
-export const MIN_DEPOSIT = 1;
-export const MAX_DEPOSIT = 1_000_000_000_000;
-
 export interface RecordedDeposit {
   id: string;
   koperasiId: string;
@@ -29,7 +26,14 @@ export interface RecordedDeposit {
  */
 export async function recordDeposit(
   db: Db,
-  input: { koperasiId: string; userId: string; amount: number; ref: string },
+  input: {
+    koperasiId: string;
+    userId: string;
+    amount: number;
+    ref: string;
+    /** Now by the app's clock, which is the simulated one when the app runs it. */
+    at: Date;
+  },
 ): Promise<RecordedDeposit> {
   try {
     return await db.transaction(async (tx) => {
@@ -40,6 +44,7 @@ export async function recordDeposit(
           amount: input.amount,
           ref: input.ref,
           recordedBy: input.userId,
+          recordedSimAt: input.at,
         })
         .returning({
           id: fiatDeposits.id,

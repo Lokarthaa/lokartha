@@ -1,4 +1,5 @@
 import {
+  floorRupiah,
   fromUnits,
   koperasiPoolAbi,
   type LoanRead,
@@ -6,7 +7,6 @@ import {
   PaymentBody,
   PaymentQueued,
   PaymentView,
-  UNITS_PER_RUPIAH,
   Uuid,
 } from "@lokartha/shared";
 import { desc, eq } from "drizzle-orm";
@@ -21,6 +21,7 @@ import {
   STAFF_ROLES,
 } from "../auth/guards";
 import { loanIdOf } from "../chain/ids";
+import { disbursedStatusOf } from "../chain/loan-status";
 import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
 import type { Db } from "../db/client";
@@ -47,17 +48,6 @@ const DISBURSED = [
   "written_off",
 ] as const;
 
-/** The pool's `LoanStatus` of a disbursed loan, by its value on chain. */
-const CHAIN_STATUS_NAMES: Readonly<Record<number, ChainLoanStatus>> = {
-  6: "Active",
-  7: "Restructured",
-  8: "Repaid",
-  9: "Defaulted",
-  10: "WrittenOff",
-};
-type ChainLoanStatus = LoanRead["status"];
-
-const floorRupiah = (u: bigint): number => Number(u / UNITS_PER_RUPIAH);
 /** The UTC date `YYYY-MM-DD` of a day count since the epoch. */
 const isoDate = (days: number): string =>
   new Date(days * DAY_MS).toISOString().slice(0, 10);
@@ -199,7 +189,7 @@ async function readLoan(
     functionName: "daysPastDue",
     args: [loanId],
   });
-  const status = CHAIN_STATUS_NAMES[loan.status];
+  const status = disbursedStatusOf(loan.status);
   if (!status) throw new ApiError(409, "INVALID_STATUS");
   const remaining = loan.principal - loan.principalRepaid - loan.writtenDown;
 

@@ -137,6 +137,8 @@ export const POOL_MESSAGES: Record<PoolNotificationKind, string> = {
   pool_paused:
     "Pool koperasi dijeda. Pengajuan, persetujuan, pencairan, dan penarikan baru ditahan; pembayaran tetap berjalan.",
   pool_unpaused: "Jeda pool koperasi dicabut. Layanan berjalan seperti biasa.",
+  reconciliation_alarm:
+    "Pencocokan harian menemukan selisih pada pool koperasi. Tim Lokartha sedang memeriksa.",
 };
 
 /** The active officers, managers and supervisors of a koperasi: everyone who signs for it. */
@@ -168,6 +170,8 @@ export interface PoolNotice {
   simDay: string;
   /** Who is told, when not every current signer: the users, as ids. */
   recipients?: readonly string[];
+  /** What the notice says, when it is not the kind's own message. Plain Indonesian, no names. */
+  message?: string;
   payload: {
     /** When the pool lets it run, as an ISO time. */
     executableAt?: string;
@@ -197,7 +201,7 @@ export async function notifyPoolSigners(
     kind: notice.kind,
     ...(executableAt === undefined ? {} : { executableAt }),
     ...(amount === undefined ? {} : { amount }),
-    message: POOL_MESSAGES[notice.kind],
+    message: notice.message ?? POOL_MESSAGES[notice.kind],
   };
   const written = await tx
     .insert(notificationsOutbox)

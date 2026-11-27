@@ -10,6 +10,9 @@ export const Rupiah = z.number().int().nonnegative();
 /** An exact amount in token units (100 per Rupiah), as a decimal string. */
 export const Units = z.string().regex(/^\d+$/);
 
+/** An exact amount in token units that may be negative, as a decimal string. */
+export const SignedUnits = z.string().regex(/^-?\d+$/);
+
 /** The body of every signature the API takes: the nonce it prepared and the wallet's signature. */
 export const SignedBody = z.strictObject({
   nonce: z.string().max(80),

@@ -1,6 +1,8 @@
 import { loanTotals } from "./annuity";
 
-const BPS = 10_000n;
+/** Basis points in a whole (100%). */
+export const MAX_BPS = 10_000;
+const BPS = BigInt(MAX_BPS);
 
 export interface PoolYieldInput {
   /** Pool value in token units. */
@@ -21,8 +23,8 @@ export interface PoolYield {
 }
 
 function assertBps(name: string, value: number): void {
-  if (!Number.isInteger(value) || value < 0 || value > 10_000) {
-    throw new RangeError(`${name} must be an integer from 0 to 10000`);
+  if (!Number.isInteger(value) || value < 0 || value > MAX_BPS) {
+    throw new RangeError(`${name} must be an integer from 0 to ${MAX_BPS}`);
   }
 }
 

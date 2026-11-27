@@ -433,6 +433,7 @@ export async function confirmPause(
           status: "confirmed",
           txHash: hash,
           confirmedAt: new Date(clock.nowMs()),
+          recordedAt: sql`now()`,
         })
         .where(
           and(

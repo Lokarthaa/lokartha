@@ -26,6 +26,7 @@ export const POOL_NOTIFICATION_KINDS = [
   "recovery_cancelled",
   "pool_paused",
   "pool_unpaused",
+  "reconciliation_alarm",
 ] as const;
 
 /** Every kind a notification can have, loan and pool. */

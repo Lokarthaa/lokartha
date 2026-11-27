@@ -29,10 +29,14 @@ import { membershipRoutes } from "./routes/memberships";
 import { notificationRoutes } from "./routes/notifications";
 import { pauseRoutes } from "./routes/pause";
 import { poolRoutes } from "./routes/pool";
+import { poolsRoutes } from "./routes/pools";
 import { proofRoutes } from "./routes/proofs";
+import { reconciliationRoutes } from "./routes/reconciliation";
 import { recoveryRoutes } from "./routes/recovery";
 import { relayerJobRoutes } from "./routes/relayer-jobs";
+import { scenarioDisabledRoutes, scenarioRoutes } from "./routes/scenarios";
 import { simDisabledRoutes, simRoutes } from "./routes/sim";
+import { simulatorRoutes } from "./routes/simulator";
 import { termsRoutes } from "./routes/terms";
 import { walletRoutes } from "./routes/wallet";
 import { withdrawalRoutes } from "./routes/withdrawals";
@@ -122,7 +126,16 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route("/", recoveryRoutes({ ...deps, client: publicClient }));
   app.route("/", pauseRoutes({ ...deps, client: publicClient }));
   app.route("/", poolRoutes({ ...deps, client: publicClient }));
+  app.route("/", poolsRoutes({ ...deps, client: publicClient }));
   app.route("/", adminRoutes({ ...deps, client: publicClient }));
+  app.route("/", reconciliationRoutes({ ...deps, client: publicClient }));
+  app.route("/", simulatorRoutes(deps));
+  app.route(
+    "/",
+    deps.simClock
+      ? scenarioRoutes({ ...deps, client: publicClient })
+      : scenarioDisabledRoutes(),
+  );
   app.route(
     "/",
     deps.simClock
