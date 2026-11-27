@@ -2,15 +2,20 @@ import {
   addDays,
   buildSchedule,
   DIRECT_RULES,
-  type DirectRejectReason,
   type DirectScore,
+  externalCheckOf,
   GRADE_APR_BPS,
+  type IdebReport,
+  type InvoiceScore,
   type ProofVerifier,
   RuleBasedExtractor,
   SEGMENT_PARAMS,
   scoreDirect,
+  scoreInvoice,
+  verifyInvoiceProof,
 } from "@lokartha/shared";
-import { and, asc, desc, eq, inArray, isNotNull, ne } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
+import type { Address } from "viem";
 import type { ApiConfig } from "../config";
 import { decryptJson, hmacHex } from "../crypto";
 import type { Db } from "../db/client";
@@ -20,6 +25,7 @@ import {
   directContributions,
   directIdentities,
   directInstallments,
+  directInvoices,
   directLoans,
   walletEntries,
 } from "../db/schema";
@@ -30,13 +36,27 @@ import { credit, debit, lockWallet, walletBalance } from "./wallet";
 const LIST_LIMIT = 50;
 /** The smallest share a lender may add, unless it completes the loan. */
 export const MIN_CONTRIBUTION = 100_000;
+/**
+ * ASSUMPTION: an invoice takes money until this many days before it is due, so a
+ * lender is never asked to fund something about to be paid.
+ */
+export const INVOICE_CLOSES_DAYS = 7;
 
+type InvoiceRow = typeof directInvoices.$inferSelect;
 type LoanRow = typeof directLoans.$inferSelect;
 type InstallmentRow = typeof directInstallments.$inferSelect;
 type ContributionRow = typeof directContributions.$inferSelect;
 
 export interface DirectLoanView {
   id: string;
+  product: string;
+  /** Null for a cash-flow loan, and before an invoice has been checked. */
+  invoice: {
+    buyerName: string;
+    amount: number;
+    dueDate: string;
+    buyerPayments: number;
+  } | null;
   status: string;
   businessName: string;
   purpose: string;
@@ -80,10 +100,21 @@ const daysBetween = (from: string, to: string): number =>
       86_400_000,
   );
 
+/** Weekly installments, or for an invoice everything on its due date. */
 function scheduleOf(
   loan: Pick<LoanRow, "principal" | "aprBps" | "tenorDays">,
   startDate: string,
+  invoice?: Pick<InvoiceRow, "dueDate">,
 ) {
+  if (invoice) {
+    return buildSchedule({
+      principal: loan.principal,
+      aprBps: loan.aprBps,
+      tenorDays: Math.max(0, daysBetween(startDate, invoice.dueDate)),
+      repayment: "bullet",
+      startDate,
+    });
+  }
   return buildSchedule({
     principal: loan.principal,
     aprBps: loan.aprBps,
@@ -103,6 +134,7 @@ function view(
   received: number,
   viewerId: string,
   today: string,
+  invoice: InvoiceRow | undefined,
 ): DirectLoanView {
   const installments = rows.map((row) => ({
     seq: row.seq,
@@ -116,7 +148,7 @@ function view(
         : ("due" as const),
   }));
   // Before funding there is no schedule yet: quote the one it would get today.
-  const priced = rows.length > 0 ? rows : scheduleOf(loan, today);
+  const priced = rows.length > 0 ? rows : scheduleOf(loan, today, invoice);
   const totalDue = priced.reduce(
     (total, row) => total + row.principal + row.interest,
     0,
@@ -136,12 +168,25 @@ function view(
       : 0;
   return {
     id: loan.id,
+    product: loan.product,
+    invoice: invoice
+      ? {
+          buyerName: invoice.buyerName,
+          amount: invoice.amount,
+          dueDate: invoice.dueDate,
+          buyerPayments: invoice.buyerPayments,
+        }
+      : null,
     status: loan.status,
     businessName: loan.businessName,
     purpose: loan.purpose,
     amount: loan.principal,
     aprBps: loan.aprBps,
-    tenorDays: loan.tenorDays,
+    // A listed invoice loses a day of term every day it waits for money.
+    tenorDays:
+      invoice && loan.status === "open"
+        ? Math.max(0, daysBetween(today, invoice.dueDate))
+        : loan.tenorDays,
     totalDue,
     outstanding,
     monthlyIncome: loan.monthlyIncome,
@@ -209,6 +254,10 @@ async function views(
     .select()
     .from(directContributions)
     .where(inArray(directContributions.loanId, ids));
+  const invoices = await db
+    .select()
+    .from(directInvoices)
+    .where(inArray(directInvoices.loanId, ids));
   const returns = await db
     .select({ loanId: walletEntries.loanId, amount: walletEntries.amount })
     .from(walletEntries)
@@ -231,6 +280,7 @@ async function views(
       ),
       viewerId,
       today,
+      invoices.find((row) => row.loanId === loan.id),
     ),
   );
 }
@@ -269,17 +319,19 @@ export async function directOverview(db: Db, userId: string, nowMs: number) {
       userId,
       nowMs,
     ),
-    open: await views(
-      db,
-      await list(
-        and(
-          eq(directLoans.status, "open"),
-          ne(directLoans.borrowerUserId, userId),
+    open: (
+      await views(
+        db,
+        await list(
+          and(
+            eq(directLoans.status, "open"),
+            ne(directLoans.borrowerUserId, userId),
+          ),
         ),
-      ),
-      userId,
-      nowMs,
-    ),
+        userId,
+        nowMs,
+      )
+    ).filter((loan) => !loan.invoice || loan.tenorDays >= INVOICE_CLOSES_DAYS),
     lending: await views(db, lending, userId, nowMs),
   };
 }
@@ -290,10 +342,12 @@ export async function requestDirectLoan(
     userId: string;
     businessName: string;
     purpose: string;
-    amount: number;
-    tenorDays: number;
     nowMs: number;
-  },
+  } & (
+    | { product?: "cashflow"; amount: number; tenorDays: number }
+    // The invoice, once checked, sets the amount and term.
+    | { product: "invoice" }
+  ),
 ): Promise<DirectLoanView> {
   const [identity] = await db
     .select({ status: directIdentities.status })
@@ -310,10 +364,14 @@ export async function requestDirectLoan(
           borrowerUserId: input.userId,
           businessName: input.businessName,
           purpose: input.purpose,
-          requested: input.amount,
-          principal: input.amount,
+          ...(input.product === "invoice"
+            ? { product: "invoice", requested: 0, principal: 0, tenorDays: 0 }
+            : {
+                requested: input.amount,
+                principal: input.amount,
+                tenorDays: input.tenorDays,
+              }),
           aprBps: GRADE_APR_BPS.C,
-          tenorDays: input.tenorDays,
           createdAt: new Date(input.nowMs),
         })
         .returning();
@@ -371,6 +429,16 @@ export async function fundDirectLoan(
       throw new ApiError(409, "OWN_LOAN");
     }
     if (loan.status !== "open") throw new ApiError(409, "LOAN_NOT_OPEN");
+    const [invoice] = await tx
+      .select()
+      .from(directInvoices)
+      .where(eq(directInvoices.loanId, loan.id));
+    if (
+      invoice &&
+      daysBetween(isoDay(input.nowMs), invoice.dueDate) < INVOICE_CLOSES_DAYS
+    ) {
+      throw new ApiError(409, "LOAN_NOT_OPEN");
+    }
     const rows = await contributionsOf(tx, loan.id);
     const already = sum(rows.map((row) => row.amount));
     const remaining = loan.principal - already;
@@ -408,12 +476,17 @@ export async function fundDirectLoan(
       .set({
         status: "active",
         fundedAt: new Date(input.nowMs),
+        ...(invoice
+          ? {
+              tenorDays: daysBetween(isoDay(input.nowMs), invoice.dueDate),
+            }
+          : {}),
       })
       .where(eq(directLoans.id, loan.id))
       .returning();
     if (!active) throw new Error("direct loan update returned no row");
     await tx.insert(directInstallments).values(
-      scheduleOf(active, isoDay(input.nowMs)).map((item) => ({
+      scheduleOf(active, isoDay(input.nowMs), invoice).map((item) => ({
         loanId: active.id,
         seq: item.seq,
         dueDate: item.dueDate,
@@ -583,6 +656,56 @@ export async function payDirectLoan(
 
 // ---------------------------------------------------------------- income proof and score
 
+/**
+ * Checks the invoice's proof and that no other request is financing it. The
+ * lock keeps two requests from claiming one invoice at the same moment.
+ */
+async function provenInvoice(
+  tx: Db,
+  input: {
+    loanId: string;
+    proof: unknown;
+    expected: {
+      applicationRef: string;
+      applicantRef: string;
+      nowS: number;
+      maxAgeS: number;
+    };
+    /** ASSUMPTION (demo): the bank source's key signs the sample e-Faktur. */
+    witness: Address | undefined;
+    key: Uint8Array;
+  },
+) {
+  if (input.proof === undefined) throw new ApiError(422, "INVOICE_REQUIRED");
+  const result = await verifyInvoiceProof(input.proof, {
+    ...input.expected,
+    trustedWitnesses: input.witness ? [input.witness] : [],
+  });
+  if (!result.ok) throw new ApiError(422, result.reason);
+  const { invoice } = result;
+  const hmac = hmacHex(
+    input.key,
+    `invoice:${invoice.seller.npwp}|${invoice.number}`,
+  );
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtext(${`invoice:${hmac}`}))`,
+  );
+  const [elsewhere] = await tx
+    .select({ id: directLoans.id })
+    .from(directInvoices)
+    .innerJoin(directLoans, eq(directLoans.id, directInvoices.loanId))
+    .where(
+      and(
+        eq(directInvoices.invoiceHmac, hmac),
+        ne(directInvoices.loanId, input.loanId),
+        inArray(directLoans.status, ["open", "active", "repaid", "defaulted"]),
+      ),
+    )
+    .limit(1);
+  if (elsewhere) throw new ApiError(409, "PROOF_REUSED");
+  return { invoice, hmac, claimId: result.claimIdentifier };
+}
+
 /** The statement must end at most this many days ago. */
 const FRESH_DAYS = 30;
 /** A proof is fresh for a day after it was made. */
@@ -616,7 +739,15 @@ export async function proveDirectIncome(
     nowMs: number;
     verifier: ProofVerifier;
   },
-  input: { loanId: string; proof: unknown; demo?: boolean },
+  input: {
+    loanId: string;
+    proof: unknown;
+    /** A credit bureau report; without one the check is left out of the score. */
+    creditProof?: unknown;
+    /** The invoice to finance; an invoice request cannot be scored without it. */
+    invoiceProof?: unknown;
+    demo?: boolean;
+  },
 ): Promise<DirectLoanView> {
   const { db, config, nowMs, verifier } = deps;
   try {
@@ -629,7 +760,7 @@ export async function proveDirectIncome(
 
       // Every demo source is trusted, so a proof of the wrong source is named as such.
       const trusted = config.devWitnesses;
-      const result = await verifier.verify(input.proof, {
+      const expected = {
         applicationRef: loan.applicationRef,
         applicantRef: loan.applicantRef,
         nowS: Math.floor(nowMs / 1000),
@@ -640,7 +771,8 @@ export async function proveDirectIncome(
           payroll: trusted.payroll ? [trusted.payroll] : [],
           ideb: trusted.ideb ? [trusted.ideb] : [],
         },
-      });
+      };
+      const result = await verifier.verify(input.proof, expected);
       if (!result.ok) {
         // The verifier requires the statement to cover at least 91 days.
         if (result.reason === "INCOMPLETE") {
@@ -652,6 +784,25 @@ export async function proveDirectIncome(
         throw new ApiError(422, "INCOMPLETE_BANK_EVIDENCE");
       }
       const statement = result.source.data;
+      let credit: IdebReport | undefined;
+      if (input.creditProof !== undefined) {
+        const report = await verifier.verify(input.creditProof, expected);
+        if (!report.ok) throw new ApiError(422, report.reason);
+        if (report.source.kind !== "ideb") {
+          throw new ApiError(422, "INCOMPLETE");
+        }
+        credit = report.source.data;
+      }
+      const invoiced =
+        loan.product === "invoice"
+          ? await provenInvoice(tx, {
+              loanId: loan.id,
+              proof: input.invoiceProof,
+              expected,
+              witness: trusted.bank,
+              key: config.fingerprintKey,
+            })
+          : null;
       if (statement.periodEnd < addDays(isoDay(nowMs), -FRESH_DAYS)) {
         throw new ApiError(422, "STALE_DATA");
       }
@@ -708,19 +859,52 @@ export async function proveDirectIncome(
         .from(blacklist)
         .where(eq(blacklist.userId, loan.borrowerUserId))
         .limit(1);
-      const score: DirectScore = scoreDirect({
+      const shared = {
         statement,
         features,
-        requested: loan.requested,
-        tenorDays: loan.tenorDays,
         defaultedBefore: defaulted !== undefined || banned !== undefined,
-      });
+        ...(credit ? { externalCheck: externalCheckOf(credit) } : {}),
+      };
+      let score: DirectScore | InvoiceScore;
+      let terms: { requested?: number; tenorDays?: number } = {};
+      if (invoiced) {
+        const { invoice } = invoiced;
+        const scored = scoreInvoice({
+          ...shared,
+          invoice,
+          today: isoDay(nowMs),
+        });
+        score = scored;
+        terms = {
+          requested: Math.floor(
+            (invoice.amount * (SEGMENT_PARAMS.small.advanceBps ?? 0)) / 10_000,
+          ),
+          tenorDays: Math.max(0, scored.termDays),
+        };
+        await tx.insert(directInvoices).values({
+          loanId: loan.id,
+          invoiceHmac: invoiced.hmac,
+          buyerName: invoice.buyer.name,
+          amount: invoice.amount,
+          issueDate: invoice.issueDate,
+          dueDate: invoice.dueDate,
+          buyerPayments: invoice.buyerPayments.length,
+          claimId: invoiced.claimId,
+        });
+      } else {
+        score = scoreDirect({
+          ...shared,
+          requested: loan.requested,
+          tenorDays: loan.tenorDays,
+        });
+      }
       const rejected = score.rejectReason !== null;
 
       const [row] = await tx
         .update(directLoans)
         .set({
           status: rejected ? "rejected" : "open",
+          ...terms,
           principal: score.principal,
           aprBps: score.aprBps,
           grade: score.grade,
@@ -729,7 +913,7 @@ export async function proveDirectIncome(
           subscores: score.subscores,
           rulesVersion: score.rulesVersion,
           monthlyIncome: score.monthlyRevenue,
-          rejectReason: score.rejectReason as DirectRejectReason | null,
+          rejectReason: score.rejectReason,
           accountHmac,
           incomeClaimId: result.claimIdentifier,
           verifiedAt: new Date(nowMs),

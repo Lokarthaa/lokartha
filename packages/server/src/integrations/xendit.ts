@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import { PAYOUT_DESTINATIONS, type PayoutDestination } from "@lokartha/shared";
 
 const BASE = "https://api.xendit.co";
 const TIMEOUT_MS = 15_000;
@@ -66,7 +67,7 @@ export function createPayout(
   input: {
     referenceId: string;
     amount: number;
-    bank: PayoutBank;
+    bank: PayoutDestination;
     accountNumber: string;
     accountHolder: string;
     description: string;
@@ -76,7 +77,7 @@ export function createPayout(
     headers: { "idempotency-key": input.referenceId },
     body: {
       reference_id: input.referenceId,
-      channel_code: PAYOUT_BANKS[input.bank].channel,
+      channel_code: PAYOUT_DESTINATIONS[input.bank].channel,
       channel_properties: {
         account_number: input.accountNumber,
         account_holder_name: input.accountHolder,
@@ -138,6 +139,32 @@ export function simulatePayment(
     `/v3/payment_requests/${encodeURIComponent(paymentRequestId)}/simulate`,
     { headers: { "api-version": PAYMENTS_API_VERSION }, body: { amount } },
   );
+}
+
+/** Where a QRIS payment stands, for when its callback never arrives. */
+export async function getPaymentRequest(
+  secretKey: string,
+  paymentRequestId: string,
+): Promise<{ status: string; amount: number }> {
+  const found = await call<{ status: string; request_amount?: number }>(
+    secretKey,
+    `/v3/payment_requests/${encodeURIComponent(paymentRequestId)}`,
+    { method: "GET", headers: { "api-version": PAYMENTS_API_VERSION } },
+  );
+  return { status: found.status, amount: found.request_amount ?? 0 };
+}
+
+/** Where a payout stands, for when its callback never arrives. */
+export async function getPayout(
+  secretKey: string,
+  payoutId: string,
+): Promise<{ status: string; failureCode: string | null }> {
+  const found = await call<{ status: string; failure_code?: string }>(
+    secretKey,
+    `/v2/payouts/${encodeURIComponent(payoutId)}`,
+    { method: "GET" },
+  );
+  return { status: found.status, failureCode: found.failure_code ?? null };
 }
 
 /** Xendit signs nothing: a webhook is genuine when it carries our callback token. */

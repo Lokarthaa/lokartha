@@ -227,3 +227,147 @@ describe("withdrawing", () => {
     expect((await wallet()).balance).toBe(400_000);
   });
 });
+
+describe("paying a supplier or an e-wallet", () => {
+  const send = (body: object) =>
+    t.call(USER, "POST", "/wallet/withdrawals", body);
+  const gopay = {
+    amount: 50_000,
+    bank: "GOPAY",
+    accountNumber: "081234567890",
+    accountHolder: "Toko Grosir Jaya",
+  };
+  /** Records what was sent to Xendit. */
+  function capturePayout() {
+    const sent: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      sent.push(JSON.parse(String(init?.body)));
+      return Response.json({ id: "po-1", status: "ACCEPTED" });
+    });
+    return sent;
+  }
+
+  it("sends to an e-wallet by phone number, with the note as description", async () => {
+    await giveMoney(t, USER, 100_000);
+    const sent = capturePayout();
+    const response = await send({ ...gopay, note: "Bayar stok beras" });
+    expect(response.status).toBe(201);
+    expect(sent[0]).toMatchObject({
+      channel_code: "ID_GOPAY",
+      amount: 50_000,
+      description: "Bayar stok beras",
+      channel_properties: {
+        account_number: "081234567890",
+        account_holder_name: "Toko Grosir Jaya",
+      },
+    });
+    expect((await wallet()).transfers[0]).toMatchObject({
+      bank: "GOPAY",
+      accountHolder: "Toko Grosir Jaya",
+      accountLast4: "7890",
+    });
+  });
+
+  it.each([
+    ["GOPAY", 9_999],
+    ["SHOPEEPAY", 7_999],
+    ["BSI", 9_999],
+    ["DANA", 10_000_001],
+  ])(
+    "refuses an amount %s cannot take (%i), without calling Xendit",
+    async (bank, amount) => {
+      await giveMoney(t, USER, 20_000_000);
+      const spy = vi.spyOn(globalThis, "fetch");
+      const response = await send({
+        ...gopay,
+        bank,
+        amount,
+        accountNumber: "081234567890",
+      });
+      expect(await response.json()).toEqual({ error: "TRANSFER_LIMIT" });
+      expect(spy).not.toHaveBeenCalled();
+      expect((await wallet()).balance).toBe(20_000_000);
+    },
+  );
+
+  it.each(["6281234567890", "81234567890", "1234567890", "0812"])(
+    "wants an Indonesian mobile number for an e-wallet, not %s",
+    async (accountNumber) => {
+      await giveMoney(t, USER, 100_000);
+      const response = await send({ ...gopay, accountNumber });
+      expect(response.status).toBe(400);
+    },
+  );
+});
+
+describe("when the Xendit callback never arrives", () => {
+  /** Starts a movement, then answers Xendit's status endpoints as given. */
+  async function after(
+    kind: "topup" | "withdraw",
+    status: Record<string, unknown>,
+  ) {
+    if (kind === "topup") {
+      stubProviders({ "/v3/payment_requests": qris });
+      await t.call(USER, "POST", "/wallet/topups", { amount: 500_000 });
+    } else {
+      await giveMoney(t, USER, 1_000_000);
+      stubProviders({ "/v2/payouts": { id: "po-9", status: "ACCEPTED" } });
+      await t.call(USER, "POST", "/wallet/withdrawals", {
+        amount: 600_000,
+        ...bank,
+      });
+    }
+    vi.restoreAllMocks();
+    const asked: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      asked.push(String(url));
+      return Response.json(status);
+    });
+    return asked;
+  }
+
+  it("asks Xendit and credits a paid top-up, once", async () => {
+    const asked = await after("topup", {
+      status: "SUCCEEDED",
+      request_amount: 500_000,
+    });
+    expect((await wallet()).balance).toBe(500_000);
+    expect((await wallet()).balance).toBe(500_000);
+    expect(asked).toEqual(["https://api.xendit.co/v3/payment_requests/pr-1"]);
+    expect((await wallet()).transfers[0]?.status).toBe("succeeded");
+  });
+
+  it.each(["EXPIRED", "FAILED", "CANCELED"])(
+    "closes a top-up that ended as %s without adding money",
+    async (status) => {
+      await after("topup", { status });
+      const view = await wallet();
+      expect(view.balance).toBe(0);
+      expect(view.transfers[0]?.status).toBe("failed");
+    },
+  );
+
+  it("marks a delivered transfer", async () => {
+    await after("withdraw", { status: "SUCCEEDED" });
+    const view = await wallet();
+    expect(view.transfers[0]?.status).toBe("succeeded");
+    expect(view.balance).toBe(400_000);
+  });
+
+  it("returns the money of a failed transfer", async () => {
+    await after("withdraw", {
+      status: "FAILED",
+      failure_code: "INVALID_DESTINATION",
+    });
+    const view = await wallet();
+    expect(view.balance).toBe(1_000_000);
+    expect(view.transfers[0]?.status).toBe("failed");
+  });
+
+  it("still shows the saldo when Xendit cannot be reached", async () => {
+    await after("withdraw", { status: "ACCEPTED" });
+    vi.restoreAllMocks();
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+    expect((await wallet()).balance).toBe(400_000);
+  });
+});

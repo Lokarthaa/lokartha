@@ -258,6 +258,8 @@ describe("API_ERROR_CODES", () => {
     expect(scanApi().dynamic).toEqual([
       "http.ts: error: error.code",
       "services/direct-loans.ts: new ApiError(422, result.reason)",
+      "services/direct-loans.ts: new ApiError(422, result.reason)",
+      "services/direct-loans.ts: new ApiError(422, report.reason)",
       "services/proof-intake.ts: new ApiError(422, result.reason)",
     ]);
   });

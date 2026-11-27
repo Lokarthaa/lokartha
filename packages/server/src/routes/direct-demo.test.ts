@@ -78,3 +78,69 @@ describe("demo bank proof", () => {
     });
   });
 });
+
+describe("demo credit history check", () => {
+  async function request(did: string) {
+    await t.call(did, "POST", "/identity/demo", {});
+    const created = await t.call(did, "POST", "/direct-loans", {
+      businessName: "Warung",
+      purpose: "Stok",
+      amount: 5_000_000,
+      tenorDays: 28,
+    });
+    const { id } = (await created.json()) as { id: string };
+    const binding = (await (
+      await t.call(did, "GET", `/direct-loans/${id}/demo/binding`)
+    ).json()) as { applicationRef: string; applicantRef: string };
+    return { id, binding };
+  }
+  const sign = (
+    shop: "warung_qris_lancar" | "warung_kol3_arus_kas_bagus",
+    kind: "bank" | "ideb",
+    binding: { applicationRef: string; applicantRef: string },
+  ) =>
+    signProof(generatePersona(shop, 1), kind, binding, {
+      timestampS: Math.floor(TEST_NOW_MS / 1000) - 60,
+    });
+  const send = (did: string, id: string, body: object) =>
+    t.call(did, "POST", `/direct-loans/${id}/demo/proof`, body);
+
+  it.each([
+    ["warung_qris_lancar", { status: "open", rejectReason: null }],
+    [
+      "warung_kol3_arus_kas_bagus",
+      { status: "rejected", grade: "D", rejectReason: "ARREARS" },
+    ],
+  ] as const)("scores %s with its credit report", async (shop, expected) => {
+    const did = `did:privy:credit-${shop}`;
+    const { id, binding } = await request(did);
+    const response = await send(did, id, {
+      proof: await sign(shop, "bank", binding),
+      creditProof: await sign(shop, "ideb", binding),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject(expected);
+  });
+
+  it("rejects a credit report made for another request, or of another kind", async () => {
+    const mine = await request("did:privy:credit-mine");
+    const other = await request("did:privy:credit-other");
+    const bank = await sign("warung_qris_lancar", "bank", mine.binding);
+    for (const [creditProof, error] of [
+      [
+        await sign("warung_qris_lancar", "ideb", other.binding),
+        "WRONG_APPLICATION",
+      ],
+      [bank, "INCOMPLETE"],
+    ] as const) {
+      const response = await send("did:privy:credit-mine", mine.id, {
+        proof: bank,
+        creditProof,
+      });
+      expect([response.status, await response.json()]).toEqual([
+        422,
+        { error },
+      ]);
+    }
+  });
+});

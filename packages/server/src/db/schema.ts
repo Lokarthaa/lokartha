@@ -869,6 +869,9 @@ export const DIRECT_LOAN_STATUSES = [
   "defaulted",
 ] as const;
 
+/** What is financed: the business's cash flow (level 1), or one invoice (level 2). */
+export const DIRECT_PRODUCTS = ["cashflow", "invoice"] as const;
+
 export const DIRECT_IDENTITY_STATUSES = [
   "pending",
   "verified",
@@ -887,6 +890,7 @@ export const directLoans = pgTable(
     borrowerUserId: uuid("borrower_user_id")
       .notNull()
       .references(() => users.id),
+    product: text("product").notNull().default("cashflow"),
     businessName: text("business_name").notNull(),
     purpose: text("purpose").notNull(),
     /** What the borrower asked for; `principal` is what the score allows. */
@@ -931,12 +935,39 @@ export const directLoans = pgTable(
   },
   (t) => [
     check("direct_loans_status_check", inList("status", DIRECT_LOAN_STATUSES)),
+    check("direct_loans_product_check", inList("product", DIRECT_PRODUCTS)),
     // One unfinished loan per borrower, even under concurrent requests.
     uniqueIndex("direct_loans_one_unfinished")
       .on(t.borrowerUserId)
       .where(sql`"status" in ('verifying', 'open', 'active', 'defaulted')`),
     index("direct_loans_status_idx").on(t.status),
     index("direct_loans_account_idx").on(t.accountHmac),
+  ],
+);
+
+/**
+ * The invoice an invoice loan finances, from its proof (PRD §6.2). The number
+ * and tax ids are not kept: only an HMAC of them, so one invoice counts once.
+ */
+export const directInvoices = pgTable(
+  "direct_invoices",
+  {
+    loanId: uuid("loan_id")
+      .primaryKey()
+      .references(() => directLoans.id),
+    invoiceHmac: text("invoice_hmac").notNull(),
+    buyerName: text("buyer_name").notNull(),
+    amount: money("amount").notNull(),
+    issueDate: date("issue_date", { mode: "string" }).notNull(),
+    dueDate: date("due_date", { mode: "string" }).notNull(),
+    /** How often the buyer had paid this seller in the statement's window. */
+    buyerPayments: integer("buyer_payments").notNull(),
+    claimId: text("claim_id").notNull().unique(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check("direct_invoices_amount_check", sql`"amount" > 0`),
+    index("direct_invoices_hmac_idx").on(t.invoiceHmac),
   ],
 );
 

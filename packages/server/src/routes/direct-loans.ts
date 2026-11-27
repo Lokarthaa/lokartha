@@ -30,15 +30,30 @@ import {
 const { minPrincipal, maxPrincipal, minTenorDays, maxTenorDays } =
   SEGMENT_PARAMS.micro;
 
-const NewLoan = z.strictObject({
+const Business = {
   businessName: z.string().trim().min(1).max(120),
   purpose: z.string().trim().min(1).max(300),
-  amount: z.number().int().min(minPrincipal).max(maxPrincipal),
-  tenorDays: z.number().int().min(minTenorDays).max(maxTenorDays),
-});
+};
+
+const NewLoan = z.union([
+  z.strictObject({
+    ...Business,
+    product: z.literal("cashflow").default("cashflow"),
+    amount: z.number().int().min(minPrincipal).max(maxPrincipal),
+    tenorDays: z.number().int().min(minTenorDays).max(maxTenorDays),
+  }),
+  // An invoice sets its own amount and term.
+  z.strictObject({ ...Business, product: z.literal("invoice") }),
+]);
 
 const Payment = z.strictObject({ amount: z.number().int().positive() });
-const Proof = z.strictObject({ proof: z.unknown() });
+const Proof = z.strictObject({
+  proof: z.unknown(),
+  /** The credit history report, checked along with the statement. */
+  creditProof: z.unknown().optional(),
+  /** The invoice to finance, for an invoice request. */
+  invoiceProof: z.unknown().optional(),
+});
 const IdentitySession = z.strictObject({
   returnUrl: z.string().url().optional(),
 });
@@ -176,12 +191,16 @@ export const directLoanRoutes = ({
       })
       .post(
         "/direct-loans/:id/demo/proof",
-        limitBody(PROOF_BODY_LIMIT),
+        // Up to three proofs travel together here.
+        limitBody(PROOF_BODY_LIMIT * 3),
         limiter,
         async (c) => {
           if (!config.demoTools) throw new NotFound();
           const id = loanId(c.req.param("id"));
-          const { proof } = await parseBody(c, Proof);
+          const { proof, creditProof, invoiceProof } = await parseBody(
+            c,
+            Proof,
+          );
           return c.json(
             await proveDirectIncome(
               {
@@ -190,7 +209,7 @@ export const directLoanRoutes = ({
                 nowMs: clock.nowMs(),
                 verifier: new DevProofVerifier(),
               },
-              { loanId: id, proof, demo: true },
+              { loanId: id, proof, creditProof, invoiceProof, demo: true },
             ),
           );
         },
@@ -200,6 +219,10 @@ export const directLoanRoutes = ({
       )
       .post("/direct-loans", limitBody(), limiter, async (c) => {
         const body = await parseBody(c, NewLoan);
+        // Only demo mode can check an invoice so far.
+        if (body.product === "invoice" && !config.demoTools) {
+          throw new ApiError(409, "PROOF_PROVIDER_DISABLED");
+        }
         const loan = await requestDirectLoan(c.var.db, {
           ...body,
           userId: c.var.user.id,

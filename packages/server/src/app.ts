@@ -6,6 +6,7 @@ import type { Clock } from "./clock";
 import type { ApiConfig } from "./config";
 import type { Db } from "./db/client";
 import { handleError } from "./http";
+import { chainUsdc, type UsdcGateway } from "./integrations/usdc";
 import { App } from "./router";
 import { applicationRoutes } from "./routes/applications";
 import { assessmentRoutes } from "./routes/assessment";
@@ -31,6 +32,8 @@ export interface AppDeps {
   icsDb?: Db;
   auth: AuthVerifier;
   ekyc: Ekyc;
+  /** USDC for swaps; the configured chain's when left out. */
+  usdc?: UsdcGateway;
 }
 
 export function createApp(deps: AppDeps): App {
@@ -63,7 +66,14 @@ export function createApp(deps: AppDeps): App {
 
   app.route("/", meRoutes);
   app.route("/", walletRoutes(deps));
-  app.route("/", walletMoneyRoutes({ clock: deps.clock, config: deps.config }));
+  app.route(
+    "/",
+    walletMoneyRoutes({
+      clock: deps.clock,
+      config: deps.config,
+      usdc: deps.usdc ?? chainUsdc(deps.config.chain),
+    }),
+  );
   app.route(
     "/",
     koperasiRoutes({

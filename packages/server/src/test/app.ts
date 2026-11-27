@@ -12,7 +12,7 @@ import {
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { FixtureEkyc } from "../adapters/ekyc";
-import { createApp } from "../app";
+import { type AppDeps, createApp } from "../app";
 import { PrivyAuthVerifier } from "../auth/verifier";
 import { fixedClock } from "../clock";
 import type { ApiConfig } from "../config";
@@ -119,6 +119,7 @@ export async function testApp(
   overrides: Partial<ApiConfig> = {},
   nowMs: number = TEST_NOW_MS,
   icsDb?: Db,
+  deps: Partial<Pick<AppDeps, "usdc">> = {},
 ): Promise<TestApp> {
   const t: TestDb = await testDb();
   const clock = fixedClock(nowMs);
@@ -130,6 +131,7 @@ export async function testApp(
     ...(icsDb ? { icsDb } : {}),
     auth: new PrivyAuthVerifier(TEST_APP_ID, testVerificationKeyPem, clock),
     ekyc: new FixtureEkyc(),
+    ...deps,
   });
 
   async function call(

@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, sql } from "drizzle-orm";
+import {
+  PAYOUT_DESTINATIONS,
+  type PayoutDestination,
+  payoutLimit,
+  validPayoutNumber,
+} from "@lokartha/shared";
+import { and, desc, eq, isNotNull, sql } from "drizzle-orm";
 import type { ApiConfig } from "../config";
 import type { Db } from "../db/client";
 import { isUniqueViolation } from "../db/errors";
@@ -12,8 +18,8 @@ import { ApiError, InvalidRequest, NotFound } from "../errors";
 import {
   createPayout,
   createQrisPayment,
-  PAYOUT_BANKS,
-  type PayoutBank,
+  getPaymentRequest,
+  getPayout,
   simulatePayment,
   XenditError,
 } from "../integrations/xendit";
@@ -21,6 +27,9 @@ import {
 /** Top-ups are whole Rupiah inside this range. */
 export const MIN_TOPUP = 10_000;
 export const MAX_TOPUP = 25_000_000;
+
+/** Marks a top-up that came from a USDC swap rather than from Xendit. */
+export const SWAP_SOURCE = "USDC";
 
 export type WalletEntryKind = (typeof WALLET_ENTRY_KINDS)[number];
 
@@ -196,7 +205,7 @@ export async function simulateTopup(
         eq(walletTransfers.kind, "topup"),
       ),
     );
-  if (!row || !row.providerId) throw new NotFound();
+  if (!row || !row.providerId || row.bank === SWAP_SOURCE) throw new NotFound();
   await simulatePayment(xendit.secretKey, row.providerId, row.amount);
 }
 
@@ -209,15 +218,22 @@ export async function requestWithdrawal(
   input: {
     userId: string;
     amount: number;
-    bank: PayoutBank;
+    bank: PayoutDestination;
     accountNumber: string;
     accountHolder: string;
+    /** Shown to the recipient; not stored. */
+    note?: string;
     nowMs: number;
   },
 ): Promise<{ id: string; status: string }> {
   const xendit = xenditOf(config);
-  if (!(input.bank in PAYOUT_BANKS)) throw new InvalidRequest();
-  if (!/^\d{5,20}$/.test(input.accountNumber)) throw new InvalidRequest();
+  if (!(input.bank in PAYOUT_DESTINATIONS)) throw new InvalidRequest();
+  if (!validPayoutNumber(input.bank, input.accountNumber)) {
+    throw new InvalidRequest();
+  }
+  if (payoutLimit(input.bank, input.amount)) {
+    throw new ApiError(422, "TRANSFER_LIMIT");
+  }
   const ref = reference();
   const pending = await db.transaction(async (tx) => {
     await lockWallet(tx, input.userId);
@@ -254,7 +270,7 @@ export async function requestWithdrawal(
       bank: input.bank,
       accountNumber: input.accountNumber,
       accountHolder: input.accountHolder,
-      description: "Tarik saldo Lokartha",
+      description: input.note ?? "Tarik saldo Lokartha",
     });
     await db
       .update(walletTransfers)
@@ -382,3 +398,78 @@ export async function settleWalletWithdrawal(
     throw error;
   }
 }
+
+/** Pending movements checked with their provider on one read, newest first. */
+const REFRESH_LIMIT = 5;
+
+/**
+ * Asks the provider about movements still pending, so a callback that never arrives
+ * (a wrong webhook address, a sleeping tunnel) does not strand money. Settling
+ * is shared with the webhook, so each movement lands once. A provider that
+ * cannot be reached leaves everything pending for the next read.
+ */
+export async function refreshPendingTransfers(
+  db: Db,
+  config: Pick<ApiConfig, "integrations">,
+  input: {
+    userId: string;
+    nowMs: number;
+    /** Settles a pending USDC swap from the chain. */
+    swap?: (row: typeof walletTransfers.$inferSelect) => Promise<unknown>;
+  },
+): Promise<void> {
+  const xendit = config.integrations.xendit;
+  const pending = await db
+    .select()
+    .from(walletTransfers)
+    .where(
+      and(
+        eq(walletTransfers.userId, input.userId),
+        eq(walletTransfers.status, "pending"),
+        isNotNull(walletTransfers.providerId),
+      ),
+    )
+    .orderBy(desc(walletTransfers.createdAt))
+    .limit(REFRESH_LIMIT);
+
+  await Promise.all(
+    pending.map(async (row) => {
+      const settled = { referenceId: row.referenceId, nowMs: input.nowMs };
+      const id = row.providerId as string;
+      try {
+        if (row.bank === SWAP_SOURCE && row.kind === "topup") {
+          await input.swap?.(row);
+          return;
+        }
+        if (!xendit) return;
+        if (row.kind === "withdraw") {
+          const payout = await getPayout(xendit.secretKey, id);
+          await settleWalletWithdrawal(db, { ...settled, ...payout });
+          return;
+        }
+        const payment = await getPaymentRequest(xendit.secretKey, id);
+        if (payment.status === "SUCCEEDED") {
+          await settleWalletTopup(db, { ...settled, amount: payment.amount });
+        } else if (DEAD_PAYMENT.includes(payment.status)) {
+          await db
+            .update(walletTransfers)
+            .set({
+              status: "failed",
+              failureCode: payment.status,
+              updatedAt: new Date(input.nowMs),
+            })
+            .where(
+              and(
+                eq(walletTransfers.id, row.id),
+                eq(walletTransfers.status, "pending"),
+              ),
+            );
+        }
+      } catch (error) {
+        console.error(`wallet transfer ${row.id} could not be checked`, error);
+      }
+    }),
+  );
+}
+
+const DEAD_PAYMENT = ["FAILED", "CANCELED", "EXPIRED"];
