@@ -22,7 +22,9 @@ import {
   vi,
 } from "vitest";
 import { directLoans, walletTransfers } from "../db/schema";
-import { ADMIN_DID, type TestApp, testApp } from "../test/app";
+import { NotFound } from "../errors";
+import { simulateInvoicePayment } from "../services/direct-buyer";
+import { ADMIN_DID, type TestApp, testApp, testConfig } from "../test/app";
 import { TEST_NOW_MS, TEST_NOW_S } from "../test/auth";
 import {
   DIRECT_OVERRIDES,
@@ -313,6 +315,40 @@ describe("the buyer confirming an invoice", () => {
       status: "rejected",
       rejectReason: "BUYER_DENIED",
     });
+  });
+
+  it("lets nobody mark a payment as made outside test mode", async () => {
+    const { id, token } = await waiting();
+    await answer(id, token, true);
+    await demoIdentity(t, LENDER);
+    await giveMoney(t, LENDER, 56_000_000);
+    await fund(LENDER, id, 56_000_000);
+    stubProviders({
+      "/v3/payment_requests": {
+        payment_request_id: "pr-live",
+        status: "REQUIRES_ACTION",
+        actions: [
+          { descriptor: "VIRTUAL_ACCOUNT_NUMBER", value: "8808999", type: "x" },
+        ],
+      },
+    });
+    await call(BUYER, "POST", `/buyer-invoices/${id}/pay`, {
+      token,
+      bank: "BNI",
+    });
+    vi.restoreAllMocks();
+    const provider = vi.spyOn(globalThis, "fetch");
+    await expect(
+      simulateInvoicePayment(
+        {
+          db: t.db,
+          config: { ...testConfig, ...DIRECT_OVERRIDES, demoTools: false },
+          nowMs: TEST_NOW_MS,
+        },
+        { loanId: id, token, userId: await t.userId(BUYER) },
+      ),
+    ).rejects.toBeInstanceOf(NotFound);
+    expect(provider).not.toHaveBeenCalled();
   });
 
   it("pays the loan from the buyer's virtual account, the rest to the seller", async () => {
