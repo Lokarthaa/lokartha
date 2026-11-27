@@ -489,7 +489,11 @@ describe("repaying", () => {
     it("declares default after 90 days and refuses the borrower's next request", async () => {
       const loan = await overdue(91);
       expect(loan.status).toBe("defaulted");
-      // Money paid late still reaches the lenders.
+      // Default changes the status only: the lenders are still owed their interest.
+      expect(loan.outstanding).toBe(loan.totalDue);
+      expect(loan.installments.every((row) => row.interest > 0)).toBe(true);
+      // Money paid late still reaches the lenders; the interest is topped up.
+      await giveMoney(t, WARUNG, loan.totalDue - loan.amount);
       const paid = await json<Loan>(await pay(loan.id, loan.outstanding));
       expect(paid.status).toBe("repaid");
       const again = await apply();

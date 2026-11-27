@@ -10,7 +10,7 @@ import {
   SEGMENT_PARAMS,
   scoreDirect,
 } from "@lokartha/shared";
-import { and, asc, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, ne } from "drizzle-orm";
 import type { ApiConfig } from "../config";
 import { decryptJson, hmacHex } from "../crypto";
 import type { Db } from "../db/client";
@@ -187,20 +187,6 @@ async function settleDefault(
       );
     loan.status = "defaulted";
     loan.defaultedAt = new Date(nowMs);
-    // A defaulted loan stops charging interest: the borrower settles the
-    // remaining principal, so a late payment can still clear the loan (PRD §7.2).
-    for (const row of own) {
-      if (row.paid < row.principal + row.interest) row.interest = 0;
-    }
-    await db
-      .update(directInstallments)
-      .set({ interest: 0 })
-      .where(
-        and(
-          eq(directInstallments.loanId, loan.id),
-          sql`${directInstallments.paid} < ${directInstallments.principal} + ${directInstallments.interest}`,
-        ),
-      );
   }
 }
 
