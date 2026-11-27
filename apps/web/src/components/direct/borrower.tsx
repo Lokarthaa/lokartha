@@ -3,17 +3,14 @@
 import { usePrivy } from "@privy-io/react-auth";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, demoProof, type LendingParams } from "@/lib/api";
-import { borrowerStage, type DirectLoan } from "@/lib/direct";
-import type { WalletView } from "@/lib/wallet";
+import { borrowerStage, showWallet } from "@/lib/direct";
 import { Loading } from "../loading";
 import {
   ApplyForm,
-  BankPicker,
   ChooseProduct,
   DefaultedCard,
   DemoBankCard,
   IdentityCard,
-  InvoiceSoon,
   RejectedCard,
   RepaidCard,
   RepayingCard,
@@ -34,83 +31,67 @@ export function DirectBorrower() {
   return <Borrowing />;
 }
 
+type IdentityStatus = "pending" | "verified" | "failed";
+
 function Borrowing() {
   const { getAccessToken } = usePrivy();
-  const { overview, error, busy, run, call } = useOverview();
+  const { overview, wallet, error, busy, run, call } = useOverview();
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [connect, setConnect] = useState(false);
-  const [identity, setIdentity] = useState<
-    "pending" | "verified" | "failed" | null
-  >(null);
-  const [wallet, setWallet] = useState<WalletView | null>(null);
+  const [identity, setIdentity] = useState<IdentityStatus | null>(null);
   const [demoTools, setDemoTools] = useState(false);
-  const [product, setProduct] = useState<"loan" | "invoice" | null>(null);
-  const [pickingBank, setPickingBank] = useState(false);
-  const [demoStep, setDemoStep] = useState<
-    "confirm" | "reading" | "done" | null
-  >(null);
-  const [scoredLoan, setScoredLoan] = useState<DirectLoan | null>(null);
+  const [choseLoan, setChoseLoan] = useState(false);
+  const [demoStep, setDemoStep] = useState<"confirm" | "reading" | null>(null);
+  /** The request that waited for proof in this visit; its score is shown once. */
+  const [unreadScore, setUnreadScore] = useState<string | null>(null);
   const [demoPersona, setDemoPersona] = useState("warung_qris_lancar");
 
   const loadIdentity = useCallback(
     () =>
-      call<{ status: "pending" | "verified" | "failed" }>("/identity")
+      call<{ status: IdentityStatus }>("/identity")
         .then((value) => setIdentity(value.status))
         .catch(() => setIdentity("pending")),
-    [call],
-  );
-  const loadWallet = useCallback(
-    () =>
-      call<WalletView>("/wallet")
-        .then(setWallet)
-        .catch(() => setWallet(null)),
     [call],
   );
 
   useEffect(() => {
     loadIdentity();
-    loadWallet();
     call<LendingParams>("/lending/params")
       .then((params) => {
         setConnect(params.integrations.reclaim.bank);
         setDemoTools(params.demoTools);
       })
       .catch(() => {});
-    // The wallet panel adds itself after each action.
-  }, [call, loadIdentity, loadWallet]);
+  }, [call, loadIdentity]);
 
+  const verifyingId = overview?.borrowing.find(
+    (loan) => loan.status === "verifying",
+  )?.id;
+  useEffect(() => {
+    if (verifyingId) setUnreadScore(verifyingId);
+  }, [verifyingId]);
+
+  // Back from the KTP check: the result arrives by callback a moment later.
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("kyc") !== "done") {
       return;
     }
     let tries = 0;
-    let stopped = false;
-    const check = async () => {
-      tries += 1;
-      try {
-        const value = await call<{
-          status: "pending" | "verified" | "failed";
-        }>("/identity");
-        setIdentity(value.status);
-        if (value.status === "verified") {
-          stopped = true;
-          window.history.replaceState({}, "", "/apply");
-          await loadWallet();
-        }
-      } catch {
-        // The next tick retries.
-      }
-    };
-    check();
     const timer = window.setInterval(() => {
-      if (stopped || tries >= 15) {
-        window.clearInterval(timer);
-        return;
-      }
-      check();
+      tries += 1;
+      if (tries >= 15) window.clearInterval(timer);
+      call<{ status: IdentityStatus }>("/identity")
+        .then((value) => {
+          setIdentity(value.status);
+          if (value.status !== "pending") {
+            window.clearInterval(timer);
+            window.history.replaceState({}, "", "/apply");
+          }
+        })
+        .catch(() => {});
     }, 2_000);
     return () => window.clearInterval(timer);
-  }, [call, loadWallet]);
+  }, [call]);
 
   if (!overview) {
     return error ? (
@@ -122,52 +103,54 @@ function Borrowing() {
     );
   }
 
-  const current = borrowerStage(overview.borrowing, dismissed);
+  const current = borrowerStage(overview.borrowing, dismissed, unreadScore);
   const topUp = () =>
     document.getElementById("saldo")?.scrollIntoView({ behavior: "smooth" });
-  const walletRun: typeof run = async (label, action) => {
-    await run(label, action);
-    await loadWallet();
+  const startOver = (loanId: string) => {
+    setDismissed(loanId);
+    setChoseLoan(false);
   };
   let screen: React.ReactNode;
   switch (current.stage) {
     case "apply":
-      screen =
-        identity !== "verified" ? (
+      if (identity === null) {
+        screen = <Loading label="Memuat…" />;
+      } else if (identity !== "verified") {
+        screen = (
           <IdentityCard
-            status={identity ?? "pending"}
+            status={identity}
             busy={busy}
             onStart={() =>
               run("identity", async () => {
+                const here = window.location.origin;
                 const session = await call<{ url: string }>(
                   "/identity/session",
                   {
-                    body: {},
+                    // A local http address cannot receive the provider's redirect.
+                    body: here.startsWith("https://")
+                      ? { returnUrl: `${here}/apply?kyc=done` }
+                      : {},
                   },
                 );
-                window.open(session.url, "_blank", "noopener");
+                window.location.assign(session.url);
               })
             }
-            onRefresh={() =>
-              run("refresh-identity", async () => {
-                await call("/identity").then((value) =>
-                  setIdentity(
-                    (value as { status: "pending" | "verified" | "failed" })
-                      .status,
-                  ),
-                );
-                await loadWallet();
-              })
-            }
+            onRefresh={() => run("refresh-identity", loadIdentity)}
+            {...(demoTools
+              ? {
+                  onDemo: () =>
+                    run("identity-demo", async () => {
+                      await call("/identity/demo", { body: {} });
+                      await loadIdentity();
+                    }),
+                }
+              : {})}
           />
-        ) : product === null ? (
-          <ChooseProduct
-            onLoan={() => setProduct("loan")}
-            onInvoice={() => setProduct("invoice")}
-          />
-        ) : product === "invoice" ? (
-          <InvoiceSoon onBack={() => setProduct(null)} />
-        ) : (
+        );
+      } else if (!choseLoan) {
+        screen = <ChooseProduct onLoan={() => setChoseLoan(true)} />;
+      } else {
+        screen = (
           <ApplyForm
             busy={busy}
             onSubmit={(body) =>
@@ -177,64 +160,35 @@ function Borrowing() {
             }
           />
         );
+      }
       break;
     case "verify": {
       const id = current.loan.id;
-      const openBank = () =>
-        run("connect", async () => {
-          const session = await call<{ requestUrl: string }>(
-            `/direct-loans/${id}/reclaim`,
-            { body: {} },
-          );
-          window.open(session.requestUrl, "_blank", "noopener");
-        });
-      const beginDemo = () => {
-        setPickingBank(false);
-        setDemoStep("confirm");
-      };
-      const startDemoProof = () =>
-        (async () => {
-          let ok = false;
-          setDemoStep("reading");
-          await run("demo-proof", async () => {
-            const token = await getAccessToken();
-            if (!token) throw new ApiError(401, "UNAUTHENTICATED");
-            const proof = await demoProof(token, {
-              directLoanId: id,
-              service: "bank",
-              persona: "warung_qris_lancar",
-            });
-            const scored = await call<DirectLoan>(
-              `/direct-loans/${id}/demo/proof`,
-              { body: { proof } },
-            );
-            ok = true;
-            setScoredLoan(scored);
-            setDemoStep(scored.status === "open" ? "done" : null);
+      const readSample = async () => {
+        setDemoStep("reading");
+        await run("demo-proof", async () => {
+          const token = await getAccessToken();
+          if (!token) throw new ApiError(401, "UNAUTHENTICATED");
+          const proof = await demoProof(token, {
+            directLoanId: id,
+            service: "bank",
+            persona: demoPersona,
           });
-          if (!ok) setDemoStep(null);
-        })();
+          await call(`/direct-loans/${id}/demo/proof`, { body: { proof } });
+        });
+        // On success the page has already moved on to the result.
+        setDemoStep(null);
+      };
       screen =
-        demoStep === "confirm" ? (
+        demoStep === "reading" ? (
+          <ScoringCard />
+        ) : demoStep === "confirm" ? (
           <DemoBankCard
             persona={demoPersona}
             onPersona={setDemoPersona}
             busy={busy}
-            onRead={startDemoProof}
+            onRead={readSample}
             onBack={() => setDemoStep(null)}
-          />
-        ) : demoStep === "reading" ? (
-          <ScoringCard />
-        ) : demoStep === "done" && scoredLoan ? (
-          <ScoreResultCard loan={scoredLoan} onDone={() => setDemoStep(null)} />
-        ) : pickingBank ? (
-          <BankPicker
-            connect={connect}
-            demo={demoTools}
-            busy={busy}
-            onConnect={openBank}
-            onDemo={beginDemo}
-            onBack={() => setPickingBank(false)}
           />
         ) : (
           <VerifyCard
@@ -242,14 +196,21 @@ function Borrowing() {
             connect={connect}
             demo={demoTools}
             busy={busy}
-            onConnect={() => setPickingBank(true)}
-            onDemo={beginDemo}
+            onConnect={() =>
+              run("connect", async () => {
+                const session = await call<{ requestUrl: string }>(
+                  `/direct-loans/${id}/reclaim`,
+                  { body: {} },
+                );
+                window.location.assign(session.requestUrl);
+              })
+            }
+            onDemo={() => setDemoStep("confirm")}
             onRefresh={() => run("refresh", async () => {})}
             onCancel={() =>
               run("cancel", async () => {
                 await call(`/direct-loans/${id}/cancel`, { body: {} });
-                setProduct(null);
-                setPickingBank(false);
+                setChoseLoan(false);
                 setDemoStep(null);
               })
             }
@@ -257,6 +218,14 @@ function Borrowing() {
         );
       break;
     }
+    case "result":
+      screen = (
+        <ScoreResultCard
+          loan={current.loan}
+          onDone={() => setUnreadScore(null)}
+        />
+      );
+      break;
     case "waiting":
       screen = (
         <WaitingCard
@@ -267,7 +236,7 @@ function Borrowing() {
               await call(`/direct-loans/${current.loan.id}/cancel`, {
                 body: {},
               });
-              setProduct(null);
+              setChoseLoan(false);
             })
           }
         />
@@ -278,7 +247,7 @@ function Borrowing() {
         <RepayingCard
           loan={current.loan}
           busy={busy}
-          run={walletRun}
+          run={run}
           balance={wallet?.balance ?? null}
           onTopUp={topUp}
         />
@@ -289,7 +258,7 @@ function Borrowing() {
         <DefaultedCard
           loan={current.loan}
           busy={busy}
-          run={walletRun}
+          run={run}
           balance={wallet?.balance ?? null}
           onTopUp={topUp}
         />
@@ -299,10 +268,7 @@ function Borrowing() {
       screen = (
         <RepaidCard
           loan={current.loan}
-          onNew={() => {
-            setDismissed(current.loan.id);
-            setProduct(null);
-          }}
+          onNew={() => startOver(current.loan.id)}
         />
       );
       break;
@@ -310,10 +276,7 @@ function Borrowing() {
       screen = (
         <RejectedCard
           loan={current.loan}
-          onNew={() => {
-            setDismissed(current.loan.id);
-            setProduct(null);
-          }}
+          onNew={() => startOver(current.loan.id)}
         />
       );
       break;
@@ -326,8 +289,19 @@ function Borrowing() {
           {error}
         </p>
       ) : null}
-      {screen}
-      <WalletPanel wallet={wallet} busy={busy} run={walletRun} />
+      {demoStep === "reading" && current.stage !== "verify" ? (
+        <ScoringCard />
+      ) : (
+        screen
+      )}
+      {showWallet(wallet, current.stage) ? (
+        <WalletPanel
+          wallet={wallet}
+          busy={busy}
+          run={run}
+          demoTools={demoTools}
+        />
+      ) : null}
     </div>
   );
 }

@@ -772,6 +772,12 @@ fieldset:disabled {
   color: #5c3d00;
 }
 
+.notice.success {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  color: var(--brand-ink);
+}
+
 .notice.error {
   border-color: #e7b1ab;
   background: var(--danger-bg);
@@ -1729,26 +1735,6 @@ footer p {
 }
 .choice p {
   margin: 0 0 0.75rem;
-}
-
-.bank-list {
-  display: grid;
-  gap: 0.5rem;
-  margin: 1rem 0;
-  padding: 0;
-  list-style: none;
-}
-.bank-list li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0.75rem 0.9rem;
-  border: 1px solid var(--line);
-  border-radius: 0.6rem;
-  background: var(--surface);
-}
-.bank-list .muted {
-  font-size: 0.85rem;
 }
 
 .scoring {

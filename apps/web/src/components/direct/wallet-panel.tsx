@@ -2,6 +2,7 @@
 
 import QRCode from "qrcode";
 import { useState } from "react";
+import { pendingTopup } from "@/lib/direct";
 import { formatRupiah } from "@/lib/loan";
 import { useApi } from "@/lib/use-api";
 import { BANKS, type Bank, TOPUP, type WalletView } from "@/lib/wallet";
@@ -12,14 +13,17 @@ export function WalletPanel({
   wallet,
   busy,
   run,
+  demoTools = false,
 }: {
   wallet: WalletView | null;
   busy: string | null;
   run: Run;
+  /** Test mode: a top-up code can be marked as paid. */
+  demoTools?: boolean;
 }) {
   const call = useApi();
   const [amount, setAmount] = useState(String(TOPUP.min));
-  const [qr, setQr] = useState<string | null>(null);
+  const [qr, setQr] = useState<{ id: string; image: string } | null>(null);
   const [showWithdraw, setShowWithdraw] = useState(false);
   const [withdraw, setWithdraw] = useState<{
     amount: string;
@@ -43,57 +47,86 @@ export function WalletPanel({
           <span className="muted">Saldo kamu</span>
           <h2 id="saldo">{formatRupiah(balance)}</h2>
         </div>
-        {wallet?.topupAvailable ? (
-          <button
-            type="button"
-            className="button primary"
-            disabled={busy !== null}
-            onClick={() =>
-              run("topup", async () => {
-                const created = await call<{
-                  id: string;
-                  qrString: string;
-                  amount: number;
-                }>("/wallet/topups", { body: { amount: topup } });
-                setQr(
-                  await QRCode.toDataURL(created.qrString, {
-                    margin: 1,
-                    width: 240,
-                  }),
-                );
-              })
-            }
-          >
-            {busy === "topup" ? "Membuat kode…" : "Isi saldo"}
-          </button>
-        ) : null}
       </div>
 
-      {qr ? (
+      {wallet?.topupAvailable ? (
+        <div className="form">
+          <label>
+            Nominal isi saldo (Rp)
+            <input
+              inputMode="numeric"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+            />
+            <span className="muted">
+              {formatRupiah(TOPUP.min)} sampai {formatRupiah(TOPUP.max)}
+            </span>
+          </label>
+        </div>
+      ) : (
+        <p className="notice">Isi saldo belum tersedia.</p>
+      )}
+
+      {wallet?.topupAvailable ? (
+        <button
+          type="button"
+          className="button primary block"
+          disabled={busy !== null || topup < TOPUP.min || topup > TOPUP.max}
+          onClick={() =>
+            run("topup", async () => {
+              const created = await call<{
+                id: string;
+                qrString: string;
+                amount: number;
+              }>("/wallet/topups", { body: { amount: topup } });
+              setQr({
+                id: created.id,
+                image: await QRCode.toDataURL(created.qrString, {
+                  margin: 1,
+                  width: 240,
+                }),
+              });
+            })
+          }
+        >
+          {busy === "topup" ? "Membuat kode…" : "Isi saldo"}
+        </button>
+      ) : null}
+
+      {qr && pendingTopup(wallet, qr.id) ? (
         <figure className="qr">
-          <img src={qr} alt="Kode QR untuk membayar isi saldo" width={240} />
+          {/* A data URL made in the browser: next/image adds nothing here. */}
+          <img
+            src={qr.image}
+            alt="Kode QR untuk membayar isi saldo"
+            width={240}
+          />
           <figcaption className="muted">
             Pindai dengan aplikasi bank atau dompet digital. Saldo masuk sendiri
             setelah dibayar.
           </figcaption>
+          {demoTools ? (
+            <button
+              type="button"
+              className="button small"
+              disabled={busy !== null}
+              onClick={() =>
+                run("topup-sim", async () => {
+                  await call(`/wallet/topups/${qr.id}/simulate`, { body: {} });
+                })
+              }
+            >
+              {busy === "topup-sim"
+                ? "Memproses…"
+                : "Mode tes: tandai terbayar"}
+            </button>
+          ) : null}
         </figure>
+      ) : qr ? (
+        <p className="notice success">
+          Pembayaran diterima, saldo sudah masuk.
+        </p>
       ) : null}
-
-      {wallet?.topupAvailable ? (
-        <label>
-          Nominal isi saldo (Rp)
-          <input
-            inputMode="numeric"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-          />
-          <span className="muted">
-            {formatRupiah(TOPUP.min)} sampai {formatRupiah(TOPUP.max)}
-          </span>
-        </label>
-      ) : (
-        <p className="notice">Isi saldo belum tersedia.</p>
-      )}
 
       {showWithdraw ? (
         <form

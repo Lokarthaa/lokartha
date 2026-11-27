@@ -1,10 +1,24 @@
+import {
+  addDays,
+  generatePersona,
+  type PersonaId,
+  RuleBasedExtractor,
+  scoreDirect,
+} from "@lokartha/shared";
 import { describe, expect, it } from "vitest";
 import {
   borrowerStage,
+  contributionProblem,
+  DEMO_SHOPS,
   type DirectLoan,
+  defaultContribution,
   directQuote,
+  fundedStatus,
+  lendingTotals,
+  pendingTopup,
   RATES,
   received,
+  showWallet,
   WEEKS,
 } from "./direct";
 
@@ -135,5 +149,140 @@ describe("received", () => {
     expect(received(loan({ installments: [row(1_010), row(500)] }))).toBe(
       1_510,
     );
+  });
+});
+
+describe("showing the score once", () => {
+  it("shows the result right after the request was scored in this visit", () => {
+    const open = loan({ id: "n", status: "open" });
+    expect(borrowerStage([open], null, "n")).toEqual({
+      stage: "result",
+      loan: open,
+    });
+  });
+
+  it("waits for lenders once the result is read, or on a later visit", () => {
+    const open = loan({ id: "n", status: "open" });
+    expect(borrowerStage([open], null, null).stage).toBe("waiting");
+  });
+
+  it("still asks for proof while it has not been scored", () => {
+    const fresh = loan({ id: "n", status: "verifying" });
+    expect(borrowerStage([fresh], null, "n").stage).toBe("verify");
+  });
+});
+
+describe("sample shops offered in demo mode", () => {
+  it.each(DEMO_SHOPS)("$label is scored the way its label says", (shop) => {
+    const { statement } = generatePersona(shop.id as PersonaId, 1);
+    const features = new RuleBasedExtractor().extract({
+      statement,
+      applicant: {
+        ekycName: statement.accountHolderName,
+        applicationDate: addDays(statement.periodEnd, 1),
+        accountReusedByOtherApplicant: false,
+      },
+    });
+    const result = scoreDirect({
+      statement,
+      features,
+      requested: 5_000_000,
+      tenorDays: 28,
+      defaultedBefore: false,
+    });
+    expect(result.rejectReason === null).toBe(shop.passes);
+    expect(result.grade).toBe(shop.grade);
+    expect(shop.label).toMatch(shop.passes ? /lolos/ : /ditolak/);
+  });
+});
+
+describe("funding amount", () => {
+  it("suggests what is still needed, or the whole saldo if smaller", () => {
+    expect(defaultContribution(5_000_000, 9_000_000)).toBe(5_000_000);
+    expect(defaultContribution(5_000_000, 750_000)).toBe(750_000);
+    expect(defaultContribution(5_000_000, 0)).toBe(0);
+  });
+
+  it.each([
+    [0, 5_000_000, 1_000_000, "empty"],
+    [99_999, 5_000_000, 1_000_000, "too_small"],
+    [5_000_001, 5_000_000, 9_000_000, "too_much"],
+    [2_000_000, 5_000_000, 1_000_000, "short_saldo"],
+    [1_000_000, 5_000_000, 1_000_000, null],
+    [50_000, 50_000, 60_000, null],
+  ] as const)(
+    "%i of %i with saldo %i is %s",
+    (amount, left, saldo, problem) => {
+      expect(contributionProblem(amount, left, saldo)).toBe(problem);
+    },
+  );
+});
+
+describe("what a lender sees", () => {
+  it("counts only money still lent or repaid, not refunded requests", () => {
+    expect(
+      lendingTotals([
+        loan({ status: "active", myShare: 1_000_000, received: 200_000 }),
+        loan({ status: "cancelled", myShare: 3_000_000 }),
+        loan({ status: "open", myShare: 500_000 }),
+      ]),
+    ).toEqual({ lent: 1_500_000, back: 200_000 });
+  });
+
+  it.each([
+    ["open", "Menunggu terkumpul"],
+    ["active", "Berjalan"],
+    ["repaid", "Lunas"],
+    ["defaulted", "Gagal bayar"],
+    ["cancelled", "Batal, uang kembali"],
+  ] as const)("calls a %s loan %s", (status, label) => {
+    expect(fundedStatus(status)).toBe(label);
+  });
+});
+
+describe("saldo", () => {
+  const transfer = (id: string, status: "pending" | "succeeded") => ({
+    id,
+    kind: "topup" as const,
+    status,
+    amount: 10_000,
+    qrString: "x",
+    bank: null,
+    accountHolder: null,
+    accountLast4: null,
+    failureCode: null,
+    createdAt: "2026-11-27T00:00:00.000Z",
+  });
+  const wallet = (
+    balance: number,
+    transfers: ReturnType<typeof transfer>[],
+  ) => ({
+    balance,
+    topupAvailable: true,
+    entries: [],
+    transfers,
+  });
+
+  it("stays out of the way of a borrower with no money yet", () => {
+    expect(showWallet(wallet(0, []), "apply")).toBe(false);
+    expect(showWallet(null, "repaying")).toBe(false);
+  });
+
+  it("appears once there is money, a movement, or a bill to pay", () => {
+    expect(showWallet(wallet(1, []), "apply")).toBe(true);
+    expect(showWallet(wallet(0, [transfer("a", "pending")]), "apply")).toBe(
+      true,
+    );
+    expect(showWallet(wallet(0, []), "repaying")).toBe(true);
+    expect(showWallet(wallet(0, []), "defaulted")).toBe(true);
+  });
+
+  it("keeps a QR code only until that top-up is paid", () => {
+    expect(pendingTopup(wallet(0, [transfer("a", "pending")]), "a")).toBe(true);
+    expect(pendingTopup(wallet(9, [transfer("a", "succeeded")]), "a")).toBe(
+      false,
+    );
+    // Just created: the list may not have it yet.
+    expect(pendingTopup(wallet(0, []), "a")).toBe(true);
   });
 });

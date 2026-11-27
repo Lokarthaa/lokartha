@@ -1,31 +1,45 @@
 "use client";
 
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { nextInstallment } from "@/lib/borrower";
-import { type DirectLoan, type DirectOverview, received } from "@/lib/direct";
+import {
+  contributionProblem,
+  type DirectLoan,
+  type DirectOverview,
+  defaultContribution,
+  fundedStatus,
+  lendingTotals,
+  MIN_CONTRIBUTION,
+} from "@/lib/direct";
 import { formatBps, formatDay, formatRupiah } from "@/lib/loan";
 import { GradeBadge } from "./borrower-screens";
 
-const MIN_CONTRIBUTION = 100_000;
-
 function RequestCard({
   loan,
+  saldo,
   busy,
   onFund,
+  onTopUp,
 }: {
   loan: DirectLoan;
+  saldo: number;
   busy: string | null;
   onFund: (id: string, amount: number) => void;
+  onTopUp: () => void;
 }) {
   const [confirming, setConfirming] = useState(false);
-  const [raw, setRaw] = useState(String(loan.amount - loan.funded));
+  // Until the lender types, the field follows the saldo and what is left.
+  const [typed, setTyped] = useState<string | null>(null);
   const weeks = Math.round(loan.tenorDays / 7);
   const remaining = Math.max(0, loan.amount - loan.funded);
-  const amount = Number(raw.replace(/\D/g, "")) || 0;
-  const valid =
-    amount > 0 &&
-    amount <= remaining &&
-    (amount >= MIN_CONTRIBUTION || amount === remaining);
+  const amount =
+    typed === null
+      ? defaultContribution(remaining, saldo)
+      : Number(typed.replace(/\D/g, "")) || 0;
+  const problem = contributionProblem(amount, remaining, saldo);
+  const valid = problem === null;
+  // The saldo cannot cover even the smallest share.
+  const broke = saldo < Math.min(MIN_CONTRIBUTION, remaining);
   return (
     <li className="request">
       <div className="request-head">
@@ -63,7 +77,15 @@ function RequestCard({
           </p>
         </>
       ) : null}
-      {confirming ? (
+      {broke ? (
+        <button
+          type="button"
+          className="button primary block"
+          onClick={onTopUp}
+        >
+          Isi saldo dulu
+        </button>
+      ) : confirming ? (
         <div className="confirm">
           <p>
             Danai <strong>{formatRupiah(amount)}</strong> untuk{" "}
@@ -90,18 +112,23 @@ function RequestCard({
         </div>
       ) : (
         <>
-          <label>
-            Nominal pendanaan (Rp)
-            <input
-              inputMode="numeric"
-              value={raw}
-              onChange={(e) => setRaw(e.target.value)}
-            />
-            <span className="muted">
-              Minimal {formatRupiah(MIN_CONTRIBUTION)}, sisa{" "}
-              {formatRupiah(remaining)}. Bisa patungan dengan pendana lain.
-            </span>
-          </label>
+          <div className="form">
+            <label>
+              Nominal pendanaan (Rp)
+              <input
+                inputMode="numeric"
+                value={typed ?? String(amount)}
+                onChange={(e) => setTyped(e.target.value)}
+              />
+              <span className={problem ? "error" : "muted"}>
+                {problem === "short_saldo"
+                  ? `Saldo kamu ${formatRupiah(saldo)}, kurang dari nominal ini.`
+                  : problem === "too_much"
+                    ? `Paling banyak ${formatRupiah(remaining)}.`
+                    : `Minimal ${formatRupiah(MIN_CONTRIBUTION)}, sisa ${formatRupiah(remaining)}. Bisa patungan dengan pendana lain.`}
+              </span>
+            </label>
+          </div>
           <button
             type="button"
             className="button primary block"
@@ -117,25 +144,19 @@ function RequestCard({
 }
 
 function FundedRow({ loan }: { loan: DirectLoan }) {
-  const back = loan.received > 0 ? loan.received : received(loan);
+  const back = loan.received;
   const expected =
     loan.amount > 0
       ? Math.round(loan.totalDue * (loan.myShare / loan.amount))
       : 0;
   const next = nextInstallment(loan.installments);
   const share = expected > 0 ? Math.round((back / expected) * 100) : 0;
-  const label =
-    loan.status === "repaid"
-      ? "Lunas"
-      : loan.status === "defaulted"
-        ? "Gagal bayar"
-        : "Berjalan";
   return (
     <li className="funded">
       <div className="funded-head">
         <strong>{loan.businessName}</strong>
         <span className={loan.status === "repaid" ? "tag done" : "tag"}>
-          {label}
+          {fundedStatus(loan.status)}
         </span>
       </div>
       <div className="meter" aria-hidden="true">
@@ -144,7 +165,7 @@ function FundedRow({ loan }: { loan: DirectLoan }) {
       <p className="muted">
         Porsi kamu {formatRupiah(loan.myShare)} · sudah kembali{" "}
         {formatRupiah(back)} dari ± {formatRupiah(expected)}
-        {next && loan.status !== "repaid"
+        {next && loan.status === "active"
           ? ` · cicilan berikutnya ${formatDay(next.dueDate)}`
           : ""}
       </p>
@@ -154,18 +175,21 @@ function FundedRow({ loan }: { loan: DirectLoan }) {
 
 export function LenderHome({
   overview,
+  saldo,
   busy,
   onFund,
+  onTopUp,
+  children,
 }: {
   overview: DirectOverview;
+  saldo: number;
   busy: string | null;
   onFund: (id: string, amount: number) => void;
+  onTopUp: () => void;
+  /** The saldo box, shown before the requests it pays for. */
+  children?: ReactNode;
 }) {
-  const lent = overview.lending.reduce((sum, loan) => sum + loan.myShare, 0);
-  const back = overview.lending.reduce(
-    (sum, loan) => sum + (loan.received || received(loan)),
-    0,
-  );
+  const { lent, back } = lendingTotals(overview.lending);
 
   return (
     <div className="lender">
@@ -189,6 +213,8 @@ export function LenderHome({
         ) : null}
       </section>
 
+      {children}
+
       <section aria-labelledby="open-requests">
         <h2 id="open-requests">Butuh pendana</h2>
         {overview.open.length === 0 ? (
@@ -202,8 +228,10 @@ export function LenderHome({
               <RequestCard
                 key={loan.id}
                 loan={loan}
+                saldo={saldo}
                 busy={busy}
                 onFund={onFund}
+                onTopUp={onTopUp}
               />
             ))}
           </ul>

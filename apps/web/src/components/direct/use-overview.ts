@@ -4,25 +4,34 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { borrowerErrorMessage } from "@/lib/borrower-copy";
 import type { DirectOverview } from "@/lib/direct";
 import { useApi } from "@/lib/use-api";
+import type { WalletView } from "@/lib/wallet";
 import type { Run } from "../borrower/run";
 
 /** How often a waiting page checks for news, such as a lender stepping in. */
 const POLL_MS = 8_000;
 
 /**
- * Loads `/direct-loans`, reloads after each action, and keeps checking while the
- * tab is visible and nothing is in progress.
+ * Loads the loans and the saldo, reloads after each action, and keeps checking
+ * while the tab is visible and nothing is in progress, so a paid top-up or a new
+ * share shows up by itself.
  */
 export function useOverview() {
   const call = useApi();
   const [overview, setOverview] = useState<DirectOverview | null>(null);
+  const [wallet, setWallet] = useState<WalletView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const busyRef = useRef(busy);
   busyRef.current = busy;
 
   const load = useCallback(async () => {
-    setOverview(await call<DirectOverview>("/direct-loans"));
+    const [loans, saldo] = await Promise.all([
+      call<DirectOverview>("/direct-loans"),
+      // A saldo that cannot be read must not hide the loans.
+      call<WalletView>("/wallet").catch(() => null),
+    ]);
+    setOverview(loans);
+    if (saldo) setWallet(saldo);
   }, [call]);
 
   useEffect(() => {
@@ -54,5 +63,5 @@ export function useOverview() {
     [load],
   );
 
-  return { overview, error, busy, run, call };
+  return { overview, wallet, error, busy, run, call };
 }

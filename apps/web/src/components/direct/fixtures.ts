@@ -3,12 +3,10 @@ import { createElement, type ReactElement } from "react";
 import type { DirectLoan } from "../../lib/direct";
 import {
   ApplyForm,
-  BankPicker,
   ChooseProduct,
   DefaultedCard,
   DemoBankCard,
   IdentityCard,
-  InvoiceSoon,
   RejectedCard,
   RepaidCard,
   RepayingCard,
@@ -120,12 +118,8 @@ export const borrowerFixtures: Fixture[] = [
   },
   {
     name: "choose",
-    element: createElement(ChooseProduct, { onLoan: noop, onInvoice: noop }),
-    primary: 2,
-  },
-  {
-    name: "invoice-soon",
-    element: createElement(InvoiceSoon, { onBack: noop }),
+    element: createElement(ChooseProduct, { onLoan: noop }),
+    // The invoice product is not available yet, so only the loan is offered.
     primary: 1,
   },
   {
@@ -179,30 +173,6 @@ export const borrowerFixtures: Fixture[] = [
     element: createElement(ScoreResultCard, {
       loan: loan({ status: "open" }),
       onDone: noop,
-    }),
-    primary: 1,
-  },
-  {
-    name: "bank-picker",
-    element: createElement(BankPicker, {
-      connect: false,
-      demo: true,
-      busy: null,
-      onConnect: noop,
-      onDemo: noop,
-      onBack: noop,
-    }),
-    primary: 1,
-  },
-  {
-    name: "bank-picker-connected",
-    element: createElement(BankPicker, {
-      connect: true,
-      demo: true,
-      busy: null,
-      onConnect: noop,
-      onDemo: noop,
-      onBack: noop,
     }),
     primary: 1,
   },
@@ -318,6 +288,25 @@ export const borrowerFixtures: Fixture[] = [
     primary: 1,
   },
   {
+    name: "repaying-just-paid-out",
+    element: createElement(RepayingCard, {
+      loan: loan({
+        status: "active",
+        installments: schedule.map((row) => ({
+          ...row,
+          paid: 0,
+          status: "due" as const,
+        })),
+        outstanding: 5_028_800,
+      }),
+      busy: null,
+      run,
+      balance: 5_000_000,
+      onTopUp: noop,
+    }),
+    primary: 1,
+  },
+  {
     name: "defaulted",
     element: createElement(DefaultedCard, {
       loan: loan({
@@ -378,18 +367,33 @@ export const lenderFixtures: Fixture[] = [
           }),
         ],
       },
+      saldo: 20_000_000,
       busy: null,
       onFund: noop,
+      onTopUp: noop,
     }),
     // One "Danai" per request; each asks again before it commits.
     primary: 2,
   },
   {
+    name: "home-without-saldo",
+    element: createElement(LenderHome, {
+      overview: { borrowing: [], open: [loan()], lending: [] },
+      saldo: 0,
+      busy: null,
+      onFund: noop,
+      onTopUp: noop,
+    }),
+    primary: 1,
+  },
+  {
     name: "empty",
     element: createElement(LenderHome, {
       overview: { borrowing: [], open: [], lending: [] },
+      saldo: 0,
       busy: null,
       onFund: noop,
+      onTopUp: noop,
     }),
     primary: 0,
   },

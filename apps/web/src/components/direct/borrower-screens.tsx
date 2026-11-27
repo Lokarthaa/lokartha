@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { nextInstallment } from "@/lib/borrower";
 import {
   AMOUNT,
+  DEMO_SHOPS,
   type DirectLoan,
   directQuote,
   RATES,
@@ -97,91 +98,6 @@ export function IdentityCard({
   );
 }
 
-const BANKS = [
-  "BCA",
-  "Mandiri",
-  "BRI",
-  "BNI",
-  "BSI",
-  "CIMB Niaga",
-  "Permata",
-] as const;
-
-export function BankPicker({
-  connect,
-  demo,
-  busy,
-  onConnect,
-  onDemo,
-  onBack,
-}: {
-  connect: boolean;
-  demo?: boolean;
-  busy: string | null;
-  onConnect: () => void;
-  onDemo?: () => void;
-  onBack: () => void;
-}) {
-  return (
-    <section className="task">
-      <h1>Pilih bank</h1>
-      <p className="muted">
-        Masuk ke rekening bank yang mau dicek. Kata sandi nggak pernah masuk ke
-        Lokartha.
-      </p>
-      <ul className="bank-list">
-        {BANKS.map((bank) => (
-          <li key={bank}>
-            <strong>{bank}</strong>
-            <span className="muted">Belum tersedia</span>
-          </li>
-        ))}
-      </ul>
-      {connect ? (
-        <button
-          type="button"
-          className="button primary block"
-          disabled={busy !== null}
-          onClick={onConnect}
-        >
-          {busy === "connect" ? "Membuka…" : "Hubungkan bank yang tersambung"}
-        </button>
-      ) : (
-        <p className="notice">
-          Belum ada bank yang tersambung. Pakai rekening contoh dulu buat nyoba.
-        </p>
-      )}
-      {demo && onDemo ? (
-        <button
-          type="button"
-          className={connect ? "button block" : "button primary block"}
-          disabled={busy !== null}
-          onClick={onDemo}
-        >
-          {busy === "demo-proof"
-            ? "Mengecek mutasi contoh…"
-            : "Coba pakai rekening contoh"}
-        </button>
-      ) : null}
-      <button
-        type="button"
-        className="link"
-        disabled={busy !== null}
-        onClick={onBack}
-      >
-        Kembali
-      </button>
-    </section>
-  );
-}
-
-const DEMO_PERSONAS = [
-  { id: "warung_qris_lancar", label: "Usaha lancar (grade A)" },
-  { id: "warung_tanpa_qris", label: "Tanpa QRIS (grade B)" },
-  { id: "warung_celah_10_hari", label: "Ada celah 10 hari (grade C)" },
-  { id: "warung_transfer_berputar", label: "Transfer berputar (anomali)" },
-] as const;
-
 export function DemoBankCard({
   persona,
   onPersona,
@@ -202,22 +118,24 @@ export function DemoBankCard({
         Kami akan membaca mutasi 3 bulan terakhir dari rekening contoh. Nggak
         ada uang atau rekening sungguhan di sini.
       </p>
-      <label>
-        Contoh data
-        <select
-          value={persona}
-          onChange={(event) => onPersona(event.target.value)}
-        >
-          {DEMO_PERSONAS.map((option) => (
-            <option key={option.id} value={option.id}>
-              {option.label}
-            </option>
-          ))}
-        </select>
-        <span className="muted">
-          Ganti contoh buat nyoba hasil acc, ditolak, atau anomali.
-        </span>
-      </label>
+      <div className="form">
+        <label>
+          Contoh data
+          <select
+            value={persona}
+            onChange={(event) => onPersona(event.target.value)}
+          >
+            {DEMO_SHOPS.map((shop) => (
+              <option key={shop.id} value={shop.id}>
+                {shop.label}
+              </option>
+            ))}
+          </select>
+          <span className="muted">
+            Ganti contoh buat nyoba hasil lolos atau ditolak.
+          </span>
+        </label>
+      </div>
       <button
         type="button"
         className="button primary block"
@@ -232,7 +150,7 @@ export function DemoBankCard({
         disabled={busy !== null}
         onClick={onBack}
       >
-        Ganti bank
+        Kembali
       </button>
     </section>
   );
@@ -314,20 +232,10 @@ export function ScoreResultCard({
   );
 }
 
-export function ChooseProduct({
-  onLoan,
-  onInvoice,
-}: {
-  onLoan: () => void;
-  onInvoice: () => void;
-}) {
+export function ChooseProduct({ onLoan }: { onLoan: () => void }) {
   return (
     <section className="task">
       <h1>Mau dana untuk apa?</h1>
-      <p className="muted">
-        Pilih salah satu. Bisa pinjam tunai, atau cairkan tagihan yang belum
-        dibayar pembeli.
-      </p>
       <div className="choices">
         <article className="choice">
           <h2>Pinjaman</h2>
@@ -346,32 +254,13 @@ export function ChooseProduct({
         <article className="choice">
           <h2>Tagihan</h2>
           <p className="muted">
-            Cairkan tagihan yang belum dibayar pembeli. Dicairkan 70% sekarang,
-            dibayar sekali saat jatuh tempo.
+            Cairkan tagihan yang belum dibayar pembeli. Belum tersedia.
           </p>
-          <button
-            type="button"
-            className="button primary block"
-            onClick={onInvoice}
-          >
-            Pilih tagihan
+          <button type="button" className="button block" disabled>
+            Segera hadir
           </button>
         </article>
       </div>
-    </section>
-  );
-}
-
-export function InvoiceSoon({ onBack }: { onBack: () => void }) {
-  return (
-    <section className="task">
-      <h1>Tagihan segera tersedia</h1>
-      <p className="muted">
-        Alur tagihan sedang disiapkan. Sementara ini pakai pinjaman dulu, ya.
-      </p>
-      <button type="button" className="button primary block" onClick={onBack}>
-        Kembali pilih
-      </button>
     </section>
   );
 }
@@ -534,8 +423,8 @@ export function VerifyCard({
           </button>
           <div className="followup">
             <p className="muted">
-              Halaman bank terbuka di tab baru. Setelah selesai, kembali ke
-              sini. Halaman ini memeriksa sendiri.
+              Kamu akan pindah ke halaman bank. Setelah selesai, kembali ke
+              sini; halaman ini memeriksa sendiri.
             </p>
             <button
               type="button"
@@ -817,10 +706,20 @@ export function RepayingCard({
   balance?: number | null;
   onTopUp?: () => void;
 }) {
+  const justPaidOut =
+    balance !== null &&
+    balance >= loan.amount &&
+    loan.installments.every((row) => row.paid === 0);
   return (
     <section className="task">
       <p className="muted">Sisa pinjaman</p>
       <h1 className="amount">{formatRupiah(loan.outstanding)}</h1>
+      {justPaidOut ? (
+        <p className="notice success">
+          Dana {formatRupiah(loan.amount)} sudah masuk saldo kamu. Tarik ke
+          rekening bank di bagian saldo di bawah.
+        </p>
+      ) : null}
       <Repayment
         loan={loan}
         busy={busy}

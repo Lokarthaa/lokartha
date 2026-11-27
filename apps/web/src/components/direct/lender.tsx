@@ -1,8 +1,8 @@
 "use client";
 
 import { usePrivy } from "@privy-io/react-auth";
-import { useCallback, useEffect, useState } from "react";
-import type { WalletView } from "@/lib/wallet";
+import { useEffect, useState } from "react";
+import type { LendingParams } from "@/lib/api";
 import { Loading } from "../loading";
 import { LenderHome } from "./lender-screens";
 import { SignIn } from "./sign-in";
@@ -18,19 +18,14 @@ export function DirectLender() {
 }
 
 function Lending() {
-  const { overview, error, busy, run, call } = useOverview();
-  const [wallet, setWallet] = useState<WalletView | null>(null);
-  const loadWallet = useCallback(
-    () =>
-      call<WalletView>("/wallet")
-        .then(setWallet)
-        .catch(() => setWallet(null)),
-    [call],
-  );
+  const { overview, wallet, error, busy, run, call } = useOverview();
+  const [demoTools, setDemoTools] = useState(false);
 
   useEffect(() => {
-    loadWallet();
-  }, [loadWallet]);
+    call<LendingParams>("/lending/params")
+      .then((params) => setDemoTools(params.demoTools))
+      .catch(() => {});
+  }, [call]);
 
   if (!overview) {
     return error ? (
@@ -42,11 +37,6 @@ function Lending() {
     );
   }
 
-  const walletRun: typeof run = async (label, action) => {
-    await run(label, action);
-    await loadWallet();
-  };
-
   return (
     <>
       {error ? (
@@ -56,14 +46,26 @@ function Lending() {
       ) : null}
       <LenderHome
         overview={overview}
+        saldo={wallet?.balance ?? 0}
         busy={busy}
+        onTopUp={() =>
+          document
+            .getElementById("saldo")
+            ?.scrollIntoView({ behavior: "smooth" })
+        }
         onFund={(id, amount) =>
-          walletRun(`fund:${id}`, async () => {
+          run(`fund:${id}`, async () => {
             await call(`/direct-loans/${id}/fund`, { body: { amount } });
           })
         }
-      />
-      <WalletPanel wallet={wallet} busy={busy} run={walletRun} />
+      >
+        <WalletPanel
+          wallet={wallet}
+          busy={busy}
+          run={run}
+          demoTools={demoTools}
+        />
+      </LenderHome>
     </>
   );
 }
