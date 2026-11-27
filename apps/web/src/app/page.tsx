@@ -28,7 +28,7 @@ const terms = [
 
 export default function Home() {
   return (
-    <main>
+    <main className="home">
       <header className="hero">
         <h1>Modal usaha, langsung dari pendana.</h1>
         <p className="lead">

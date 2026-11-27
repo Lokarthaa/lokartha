@@ -1,30 +1,44 @@
 :root {
   /* Surfaces and ink */
-  --paper: #f4f2ec;
-  --surface: #fffdf8;
-  --surface-2: #efede5;
-  --ink: #141b17;
-  --muted: #5a665f;
-  --line: #dcd8cd;
-  --line-strong: #c6c1b3;
+  --paper: #faf8f4;
+  --surface: #ffffff;
+  --surface-2: #f6efe2;
+  --ink: #0b1f3a;
+  --muted: #57606f;
+  --line: #e6e1d6;
+  --line-strong: #c9bfae;
 
   /* Brand and state */
-  --brand: #0e5c3f;
-  --brand-ink: #0a4630;
-  --brand-soft: #e5f0e9;
-  --warn: #8a5a00;
-  --warn-bg: #fff7e2;
-  --danger: #a32a22;
-  --danger-bg: #fdeeec;
+  --brand: #0b1f3a;
+  --brand-ink: #14325b;
+  --brand-soft: #e8f1ff;
+  --accent: #2b7fff;
+  --accent-ink: #1d63ed;
+  --success: #1b8a5a;
+  --success-bg: #e6f4ee;
+  --warn: #c27803;
+  --warn-bg: #fef3c7;
+  --danger: #c81e1e;
+  --danger-bg: #fde8e8;
+
+  /* Type */
+  --font-sans:
+    var(--font-plus-jakarta), ui-sans-serif, -apple-system, BlinkMacSystemFont,
+    "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-serif: var(--font-instrument-serif), Georgia, serif;
+  --font-mono:
+    var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
 
   /* Shape and depth */
   --radius-s: 0.5rem;
-  --radius-m: 0.75rem;
-  --radius-l: 1.125rem;
+  --radius-m: 0.625rem;
+  --radius-l: 1rem;
+  --radius-xl: 1.5rem;
   --shadow-1:
-    0 1px 2px rgb(20 27 23 / 5%), 0 10px 28px -20px rgb(20 27 23 / 35%);
+    0 1px 2px rgb(11 31 58 / 5%), 0 10px 28px -20px rgb(11 31 58 / 30%);
   --shadow-2:
-    0 2px 6px rgb(20 27 23 / 6%), 0 18px 44px -24px rgb(20 27 23 / 40%);
+    0 2px 6px rgb(11 31 58 / 6%), 0 18px 44px -24px rgb(11 31 58 / 35%);
+  --shadow-card: 0 12px 36px rgb(11 31 58 / 7%);
 
   --max: 72rem;
   color-scheme: light;
@@ -41,21 +55,13 @@ html {
 body {
   margin: 0;
   min-height: 100vh;
-  background:
-    radial-gradient(
-      1200px 600px at 85% -10%,
-      rgb(14 92 63 / 7%),
-      transparent 60%
-    )
-    no-repeat,
-    var(--paper);
+  background: var(--paper);
   color: var(--ink);
-  font-family:
-    ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
-    "Helvetica Neue", Arial, sans-serif;
+  font-family: var(--font-sans);
   font-size: 1rem;
   line-height: 1.6;
   text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
 }
 
 main {
@@ -65,7 +71,8 @@ main {
 }
 
 ::selection {
-  background: rgb(14 92 63 / 18%);
+  background: #e8f1ff;
+  color: var(--ink);
 }
 
 :focus-visible {
@@ -1737,6 +1744,32 @@ footer p {
   margin: 0 0 0.75rem;
 }
 
+.bank-list {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bank-list .button,
+.bank-off {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.bank-off {
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+}
+
+.address {
+  overflow-wrap: anywhere;
+}
+
 .scoring {
   display: grid;
   gap: 0.65rem;
@@ -1790,5 +1823,179 @@ footer p {
   50% {
     transform: scale(0.85);
     opacity: 0.7;
+  }
+}
+
+/* ------------------------------------------------------------------ calm institutional theme */
+
+a {
+  color: var(--accent-ink);
+}
+
+.site-header {
+  background: var(--paper);
+  backdrop-filter: none;
+}
+
+.site-header nav {
+  padding: 1rem 1.5rem;
+}
+
+.site-header .brand {
+  font-family: var(--font-serif);
+  font-size: 1.55rem;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+
+.site-header .brand::before {
+  content: none;
+}
+
+.site-header a {
+  padding: 0.45rem 0;
+  border-radius: 0;
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+.site-header a:hover {
+  background: none;
+  color: var(--ink);
+}
+
+.site-header a[aria-current="page"] {
+  background: none;
+  color: var(--ink);
+  border-bottom: 2px solid var(--ink);
+  border-radius: 0;
+}
+
+.site-header .button {
+  min-height: 2.35rem;
+  padding: 0.4rem 0.95rem;
+  border-color: var(--brand);
+  background: var(--brand);
+  color: #fff;
+  font-size: 0.82rem;
+}
+
+.site-header .button:hover:not(:disabled) {
+  border-color: var(--brand-ink);
+  background: var(--brand-ink);
+  box-shadow: none;
+}
+
+.home .hero {
+  padding: 4.5rem 0 2.5rem;
+  background-image: radial-gradient(rgb(11 31 58 / 13%) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+.home .hero h1 {
+  max-width: 18ch;
+  font-family: var(--font-serif);
+  font-size: clamp(2.6rem, 5.2vw, 4rem);
+  font-weight: 400;
+  letter-spacing: -0.02em;
+  line-height: 1.04;
+}
+
+.home h2 {
+  font-family: var(--font-serif);
+  font-weight: 400;
+  letter-spacing: -0.015em;
+}
+
+.home .process h3,
+.home .term-grid h3 {
+  font-family: var(--font-sans);
+}
+
+.button {
+  border-radius: 10px;
+  font-weight: 600;
+}
+
+.button.primary {
+  border-color: var(--brand);
+  background: var(--brand);
+}
+
+.button.primary:hover:not(:disabled) {
+  border-color: var(--brand-ink);
+  background: var(--brand-ink);
+}
+
+.borrower .task,
+.lender .task {
+  padding: 1.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.task h1 {
+  letter-spacing: -0.02em;
+}
+
+.choice {
+  border-radius: 1rem;
+  box-shadow: var(--shadow-1);
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    transform 160ms ease;
+}
+
+.choice:hover {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-2);
+  transform: translateY(-1px);
+}
+
+.choice h2 {
+  font-family: var(--font-serif);
+  font-size: 1.5rem;
+  font-weight: 400;
+}
+
+.bank-list li,
+.scoring li {
+  border-radius: 0.75rem;
+}
+
+.form input:not([type="radio"], [type="range"], [type="checkbox"]),
+.form select,
+.form textarea {
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.form input:focus,
+.form select:focus,
+.form textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgb(43 127 255 / 14%);
+}
+
+.meter {
+  background: var(--surface-2);
+}
+
+.meter span {
+  background: var(--success);
+}
+
+.link {
+  color: var(--accent-ink);
+}
+
+@media (max-width: 560px) {
+  .borrower .task,
+  .lender .task {
+    padding: 1.15rem;
+    border-radius: 1.25rem;
   }
 }
