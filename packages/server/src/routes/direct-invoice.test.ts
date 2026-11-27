@@ -36,6 +36,7 @@ interface Body {
   id: string;
   status: string;
   totalDue: number;
+  lenderDue: number;
   balance: number;
   installments: unknown[];
   open: Array<{ invoice: { buyerName: string } }>;
@@ -97,14 +98,26 @@ async function proofs(
   };
 }
 
-const send = (did: string, id: string, body: unknown) =>
-  call(did, "POST", `/direct-loans/${id}/demo/proof`, body);
+/** Sends the proofs with the borrower's permission to read them. */
+const send = (did: string, id: string, body: object) =>
+  call(did, "POST", `/direct-loans/${id}/demo/proof`, {
+    dataConsent: true,
+    ...body,
+  });
+const accept = (did: string, id: string) =>
+  call(did, "POST", `/direct-loans/${id}/accept`, { accept: true });
+const fund = (did: string, id: string, amount: number) =>
+  call(did, "POST", `/direct-loans/${id}/fund`, {
+    amount,
+    riskAccepted: true,
+  });
 
 /** A scored invoice request, listed for lenders. */
 async function listed() {
   const made = await request();
-  const [status, loan] = await send(OWNER, made.id, await proofs(made.binding));
+  const [status] = await send(OWNER, made.id, await proofs(made.binding));
   expect(status).toBe(200);
+  const [, loan] = await accept(OWNER, made.id);
   return { ...made, loan };
 }
 
@@ -163,6 +176,19 @@ describe("checking the invoice", () => {
       },
     });
     expect(loan.totalDue).toBeGreaterThan(56_000_000);
+  });
+
+  it("holds an offered invoice against a second request", async () => {
+    const first = await request();
+    await send(OWNER, first.id, await proofs(first.binding, { serial: "x" }));
+    const second = await request("did:privy:other-cafe");
+    expect(
+      await send(
+        "did:privy:other-cafe",
+        second.id,
+        await proofs(second.binding, { serial: "x" }),
+      ),
+    ).toEqual([409, { error: "PROOF_REUSED" }]);
   });
 
   it("shows lenders the buyer, never the invoice number or the owner", async () => {
@@ -226,7 +252,7 @@ describe("checking the invoice", () => {
     await call(OWNER, "POST", `/direct-loans/${first.id}/cancel`, {});
     expect(
       (await send("did:privy:other-cafe", second.id, body))[1],
-    ).toMatchObject({ status: "open" });
+    ).toMatchObject({ status: "offered" });
   });
 });
 
@@ -235,12 +261,8 @@ describe("funding and repaying an invoice", () => {
     const { id } = await listed();
     await giveMoney(t, ALICE, 40_000_000);
     await giveMoney(t, BOB, 16_000_000);
-    await call(ALICE, "POST", `/direct-loans/${id}/fund`, {
-      amount: 40_000_000,
-    });
-    const [, active] = await call(BOB, "POST", `/direct-loans/${id}/fund`, {
-      amount: 16_000_000,
-    });
+    await fund(ALICE, id, 40_000_000);
+    const [, active] = await fund(BOB, id, 16_000_000);
     expect(active.status).toBe("active");
     expect(active.installments).toEqual([
       expect.objectContaining({
@@ -257,7 +279,7 @@ describe("funding and repaying an invoice", () => {
       amount: due,
     });
     expect(paid.status).toBe("repaid");
-    expect((await saldo(ALICE)) + (await saldo(BOB))).toBe(due);
+    expect((await saldo(ALICE)) + (await saldo(BOB))).toBe(paid.lenderDue);
   });
 
   it("stops taking money when the invoice is nearly due", async () => {
@@ -267,11 +289,10 @@ describe("funding and repaying an invoice", () => {
       .set({ dueDate: addDaysIso(TODAY, 6) })
       .where(eq(directInvoices.loanId, id));
     await giveMoney(t, ALICE, 1_000_000);
-    expect(
-      await call(ALICE, "POST", `/direct-loans/${id}/fund`, {
-        amount: 1_000_000,
-      }),
-    ).toEqual([409, { error: "LOAN_NOT_OPEN" }]);
+    expect(await fund(ALICE, id, 1_000_000)).toEqual([
+      409,
+      { error: "LOAN_NOT_OPEN" },
+    ]);
     expect((await overview(ALICE)).open).toEqual([]);
     expect((await overview(OWNER)).borrowing[0]).toMatchObject({
       status: "open",

@@ -371,3 +371,85 @@ describe("when the Xendit callback never arrives", () => {
     expect((await wallet()).balance).toBe(400_000);
   });
 });
+
+describe("when Xendit's answer to a transfer is lost", () => {
+  /** Asks to send Rp600.000 of Rp1.000.000 while Xendit answers as given. */
+  async function lost(answer: () => Promise<Response>) {
+    await giveMoney(t, USER, 1_000_000);
+    vi.spyOn(globalThis, "fetch").mockImplementation(answer);
+    const response = await t.call(USER, "POST", "/wallet/withdrawals", {
+      amount: 600_000,
+      ...bank,
+    });
+    vi.restoreAllMocks();
+    return response;
+  }
+  const timeout = () =>
+    Promise.reject(new DOMException("slow", "TimeoutError"));
+
+  /** What Xendit lists under the transfer's reference id. */
+  function listed(rows: unknown[]) {
+    const asked: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      asked.push(String(url));
+      return Response.json({ has_more: false, data: rows });
+    });
+    return asked;
+  }
+  const anHourAgo = () =>
+    t.admin
+      .update(walletTransfers)
+      .set({ createdAt: new Date(Date.parse("2020-01-01T00:00:00Z")) });
+
+  it.each([
+    ["times out", timeout],
+    ["fails on its side", async () => Response.json({}, { status: 500 })],
+    [
+      "calls it a duplicate",
+      async () =>
+        Response.json({ error_code: "DUPLICATE_ERROR" }, { status: 409 }),
+    ],
+  ])("keeps the money held when Xendit %s", async (_, answer) => {
+    const response = await lost(answer);
+    expect([response.status, await response.json()]).toMatchObject([
+      201,
+      { status: "pending" },
+    ]);
+    listed([]);
+    const view = await wallet();
+    expect(view.balance).toBe(400_000);
+    expect(view.transfers[0]?.status).toBe("pending");
+  });
+
+  it("finds the payout by its reference and settles it", async () => {
+    const response = await lost(timeout);
+    const { id } = (await response.json()) as { id: string };
+    const ref = await reference(id);
+    const asked = listed([
+      { id: "po-7", status: "SUCCEEDED", reference_id: ref },
+    ]);
+    const view = await wallet();
+    expect(asked).toEqual([
+      `https://api.xendit.co/v2/payouts?reference_id=${ref}`,
+    ]);
+    expect(view.transfers[0]?.status).toBe("succeeded");
+    expect(view.balance).toBe(400_000);
+  });
+
+  it("returns the money once Xendit still knows nothing after an hour", async () => {
+    await lost(timeout);
+    await anHourAgo();
+    listed([]);
+    expect((await wallet()).balance).toBe(1_000_000);
+    const view = await wallet();
+    expect(view.balance).toBe(1_000_000);
+    expect(view.transfers[0]?.status).toBe("failed");
+  });
+
+  it("holds the money while Xendit cannot be asked, however long", async () => {
+    await lost(timeout);
+    await anHourAgo();
+    vi.spyOn(globalThis, "fetch").mockImplementation(timeout);
+    expect((await wallet()).balance).toBe(400_000);
+  });
+});

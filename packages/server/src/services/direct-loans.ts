@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   addDays,
   buildSchedule,
@@ -7,6 +8,8 @@ import {
   GRADE_APR_BPS,
   type IdebReport,
   type InvoiceScore,
+  lateFee,
+  lenderDue,
   type ProofVerifier,
   RuleBasedExtractor,
   SEGMENT_PARAMS,
@@ -31,9 +34,20 @@ import {
 } from "../db/schema";
 import { ApiError, InvalidRequest, NotFound } from "../errors";
 import { audit } from "./audit";
-import { credit, debit, lockWallet, walletBalance } from "./wallet";
+import {
+  credit,
+  debit,
+  lockWallet,
+  MAX_TOPUP,
+  MIN_TOPUP,
+  settleWalletTopup,
+  startTopup,
+  walletBalance,
+} from "./wallet";
 
 const LIST_LIMIT = 50;
+/** Which risk statement a lender agreed to. */
+const RISK_VERSION = "v1";
 /** The smallest share a lender may add, unless it completes the loan. */
 export const MIN_CONTRIBUTION = 100_000;
 /**
@@ -43,6 +57,8 @@ export const MIN_CONTRIBUTION = 100_000;
 export const INVOICE_CLOSES_DAYS = 7;
 
 type InvoiceRow = typeof directInvoices.$inferSelect;
+/** One repayment taken from the borrower's saldo. */
+type Repayment = { date: string; amount: number };
 type LoanRow = typeof directLoans.$inferSelect;
 type InstallmentRow = typeof directInstallments.$inferSelect;
 type ContributionRow = typeof directContributions.$inferSelect;
@@ -66,6 +82,10 @@ export interface DirectLoanView {
   tenorDays: number;
   /** Principal plus interest over the whole term. */
   totalDue: number;
+  /** What lenders get of that: the platform keeps 1,5 points of the rate. */
+  lenderDue: number;
+  /** Fee for paying late, still owed (0,1% a day, at most 5% of the loan). */
+  lateFee: number;
   /** What is still owed; 0 until funded and once repaid. */
   outstanding: number;
   /** Average business income per month from the verified bank statement; null before. */
@@ -126,6 +146,48 @@ function scheduleOf(
 
 const sum = (values: readonly number[]) => values.reduce((a, b) => a + b, 0);
 
+/** A loan's repayments, oldest first, from the ledger. */
+async function repaymentsOf(
+  db: Db,
+  loanIds: string[],
+): Promise<Array<Repayment & { loanId: string | null }>> {
+  const rows = await db
+    .select({
+      loanId: walletEntries.loanId,
+      amount: walletEntries.amount,
+      createdAt: walletEntries.createdAt,
+    })
+    .from(walletEntries)
+    .where(
+      and(
+        eq(walletEntries.kind, "repay"),
+        inArray(walletEntries.loanId, loanIds),
+      ),
+    )
+    .orderBy(asc(walletEntries.createdAt), asc(walletEntries.id));
+  return rows.map((row) => ({
+    loanId: row.loanId,
+    amount: -row.amount,
+    date: isoDay(row.createdAt.getTime()),
+  }));
+}
+
+const feeOf = (
+  loan: Pick<LoanRow, "principal">,
+  rows: InstallmentRow[],
+  repayments: Repayment[],
+  today: string,
+) =>
+  lateFee({
+    principal: loan.principal,
+    installments: rows.map((row) => ({
+      dueDate: row.dueDate,
+      amount: row.principal + row.interest,
+    })),
+    payments: repayments,
+    today,
+  });
+
 /** Never includes who the borrower or lender is: other users read this. */
 function view(
   loan: LoanRow,
@@ -135,7 +197,13 @@ function view(
   viewerId: string,
   today: string,
   invoice: InvoiceRow | undefined,
+  repayments: Repayment[],
 ): DirectLoanView {
+  // A scored request waits for the borrower's yes before lenders see it.
+  const status =
+    loan.status === "verifying" && loan.incomeClaimId !== null
+      ? "offered"
+      : loan.status;
   const installments = rows.map((row) => ({
     seq: row.seq,
     dueDate: row.dueDate,
@@ -153,6 +221,11 @@ function view(
     (total, row) => total + row.principal + row.interest,
     0,
   );
+  const interest = priced.reduce((total, row) => total + row.interest, 0);
+  const owedFee =
+    loan.status === "active" || loan.status === "defaulted"
+      ? feeOf(loan, rows, repayments, today).owed
+      : 0;
   const outstanding = installments.reduce(
     (total, row) => total + row.principal + row.interest - row.paid,
     0,
@@ -177,17 +250,19 @@ function view(
           buyerPayments: invoice.buyerPayments,
         }
       : null,
-    status: loan.status,
+    status,
     businessName: loan.businessName,
     purpose: loan.purpose,
     amount: loan.principal,
     aprBps: loan.aprBps,
     // A listed invoice loses a day of term every day it waits for money.
     tenorDays:
-      invoice && loan.status === "open"
+      invoice && (status === "open" || status === "offered")
         ? Math.max(0, daysBetween(today, invoice.dueDate))
         : loan.tenorDays,
     totalDue,
+    lenderDue: lenderDue(totalDue - interest, interest, loan.aprBps),
+    lateFee: owedFee,
     outstanding,
     monthlyIncome: loan.monthlyIncome,
     requested: loan.requested,
@@ -268,6 +343,7 @@ async function views(
         inArray(walletEntries.loanId, ids),
       ),
     );
+  const repayments = await repaymentsOf(db, ids);
   return loans.map((loan) =>
     view(
       loan,
@@ -281,6 +357,7 @@ async function views(
       viewerId,
       today,
       invoices.find((row) => row.loanId === loan.id),
+      repayments.filter((row) => row.loanId === loan.id),
     ),
   );
 }
@@ -421,8 +498,16 @@ async function contributionsOf(
  */
 export async function fundDirectLoan(
   db: Db,
-  input: { loanId: string; userId: string; amount: number; nowMs: number },
+  input: {
+    loanId: string;
+    userId: string;
+    amount: number;
+    /** The lender has read that nothing guarantees the money comes back. */
+    riskAccepted: boolean;
+    nowMs: number;
+  },
 ): Promise<DirectLoanView> {
+  if (!input.riskAccepted) throw new ApiError(409, "CONSENT_REQUIRED");
   const funded = await db.transaction(async (tx) => {
     const loan = await lock(tx, input.loanId);
     if (loan.borrowerUserId === input.userId) {
@@ -468,6 +553,7 @@ export async function fundDirectLoan(
       action: "direct_loan.funded",
       objectType: "direct_loan",
       objectId: loan.id,
+      meta: { riskAccepted: true, riskVersion: RISK_VERSION },
     });
     if (already + input.amount < loan.principal) return loan;
 
@@ -543,6 +629,69 @@ export async function cancelDirectLoan(
   return one(db, cancelled, input.userId, input.nowMs);
 }
 
+/**
+ * The borrower's yes to the offer (amount, rate and term as scored). Only then
+ * is the request shown to lenders.
+ */
+export async function acceptDirectOffer(
+  db: Db,
+  input: { loanId: string; userId: string; nowMs: number },
+): Promise<DirectLoanView> {
+  const accepted = await db.transaction(async (tx) => {
+    const loan = await lock(tx, input.loanId);
+    if (loan.borrowerUserId !== input.userId) throw new NotFound();
+    if (loan.status !== "verifying" || loan.incomeClaimId === null) {
+      throw new ApiError(409, "LOAN_NOT_OPEN");
+    }
+    const [invoice] = await tx
+      .select()
+      .from(directInvoices)
+      .where(eq(directInvoices.loanId, loan.id));
+    if (
+      invoice &&
+      daysBetween(isoDay(input.nowMs), invoice.dueDate) < INVOICE_CLOSES_DAYS
+    ) {
+      throw new ApiError(409, "LOAN_NOT_OPEN");
+    }
+    const [row] = await tx
+      .update(directLoans)
+      .set({ status: "open" })
+      .where(eq(directLoans.id, loan.id))
+      .returning();
+    if (!row) throw new Error("direct loan update returned no row");
+    await audit(tx, {
+      actorUserId: input.userId,
+      action: "direct_loan.offer_accepted",
+      objectType: "direct_loan",
+      objectId: loan.id,
+      meta: {
+        grade: loan.grade,
+        aprBps: loan.aprBps,
+        tenorDays: loan.tenorDays,
+        rulesVersion: loan.rulesVersion,
+      },
+    });
+    return row;
+  });
+  return one(db, accepted, input.userId, input.nowMs);
+}
+
+/** Records that the borrower agreed to have this data read for one request. */
+export async function recordDataConsent(
+  db: Db,
+  input: { loanId: string; userId: string; sources: string[] },
+): Promise<void> {
+  // Only the owner can give it.
+  await directBinding(db, input);
+  await audit(db, {
+    actorUserId: input.userId,
+    action: "direct_loan.data_consented",
+    objectType: "direct_loan",
+    objectId: input.loanId,
+    meta: { sources: input.sources, statementMonths: DIRECT_RULES.months },
+  });
+}
+
 /** Splits `amount` by share, in whole Rupiah, so the parts add up exactly. */
 export function splitByShare(
   amount: number,
@@ -576,7 +725,7 @@ export function splitByShare(
     .map((row) => ({ lenderUserId: row.lenderUserId, amount: row.part }));
 }
 
-/** Takes a payment from the borrower's wallet and shares it out to the lenders. */
+/** Takes a payment from the borrower's saldo and shares it out to the lenders. */
 export async function payDirectLoan(
   db: Db,
   input: { loanId: string; userId: string; amount: number; nowMs: number },
@@ -592,23 +741,44 @@ export async function payDirectLoan(
       .from(directInstallments)
       .where(eq(directInstallments.loanId, loan.id))
       .orderBy(asc(directInstallments.seq));
-    const owed = sum(
+    const today = isoDay(input.nowMs);
+    const fee = feeOf(loan, rows, await repaymentsOf(tx, [loan.id]), today);
+    const scheduled = sum(
       rows.map((row) => Math.max(0, row.principal + row.interest - row.paid)),
     );
-    const take = Math.min(input.amount, owed);
+    const take = Math.min(input.amount, scheduled + fee.owed);
     if (take <= 0) throw new ApiError(409, "LOAN_NOT_ACTIVE");
+    // The late fee is settled first, then the oldest installments.
+    const toFee = Math.min(take, fee.owed);
+    const toSchedule = take - toFee;
     await lockWallet(tx, input.userId);
     if ((await walletBalance(tx, input.userId)) < take) {
       throw new ApiError(409, "INSUFFICIENT_BALANCE");
     }
+    const returned = await tx
+      .select({ amount: walletEntries.amount })
+      .from(walletEntries)
+      .where(
+        and(
+          eq(walletEntries.kind, "return"),
+          eq(walletEntries.loanId, loan.id),
+        ),
+      );
+    // Lenders are paid before the platform (PRD v3 §5.3); late fees are theirs.
+    const interest = sum(rows.map((row) => row.interest));
+    const stillTheirs =
+      lenderDue(loan.principal, interest, loan.aprBps) -
+      (sum(returned.map((row) => row.amount)) - fee.paid);
+    const toLenders = toFee + Math.min(toSchedule, Math.max(0, stillTheirs));
     await debit(tx, {
       userId: input.userId,
       kind: "repay",
       amount: take,
       loanId: loan.id,
+      at: new Date(input.nowMs),
     });
     for (const share of splitByShare(
-      take,
+      toLenders,
       await contributionsOf(tx, loan.id),
     )) {
       await lockWallet(tx, share.lenderUserId);
@@ -620,8 +790,8 @@ export async function payDirectLoan(
       });
     }
 
-    let left = take;
-    let remaining = 0;
+    let left = toSchedule;
+    let remaining = fee.owed - toFee;
     for (const row of rows) {
       const due = row.principal + row.interest - row.paid;
       const part = Math.min(left, Math.max(0, due));
@@ -698,7 +868,14 @@ async function provenInvoice(
       and(
         eq(directInvoices.invoiceHmac, hmac),
         ne(directInvoices.loanId, input.loanId),
-        inArray(directLoans.status, ["open", "active", "repaid", "defaulted"]),
+        // An offer waiting for its answer ("verifying") holds the invoice too.
+        inArray(directLoans.status, [
+          "verifying",
+          "open",
+          "active",
+          "repaid",
+          "defaulted",
+        ]),
       ),
     )
     .limit(1);
@@ -903,7 +1080,8 @@ export async function proveDirectIncome(
       const [row] = await tx
         .update(directLoans)
         .set({
-          status: rejected ? "rejected" : "open",
+          // A passing request waits, still unlisted, for the borrower's yes.
+          status: rejected ? "rejected" : "verifying",
           ...terms,
           principal: score.principal,
           aprBps: score.aprBps,
@@ -943,3 +1121,56 @@ export async function proveDirectIncome(
 
 /** The score version the level 1 rules run under. */
 export const DIRECT_RULES_VERSION = DIRECT_RULES.version;
+
+// ---------------------------------------------------------------- repayment by QRIS
+
+const REPAYMENT_REFERENCE = /^wt-repay-([0-9a-f-]{36})-/;
+
+/**
+ * A QRIS code that pays a running loan. The money passes through the borrower's
+ * saldo, so a code paid twice or too late is never lost.
+ */
+export async function startRepayment(
+  db: Db,
+  config: ApiConfig,
+  input: { loanId: string; userId: string; amount: number; nowMs: number },
+): Promise<{ id: string; qrString: string; amount: number }> {
+  const [loan] = await db
+    .select()
+    .from(directLoans)
+    .where(eq(directLoans.id, input.loanId));
+  if (!loan || loan.borrowerUserId !== input.userId) throw new NotFound();
+  const current = await one(db, loan, input.userId, input.nowMs);
+  const owed = current.outstanding + current.lateFee;
+  if (owed <= 0) throw new ApiError(409, "LOAN_NOT_ACTIVE");
+  return startTopup(db, config, {
+    userId: input.userId,
+    // QRIS has its own floor and ceiling; anything extra stays as saldo.
+    amount: Math.max(MIN_TOPUP, Math.min(input.amount, owed, MAX_TOPUP)),
+    referenceId: `wt-repay-${loan.id}-${randomUUID()}`,
+    description: "Bayar pinjaman Lokartha",
+  });
+}
+
+/**
+ * Adds a paid QRIS code to the saldo and, when it was for a loan, pays the loan
+ * with it. A loan that can no longer take it leaves the money in the saldo.
+ */
+export async function settleTopup(
+  db: Db,
+  input: { referenceId: string; amount: number; nowMs: number },
+): Promise<void> {
+  const settled = await settleWalletTopup(db, input);
+  const loanId = REPAYMENT_REFERENCE.exec(input.referenceId)?.[1];
+  if (!settled || !loanId) return;
+  try {
+    await payDirectLoan(db, {
+      loanId,
+      userId: settled.userId,
+      amount: settled.amount,
+      nowMs: input.nowMs,
+    });
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+  }
+}

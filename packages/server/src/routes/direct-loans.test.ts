@@ -11,7 +11,12 @@ import {
   it,
   vi,
 } from "vitest";
-import { auditLog, directInstallments, directLoans } from "../db/schema";
+import {
+  auditLog,
+  directInstallments,
+  directLoans,
+  walletTransfers,
+} from "../db/schema";
 import { ApiError } from "../errors";
 import { type TestApp, testApp } from "../test/app";
 import {
@@ -19,7 +24,9 @@ import {
   giveMoney,
   holderName,
   proveIncome,
+  stubProviders,
   verifyIdentity,
+  xenditWebhook,
 } from "../test/direct";
 
 let t: TestApp;
@@ -55,6 +62,8 @@ interface Loan {
   funded: number;
   aprBps: number;
   totalDue: number;
+  lenderDue: number;
+  lateFee: number;
   outstanding: number;
   grade: string | null;
   score: number | null;
@@ -105,7 +114,10 @@ async function listed(did = WARUNG): Promise<Loan> {
 }
 
 const fund = (id: string, amount: number, did = LENDER) =>
-  t.call(did, "POST", `/direct-loans/${id}/fund`, { amount });
+  t.call(did, "POST", `/direct-loans/${id}/fund`, {
+    amount,
+    riskAccepted: true,
+  });
 const pay = (id: string, amount: number, did = WARUNG) =>
   t.call(did, "POST", `/direct-loans/${id}/payments`, { amount });
 const cancel = (id: string, did = WARUNG) =>
@@ -428,8 +440,9 @@ describe("repaying", () => {
       await pay(loan.id, loan.outstanding + 999_999),
     );
     expect(after).toMatchObject({ status: "repaid", outstanding: 0 });
+    // Lenders get the principal and their interest; the platform keeps its part.
     expect((await balance(LENDER)) + (await balance(SECOND))).toBe(
-      loan.totalDue,
+      loan.lenderDue,
     );
     expect(await balance(WARUNG)).toBe(5_200_000 - loan.totalDue);
     await expectError(await pay(loan.id, 1_000), 409, "LOAN_NOT_ACTIVE");
@@ -482,6 +495,36 @@ describe("repaying", () => {
       return after;
     }
 
+    it("charges 0,1% a day on the late installment and pays it to lenders", async () => {
+      const loan = await overdue(3);
+      const [first] = loan.installments;
+      if (!first) throw new Error("no schedule");
+      const due = first.principal + first.interest;
+      expect(loan.lateFee).toBe(Math.floor((due * 3) / 1000));
+
+      const after = await json<Loan>(await pay(loan.id, due + loan.lateFee));
+      expect(after).toMatchObject({
+        status: "active",
+        lateFee: 0,
+        daysLate: 0,
+      });
+      expect(after.installments[0]?.status).toBe("paid");
+      expect((await balance(LENDER)) + (await balance(SECOND))).toBe(
+        due + loan.lateFee,
+      );
+    });
+
+    it("stays open until the late fee is paid too", async () => {
+      const loan = await overdue(3);
+      await giveMoney(t, WARUNG, 500_000);
+      const short = await json<Loan>(await pay(loan.id, loan.outstanding));
+      expect(short.status).toBe("active");
+      const done = await json<Loan>(
+        await pay(loan.id, short.outstanding + short.lateFee),
+      );
+      expect(done).toMatchObject({ status: "repaid", lateFee: 0 });
+    });
+
     it("shows how late a loan is within 90 days", async () => {
       expect(await overdue(8)).toMatchObject({ status: "active", daysLate: 8 });
     });
@@ -492,9 +535,13 @@ describe("repaying", () => {
       // Default changes the status only: the lenders are still owed their interest.
       expect(loan.outstanding).toBe(loan.totalDue);
       expect(loan.installments.every((row) => row.interest > 0)).toBe(true);
-      // Money paid late still reaches the lenders; the interest is topped up.
-      await giveMoney(t, WARUNG, loan.totalDue - loan.amount);
-      const paid = await json<Loan>(await pay(loan.id, loan.outstanding));
+      // The late fee stops at 5% of the loan.
+      expect(loan.lateFee).toBe(250_000);
+      // Money paid late still reaches the lenders; the rest is topped up.
+      await giveMoney(t, WARUNG, loan.totalDue + loan.lateFee - loan.amount);
+      const paid = await json<Loan>(
+        await pay(loan.id, loan.outstanding + loan.lateFee),
+      );
       expect(paid.status).toBe("repaid");
       const again = await apply();
       expect(await proveIncome(t, again.id)).toMatchObject({
@@ -502,5 +549,174 @@ describe("repaying", () => {
         rejectReason: "DEFAULTED",
       });
     });
+  });
+});
+
+describe("agreeing before anything happens", () => {
+  /** A scored request whose offer is not answered yet. */
+  async function offered(): Promise<Loan> {
+    const { id } = await apply();
+    return (await proveIncome(t, id, { offerOnly: true })) as unknown as Loan;
+  }
+  const accept = (id: string, did = WARUNG) =>
+    t.call(did, "POST", `/direct-loans/${id}/accept`, { accept: true });
+
+  it("shows the offer to the borrower only, until it is accepted", async () => {
+    const loan = await offered();
+    expect(loan).toMatchObject({ status: "offered", grade: "A" });
+    expect(loan.totalDue).toBeGreaterThan(loan.amount);
+    expect((await overview(LENDER)).open).toEqual([]);
+    await giveMoney(t, LENDER, 1_000_000);
+    await expectError(await fund(loan.id, 1_000_000), 409, "LOAN_NOT_OPEN");
+
+    await expectError(await accept(loan.id, LENDER), 404, "NOT_FOUND");
+    expect(await json<Loan>(await accept(loan.id))).toMatchObject({
+      status: "open",
+    });
+    expect((await overview(LENDER)).open).toHaveLength(1);
+    await expectError(await accept(loan.id), 409, "LOAN_NOT_OPEN");
+    const rows = await t.admin.select().from(auditLog);
+    expect(
+      rows.find((row) => row.action === "direct_loan.offer_accepted")?.meta,
+    ).toMatchObject({ grade: "A", aprBps: 900, tenorDays: 28 });
+  });
+
+  it("lets the borrower turn the offer down", async () => {
+    const loan = await offered();
+    expect((await cancel(loan.id)).status).toBe(200);
+    await expectError(await accept(loan.id), 409, "LOAN_NOT_OPEN");
+  });
+
+  it("needs a plain yes", async () => {
+    const loan = await offered();
+    await expectError(
+      await t.call(WARUNG, "POST", `/direct-loans/${loan.id}/accept`, {}),
+      400,
+      "INVALID_REQUEST",
+    );
+  });
+
+  it("takes no money from a lender who has not accepted the risk", async () => {
+    const loan = await listed();
+    await giveMoney(t, LENDER, 1_000_000);
+    await expectError(
+      await t.call(LENDER, "POST", `/direct-loans/${loan.id}/fund`, {
+        amount: 1_000_000,
+      }),
+      409,
+      "CONSENT_REQUIRED",
+    );
+    expect(await balance(LENDER)).toBe(1_000_000);
+    await fund(loan.id, 1_000_000);
+    const rows = await t.admin.select().from(auditLog);
+    expect(
+      rows.find((row) => row.action === "direct_loan.funded")?.meta,
+    ).toMatchObject({ riskAccepted: true });
+  });
+});
+
+describe("repaying by QRIS", () => {
+  const code = {
+    payment_request_id: "pr-repay",
+    status: "REQUIRES_ACTION",
+    actions: [
+      { type: "PRESENT_TO_CUSTOMER", descriptor: "QR_STRING", value: "QR" },
+    ],
+  };
+  async function running(): Promise<Loan> {
+    const loan = await listed();
+    await giveMoney(t, LENDER, 5_000_000);
+    return json<Loan>(await fund(loan.id, 5_000_000));
+  }
+  async function ask(id: string, amount: number, did = WARUNG) {
+    stubProviders({ "/v3/payment_requests": code });
+    const response = await t.call(
+      did,
+      "POST",
+      `/direct-loans/${id}/payments/qris`,
+      { amount },
+    );
+    vi.restoreAllMocks();
+    return response;
+  }
+  async function referenceOf(id: string) {
+    const [row] = await t.db
+      .select()
+      .from(walletTransfers)
+      .where(eq(walletTransfers.id, id));
+    return row?.referenceId ?? "";
+  }
+  const captured = (referenceId: string, amount: number) =>
+    xenditWebhook(t, {
+      event: "payment.capture",
+      data: {
+        reference_id: referenceId,
+        status: "SUCCEEDED",
+        captures: [{ capture_amount: amount }],
+      },
+    });
+  const firstDue = (loan: Loan) =>
+    (loan.installments[0]?.principal ?? 0) +
+    (loan.installments[0]?.interest ?? 0);
+
+  it("pays the loan as soon as the code is paid, once", async () => {
+    const loan = await running();
+    const due = firstDue(loan);
+    const response = await ask(loan.id, due);
+    expect(response.status).toBe(201);
+    const qr = await json<{ id: string; qrString: string; amount: number }>(
+      response,
+    );
+    expect(qr).toMatchObject({ qrString: "QR", amount: due });
+    expect((await overview(WARUNG)).borrowing[0]?.installments[0]?.paid).toBe(
+      0,
+    );
+
+    const ref = await referenceOf(qr.id);
+    await captured(ref, due);
+    await captured(ref, due);
+    const [after] = (await overview(WARUNG)).borrowing;
+    expect(after?.installments[0]?.status).toBe("paid");
+    expect(await balance(WARUNG)).toBe(5_000_000);
+    expect(await balance(LENDER)).toBe(due);
+  });
+
+  it("also pays it when only a later check finds the code paid", async () => {
+    const loan = await running();
+    const due = firstDue(loan);
+    await ask(loan.id, due);
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({ status: "SUCCEEDED", request_amount: due }),
+    );
+    expect(await balance(WARUNG)).toBe(5_000_000);
+    expect(await balance(LENDER)).toBe(due);
+  });
+
+  it("asks for no more than is owed", async () => {
+    const loan = await running();
+    const qr = await json<{ amount: number }>(await ask(loan.id, 20_000_000));
+    expect(qr.amount).toBe(loan.totalDue);
+  });
+
+  it("keeps the money as saldo when the loan is already paid off", async () => {
+    const loan = await running();
+    const due = firstDue(loan);
+    const qr = await json<{ id: string }>(await ask(loan.id, due));
+    await giveMoney(t, WARUNG, 100_000);
+    await pay(loan.id, loan.totalDue);
+    const before = await balance(WARUNG);
+    await captured(await referenceOf(qr.id), due);
+    expect(await balance(WARUNG)).toBe(before + due);
+  });
+
+  it("is for the borrower of a running loan only", async () => {
+    const loan = await running();
+    await expectError(await ask(loan.id, 100_000, LENDER), 404, "NOT_FOUND");
+    const open = await apply(SECOND);
+    await expectError(
+      await ask(open.id, 100_000, SECOND),
+      409,
+      "LOAN_NOT_ACTIVE",
+    );
   });
 });

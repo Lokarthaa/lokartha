@@ -18,6 +18,7 @@ import {
 } from "vitest";
 import { walletTransfers } from "../db/schema";
 import type { SignedAuthorization, UsdcGateway } from "../integrations/usdc";
+import { settleSwap } from "../services/usdc";
 import { type TestApp, testApp } from "../test/app";
 import { TEST_NOW_MS } from "../test/auth";
 
@@ -32,6 +33,8 @@ const chain = {
   receipt: "success" as "success" | "reverted" | null,
   sendFails: false,
   submitted: [] as SignedAuthorization[],
+  /** Whether each receipt question was willing to wait. */
+  waits: [] as boolean[],
 };
 const gateway: UsdcGateway = {
   chainId: 84532,
@@ -43,7 +46,10 @@ const gateway: UsdcGateway = {
     if (chain.sendFails) throw new Error("rpc timed out");
     chain.submitted.push(authorization);
   },
-  receipt: async () => chain.receipt,
+  receipt: async (_, options) => {
+    chain.waits.push(options?.wait ?? false);
+    return chain.receipt;
+  },
 };
 
 let t: TestApp;
@@ -63,6 +69,7 @@ beforeEach(async () => {
     receipt: "success",
     sendFails: false,
     submitted: [],
+    waits: [],
   });
   rate = { idr: 18_385.62, last_updated_at: NOW_S - 30 };
   vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
@@ -266,6 +273,37 @@ describe("swapping", () => {
       .set({ createdAt: new Date(TEST_NOW_MS - 3_601_000) })
       .where(eq(walletTransfers.id, body.id));
     expect((await saldo()).transfers).toMatchObject([{ status: "failed" }]);
+  });
+});
+
+describe("checking a swap again", () => {
+  it("waits for the chain after sending, never while reading the saldo", async () => {
+    chain.receipt = null;
+    await swap(await signed());
+    await saldo();
+    expect(chain.waits).toEqual([true, false]);
+  });
+
+  it("does not undo a swap that another check already credited", async () => {
+    chain.receipt = null;
+    const [, body] = await swap(await signed());
+    const [stale] = await t.db
+      .select()
+      .from(walletTransfers)
+      .where(eq(walletTransfers.id, body.id));
+    chain.receipt = "success";
+    await saldo();
+    // A slower check, started earlier, still sees nothing an hour on.
+    chain.receipt = null;
+    await settleSwap(
+      t.db,
+      gateway,
+      stale as NonNullable<typeof stale>,
+      TEST_NOW_MS + 3_601_000,
+    );
+    const view = await saldo();
+    expect(view.balance).toBe(183_856);
+    expect(view.transfers).toMatchObject([{ status: "succeeded" }]);
   });
 });
 

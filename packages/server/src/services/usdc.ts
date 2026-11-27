@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { type Address, type Hex, verifyTypedData } from "viem";
 import type { Db } from "../db/client";
 import { isUniqueViolation } from "../db/errors";
@@ -108,8 +108,9 @@ export async function settleSwap(
   gateway: UsdcGateway,
   row: Pick<TransferRow, "id" | "referenceId" | "providerId" | "createdAt">,
   nowMs: number,
+  options: { wait: boolean } = { wait: false },
 ): Promise<"pending" | "succeeded" | "failed"> {
-  const receipt = await gateway.receipt(row.providerId as Hex);
+  const receipt = await gateway.receipt(row.providerId as Hex, options);
   if (receipt === "success") {
     // Amount 0 means: credit what the quote recorded.
     await settleWalletTopup(db, {
@@ -128,7 +129,13 @@ export async function settleSwap(
       failureCode: receipt === "reverted" ? "REVERTED" : "EXPIRED",
       updatedAt: new Date(nowMs),
     })
-    .where(eq(walletTransfers.id, row.id));
+    // Another check may have credited it meanwhile.
+    .where(
+      and(
+        eq(walletTransfers.id, row.id),
+        eq(walletTransfers.status, "pending"),
+      ),
+    );
   return "failed";
 }
 
@@ -201,11 +208,11 @@ export async function executeSwap(
     return { id: recorded.id, status: "pending" };
   }
   if (!recorded) throw new Error("usdc transfer was sent but not recorded");
-  const status = await settleSwap(deps.db, gateway, recorded, deps.nowMs).catch(
-    (error) => {
-      console.error("usdc transfer could not be checked", error);
-      return "pending" as const;
-    },
-  );
+  const status = await settleSwap(deps.db, gateway, recorded, deps.nowMs, {
+    wait: true,
+  }).catch((error) => {
+    console.error("usdc transfer could not be checked", error);
+    return "pending" as const;
+  });
   return { id: recorded.id, status };
 }

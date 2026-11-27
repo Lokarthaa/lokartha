@@ -9,7 +9,7 @@ import { eq } from "drizzle-orm";
 import { vi } from "vitest";
 import { directLoans, walletEntries } from "../db/schema";
 import { diditCanonicalJson } from "../integrations/didit";
-import { proveDirectIncome } from "../services/direct-loans";
+import { acceptDirectOffer, proveDirectIncome } from "../services/direct-loans";
 import { type TestApp, testConfig } from "./app";
 import { TEST_NOW_MS, TEST_NOW_S } from "./auth";
 import { DEV_WITNESSES, signProof } from "./proofs";
@@ -130,6 +130,8 @@ export async function proveIncome(
     payload?: unknown;
     refs?: { applicationRef: string; applicantRef: string };
     nowMs?: number;
+    /** Leave the offer unanswered instead of accepting it. */
+    offerOnly?: boolean;
   } = {},
 ) {
   const [row] = await t.db
@@ -147,7 +149,7 @@ export async function proveIncome(
       ...(options.payload === undefined ? {} : { payload: options.payload }),
     },
   );
-  return proveDirectIncome(
+  const scored = await proveDirectIncome(
     {
       db: t.db,
       config: { ...testConfig, devWitnesses: DEV_WITNESSES },
@@ -156,6 +158,12 @@ export async function proveIncome(
     },
     { loanId, proof },
   );
+  if (options.offerOnly || scored.status !== "offered") return scored;
+  return acceptDirectOffer(t.db, {
+    loanId,
+    userId: row.borrowerUserId,
+    nowMs,
+  });
 }
 
 /** Puts spendable money in a wallet, as a settled top-up would. */

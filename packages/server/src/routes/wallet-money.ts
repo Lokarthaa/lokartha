@@ -8,6 +8,7 @@ import { limitBody, parseBody, rateLimit } from "../http";
 import { usdcRateSource } from "../integrations/rates";
 import type { UsdcGateway } from "../integrations/usdc";
 import { Router } from "../router";
+import { settleTopup } from "../services/direct-loans";
 import {
   executeSwap,
   quoteSwap,
@@ -95,6 +96,7 @@ export const walletMoneyRoutes = ({
       await refreshPendingTransfers(c.var.db, config, {
         userId: c.var.user.id,
         nowMs,
+        settleTopup,
         ...(usdc
           ? { swap: (row) => settleSwap(c.var.db, usdc, row, nowMs) }
           : {}),

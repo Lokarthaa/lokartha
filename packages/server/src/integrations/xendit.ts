@@ -167,6 +167,43 @@ export async function getPayout(
   return { status: found.status, failureCode: found.failure_code ?? null };
 }
 
+/** The payout sent under our reference id, if Xendit has one. */
+export async function findPayout(
+  secretKey: string,
+  referenceId: string,
+): Promise<{
+  id: string;
+  status: string;
+  failureCode: string | null;
+} | null> {
+  const found = await call<{
+    data: Array<{ id: string; status: string; failure_code?: string }>;
+  }>(secretKey, `/v2/payouts?reference_id=${encodeURIComponent(referenceId)}`, {
+    method: "GET",
+  });
+  const [payout] = found.data;
+  return payout
+    ? {
+        id: payout.id,
+        status: payout.status,
+        failureCode: payout.failure_code ?? null,
+      }
+    : null;
+}
+
+/**
+ * Whether an error means Xendit turned the request down, so nothing was sent. A
+ * timeout, a server error, a rate limit or a duplicate leaves that unknown.
+ */
+export function isRefusal(error: unknown): error is XenditError {
+  return (
+    error instanceof XenditError &&
+    error.status >= 400 &&
+    error.status < 500 &&
+    ![408, 409, 429].includes(error.status)
+  );
+}
+
 /** Xendit signs nothing: a webhook is genuine when it carries our callback token. */
 export function verifyXenditToken(
   expected: string,

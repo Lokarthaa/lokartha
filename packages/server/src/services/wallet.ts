@@ -5,7 +5,7 @@ import {
   payoutLimit,
   validPayoutNumber,
 } from "@lokartha/shared";
-import { and, desc, eq, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, or, sql } from "drizzle-orm";
 import type { ApiConfig } from "../config";
 import type { Db } from "../db/client";
 import { isUniqueViolation } from "../db/errors";
@@ -18,8 +18,10 @@ import { ApiError, InvalidRequest, NotFound } from "../errors";
 import {
   createPayout,
   createQrisPayment,
+  findPayout,
   getPaymentRequest,
   getPayout,
+  isRefusal,
   simulatePayment,
   XenditError,
 } from "../integrations/xendit";
@@ -45,6 +47,8 @@ export interface WalletView {
   transfers: Array<{
     id: string;
     kind: string;
+    /** A top-up made to pay a loan. */
+    forLoan: boolean;
     status: string;
     amount: number;
     qrString: string | null;
@@ -80,9 +84,12 @@ export async function credit(
     amount: number;
     loanId?: string;
     transferId?: string;
+    /** When it happened; the database clock when left out. */
+    at?: Date;
   },
 ): Promise<void> {
   await db.insert(walletEntries).values({
+    ...(input.at ? { createdAt: input.at } : {}),
     userId: input.userId,
     kind: input.kind,
     amount: Math.abs(input.amount),
@@ -99,9 +106,12 @@ export async function debit(
     amount: number;
     loanId?: string;
     transferId?: string;
+    /** When it happened; the database clock when left out. */
+    at?: Date;
   },
 ): Promise<void> {
   await db.insert(walletEntries).values({
+    ...(input.at ? { createdAt: input.at } : {}),
     userId: input.userId,
     kind: input.kind,
     amount: -Math.abs(input.amount),
@@ -139,6 +149,7 @@ export async function walletView(
     transfers: transfers.map((row) => ({
       id: row.id,
       kind: row.kind,
+      forLoan: row.referenceId.startsWith("wt-repay-"),
       status: row.status,
       amount: row.amount,
       qrString: row.qrString,
@@ -163,14 +174,20 @@ const reference = (): string => `wt-${randomUUID()}`;
 export async function startTopup(
   db: Db,
   config: ApiConfig,
-  input: { userId: string; amount: number },
+  input: {
+    userId: string;
+    amount: number;
+    /** Says what the code pays for; a plain top-up when left out. */
+    referenceId?: string;
+    description?: string;
+  },
 ): Promise<{ id: string; qrString: string; amount: number }> {
   const xendit = xenditOf(config);
-  const ref = reference();
+  const ref = input.referenceId ?? reference();
   const qris = await createQrisPayment(xendit.secretKey, {
     referenceId: ref,
     amount: input.amount,
-    description: "Isi saldo Lokartha",
+    description: input.description ?? "Isi saldo Lokartha",
   });
   const [row] = await db
     .insert(walletTransfers)
@@ -251,6 +268,7 @@ export async function requestWithdrawal(
         bank: input.bank,
         accountHolder: input.accountHolder,
         accountLast4: last4(input.accountNumber),
+        createdAt: new Date(input.nowMs),
       })
       .returning();
     if (!row) throw new Error("wallet transfer insert returned no row");
@@ -278,6 +296,12 @@ export async function requestWithdrawal(
       .where(eq(walletTransfers.id, pending.id));
     return { id: pending.id, status: "pending" };
   } catch (error) {
+    // Giving the money back while Xendit may still send it would pay twice:
+    // unless Xendit said no, it stays held and the next read asks by reference.
+    if (!isRefusal(error)) {
+      console.error(`payout of transfer ${pending.id} is unconfirmed`, error);
+      return { id: pending.id, status: "pending" };
+    }
     await db.transaction(async (tx) => {
       const [row] = await tx
         .select()
@@ -296,8 +320,7 @@ export async function requestWithdrawal(
         .update(walletTransfers)
         .set({
           status: "failed",
-          failureCode:
-            error instanceof XenditError ? error.code : "PAYOUT_FAILED",
+          failureCode: error.code,
           updatedAt: new Date(input.nowMs),
         })
         .where(eq(walletTransfers.id, row.id));
@@ -306,13 +329,16 @@ export async function requestWithdrawal(
   }
 }
 
-/** A `payment.capture` for a `wt-` reference adds the money once. */
+/**
+ * A `payment.capture` for a `wt-` reference adds the money once. Answers what
+ * was added, or null when there was nothing left to add.
+ */
 export async function settleWalletTopup(
   db: Db,
   input: { referenceId: string; amount: number; nowMs: number },
-): Promise<void> {
+): Promise<{ userId: string; amount: number } | null> {
   try {
-    await db.transaction(async (tx) => {
+    return await db.transaction(async (tx) => {
       const [transfer] = await tx
         .select()
         .from(walletTransfers)
@@ -323,23 +349,27 @@ export async function settleWalletTopup(
         transfer.kind !== "topup" ||
         transfer.status !== "pending"
       ) {
-        return;
+        return null;
       }
       await lockWallet(tx, transfer.userId);
+      const amount = input.amount > 0 ? input.amount : transfer.amount;
       await credit(tx, {
         userId: transfer.userId,
         kind: "topup",
-        amount: input.amount > 0 ? input.amount : transfer.amount,
+        amount,
         transferId: transfer.id,
       });
       await tx
         .update(walletTransfers)
         .set({ status: "succeeded", updatedAt: new Date(input.nowMs) })
         .where(eq(walletTransfers.id, transfer.id));
+      return { userId: transfer.userId, amount };
     });
   } catch (error) {
     // A duplicate delivery is already settled.
-    if (isUniqueViolation(error, ["wallet_entries_transfer_kind_key"])) return;
+    if (isUniqueViolation(error, ["wallet_entries_transfer_kind_key"])) {
+      return null;
+    }
     throw error;
   }
 }
@@ -414,6 +444,11 @@ export async function refreshPendingTransfers(
   input: {
     userId: string;
     nowMs: number;
+    /** Settles a paid code, which may also pay a loan. */
+    settleTopup?: (
+      db: Db,
+      input: { referenceId: string; amount: number; nowMs: number },
+    ) => Promise<unknown>;
     /** Settles a pending USDC swap from the chain. */
     swap?: (row: typeof walletTransfers.$inferSelect) => Promise<unknown>;
   },
@@ -426,7 +461,11 @@ export async function refreshPendingTransfers(
       and(
         eq(walletTransfers.userId, input.userId),
         eq(walletTransfers.status, "pending"),
-        isNotNull(walletTransfers.providerId),
+        // A transfer whose answer was lost has no provider id yet.
+        or(
+          isNotNull(walletTransfers.providerId),
+          eq(walletTransfers.kind, "withdraw"),
+        ),
       ),
     )
     .orderBy(desc(walletTransfers.createdAt))
@@ -442,6 +481,10 @@ export async function refreshPendingTransfers(
           return;
         }
         if (!xendit) return;
+        if (row.kind === "withdraw" && row.providerId === null) {
+          await reconcilePayout(db, xendit.secretKey, row, input.nowMs);
+          return;
+        }
         if (row.kind === "withdraw") {
           const payout = await getPayout(xendit.secretKey, id);
           await settleWalletWithdrawal(db, { ...settled, ...payout });
@@ -449,7 +492,10 @@ export async function refreshPendingTransfers(
         }
         const payment = await getPaymentRequest(xendit.secretKey, id);
         if (payment.status === "SUCCEEDED") {
-          await settleWalletTopup(db, { ...settled, amount: payment.amount });
+          await (input.settleTopup ?? settleWalletTopup)(db, {
+            ...settled,
+            amount: payment.amount,
+          });
         } else if (DEAD_PAYMENT.includes(payment.status)) {
           await db
             .update(walletTransfers)
@@ -473,3 +519,30 @@ export async function refreshPendingTransfers(
 }
 
 const DEAD_PAYMENT = ["FAILED", "CANCELED", "EXPIRED"];
+
+/** ASSUMPTION: a payout Xendit still does not list after this was never made. */
+const NEVER_SENT_MS = 3_600_000;
+
+/** Settles a payout whose answer was lost, from what Xendit lists for it. */
+async function reconcilePayout(
+  db: Db,
+  secretKey: string,
+  row: typeof walletTransfers.$inferSelect,
+  nowMs: number,
+): Promise<void> {
+  const found = await findPayout(secretKey, row.referenceId);
+  const settled = { referenceId: row.referenceId, nowMs };
+  if (found) {
+    await db
+      .update(walletTransfers)
+      .set({ providerId: found.id, updatedAt: new Date(nowMs) })
+      .where(eq(walletTransfers.id, row.id));
+    await settleWalletWithdrawal(db, { ...settled, ...found });
+  } else if (nowMs - row.createdAt.getTime() > NEVER_SENT_MS) {
+    await settleWalletWithdrawal(db, {
+      ...settled,
+      status: "FAILED",
+      failureCode: "NOT_SENT",
+    });
+  }
+}

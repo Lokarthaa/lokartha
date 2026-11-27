@@ -18,13 +18,16 @@ import {
   verifyDemoIdentity,
 } from "../services/direct-identity";
 import {
+  acceptDirectOffer,
   cancelDirectLoan,
   directBinding,
   directOverview,
   fundDirectLoan,
   payDirectLoan,
   proveDirectIncome,
+  recordDataConsent,
   requestDirectLoan,
+  startRepayment,
 } from "../services/direct-loans";
 
 const { minPrincipal, maxPrincipal, minTenorDays, maxTenorDays } =
@@ -53,11 +56,18 @@ const Proof = z.strictObject({
   creditProof: z.unknown().optional(),
   /** The invoice to finance, for an invoice request. */
   invoiceProof: z.unknown().optional(),
+  /** The borrower agreed to have this data read (UU PDP). */
+  dataConsent: z.boolean().optional(),
 });
+const DataConsent = z.strictObject({ dataConsent: z.boolean().optional() });
+const Acceptance = z.strictObject({ accept: z.literal(true) });
 const IdentitySession = z.strictObject({
   returnUrl: z.string().url().optional(),
 });
-const Contribution = z.strictObject({ amount: z.number().int().positive() });
+const Contribution = z.strictObject({
+  amount: z.number().int().positive(),
+  riskAccepted: z.boolean().optional(),
+});
 
 /** A dev proof is small; a Reclaim callback carries attestations. */
 const PROOF_BODY_LIMIT = 256 * 1024;
@@ -197,10 +207,18 @@ export const directLoanRoutes = ({
         async (c) => {
           if (!config.demoTools) throw new NotFound();
           const id = loanId(c.req.param("id"));
-          const { proof, creditProof, invoiceProof } = await parseBody(
-            c,
-            Proof,
-          );
+          const { proof, creditProof, invoiceProof, dataConsent } =
+            await parseBody(c, Proof);
+          if (!dataConsent) throw new ApiError(409, "CONSENT_REQUIRED");
+          await recordDataConsent(c.var.db, {
+            loanId: id,
+            userId: c.var.user.id,
+            sources: [
+              "bank",
+              ...(creditProof === undefined ? [] : ["ideb"]),
+              ...(invoiceProof === undefined ? [] : ["invoice"]),
+            ],
+          });
           return c.json(
             await proveDirectIncome(
               {
@@ -241,6 +259,13 @@ export const directLoanRoutes = ({
         if (!reclaim || !publicAppUrl || !reclaim.providers.bank) {
           throw new ApiError(409, "PROOF_PROVIDER_DISABLED");
         }
+        const { dataConsent } = await parseBody(c, DataConsent);
+        if (!dataConsent) throw new ApiError(409, "CONSENT_REQUIRED");
+        await recordDataConsent(c.var.db, {
+          loanId: id,
+          userId: c.var.user.id,
+          sources: ["bank"],
+        });
         const query = new URLSearchParams({
           loan: id,
           token: callbackToken(config, id),
@@ -255,16 +280,46 @@ export const directLoanRoutes = ({
       })
       .post("/direct-loans/:id/fund", limitBody(), limiter, async (c) => {
         const id = loanId(c.req.param("id"));
-        const { amount } = await parseBody(c, Contribution);
+        const { amount, riskAccepted } = await parseBody(c, Contribution);
         return c.json(
           await fundDirectLoan(c.var.db, {
             loanId: id,
             userId: c.var.user.id,
             amount,
+            riskAccepted: riskAccepted === true,
             nowMs: clock.nowMs(),
           }),
         );
       })
+      .post("/direct-loans/:id/accept", limitBody(), limiter, async (c) => {
+        const id = loanId(c.req.param("id"));
+        await parseBody(c, Acceptance);
+        return c.json(
+          await acceptDirectOffer(c.var.db, {
+            loanId: id,
+            userId: c.var.user.id,
+            nowMs: clock.nowMs(),
+          }),
+        );
+      })
+      .post(
+        "/direct-loans/:id/payments/qris",
+        limitBody(),
+        limiter,
+        async (c) => {
+          const id = loanId(c.req.param("id"));
+          const { amount } = await parseBody(c, Payment);
+          return c.json(
+            await startRepayment(c.var.db, config, {
+              loanId: id,
+              userId: c.var.user.id,
+              amount,
+              nowMs: clock.nowMs(),
+            }),
+            201,
+          );
+        },
+      )
       .post("/direct-loans/:id/cancel", limitBody(), limiter, async (c) =>
         c.json(
           await cancelDirectLoan(c.var.db, {

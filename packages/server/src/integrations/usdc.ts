@@ -85,8 +85,12 @@ export interface UsdcGateway {
     authorization: SignedAuthorization,
     record: (hash: Hex) => Promise<void>,
   ): Promise<void>;
-  /** How a submitted transfer ended, waiting briefly; null while unknown. */
-  receipt(hash: Hex): Promise<"success" | "reverted" | null>;
+  /** How a submitted transfer ended; null while unknown. */
+  receipt(
+    hash: Hex,
+    /** Wait briefly for it, instead of answering with what is known now. */
+    options?: { wait: boolean },
+  ): Promise<"success" | "reverted" | null>;
 }
 
 const RECEIPT_WAIT_MS = 15_000;
@@ -157,12 +161,14 @@ export function chainUsdc(chain: ChainConfig): UsdcGateway | null {
       queue = next.catch(() => {});
       return next;
     },
-    async receipt(hash) {
+    async receipt(hash, options) {
       try {
-        const receipt = await clients.public.waitForTransactionReceipt({
-          hash,
-          timeout: RECEIPT_WAIT_MS,
-        });
+        const receipt = options?.wait
+          ? await clients.public.waitForTransactionReceipt({
+              hash,
+              timeout: RECEIPT_WAIT_MS,
+            })
+          : await clients.public.getTransactionReceipt({ hash });
         return receipt.status;
       } catch (error) {
         if (error instanceof TransactionReceiptNotFoundError) return null;

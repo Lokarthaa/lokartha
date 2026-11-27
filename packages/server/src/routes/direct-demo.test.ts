@@ -40,10 +40,14 @@ describe("demo bank proof", () => {
       `/direct-loans/${loan.id}/demo/proof`,
       {
         proof,
+        dataConsent: true,
       },
     );
     expect(scored.status).toBe(200);
-    expect(await scored.json()).toMatchObject({ status: "open", grade: "A" });
+    expect(await scored.json()).toMatchObject({
+      status: "offered",
+      grade: "A",
+    });
   });
 
   it("lets another demo user reuse the sample bank account", async () => {
@@ -69,13 +73,37 @@ describe("demo bank proof", () => {
       did,
       "POST",
       `/direct-loans/${loan.id}/demo/proof`,
-      { proof },
+      { proof, dataConsent: true },
     );
     expect(scored.status).toBe(200);
     expect(await scored.json()).toMatchObject({
-      status: "open",
+      status: "offered",
       rejectReason: null,
     });
+  });
+});
+
+describe("permission to read the data", () => {
+  it("is needed before anything is read", async () => {
+    const did = "did:privy:no-consent";
+    await t.call(did, "POST", "/identity/demo", {});
+    const created = await t.call(did, "POST", "/direct-loans", {
+      businessName: "Warung",
+      purpose: "Stok",
+      amount: 5_000_000,
+      tenorDays: 28,
+    });
+    const { id } = (await created.json()) as { id: string };
+    const response = await t.call(
+      did,
+      "POST",
+      `/direct-loans/${id}/demo/proof`,
+      { proof: {} },
+    );
+    expect([response.status, await response.json()]).toEqual([
+      409,
+      { error: "CONSENT_REQUIRED" },
+    ]);
   });
 });
 
@@ -103,10 +131,13 @@ describe("demo credit history check", () => {
       timestampS: Math.floor(TEST_NOW_MS / 1000) - 60,
     });
   const send = (did: string, id: string, body: object) =>
-    t.call(did, "POST", `/direct-loans/${id}/demo/proof`, body);
+    t.call(did, "POST", `/direct-loans/${id}/demo/proof`, {
+      dataConsent: true,
+      ...body,
+    });
 
   it.each([
-    ["warung_qris_lancar", { status: "open", rejectReason: null }],
+    ["warung_qris_lancar", { status: "offered", rejectReason: null }],
     [
       "warung_kol3_arus_kas_bagus",
       { status: "rejected", grade: "D", rejectReason: "ARREARS" },

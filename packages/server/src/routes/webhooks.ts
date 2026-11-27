@@ -19,10 +19,11 @@ import {
 import { verifyXenditToken } from "../integrations/xendit";
 import { Router } from "../router";
 import { recordDirectIdentity } from "../services/direct-identity";
+import { settleTopup } from "../services/direct-loans";
 import { recordKyc } from "../services/kyc";
 import { settlePayout, settleQris } from "../services/lending";
 import { intakeProof } from "../services/proof-intake";
-import { settleWalletTopup, settleWalletWithdrawal } from "../services/wallet";
+import { settleWalletWithdrawal } from "../services/wallet";
 
 const WEBHOOK_BODY_LIMIT = 256 * 1024;
 const RECLAIM_BODY_LIMIT = 2 * 1024 * 1024;
@@ -123,7 +124,7 @@ export function webhookRoutes(deps: {
             0;
           if (captured > 0) {
             if (data.reference_id.startsWith("wt-")) {
-              await settleWalletTopup(c.var.db, {
+              await settleTopup(c.var.db, {
                 referenceId: data.reference_id,
                 amount: Math.round(captured),
                 nowMs,
