@@ -1,5 +1,11 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { generatePersona, PERSONA_IDS, type PersonaId } from "@lokartha/shared";
+import {
+  generatePersona,
+  PERSONA_IDS,
+  type PersonaId,
+  sampleInvoice,
+  signInvoiceProof,
+} from "@lokartha/shared";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getCookie, setCookie } from "hono/cookie";
@@ -10,7 +16,12 @@ import {
 } from "./config";
 import { efakturRoutes } from "./efaktur";
 import { bankStatementPage, homePage, loginPage } from "./pages";
-import { DevProofRequest, signServiceProof, supportsMonth } from "./proofs";
+import {
+  DevProofRequest,
+  InvoiceProofRequest,
+  signServiceProof,
+  supportsMonth,
+} from "./proofs";
 import { createLoginLimiter } from "./rate-limit";
 import { rollStatement } from "./roll";
 import { payloadFor, SERVICES, type ServiceDef } from "./services";
@@ -291,6 +302,40 @@ export function createApp(
         return c.json(proof);
       },
     );
+
+    // ASSUMPTION (demo): the bank's account also signs its sample e-Faktur,
+    // so the invoice needs no key of its own.
+    if (service.kind === "bank") {
+      routes.post("/api/invoice-proof", limitBody, async (c) => {
+        const persona = sessionPersona(c, service);
+        if (!persona) return c.json({ error: "UNAUTHENTICATED" }, 401);
+        if (!isJson(c)) {
+          return c.json({ error: "UNSUPPORTED_MEDIA_TYPE" }, 415);
+        }
+        const body = await c.req.json().catch(() => undefined);
+        const request = InvoiceProofRequest.safeParse(body);
+        if (!request.success) {
+          return c.json({ error: "INVALID_REQUEST" }, 400);
+        }
+        const { sample, ...binding } = request.data;
+        const nowMs = now();
+        return c.json(
+          await signInvoiceProof({
+            url: `${baseUrl.replace(/\/+$/, "")}/bank/api/invoice-proof`,
+            payload: sampleInvoice({
+              sample,
+              sellerName: personaData(persona).statement.accountHolderName,
+              today: new Date(nowMs).toISOString().slice(0, 10),
+              // One invoice per request, so two demo users never share one.
+              serial: binding.applicationRef,
+            }),
+            binding,
+            timestampS: Math.floor(nowMs / 1000),
+            privateKey: config.signerKeys.bank,
+          }),
+        );
+      });
+    }
 
     for (const endpoint of service.endpoints) {
       routes.get(endpoint.path, serveData(endpoint.path.endsWith(".json")));

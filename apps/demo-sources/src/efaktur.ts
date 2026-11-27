@@ -3,14 +3,9 @@ import {
   PERSONA_IDS,
   type PersonaData,
   type PersonaId,
+  sampleInvoice,
 } from "@lokartha/shared";
 import { type Context, Hono } from "hono";
-
-const BUYER = "PT Sinar Ritel Nusantara";
-const BUYER_NPWP = "01.234.567.8-901.000";
-const INVOICE_NUMBER = "010.000-26.00000001";
-const AMOUNT = 80_000_000;
-const TERM_DAYS = 60;
 
 const STYLE = `
 body{font-family:system-ui,sans-serif;max-width:44rem;margin:2rem auto;padding:0 1rem;color:#1a1a1a}
@@ -41,56 +36,30 @@ function personaOf(value: string | undefined): PersonaId {
     : PERSONA_IDS[0];
 }
 
-function invoiceOf(data: PersonaData, nowMs: number) {
-  const today = iso(nowMs);
-  const issueDate = addDays(today, -35);
-  return {
-    seller: {
-      name: data.statement.accountHolderName,
-      npwp: "02.345.678.9-012.000",
-    },
-    buyer: { name: BUYER, npwp: BUYER_NPWP },
-    number: INVOICE_NUMBER,
-    issueDate,
-    dueDate: addDays(issueDate, TERM_DAYS),
-    amount: AMOUNT,
-    currency: "IDR",
-    status: "BELUM_DIBAYAR",
-    description: "Pasokan sembako dan minuman bulanan",
-  };
+function invoiceOf(data: PersonaData, persona: PersonaId, nowMs: number) {
+  return sampleInvoice({
+    sample: "faktur_lancar",
+    sellerName: data.statement.accountHolderName,
+    today: iso(nowMs),
+    serial: persona,
+  });
 }
 
-function mutationsOf(data: PersonaData, nowMs: number) {
+function mutationsOf(data: PersonaData, persona: PersonaId, nowMs: number) {
   const today = iso(nowMs);
-  const amount = (share: number) => Math.round((AMOUNT * share) / 100) * 10_000;
+  const invoice = invoiceOf(data, persona, nowMs);
   return {
     accountHolderName: data.statement.accountHolderName,
     bankName: "Bank Tiruan",
     periodStart: addDays(today, -90),
     periodEnd: today,
-    transactions: [
-      {
-        date: addDays(today, -72),
-        direction: "in",
-        amount: amount(18),
-        counterpartyName: BUYER,
-        description: `Pembayaran tagihan ${INVOICE_NUMBER} termin 1`,
-      },
-      {
-        date: addDays(today, -41),
-        direction: "in",
-        amount: amount(16),
-        counterpartyName: BUYER,
-        description: "Pelunasan tagihan sebelumnya",
-      },
-      {
-        date: addDays(today, -12),
-        direction: "in",
-        amount: amount(14),
-        counterpartyName: BUYER,
-        description: "Uang muka pesanan berikutnya",
-      },
-    ],
+    transactions: invoice.buyerPayments.map((payment) => ({
+      date: payment.date,
+      direction: "in",
+      amount: payment.amount,
+      counterpartyName: invoice.buyer.name,
+      description: "Pembayaran tagihan",
+    })),
   };
 }
 
@@ -147,12 +116,15 @@ export function efakturRoutes(deps: {
   now: () => number;
 }): Hono {
   const routes = new Hono({ strict: false });
-  const dataFor = (c: Context) =>
-    deps.personaData(personaOf(c.req.query("persona")));
+  const personaFor = (c: Context) => personaOf(c.req.query("persona"));
   routes.get("/", (c) => c.html(page(personaOf(c.req.query("persona")))));
-  routes.get("/api/invoice", (c) => c.json(invoiceOf(dataFor(c), deps.now())));
-  routes.get("/api/mutations", (c) =>
-    c.json(mutationsOf(dataFor(c), deps.now())),
-  );
+  routes.get("/api/invoice", (c) => {
+    const persona = personaFor(c);
+    return c.json(invoiceOf(deps.personaData(persona), persona, deps.now()));
+  });
+  routes.get("/api/mutations", (c) => {
+    const persona = personaFor(c);
+    return c.json(mutationsOf(deps.personaData(persona), persona, deps.now()));
+  });
   return routes;
 }
