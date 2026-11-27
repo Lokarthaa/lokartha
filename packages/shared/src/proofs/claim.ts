@@ -50,7 +50,10 @@ export function buildContext(
 }
 
 /** Build and sign a dev proof for one source response. */
-export async function signDevProof(args: {
+export function signDevProof({
+  kind,
+  ...args
+}: {
   kind: SourceKind;
   url: string;
   payload: unknown;
@@ -58,8 +61,20 @@ export async function signDevProof(args: {
   timestampS: number;
   privateKey: Hex;
 }): Promise<DevProof> {
+  return signClaim({ ...args, provider: PROVIDERS[kind] });
+}
+
+/** Signs a claim for any dev provider. */
+export async function signClaim(args: {
+  provider: string;
+  url: string;
+  payload: unknown;
+  binding: { applicationRef: string; applicantRef: string };
+  timestampS: number;
+  privateKey: Hex;
+}): Promise<DevProof> {
   const account = privateKeyToAccount(args.privateKey);
-  const provider = PROVIDERS[args.kind];
+  const { provider } = args;
   const parameters = canonicalJson({ url: args.url, method: "GET" });
   const context = buildContext(args.binding, args.payload);
   const identifier = claimIdentifier(provider, parameters, context);

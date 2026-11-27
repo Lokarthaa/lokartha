@@ -242,76 +242,136 @@ function accountFingerprintOf(source: VerifiedSource): string | null {
   return source.kind === "bank" ? source.data.accountFingerprint : null;
 }
 
+export type OpenedProof<K> =
+  | {
+      ok: true;
+      kind: K;
+      claim: ParsedClaim;
+      claimIdentifier: Hex;
+      witness: Address;
+      timestampS: number;
+    }
+  | { ok: false; reason: ProofRejectReason };
+
+/**
+ * The checks every dev proof passes before anything it says is read: shape, a
+ * provider `kindFor` knows, a claim id that matches the content, and the
+ * witness's signature over it. Whether that witness is trusted is the caller's.
+ */
+export async function openDevProof<K>(
+  proof: unknown,
+  kindFor: (provider: string) => K | undefined,
+): Promise<OpenedProof<K>> {
+  const refuse = (reason: ProofRejectReason) => ({
+    ok: false as const,
+    reason,
+  });
+  const parsedProof = DevProofSchema.safeParse(proof);
+  if (!parsedProof.success) return refuse("MALFORMED");
+  const { claimData, witnesses, extractedParameterValues } = parsedProof.data;
+  const signature = parsedProof.data.signatures[0];
+  const witness = witnesses[0];
+  if (signature === undefined || witness === undefined) {
+    return refuse("MALFORMED");
+  }
+  const claim = parseClaim(claimData.parameters, claimData.context);
+  if (claim === null) return refuse("MALFORMED");
+
+  const kind = kindFor(claimData.provider);
+  if (kind === undefined) return refuse("UNKNOWN_PROVIDER");
+  // A month applies to per-month bank and QRIS proofs only.
+  if (claim.month !== null && kind !== "bank" && kind !== "qris") {
+    return refuse("MALFORMED");
+  }
+
+  const recomputed = claimIdentifier(
+    claimData.provider,
+    claimData.parameters,
+    claimData.context,
+  );
+  if (
+    parsedProof.data.identifier !== claimData.identifier ||
+    claimData.identifier !== recomputed ||
+    extractedParameterValues.data !== claim.data
+  ) {
+    return refuse("IDENTIFIER_MISMATCH");
+  }
+
+  const signer = await recoverSigner(
+    {
+      identifier: claimData.identifier,
+      owner: claimData.owner,
+      timestampS: claimData.timestampS,
+      epoch: claimData.epoch,
+    },
+    signature,
+  );
+  if (
+    signer === undefined ||
+    !sameAddress(signer, claimData.owner) ||
+    !sameAddress(signer, witness.id)
+  ) {
+    return refuse("BAD_SIGNATURE");
+  }
+  return {
+    ok: true,
+    kind,
+    claim,
+    claimIdentifier: claimData.identifier,
+    witness: signer,
+    timestampS: claimData.timestampS,
+  };
+}
+
 /** Verifies dev proofs signed by demo-source witness keys. Pure: no I/O, never throws. */
 export class DevProofVerifier implements ProofVerifier {
   async verify(
     proof: unknown,
     expect: ProofExpectation,
   ): Promise<VerifyResult> {
-    const parsedProof = DevProofSchema.safeParse(proof);
-    if (!parsedProof.success) return reject("MALFORMED");
-    const { claimData, witnesses, extractedParameterValues } = parsedProof.data;
-    const signature = parsedProof.data.signatures[0];
-    const witness = witnesses[0];
-    if (signature === undefined || witness === undefined) {
-      return reject("MALFORMED");
-    }
-    const claim = parseClaim(claimData.parameters, claimData.context);
-    if (claim === null) return reject("MALFORMED");
-
-    const kind = kindOf(claimData.provider);
-    if (kind === undefined) return reject("UNKNOWN_PROVIDER");
-    // A month applies to per-month bank and QRIS proofs only.
-    if (claim.month !== null && kind !== "bank" && kind !== "qris") {
-      return reject("MALFORMED");
-    }
-
-    const recomputed = claimIdentifier(
-      claimData.provider,
-      claimData.parameters,
-      claimData.context,
-    );
-    if (
-      parsedProof.data.identifier !== claimData.identifier ||
-      claimData.identifier !== recomputed ||
-      extractedParameterValues.data !== claim.data
-    ) {
-      return reject("IDENTIFIER_MISMATCH");
-    }
-
-    const signer = await recoverSigner(
-      {
-        identifier: claimData.identifier,
-        owner: claimData.owner,
-        timestampS: claimData.timestampS,
-        epoch: claimData.epoch,
-      },
-      signature,
-    );
-    if (
-      signer === undefined ||
-      !sameAddress(signer, claimData.owner) ||
-      !sameAddress(signer, witness.id)
-    ) {
-      return reject("BAD_SIGNATURE");
-    }
-    const configured = expect.trustedWitnesses?.[kind];
+    const opened = await openDevProof(proof, kindOf);
+    if (!opened.ok) return opened;
+    const configured = expect.trustedWitnesses?.[opened.kind];
     const trusted = Array.isArray(configured) ? configured : [];
-    if (!trusted.some((a) => sameAddress(a, signer))) {
+    if (!trusted.some((a) => sameAddress(a, opened.witness))) {
       return reject("UNTRUSTED_WITNESS");
     }
-
-    return checkBoundClaim(
-      {
-        kind,
-        claim,
-        timestampS: claimData.timestampS,
-        claimIdentifier: claimData.identifier,
-        witness: signer,
-      },
-      expect,
-    );
+    return checkBoundClaim(opened, expect);
   }
+}
+
+/** Whether a claim belongs to this request and applicant, and is fresh. */
+export function checkBinding(
+  claim: ParsedClaim,
+  timestampS: number,
+  expect: Pick<
+    ProofExpectation,
+    "applicationRef" | "applicantRef" | "nowS" | "maxAgeS" | "month"
+  >,
+): ProofRejectReason | null {
+  if (
+    !sameBinding(expect.applicationRef, claim.applicationRef) ||
+    !sameMonth(expect.month, claim.month)
+  ) {
+    return "WRONG_APPLICATION";
+  }
+  if (!sameBinding(expect.applicantRef, claim.applicantRef)) {
+    return "WRONG_APPLICANT";
+  }
+
+  const maxAgeS = expect.maxAgeS ?? DEFAULT_MAX_AGE_S;
+  // Fail closed on a clock or age limit that cannot be trusted.
+  if (
+    !Number.isSafeInteger(expect.nowS) ||
+    !Number.isFinite(maxAgeS) ||
+    maxAgeS <= 0 ||
+    expect.nowS - timestampS > maxAgeS
+  ) {
+    return "STALE";
+  }
+  return timestampS - expect.nowS > MAX_FUTURE_SKEW_S
+    ? "FUTURE_TIMESTAMP"
+    : null;
 }
 
 /** A claim whose signature a verifier has already checked. */
@@ -333,29 +393,8 @@ export function checkBoundClaim(
   expect: ProofExpectation,
 ): VerifyResult {
   const { kind, claim, timestampS } = input;
-  if (
-    !sameBinding(expect.applicationRef, claim.applicationRef) ||
-    !sameMonth(expect.month, claim.month)
-  ) {
-    return reject("WRONG_APPLICATION");
-  }
-  if (!sameBinding(expect.applicantRef, claim.applicantRef)) {
-    return reject("WRONG_APPLICANT");
-  }
-
-  const maxAgeS = expect.maxAgeS ?? DEFAULT_MAX_AGE_S;
-  // Fail closed on a clock or age limit that cannot be trusted.
-  if (
-    !Number.isSafeInteger(expect.nowS) ||
-    !Number.isFinite(maxAgeS) ||
-    maxAgeS <= 0 ||
-    expect.nowS - timestampS > maxAgeS
-  ) {
-    return reject("STALE");
-  }
-  if (timestampS - expect.nowS > MAX_FUTURE_SKEW_S) {
-    return reject("FUTURE_TIMESTAMP");
-  }
+  const unbound = checkBinding(claim, timestampS, expect);
+  if (unbound) return reject(unbound);
 
   const source = parseSource(kind, claim.data);
   if (source === null) return reject("MALFORMED_DATA");

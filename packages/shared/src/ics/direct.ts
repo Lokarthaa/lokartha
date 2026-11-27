@@ -3,8 +3,9 @@
  *
  * PRD §4.1 weighs cash-flow stability 35, free cash flow 25, koperasi field
  * validation 20, utility discipline 10 and an FDC/Pusdafil check 10. Level 1
- * has no koperasi and no FDC source, so the score is the weighted average over
- * the three remaining PRD weights. Grades, limits and rates follow §4.2.
+ * has no koperasi, so that variable is left out; the credit check counts only
+ * when a report is supplied. The score is the weighted average over the PRD
+ * weights of the variables measured. Grades, limits and rates follow §4.2.
  */
 import type { BankStatement, BankTransaction } from "../evidence";
 import { dayNumber, type ExtractedFeatures } from "../features";
@@ -22,8 +23,10 @@ import type { Grade } from "./types";
 const { minPrincipal, maxPrincipal } = SEGMENT_PARAMS.micro;
 
 export const DIRECT_RULES = {
-  version: "l1-1.0.0",
-  weights: { stability: 35, cashflow: 25, utility: 10 },
+  version: "l1-1.1.0",
+  weights: { stability: 35, cashflow: 25, utility: 10, external: 10 },
+  /** ASSUMPTION: the PRD gives no scale for a loan under special mention. */
+  specialMentionScore: 50,
   limitBps: GRADE_LIMIT_BPS,
   /** PRD §4.1. */
   minDscr: 1.3,
@@ -40,6 +43,7 @@ export const DIRECT_RULES = {
 
 export type DirectRejectReason =
   | "DEFAULTED"
+  | "ARREARS"
   | "ANOMALY"
   | "GRADE_D"
   | "DSCR_TOO_LOW"
@@ -48,7 +52,13 @@ export type DirectRejectReason =
 export interface DirectScore {
   score: number;
   grade: Grade;
-  subscores: { stability: number; cashflow: number; utility: number };
+  subscores: {
+    stability: number;
+    cashflow: number;
+    utility: number;
+    /** Absent when no credit report was checked. */
+    external?: number;
+  };
   /** Business income per month over the window. */
   monthlyRevenue: number;
   /** Free cash flow over all debt service, for the amount lent (or asked). */
@@ -98,6 +108,61 @@ function dueFactor(aprBps: number, tenorDays: number): number {
   return sum(rows.map((row) => row.amount)) / sample;
 }
 
+/**
+ * The PRD §4.1 variables and the grade they make, shared by both products. Only
+ * the debt service coverage differs between them, so the caller supplies it.
+ */
+export function assess(input: {
+  statement: BankStatement;
+  features: ExtractedFeatures;
+  dscr: number;
+  /** Business income per month; none means nothing can be judged. */
+  revenue: number;
+  defaultedBefore: boolean;
+  externalCheck?: "clear" | "special_mention" | "arrears";
+}) {
+  const { statement, features } = input;
+  const { months, weights } = DIRECT_RULES;
+  const subscores: DirectScore["subscores"] = {
+    stability: Math.round(stabilityScore(toIcsInput(features))),
+    cashflow: Math.round(
+      lin(input.dscr, DIRECT_RULES.dscrFor0, 0, DIRECT_RULES.dscrFor100, 100),
+    ),
+    utility: Math.round(
+      (utilityMonths(statement.transactions, features.window) / months) * 100,
+    ),
+  };
+  if (input.externalCheck) {
+    subscores.external = {
+      clear: 100,
+      special_mention: DIRECT_RULES.specialMentionScore,
+      arrears: 0,
+    }[input.externalCheck];
+  }
+  const measured = Object.entries(subscores) as Array<
+    [keyof typeof weights, number]
+  >;
+  const score = Math.round(
+    sum(measured.map(([key, value]) => weights[key] * value)) /
+      sum(measured.map(([key]) => weights[key])),
+  );
+  const blocked =
+    features.anomalies.some((a) => a.severity === "blocking") ||
+    input.revenue <= 0;
+  let grade: Grade = gradeForScore(score);
+  // PRD §4.2: circular transfers cannot grade above C.
+  if (
+    features.anomalies.some((a) => a.code === "CIRCULAR_TRANSFER") &&
+    (grade === "A" || grade === "B")
+  ) {
+    grade = "C";
+  }
+  if (input.defaultedBefore || input.externalCheck === "arrears" || blocked) {
+    grade = "D";
+  }
+  return { score, grade, subscores, blocked };
+}
+
 export function scoreDirect(input: {
   statement: BankStatement;
   features: ExtractedFeatures;
@@ -105,8 +170,10 @@ export function scoreDirect(input: {
   tenorDays: number;
   /** The borrower has a loan in default on this platform. */
   defaultedBefore: boolean;
+  /** The verdict of the check against other lenders, when one was made. */
+  externalCheck?: "clear" | "special_mention" | "arrears";
 }): DirectScore {
-  const { statement, features, requested, tenorDays } = input;
+  const { features, requested, tenorDays } = input;
   const { months, monthDays } = DIRECT_RULES;
   const revenue = sum(features.inferred.monthlyIncome) / months;
   // Every non-loan debit is operating or living cost.
@@ -126,36 +193,12 @@ export function scoreDirect(input: {
   };
 
   const askedDscr = dscrFor(Math.min(requested, maxPrincipal), GRADE_APR_BPS.C);
-  const subscores = {
-    stability: Math.round(stabilityScore(toIcsInput(features))),
-    cashflow: Math.round(
-      lin(askedDscr, DIRECT_RULES.dscrFor0, 0, DIRECT_RULES.dscrFor100, 100),
-    ),
-    utility: Math.round(
-      (utilityMonths(statement.transactions, features.window) / months) * 100,
-    ),
-  };
-  const { weights } = DIRECT_RULES;
-  const total = sum(Object.values(weights));
-  const score = Math.round(
-    (weights.stability * subscores.stability +
-      weights.cashflow * subscores.cashflow +
-      weights.utility * subscores.utility) /
-      total,
-  );
-
-  const anomalies = features.anomalies;
-  const blocked =
-    anomalies.some((a) => a.severity === "blocking") || revenue <= 0;
-  let grade: Grade = gradeForScore(score);
-  // PRD §4.2: circular transfers cannot grade above C.
-  if (
-    anomalies.some((a) => a.code === "CIRCULAR_TRANSFER") &&
-    (grade === "A" || grade === "B")
-  ) {
-    grade = "C";
-  }
-  if (input.defaultedBefore || blocked) grade = "D";
+  const arrears = input.externalCheck === "arrears";
+  const { score, grade, subscores, blocked } = assess({
+    ...input,
+    dscr: askedDscr,
+    revenue,
+  });
 
   const base = {
     score,
@@ -173,6 +216,7 @@ export function scoreDirect(input: {
   });
 
   if (input.defaultedBefore) return refuse("DEFAULTED");
+  if (arrears) return refuse("ARREARS");
   if (blocked) return refuse("ANOMALY");
   if (grade === "D") return refuse("GRADE_D");
 

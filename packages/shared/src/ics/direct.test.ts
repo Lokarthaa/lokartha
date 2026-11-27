@@ -1,5 +1,6 @@
 /** Level 1 score from the PRD §4 variables a bank statement can prove. */
 import { describe, expect, it } from "vitest";
+import { externalCheckOf } from "../credit/external-check";
 import { addDays, RuleBasedExtractor } from "../features";
 import { generatePersona, type PersonaId } from "../personas";
 import { DIRECT_RULES, scoreDirect, utilityMonths } from "./direct";
@@ -24,11 +25,12 @@ const ask = { requested: 5_000_000, tenorDays: 28, defaultedBefore: false };
 
 describe("weights (PRD §4.1)", () => {
   it("keeps the PRD weights of the variables level 1 can measure", () => {
-    // Koperasi (20) is level 2; the FDC check (10) has no data source yet.
+    // Koperasi field validation (20) needs a koperasi, which level 1 has none of.
     expect(DIRECT_RULES.weights).toEqual({
       stability: 35,
       cashflow: 25,
       utility: 10,
+      external: 10,
     });
   });
 
@@ -155,5 +157,61 @@ describe("grades (PRD §4.2)", () => {
     expect(
       scoreDirect({ ...evidence("warung_transfer_berputar"), ...ask }).grade,
     ).toBe("C");
+  });
+});
+
+describe("credit history check (PRD §4.1, 10%)", () => {
+  const facility = (collectibility: 1 | 2 | 3 | 4 | 5) => ({
+    lender: "Bank Contoh",
+    type: "kredit modal kerja",
+    outstanding: 1_000_000,
+    collectibility,
+    daysPastDue: collectibility === 1 ? 0 : 45,
+  });
+  const scored = (facilities?: ReturnType<typeof facility>[]) =>
+    scoreDirect({
+      ...evidence("warung_qris_lancar"),
+      ...ask,
+      ...(facilities ? { externalCheck: externalCheckOf({ facilities }) } : {}),
+    });
+
+  it("is left out of the weights when it was not checked", () => {
+    expect(scored().subscores.external).toBeUndefined();
+  });
+
+  it("adds its 10% weight when it was", () => {
+    const result = scored([facility(1)]);
+    const { stability, cashflow, utility, external } = result.subscores;
+    expect(external).toBe(100);
+    expect(result.score).toBe(
+      Math.round(
+        (35 * stability + 25 * cashflow + 10 * utility + 10 * 100) / 80,
+      ),
+    );
+  });
+
+  it("scores a clean report with no loans in full", () => {
+    expect(scored([]).subscores.external).toBe(100);
+  });
+
+  it("halves it for a loan under special mention", () => {
+    expect(scored([facility(1), facility(2)]).subscores.external).toBe(50);
+  });
+
+  it.each([3, 4, 5] as const)(
+    "refuses active arrears (collectibility %i)",
+    (collectibility) => {
+      expect(scored([facility(collectibility)])).toMatchObject({
+        grade: "D",
+        principal: 0,
+        rejectReason: "ARREARS",
+      });
+    },
+  );
+
+  it("ignores a bad facility that is already paid off", () => {
+    expect(
+      scored([{ ...facility(5), outstanding: 0 }]).rejectReason,
+    ).toBeNull();
   });
 });
