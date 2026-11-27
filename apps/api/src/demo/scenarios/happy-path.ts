@@ -1,25 +1,19 @@
 import { fromUnits, toUnits } from "@lokartha/shared";
 import { and, desc, eq } from "drizzle-orm";
-import {
-  fiatAccounts,
-  koperasi,
-  relayerJobs,
-  repayments,
-} from "../../db/schema";
+import { koperasi, relayerJobs, repayments } from "../../db/schema";
 import { ensure, ensureEqual, ensureStatus } from "../../devkit/ensure";
-import {
-  type Applied,
-  CHAIN_STATUS,
-  json,
-  type LoanFlow,
-  within,
-} from "../../devkit/loan-flow";
+import { CHAIN_STATUS, json, within } from "../../devkit/loan-flow";
 import { assertLedgerConsistent } from "../../fiat/ledger";
-import type { SimDayResult } from "../../services/sim-day";
-import { ADMIN_DID } from "../../test/app";
-import { rupiah } from "../narrate";
+import { MAS_JOSJIS, rupiah } from "../narrate";
 import type { Figures, Scenario } from "../scenario";
 import type { DemoStack } from "../stack";
+import {
+  ensureEscrowMatchesCash,
+  payManually,
+  runNextDay,
+  runToday,
+  shortCode,
+} from "../steps";
 
 const NAME = "Mas Josjis lancar sampai lunas";
 const SLUG = "koperasi-maju";
@@ -29,78 +23,10 @@ const AMOUNT = 5_000_000;
 const SPLIT_BPS = 500;
 const DAYS_PER_WEEK = 7;
 
-/** A verification code shown to the reader: the start and end of a transaction hash. */
-function shortCode(hash: string | null | undefined): string {
-  return hash ? `${hash.slice(0, 10)}...${hash.slice(-6)}` : "(belum ada)";
-}
-
-interface Advanced {
-  days: SimDayResult[];
-}
-
-/** Runs the simulated day the clock is on. */
-async function runToday(flow: LoanFlow): Promise<SimDayResult> {
-  const response = await flow.t.call(ADMIN_DID, "POST", "/admin/sim/day");
-  await ensureStatus(response, 200, "run the simulated day");
-  return dayChecked(await json<SimDayResult>(response));
-}
-
-/** Moves the clock one day on and runs that day. */
-async function runNextDay(flow: LoanFlow): Promise<SimDayResult> {
-  const response = await flow.t.call(
-    ADMIN_DID,
-    "POST",
-    "/admin/sim/advance?runDay=true",
-    { days: 1 },
-  );
-  await ensureStatus(response, 200, "advance one simulated day");
-  const [day, ...more] = (await json<Advanced>(response)).days;
-  ensure(day !== undefined && more.length === 0, "expected exactly one day");
-  return dayChecked(day);
-}
-
-function dayChecked(day: SimDayResult): SimDayResult {
-  ensure(
-    day.failed.length === 0,
-    `the day failed for ${day.failed.join(", ")}`,
-  );
-  return day;
-}
-
-async function payManually(
-  flow: LoanFlow,
-  applied: Applied,
-  amount: number,
-): Promise<void> {
-  const response = await flow.t.call(
-    applied.did,
-    "POST",
-    `/loans/${applied.applicationId}/payments`,
-    { amount },
-  );
-  await ensureStatus(response, 202, "manual payment");
-  await flow.drainAll();
-}
-
-async function escrowOf(
-  flow: LoanFlow,
-  koperasiId: string,
-): Promise<number | undefined> {
-  const [row] = await flow.t.db
-    .select({ balance: fiatAccounts.balance })
-    .from(fiatAccounts)
-    .where(
-      and(
-        eq(fiatAccounts.ownerKind, "koperasi_escrow"),
-        eq(fiatAccounts.koperasiId, koperasiId),
-      ),
-    );
-  return row?.balance;
-}
-
 async function play(stack: DemoStack): Promise<Figures> {
   const { flow, narrator: say, signers } = stack;
   const { t } = flow;
+  stack.cast = MAS_JOSJIS;
 
   say.step(
     "Admin membuat koperasi beserta kas pinjamannya; petugas, pengurus, dan pengawas mendaftarkan kunci tanda tangan mereka",
@@ -203,12 +129,7 @@ async function play(stack: DemoStack): Promise<Figures> {
   ensureEqual(loan.paid, loan.totalDue, "the amount paid");
   ensureEqual(await flow.dbStatus(applied), "repaid", "the loan's status");
   await assertLedgerConsistent(t.db);
-  const cash = fromUnits(await flow.idleCash(applied.pool));
-  ensureEqual(
-    await escrowOf(flow, applied.koperasiId),
-    cash,
-    "the escrow against the pool's cash",
-  );
+  const cash = await ensureEscrowMatchesCash(flow, applied);
   const interest = fromUnits(loan.totalDue) - principal;
   ensureEqual(
     loan.totalDue - toUnits(principal),

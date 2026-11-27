@@ -9,27 +9,47 @@ export function rupiah(amount: number): string {
     .replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
 }
 
-/** What the demo says as the loan flow reaches each stage. */
-export const FLOW_STEP_TEXT: Record<FlowStep, string> = {
-  membership:
-    "Mas Josjis mendaftar jadi anggota koperasi dan pengurus menyetujuinya",
-  kyc: "Identitas Mas Josjis dicocokkan lewat eKYC (KTP dan swafoto)",
-  consents:
-    "Warung Mas Josjis memberi dua persetujuan data: arus kas dan riwayat kredit",
-  application: "Mas Josjis mengajukan pinjaman",
-  proofs:
-    "Warung Mas Josjis mengirim bukti mutasi rekening bank dan penjualan QRIS dari sumber datanya",
-  features: "Sistem menghitung ciri-ciri arus kas dari bukti itu",
-  score:
-    "Sistem menilai kelayakan Warung Mas Josjis dan menandatangani skornya",
-  start_review: "Petugas koperasi memulai peninjauan dengan tanda tangannya",
-  credit_review: "Petugas memeriksa riwayat kredit dan mencatat tinjauannya",
-  field_visit:
-    "Petugas mengunjungi Warung Mas Josjis dan mengisi hasil kunjungan",
-  decision: "Petugas memutuskan menyetujui pinjaman",
-  approval_signature:
-    "Petugas menandatangani persetujuan, lalu kas pinjaman mencatatnya",
+/** The borrower a scenario is about, as the narration names them. */
+export interface Cast {
+  person: string;
+  warung: string;
+}
+
+export const MAS_JOSJIS: Cast = {
+  person: "Mas Josjis",
+  warung: "Warung Mas Josjis",
 };
+
+/** What the demo says as the loan flow reaches each stage, about `cast`. */
+export function flowStepText(step: FlowStep, cast: Cast): string {
+  const { person, warung } = cast;
+  switch (step) {
+    case "membership":
+      return `${person} mendaftar jadi anggota koperasi dan pengurus menyetujuinya`;
+    case "kyc":
+      return `Identitas ${person} dicocokkan lewat eKYC (KTP dan swafoto)`;
+    case "consents":
+      return `${warung} memberi dua persetujuan data: arus kas dan riwayat kredit`;
+    case "application":
+      return `${person} mengajukan pinjaman`;
+    case "proofs":
+      return `${warung} mengirim bukti mutasi rekening bank dan penjualan QRIS dari sumber datanya`;
+    case "features":
+      return "Sistem menghitung ciri-ciri arus kas dari bukti itu";
+    case "score":
+      return `Sistem menilai kelayakan ${warung} dan menandatangani skornya`;
+    case "start_review":
+      return "Petugas koperasi memulai peninjauan dengan tanda tangannya";
+    case "credit_review":
+      return "Petugas memeriksa riwayat kredit dan mencatat tinjauannya";
+    case "field_visit":
+      return `Petugas mengunjungi ${warung} dan mengisi hasil kunjungan`;
+    case "decision":
+      return "Petugas memutuskan menyetujui pinjaman";
+    case "approval_signature":
+      return "Petugas menandatangani persetujuan, lalu kas pinjaman mencatatnya";
+  }
+}
 
 export interface Narrator {
   readonly quiet: boolean;

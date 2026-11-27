@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
+import type { FlowStep } from "../devkit/loan-flow";
 import {
   createNarrator,
-  FLOW_STEP_TEXT,
+  flowStepText,
   formatSummary,
+  MAS_JOSJIS,
   rupiah,
 } from "./narrate";
 
@@ -39,9 +41,25 @@ describe("narration", () => {
     expect(lines).toEqual([]);
   });
 
-  it("keeps jargon out of the lines the flow prints", () => {
-    for (const text of Object.values(FLOW_STEP_TEXT)) {
-      expect(text).not.toMatch(JARGON);
+  it("keeps jargon out of the lines the flow prints, and names who they are about", () => {
+    const steps: FlowStep[] = [
+      "membership",
+      "kyc",
+      "consents",
+      "application",
+      "proofs",
+      "features",
+      "score",
+      "start_review",
+      "credit_review",
+      "field_visit",
+      "decision",
+      "approval_signature",
+    ];
+    const other = { person: "Pak Hendra", warung: "Warung Pak Hendra" };
+    for (const step of steps) {
+      expect(flowStepText(step, MAS_JOSJIS)).not.toMatch(JARGON);
+      expect(flowStepText(step, other)).not.toContain("Josjis");
     }
   });
 

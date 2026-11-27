@@ -1,8 +1,6 @@
 import {
-  generatePersona,
   koperasiPoolAbi,
   mockIdrxAbi,
-  type PersonaId,
   type SourceKind,
   toUnits,
 } from "@lokartha/shared";
@@ -37,6 +35,7 @@ import type { TestChain } from "../test/chain";
 import type { TestDb } from "../test/db";
 import { DEV_WITNESSES, signProof } from "../test/proofs";
 import { ensure, ensureEqual, ensureStatus } from "./ensure";
+import { type PersonaChoice, personaOn } from "./persona-time";
 
 /** 2026-11-01T00:00Z: the day of the personas' application date. */
 export const FLOW_NOW_MS = Date.UTC(2026, 10, 1);
@@ -46,6 +45,8 @@ const PNG = new Uint8Array(1024).fill(0);
 PNG.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 export const LANCAR = "warung_qris_lancar";
+/** The persona a borrower brings unless the caller picks another. */
+export const LANCAR_PERSONA: PersonaChoice = { id: LANCAR, seed: 1 };
 export const REASON = "Arus kas stabil dan hasil kunjungan baik";
 
 /** The contract's `LoanStatus` values the tests read. */
@@ -53,6 +54,7 @@ export const CHAIN_STATUS = {
   Submitted: 1,
   UnderReview: 2,
   Approved: 3,
+  Rejected: 4,
   Active: 6,
   Restructured: 7,
   Defaulted: 9,
@@ -100,6 +102,8 @@ export interface Applied extends PoolSetup {
   applicationRef: string;
   applicantRef: string;
   did: string;
+  /** The persona whose evidence this borrower sends. */
+  persona: PersonaChoice;
 }
 
 export interface PreparedBody {
@@ -182,8 +186,13 @@ export interface LoanFlow {
   deposit(setup: PoolSetup, rupiah: number, ref: string): Promise<void>;
   /** A koperasi with a pool on chain, created by the admin's wallet. The signers use `keys`, or fresh keys. */
   provision(slug: string, keys?: SignerKeys): Promise<PoolSetup>;
-  /** A KYC-verified member of the pool's koperasi with a submitted application for `amount` (2,000,000 by default). */
-  apply(setup: PoolSetup, slug: string, amount?: number): Promise<Applied>;
+  /** A KYC-verified member of the pool's koperasi with a submitted application for `amount` (2,000,000 by default), who brings `persona`'s evidence (the lancar warung by default). */
+  apply(
+    setup: PoolSetup,
+    slug: string,
+    amount?: number,
+    persona?: PersonaChoice,
+  ): Promise<Applied>;
   drainRaw(): ReturnType<typeof drain>;
   /** Drains until the handler of `stopAfter` has run: the jobs that follow it stay queued. */
   drainUntil(stopAfter: JobKind): ReturnType<typeof drain>;
@@ -221,6 +230,8 @@ export interface LoanFlow {
   tokenBalance(holder: Address): Promise<bigint>;
   dbStatus(applied: Applied): Promise<string | undefined>;
   appPath(applied: Applied, rest: string): string;
+  /** One signed proof of the borrower's persona for `kind`, dated the day the clock is on, sent to the application. */
+  prove(applied: Applied, kind: SourceKind): Promise<void>;
   /** Proofs, features and a signed score; returns the recommended limit. */
   scored(applied: Applied): Promise<number>;
   /** Start review, a credit review and a field visit. */
@@ -451,6 +462,7 @@ export async function createLoanFlow(
     setup: PoolSetup,
     slug: string,
     amount = 2_000_000,
+    persona: PersonaChoice = LANCAR_PERSONA,
   ): Promise<Applied> {
     const did = `did:privy:${slug}-borrower`;
     step("membership");
@@ -459,7 +471,7 @@ export async function createLoanFlow(
     const kyc = new FormData();
     kyc.set("ktp", new File([PNG], "a.png", { type: "image/png" }));
     kyc.set("selfie", new File([PNG], "b.png", { type: "image/png" }));
-    kyc.set("fixtureId", LANCAR);
+    kyc.set("fixtureId", persona.id);
     kyc.set("koperasiId", setup.koperasiId);
     await ensureStatus(await t.callForm(did, "POST", "/kyc", kyc), 201, "eKYC");
     step("consents");
@@ -493,6 +505,7 @@ export async function createLoanFlow(
       applicationRef: application.applicationRef,
       applicantRef: borrower.applicantRef,
       did,
+      persona,
     };
   }
 
@@ -510,11 +523,13 @@ export async function createLoanFlow(
     });
   }
 
-  async function prove(
-    applied: Applied,
-    persona: ReturnType<typeof generatePersona>,
-    kind: SourceKind,
-  ): Promise<void> {
+  async function prove(applied: Applied, kind: SourceKind): Promise<void> {
+    // The evidence ends the day before the application and the proof is a minute old, on whatever day the clock is on.
+    const nowMs = t.clock.nowMs();
+    const persona = personaOn(
+      applied.persona,
+      new Date(nowMs).toISOString().slice(0, 10),
+    );
     const proof = await signProof(
       persona,
       kind,
@@ -522,7 +537,7 @@ export async function createLoanFlow(
         applicationRef: applied.applicationRef,
         applicantRef: applied.applicantRef,
       },
-      { timestampS: NOW_S - 60 },
+      { timestampS: Math.floor(nowMs / 1000) - 60 },
     );
     const sent = await t.call(
       applied.did,
@@ -536,10 +551,9 @@ export async function createLoanFlow(
   }
 
   async function scored(applied: Applied): Promise<number> {
-    const persona = generatePersona(LANCAR as PersonaId);
     step("proofs");
     for (const kind of ["bank", "qris"] as const) {
-      await prove(applied, persona, kind);
+      await prove(applied, kind);
     }
     step("features");
     const features = await t.call(
@@ -681,7 +695,7 @@ export async function createLoanFlow(
         },
         photo: {
           source: "camera",
-          capturedAt: new Date(FLOW_NOW_MS - 60_000).toISOString(),
+          capturedAt: new Date(t.clock.nowMs() - 60_000).toISOString(),
           sha256: photoCounter.toString(16).padStart(64, "0"),
         },
         lat: -6.175392,
@@ -829,6 +843,7 @@ export async function createLoanFlow(
       }),
     dbStatus,
     appPath,
+    prove,
     scored,
     reviewed,
     decide,

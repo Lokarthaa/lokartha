@@ -10,7 +10,13 @@ import {
 } from "../devkit/loan-flow";
 import { KeysFile, startAnvil, type TestChain } from "../test/chain";
 import { pgliteTestDb } from "../test/db";
-import { createNarrator, FLOW_STEP_TEXT, type Narrator } from "./narrate";
+import {
+  type Cast,
+  createNarrator,
+  flowStepText,
+  MAS_JOSJIS,
+  type Narrator,
+} from "./narrate";
 
 const exec = promisify(execFile);
 
@@ -22,6 +28,8 @@ export interface DemoStack {
   /** Keys of the koperasi's officer, manager and supervisor: anvil's public dev accounts 5, 6 and 7. */
   signers: SignerKeys;
   narrator: Narrator;
+  /** The borrower the loan flow's lines are about; a scenario sets its own. */
+  cast: Cast;
   /** Stops the chain and closes the database. */
   stop(): Promise<void>;
 }
@@ -120,21 +128,26 @@ export async function startDemoStack(
       pid: anvil.pid,
       stop: anvil.stop,
     };
+    // The flow's lines name whoever the running scenario is about.
+    let built: DemoStack | undefined;
     const flow = await createLoanFlow(
       chain,
       { allowSimClock: true },
       {
         database,
-        onStep: (step) => narrator.step(FLOW_STEP_TEXT[step]),
+        onStep: (step) =>
+          narrator.step(flowStepText(step, built?.cast ?? MAS_JOSJIS)),
       },
     );
-    return {
+    built = {
       chain,
       flow,
       signers: { officer, manager, supervisor },
       narrator,
+      cast: MAS_JOSJIS,
       stop,
     };
+    return built;
   } catch (error) {
     await stop();
     throw error;
