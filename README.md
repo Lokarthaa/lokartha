@@ -67,14 +67,14 @@ Run from the repository root with `bun run <script>`.
 
 ## Demo
 
-One command runs the loan story end to end on a throwaway local setup. It needs Bun and [Foundry](https://book.getfoundry.sh) (`forge`, `anvil`, `cast`) on your `PATH`, and nothing else: no Docker and no `.env`.
+One command runs the loan story end to end on a throwaway local setup. It needs Bun and [Foundry](https://book.getfoundry.sh) (`forge`, `anvil`, `cast`) on your `PATH`, in a clone with submodules (see [Getting started](#getting-started)), and nothing else: no Docker and no `.env`.
 
 ```sh
 bun install
 bun run demo
 ```
 
-The demo starts its own anvil chain on a random port, deploys the contracts, creates an in-memory database with every migration and runs the API in the same process. The actors (admin, officer, manager, supervisor and the borrowers) are synthetic. The narration is in plain Indonesian, step by step, followed by a summary table. It takes about 20 seconds.
+The demo starts its own anvil chain on a random port, deploys the contracts, creates an in-memory database with every migration and runs the API in the same process. The actors (admin, officer, manager, supervisor and the borrowers) are synthetic. The narration is in plain Indonesian, step by step, followed by a summary table. It takes about 20 seconds (longer the first time, while the contracts compile).
 
 It runs six scenarios in order, each in a koperasi of its own:
 
@@ -85,7 +85,7 @@ It runs six scenarios in order, each in a koperasi of its own:
 5. A manager asks for a withdrawal without the supervisor: nothing is sent, the pool would refuse it, and the manager drops the request.
 6. A deposit left unsettled raises a reconciliation alarm after two days, and settling it closes the alarm.
 
-The exit code is 0 when every scenario passes and 1 when any fails or the setup cannot run. Some figures (the QRIS shares, for example) differ from run to run because the payment references are random; the totals are checked on every run. The same runner runs as an end-to-end test in the test suite, which also checks the ledger and every koperasi's escrow against its pool afterwards.
+The exit code is 0 when every scenario passes and 1 when any fails or the setup cannot run. Some figures (the QRIS shares, for example) differ from run to run because the loan references are random; the totals are checked on every run. The same runner runs as an end-to-end test in the test suite, which also checks the ledger and every koperasi's escrow against its pool afterwards, and that a reconciliation leaves no alarm open.
 
 ## Running the contracts locally
 
