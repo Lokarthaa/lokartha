@@ -1,54 +1,99 @@
+# Every entity id is prefixed with the chain id (`${chainId}-...`) because the
+# same address or reference can exist on two chains. Raw values (pool address,
+# loan id, ...) are stored in their own fields. Addresses are lowercase.
+
+type ChainState {
+  id: ID! # chainId
+  chainId: Int!
+  factory: String
+  scorer: String
+  globalPaused: Boolean!
+  updatedAt: BigInt!
+}
+
 type Koperasi {
-  id: ID! # koperasiRef
+  id: ID! # `${chainId}-${koperasiRef}`
+  chainId: Int!
+  koperasiRef: String!
   pool_id: String!
   createdAtBlock: BigInt!
   createdAtTimestamp: BigInt!
 }
 
 type Pool {
-  id: ID! # pool address
+  id: ID! # `${chainId}-${poolAddress}`
   chainId: Int!
+  address: String!
   koperasiRef: String!
   governance: String!
-  cash: BigInt!
-  paused: Boolean!
-  globalPaused: Boolean!
+  cash: BigInt! # MockIDRX.balanceOf(pool), from Transfer events
+  totalFunded: BigInt! # sum of Funded amounts
+  pendingWithdrawals: BigInt! # requested and not yet executed or cancelled
+  paused: Boolean! # the pool's own flag only (PoolPaused / PoolUnpaused)
   maxLoanBps: Int
-  paramsJson: String # last ParamsSet payload as JSON
+  paramsJson: String # last ParamsSet payload as JSON, bigints as strings
   offRamp: String
   withdrawalAccountRef: String
-  activeLoans: Int!
-  outstandingPrincipal: BigInt!
+  activeLoans: Int! # loans in the active or restructured status
+  outstandingPrincipal: BigInt! # the contract's outstandingPrincipal
   createdAtBlock: BigInt!
   createdAtTimestamp: BigInt!
 }
 
+# Maps a governance clone to its pool. Also holds the governance state that is
+# copied to the pool, so events that arrive before PoolCreated are not lost.
+type Governance {
+  id: ID! # `${chainId}-${governanceAddress}`
+  chainId: Int!
+  address: String!
+  pool_id: String! # empty until PoolCreated is indexed
+  maxLoanBps: Int
+  paramsJson: String
+  offRamp: String
+  withdrawalAccountRef: String
+}
+
 type Loan {
-  id: ID! # `${pool}-${loanId}`
+  id: ID! # `${chainId}-${poolAddress}-${loanId}`
+  chainId: Int!
   pool_id: String!
+  poolAddress: String!
   loanId: String!
-  status: String! # submitted, in_review, approved, rejected, reverification, terms_confirmed, cancelled, disbursed, repaid, restructured, defaulted, written_down
+  # Contract LoanStatus: submitted, in_review, approved, rejected, cancelled,
+  # active, restructured, repaid, defaulted, written_off.
+  # ReverificationRequested and TermsConfirmed do not change the contract
+  # status, so they only touch the fields below.
+  status: String!
   applicationCommitment: String
   consentCommitment: String
   decisionCommitment: String
   termsCommitment: String
+  reverificationCommitment: String
+  reverificationCount: Int!
   principal: BigInt!
   termWeeks: Int
   aprBps: Int
   isOverride: Boolean!
-  totalDue: BigInt!
+  totalDue: BigInt! # principal plus interest over the original schedule
   totalPaid: BigInt!
-  outstanding: BigInt!
+  outstanding: BigInt! # totalDue - totalPaid, what is still owed
+  principalRepaid: BigInt!
+  outstandingPrincipal: BigInt! # principal - principalRepaid - writtenDown
+  scheduleWeeks: Int
+  scheduleDue: BigInt!
   offRampRef: String
   daysPastDue: BigInt
   restructureCount: Int!
   writtenDown: BigInt!
   submittedAt: BigInt!
+  approvedAt: BigInt
+  disbursedAt: BigInt
   updatedAt: BigInt!
 }
 
 type Payment {
-  id: ID! # `${chainId}-${txHash}-${logIndex}`
+  id: ID! # `${chainId}-${blockNumber}-${logIndex}`
+  chainId: Int!
   loan_id: String!
   pool_id: String!
   amount: BigInt!
@@ -61,7 +106,8 @@ type Payment {
 }
 
 type Withdrawal {
-  id: ID! # `${pool}-${requestId}`
+  id: ID! # `${chainId}-${poolAddress}-${requestId}`
+  chainId: Int!
   pool_id: String!
   requestId: String!
   status: String! # requested, executed, cancelled
@@ -70,11 +116,13 @@ type Withdrawal {
   executableAt: BigInt!
   offRamp: String
   cancelledBy: String
+  requestedAt: BigInt!
   updatedAt: BigInt!
 }
 
 type PendingChange {
-  id: ID! # `${governance}-${changeId}`
+  id: ID! # `${chainId}-${governanceAddress}-${changeId}`
+  chainId: Int!
   governance: String!
   changeId: String!
   kind: String! # numeric ChangeKind, or "recovery"
@@ -86,7 +134,8 @@ type PendingChange {
 }
 
 type Signer {
-  id: ID! # `${governance}-${account}-${role}`
+  id: ID! # `${chainId}-${governanceAddress}-${account}-${role}`
+  chainId: Int!
   governance: String!
   account: String!
   role: Int!
@@ -95,7 +144,9 @@ type Signer {
 }
 
 type Attestation {
-  id: ID! # attestation id (nullifier)
+  id: ID! # `${chainId}-${attestationId}`
+  chainId: Int!
+  attestationId: String!
   applicationRef: String!
   commitment: String!
   periodEnd: BigInt!
@@ -104,18 +155,35 @@ type Attestation {
 }
 
 type PoolDailySnapshot {
-  id: ID! # `${pool}-${dayWIB}`
+  id: ID! # `${chainId}-${poolAddress}-${dayWIB}`
+  chainId: Int!
   pool_id: String!
-  dayWIB: Int!
-  cash: BigInt!
+  dayWIB: Int! # floor((timestamp + 7h) / 1 day)
+  cash: BigInt! # closing values: the latest state seen that day
   activeLoans: Int!
   outstanding: BigInt!
-  repaid: BigInt!
+  repaid: BigInt! # sum of repayment amounts that day
+}
+
+# Token movements from the bridge, kept as history. They never change cash:
+# cash only follows Transfer events.
+type TokenEvent {
+  id: ID! # `${chainId}-${blockNumber}-${logIndex}`
+  chainId: Int!
+  pool_id: String!
+  kind: String! # mint_deposit, mint_repayment, burn
+  amount: BigInt!
+  holder: String
+  ref: String!
+  loanId: String
+  blockNumber: BigInt!
+  timestamp: BigInt!
 }
 
 # Light log entities so that every event is indexed.
 type ApprovalUsed {
-  id: ID!
+  id: ID! # `${chainId}-${blockNumber}-${logIndex}`
+  chainId: Int!
   governance: String!
   signer: String!
   action: Int!
@@ -125,7 +193,8 @@ type ApprovalUsed {
 }
 
 type ScoreConsumed {
-  id: ID!
+  id: ID! # `${chainId}-${blockNumber}-${logIndex}`
+  chainId: Int!
   digest: String!
   nonce: BigInt!
   pool: String!
@@ -133,15 +202,18 @@ type ScoreConsumed {
 }
 
 type LoanIdConsumed {
-  id: ID! # loanId
+  id: ID! # `${chainId}-${loanId}`
+  chainId: Int!
+  loanId: String!
   pool: String!
   timestamp: BigInt!
 }
 
 type ConfigEvent {
-  id: ID! # `${chainId}-${txHash}-${logIndex}`
+  id: ID! # `${chainId}-${blockNumber}-${logIndex}`
+  chainId: Int!
   contract: String!
-  name: String! # ScorerSet, RegistrySet, GlobalPaused, GlobalUnpaused
+  name: String! # ScorerSet, RegistrySet
   address: String
   timestamp: BigInt!
 }
