@@ -1,0 +1,147 @@
+type Koperasi {
+  id: ID! # koperasiRef
+  pool_id: String!
+  createdAtBlock: BigInt!
+  createdAtTimestamp: BigInt!
+}
+
+type Pool {
+  id: ID! # pool address
+  chainId: Int!
+  koperasiRef: String!
+  governance: String!
+  cash: BigInt!
+  paused: Boolean!
+  globalPaused: Boolean!
+  maxLoanBps: Int
+  paramsJson: String # last ParamsSet payload as JSON
+  offRamp: String
+  withdrawalAccountRef: String
+  activeLoans: Int!
+  outstandingPrincipal: BigInt!
+  createdAtBlock: BigInt!
+  createdAtTimestamp: BigInt!
+}
+
+type Loan {
+  id: ID! # `${pool}-${loanId}`
+  pool_id: String!
+  loanId: String!
+  status: String! # submitted, in_review, approved, rejected, reverification, terms_confirmed, cancelled, disbursed, repaid, restructured, defaulted, written_down
+  applicationCommitment: String
+  consentCommitment: String
+  decisionCommitment: String
+  termsCommitment: String
+  principal: BigInt!
+  termWeeks: Int
+  aprBps: Int
+  isOverride: Boolean!
+  totalDue: BigInt!
+  totalPaid: BigInt!
+  outstanding: BigInt!
+  offRampRef: String
+  daysPastDue: BigInt
+  restructureCount: Int!
+  writtenDown: BigInt!
+  submittedAt: BigInt!
+  updatedAt: BigInt!
+}
+
+type Payment {
+  id: ID! # `${chainId}-${txHash}-${logIndex}`
+  loan_id: String!
+  pool_id: String!
+  amount: BigInt!
+  principalPart: BigInt!
+  interestPart: BigInt!
+  fee: BigInt!
+  paymentRef: String!
+  blockNumber: BigInt!
+  timestamp: BigInt!
+}
+
+type Withdrawal {
+  id: ID! # `${pool}-${requestId}`
+  pool_id: String!
+  requestId: String!
+  status: String! # requested, executed, cancelled
+  amount: BigInt!
+  accountRef: String!
+  executableAt: BigInt!
+  offRamp: String
+  cancelledBy: String
+  updatedAt: BigInt!
+}
+
+type PendingChange {
+  id: ID! # `${governance}-${changeId}`
+  governance: String!
+  changeId: String!
+  kind: String! # numeric ChangeKind, or "recovery"
+  status: String! # proposed, executed, cancelled
+  payload: String!
+  executableAt: BigInt!
+  cancelledBy: String
+  updatedAt: BigInt!
+}
+
+type Signer {
+  id: ID! # `${governance}-${account}-${role}`
+  governance: String!
+  account: String!
+  role: Int!
+  active: Boolean!
+  updatedAt: BigInt!
+}
+
+type Attestation {
+  id: ID! # attestation id (nullifier)
+  applicationRef: String!
+  commitment: String!
+  periodEnd: BigInt!
+  verifierKind: Int!
+  timestamp: BigInt!
+}
+
+type PoolDailySnapshot {
+  id: ID! # `${pool}-${dayWIB}`
+  pool_id: String!
+  dayWIB: Int!
+  cash: BigInt!
+  activeLoans: Int!
+  outstanding: BigInt!
+  repaid: BigInt!
+}
+
+# Light log entities so that every event is indexed.
+type ApprovalUsed {
+  id: ID!
+  governance: String!
+  signer: String!
+  action: Int!
+  subject: String!
+  nonce: BigInt!
+  timestamp: BigInt!
+}
+
+type ScoreConsumed {
+  id: ID!
+  digest: String!
+  nonce: BigInt!
+  pool: String!
+  timestamp: BigInt!
+}
+
+type LoanIdConsumed {
+  id: ID! # loanId
+  pool: String!
+  timestamp: BigInt!
+}
+
+type ConfigEvent {
+  id: ID! # `${chainId}-${txHash}-${logIndex}`
+  contract: String!
+  name: String! # ScorerSet, RegistrySet, GlobalPaused, GlobalUnpaused
+  address: String
+  timestamp: BigInt!
+}

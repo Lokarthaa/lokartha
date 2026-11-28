@@ -1,0 +1,20 @@
+{
+  "name": "@lokartha/indexer",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate-config": "bun scripts/generate-config.ts",
+    "codegen": "bun run generate-config && envio codegen",
+    "dev:local": "bun run generate-config && envio dev",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "envio": "3.17.1"
+  },
+  "devDependencies": {
+    "@types/node": "~22.20.5",
+    "typescript": "~7.0.2",
+    "vitest": "~5.1.0"
+  }
+}
