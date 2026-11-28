@@ -5,16 +5,9 @@ import { formatRupiah } from "@/lib/loan";
 import { useApi } from "@/lib/use-api";
 import { TOPUP, transferTitle, type WalletView } from "@/lib/wallet";
 import type { Run } from "../borrower/run";
-import { MethodSelect } from "./method-select";
-import {
-  type CreatedPayment,
-  PayCode,
-  type PaymentCode,
-  paymentCode,
-} from "./pay-code";
 import { SendForm } from "./send-form";
 
-/** Saldo, top-up by QR, and withdrawal to a bank account. */
+/** Saldo, top-up on a payment page, and transfers out. */
 export function WalletPanel({
   wallet,
   busy,
@@ -24,18 +17,17 @@ export function WalletPanel({
   wallet: WalletView | null;
   busy: string | null;
   run: Run;
-  /** Test mode: a top-up code can be marked as paid. */
+  /** Test mode: the payment page can simulate the payment. */
   demoTools?: boolean;
 }) {
   const call = useApi();
   const [amount, setAmount] = useState(String(TOPUP.min));
-  const [code, setCode] = useState<PaymentCode | null>(null);
-  /** "" is QRIS, otherwise the bank of a virtual account. */
-  const [method, setMethod] = useState("");
-  const max = method ? TOPUP.maxByTransfer : TOPUP.max;
   const [showWithdraw, setShowWithdraw] = useState(false);
   const topup = Number(amount.replace(/\D/g, "")) || 0;
   const balance = wallet?.balance ?? 0;
+  const unpaid = wallet?.transfers.find(
+    (row) => row.status === "pending" && row.paymentUrl,
+  );
 
   return (
     <section className="task wallet-panel" aria-labelledby="saldo">
@@ -56,10 +48,11 @@ export function WalletPanel({
               onChange={(e) => setAmount(e.target.value)}
             />
             <span className="muted">
-              {formatRupiah(TOPUP.min)} sampai {formatRupiah(max)}
+              {formatRupiah(TOPUP.min)} sampai{" "}
+              {formatRupiah(TOPUP.maxPerPayment)}. Di halaman berikutnya kamu
+              pilih sendiri cara bayarnya.
             </span>
           </label>
-          <MethodSelect value={method} onChange={setMethod} />
         </div>
       ) : (
         <p className="notice">Isi saldo belum tersedia.</p>
@@ -69,30 +62,34 @@ export function WalletPanel({
         <button
           type="button"
           className="button primary block"
-          disabled={busy !== null || topup < TOPUP.min || topup > max}
+          disabled={
+            busy !== null || topup < TOPUP.min || topup > TOPUP.maxPerPayment
+          }
           onClick={() =>
             run("topup", async () => {
-              const created = await call<CreatedPayment>("/wallet/topups", {
-                body: { amount: topup, ...(method ? { bank: method } : {}) },
-              });
-              setCode(await paymentCode(created));
+              const { origin, pathname } = window.location;
+              const created = await call<{ paymentUrl: string }>(
+                "/wallet/topups",
+                { body: { amount: topup, returnUrl: `${origin}${pathname}` } },
+              );
+              window.location.assign(created.paymentUrl);
             })
           }
         >
-          {busy === "topup" ? "Membuat kode…" : "Isi saldo"}
+          {busy === "topup" ? "Membuka…" : "Isi saldo"}
         </button>
       ) : null}
-
-      {code ? (
-        <PayCode
-          code={code}
-          wallet={wallet}
-          busy={busy}
-          run={run}
-          demoTools={demoTools}
-          label="Isi saldo"
-          paidText="Pembayaran diterima, saldo sudah masuk."
-        />
+      {demoTools ? (
+        <p className="muted small">
+          Mode tes: di halaman bayar ada tombol untuk pura-pura membayar.
+        </p>
+      ) : null}
+      {unpaid ? (
+        <p className="notice">
+          Isi saldo {formatRupiah(unpaid.amount)} belum dibayar.{" "}
+          <a href={unpaid.paymentUrl as string}>Lanjutkan bayar</a>. Kalau sudah
+          bayar, saldo masuk sendiri.
+        </p>
       ) : null}
 
       {showWithdraw ? (

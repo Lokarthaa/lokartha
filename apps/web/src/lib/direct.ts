@@ -67,7 +67,7 @@ export interface DirectLoan {
     | "INVOICE_TERM"
     | "BUYER_UNPROVEN"
     | "GRADE_TOO_LOW"
-    | "EVIDENCE_NEEDED"
+    | "QRIS_REQUIRED"
     | "BUYER_DENIED"
     | "UNFILLED"
     | null;

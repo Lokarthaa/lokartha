@@ -107,6 +107,13 @@ describe("the next thing to do is on screen", () => {
     expect(text).toMatch(/5%/);
   });
 
+  it("states the six month QRIS requirement before and while asking", () => {
+    expect(textOf("choose")).toMatch(/QRIS minimal 6 bulan/);
+    expect(textOf("bank-picker")).toMatch(/6 bulan.*QRIS/s);
+    expect(textOf("verify-demo")).toMatch(/6 bulan/);
+    expect(textOf("bank-picker")).not.toMatch(/3 bulan/);
+  });
+
   it("asks permission before any data is read", () => {
     expect(textOf("bank-picker")).toMatch(/Saya setuju.*mutasi rekening/);
     expect(textOf("bank-picker")).not.toMatch(/faktur/i);
@@ -148,11 +155,19 @@ describe("the next thing to do is on screen", () => {
     expect(textOf("rejected-buyer")).toMatch(/pembeli/i);
   });
 
-  it("offers top-up by QRIS or bank transfer, and shows the account", () => {
+  it("asks only how much to top up: the way to pay is chosen later", () => {
     const text = textOf("saldo");
-    for (const word of ["QRIS", "BCA", "BNI", "BRI", "Mandiri"]) {
-      expect(text).toContain(word);
-    }
+    expect(text).toMatch(/pilih sendiri cara bayarnya/i);
+    expect(text).not.toMatch(/Cara bayar\b|QRIS|VA BCA/);
+  });
+
+  it("offers the way back to an unfinished payment", () => {
+    expect(textOf("saldo-pending")).toMatch(/Lanjutkan bayar/);
+    expect(textOf("saldo-pending")).toContain("250.000");
+    expect(textOf("saldo")).not.toMatch(/Lanjutkan bayar/);
+  });
+
+  it("shows the account to transfer a repayment to", () => {
     expect(textOf("pay-account")).toContain("8808999998766541");
   });
 

@@ -23,6 +23,8 @@ export interface WalletTransfer {
   status: "pending" | "succeeded" | "failed";
   amount: number;
   qrString: string | null;
+  /** The unpaid payment page of a top-up made that way. */
+  paymentUrl?: string | null;
   bank: string | null;
   accountHolder: string | null;
   accountLast4: string | null;
@@ -41,8 +43,8 @@ export const TOPUP = {
   min: 10_000,
   /** One QRIS code. */
   max: 25_000_000,
-  /** One transfer to a virtual account. */
-  maxByTransfer: 200_000_000,
+  /** One payment on the payment page. */
+  maxPerPayment: 200_000_000,
 };
 /** What is wrong with a transfer, in words for the sender; null when it can go. */
 export function transferProblem(input: {

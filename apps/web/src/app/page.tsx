@@ -7,7 +7,7 @@ const steps = [
   },
   {
     title: "Buktikan dan dinilai",
-    body: "Hubungkan rekening bank. Pemasukan 3 bulan terakhir dinilai, hasilnya menentukan bunga dan batas pinjaman.",
+    body: "Hubungkan rekening bank. Pemasukan 6 bulan terakhir dinilai (syarat: QRIS minimal 6 bulan), hasilnya menentukan bunga dan batas pinjaman.",
   },
   {
     title: "Pendana memilih",

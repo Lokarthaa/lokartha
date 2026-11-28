@@ -571,7 +571,7 @@ export const borrowerFixtures: Fixture[] = [
   {
     name: "rejected-evidence",
     element: createElement(RejectedCard, {
-      loan: loan({ status: "rejected", rejectReason: "EVIDENCE_NEEDED" }),
+      loan: loan({ status: "rejected", rejectReason: "QRIS_REQUIRED" }),
       onNew: noop,
     }),
     primary: 1,
@@ -592,6 +592,34 @@ export const borrowerFixtures: Fixture[] = [
         topupAvailable: true,
         entries: [],
         transfers: [],
+      },
+      busy: null,
+      run,
+    }),
+    primary: 1,
+  },
+  {
+    name: "saldo-pending",
+    element: createElement(WalletPanel, {
+      wallet: {
+        balance: 0,
+        topupAvailable: true,
+        entries: [],
+        transfers: [
+          {
+            id: "t1",
+            kind: "topup",
+            status: "pending",
+            amount: 250_000,
+            qrString: null,
+            paymentUrl: "https://contoh.test/bayar/1",
+            bank: null,
+            accountHolder: null,
+            accountLast4: null,
+            failureCode: null,
+            createdAt: "2026-11-27T00:00:00.000Z",
+          },
+        ],
       },
       busy: null,
       run,

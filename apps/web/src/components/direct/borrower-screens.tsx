@@ -157,7 +157,7 @@ export function BankPicker({
           onChange={(event) => setAgreed(event.target.checked)}
         />
         <span>
-          Saya setuju Lokartha membaca mutasi rekening 3 bulan
+          Saya setuju Lokartha membaca mutasi rekening 6 bulan, penjualan QRIS
           {product === "invoice" ? ", faktur," : ""} dan riwayat pinjaman saya,
           hanya untuk menilai pengajuan ini.
         </span>
@@ -220,7 +220,7 @@ const INVOICE_STEPS = [
 ] as const;
 
 const SCORING_STEPS = [
-  "Membaca mutasi 3 bulan terakhir",
+  "Membaca mutasi 6 bulan terakhir",
   "Menghitung pemasukan dan pengeluaran",
   "Mengecek riwayat pinjaman",
   "Menilai kelayakan dan menentukan bunga",
@@ -445,6 +445,9 @@ export function ChooseProduct({
   return (
     <section className="task">
       <h1>Mau dana untuk apa?</h1>
+      <p className="muted">
+        Syaratnya: usahamu sudah menerima pembayaran QRIS minimal 6 bulan.
+      </p>
       <div className="choices">
         <article className="choice">
           <h2>Pinjaman</h2>
@@ -715,8 +718,8 @@ export function VerifyCard({
       <h1>{invoice ? "Cek faktur dan pemasukan" : "Cek pemasukan usaha"}</h1>
       <p className="muted">
         {invoice
-          ? "Kami cek fakturmu di e-Faktur, mutasi rekening bank 3 bulan terakhir, dan riwayat pinjamanmu. Hasilnya menentukan bunga dan jumlah yang bisa cair."
-          : "Kami cek mutasi rekening bank 3 bulan terakhir dan riwayat pinjamanmu, lalu langsung menilai kelayakanmu. Nilainya menentukan bunga dan batas pinjaman."}
+          ? "Kami cek fakturmu di e-Faktur, mutasi rekening bank dan penjualan QRIS 6 bulan terakhir, serta riwayat pinjamanmu. Hasilnya menentukan bunga dan jumlah yang bisa cair."
+          : "Kami cek mutasi rekening bank dan penjualan QRIS 6 bulan terakhir serta riwayat pinjamanmu, lalu langsung menilai kelayakanmu. Nilainya menentukan bunga dan batas pinjaman."}
       </p>
       <ul className="promise">
         <li>Kata sandi bankmu tidak kami lihat atau simpan.</li>
@@ -1217,11 +1220,11 @@ const REFUSAL: Record<NonNullable<DirectLoan["rejectReason"]>, string> = {
   INVOICE_TERM:
     "Faktur harus jatuh tempo 30 sampai 180 hari lagi. Pakai faktur lain.",
   BUYER_UNPROVEN:
-    "Pembeli di faktur ini belum cukup sering membayar ke rekeningmu. Minimal 2 kali dalam 3 bulan.",
+    "Pembeli di faktur ini belum cukup sering membayar ke rekeningmu. Minimal 2 kali dalam 6 bulan.",
   GRADE_TOO_LOW:
     "Nilai usahamu belum cukup untuk pencairan faktur. Kamu masih bisa mencoba pinjaman biasa.",
-  EVIDENCE_NEEDED:
-    "Untuk nilai B kami juga perlu data penjualan QRIS usahamu. Hubungkan rekening yang menerima pembayaran QRIS.",
+  QRIS_REQUIRED:
+    "Usahamu belum menerima pembayaran QRIS selama 6 bulan. Ajukan lagi setelah genap 6 bulan.",
   BUYER_DENIED: "Pembeli menyatakan faktur ini tidak benar.",
   UNFILLED: "Pendanaan tidak terpenuhi dalam 7 hari.",
 };

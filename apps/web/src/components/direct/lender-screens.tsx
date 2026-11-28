@@ -85,7 +85,7 @@ function RequestCard({
       {loan.monthlyIncome !== null ? (
         <p className="verified">
           ✓ Uang masuk ± {formatRupiah(loan.monthlyIncome)} per bulan
-          <span className="muted"> · dinilai dari mutasi bank 3 bulan</span>
+          <span className="muted"> · dinilai dari mutasi bank 6 bulan</span>
         </p>
       ) : null}
       {loan.funded > 0 ? (
