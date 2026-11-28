@@ -1,7 +1,7 @@
 /**
  * Where a saldo can be sent: Indonesian banks and e-wallets, with Xendit's
  * channel codes. Limits come from `GET /payouts_channels?currency=IDR` (read 27
- * November 2026); a missing limit means any positive amount.
+ * November 2026); a missing limit means only the app's own floor applies.
  */
 export const PAYOUT_DESTINATIONS = {
   BCA: { name: "BCA", channel: "ID_BCA", wallet: false },
@@ -54,6 +54,12 @@ export function validPayoutNumber(
     : /^\d{5,20}$/.test(number);
 }
 
+/**
+ * The smallest transfer the app sends. Xendit takes less to most banks; this
+ * matches the smallest top-up and keeps fees from outweighing the money.
+ */
+export const MIN_PAYOUT = 10_000;
+
 /** The limit an amount breaks, or null when the destination takes it. */
 export function payoutLimit(
   destination: PayoutDestination,
@@ -63,9 +69,8 @@ export function payoutLimit(
     min?: number;
     max?: number;
   };
-  if (limits.min !== undefined && amount < limits.min) {
-    return { min: limits.min };
-  }
+  const min = Math.max(MIN_PAYOUT, limits.min ?? 0);
+  if (amount < min) return { min };
   return limits.max !== undefined && amount > limits.max
     ? { max: limits.max }
     : null;
