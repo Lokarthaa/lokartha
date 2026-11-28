@@ -5,7 +5,7 @@
   "scripts": {
     "generate-config": "bun scripts/generate-config.ts",
     "codegen": "bun run generate-config && envio codegen",
-    "dev:local": "bun run generate-config && envio dev",
+    "dev:local": "INDEXER_CHAINS=31337 bun run generate-config && envio dev",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run"
   },

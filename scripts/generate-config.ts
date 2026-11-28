@@ -54,16 +54,32 @@ const NETWORKS = [
   { id: 84532, transport: [] as string[] },
 ] as const;
 
+// Library events (OpenZeppelin access control, EIP-712, initializers, ERC-20
+// allowances) carry no domain data, so they are not indexed and need no handler.
+const UNINDEXED_EVENTS = new Set([
+  "Approval",
+  "EIP712DomainChanged",
+  "Initialized",
+  "RoleAdminChanged",
+  "RoleGranted",
+  "RoleRevoked",
+]);
+
 function eventNames(abi: readonly AbiItem[]): string[] {
-  return abi.filter((i) => i.type === "event").map((i) => i.name as string);
+  return abi
+    .filter((i) => i.type === "event")
+    .map((i) => i.name as string)
+    .filter((name) => !UNINDEXED_EVENTS.has(name));
 }
 
-function loadDeployment(chainId: number): Deployment | undefined {
+function loadDeployment(chainId: number): Deployment {
   const file = resolve(deploymentsDir, `${chainId}.json`);
   if (!existsSync(file)) {
-    // The local anvil deployment is git-ignored and absent on CI, so codegen
-    // and the tests use placeholder addresses. Other networks are left out.
-    return chainId === 31337 ? PLACEHOLDER : undefined;
+    // Deployment files can be absent (the local anvil one is git-ignored, and
+    // Base Sepolia has none yet). Codegen and the tests, which need both
+    // chains, then use placeholder addresses. Pick the chains to run with
+    // INDEXER_CHAINS, for example INDEXER_CHAINS=31337 for a local anvil run.
+    return PLACEHOLDER;
   }
   return JSON.parse(readFileSync(file, "utf8")) as Deployment;
 }
@@ -104,10 +120,11 @@ const contractLines = CONTRACTS.flatMap(({ name, abi }) => {
   ];
 });
 
-const chainLines = NETWORKS.flatMap(({ id, transport }) => {
-  const d = loadDeployment(id);
-  return d ? chainBlock(id, transport, d) : [];
-});
+const selected = process.env.INDEXER_CHAINS?.split(",").map((c) => Number(c));
+
+const chainLines = NETWORKS.filter(
+  ({ id }) => !selected || selected.includes(id),
+).flatMap(({ id, transport }) => chainBlock(id, transport, loadDeployment(id)));
 
 if (chainLines.length === 0) {
   throw new Error(`no deployments found in ${deploymentsDir}`);
