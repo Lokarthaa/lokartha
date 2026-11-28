@@ -372,6 +372,10 @@ export function OfferCard({
             {loan.monthlyIncome !== null
               ? `${formatRupiah(loan.monthlyIncome)} per bulan`
               : "—"}
+            <span className="muted small">
+              {" "}
+              Transfer antar rekeningmu sendiri tidak dihitung.
+            </span>
           </dd>
           <dt>Kamu terima</dt>
           <dd>
@@ -1112,19 +1116,16 @@ export function RepayingCard({
   wallet?: WalletView | null;
   demoTools?: boolean;
 }) {
+  // Before the first payment, say where the money went, whatever is left of it.
   const justPaidOut =
-    balance !== null &&
-    balance >= loan.amount &&
-    loan.installments.every((row) => row.paid === 0);
+    balance !== null && loan.installments.every((row) => row.paid === 0);
   return (
     <section className="task">
-      <p className="muted">
-        {loan.invoice ? "Yang harus dibayar" : "Sisa pinjaman"}
-      </p>
+      <p className="muted">Sisa yang harus dibayar, sudah termasuk bunga</p>
       <h1 className="amount">{formatRupiah(loan.outstanding)}</h1>
       {justPaidOut ? (
         <p className="notice success">
-          Dana {formatRupiah(loan.amount)} sudah masuk saldo kamu. Bayar
+          Dana {formatRupiah(loan.amount)} sudah cair ke saldo kamu. Bayar
           supplier atau tarik ke rekeningmu di bagian saldo di bawah.
         </p>
       ) : null}
@@ -1166,7 +1167,7 @@ export function DefaultedCard({
         hari. Pinjaman ini tercatat gagal bayar, dan pengajuan baru belum bisa
         diterima sampai sisa pinjaman dilunasi.
       </p>
-      <p className="muted">Sisa pinjaman</p>
+      <p className="muted">Sisa yang harus dibayar, sudah termasuk bunga</p>
       <h2 className="amount">{formatRupiah(loan.outstanding)}</h2>
       <Repayment
         loan={loan}

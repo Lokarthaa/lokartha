@@ -8,7 +8,7 @@ import type { WalletView } from "@/lib/wallet";
 import type { Run } from "../borrower/run";
 
 /** How often a waiting page checks for news, such as a lender stepping in. */
-const POLL_MS = 8_000;
+const POLL_MS = 5_000;
 
 /**
  * Loads the loans and the saldo, reloads after each action, and keeps checking
@@ -36,11 +36,17 @@ export function useOverview() {
 
   useEffect(() => {
     load().catch((cause) => setError(borrowerErrorMessage(cause)));
-    const timer = window.setInterval(() => {
+    const check = () => {
       if (busyRef.current !== null || document.hidden) return;
       load().catch(() => {});
-    }, POLL_MS);
-    return () => window.clearInterval(timer);
+    };
+    const timer = window.setInterval(check, POLL_MS);
+    // Coming back to the tab shows the news at once.
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
   }, [load]);
 
   const run = useCallback<Run>(

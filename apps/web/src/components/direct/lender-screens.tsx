@@ -186,7 +186,8 @@ function FundedRow({ loan }: { loan: DirectLoan }) {
       </div>
       <p className="muted">
         Porsi kamu {formatRupiah(loan.myShare)} · sudah kembali{" "}
-        {formatRupiah(back)} dari ± {formatRupiah(expected)}
+        {formatRupiah(back)} dari ± {formatRupiah(expected)} (sudah dipotong
+        bagian platform)
         {next && loan.status === "active"
           ? loan.invoice
             ? ` · dibayar sekaligus ${formatDay(next.dueDate)} oleh usaha ini, dari faktur ke ${loan.invoice.buyerName}`

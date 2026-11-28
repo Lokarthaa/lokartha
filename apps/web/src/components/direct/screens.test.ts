@@ -65,8 +65,27 @@ const textOf = (name: string, list = borrowerFixtures) => {
 
 describe("the next thing to do is on screen", () => {
   it("tells a borrower the money has arrived and can be withdrawn", () => {
-    expect(textOf("repaying-just-paid-out")).toMatch(/sudah masuk saldo/);
-    expect(textOf("repaying")).not.toMatch(/sudah masuk saldo/);
+    expect(textOf("repaying-just-paid-out")).toMatch(/sudah cair ke saldo/);
+    expect(textOf("repaying")).not.toMatch(/sudah cair ke saldo/);
+  });
+
+  it("says the money has arrived even once some of it was sent on", () => {
+    expect(textOf("repaying-spent")).toMatch(/sudah cair ke saldo/);
+  });
+
+  it("calls what is left to pay what it is: interest included", () => {
+    expect(textOf("repaying")).toMatch(/Sisa yang harus dibayar/);
+    expect(textOf("repaying")).toMatch(/termasuk bunga/);
+  });
+
+  it("explains why the income shown is lower than the bank's", () => {
+    expect(textOf("offer")).toMatch(/Transfer antar rekeningmu sendiri/);
+  });
+
+  it("tells a lender the platform's part is already taken off", () => {
+    expect(textOf("home", lenderFixtures)).toMatch(
+      /sudah dipotong bagian platform/,
+    );
   });
 
   it("lets a borrower pay a supplier by bank or e-wallet", () => {

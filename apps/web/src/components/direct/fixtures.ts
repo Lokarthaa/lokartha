@@ -506,6 +506,25 @@ export const borrowerFixtures: Fixture[] = [
     primary: 1,
   },
   {
+    name: "repaying-spent",
+    element: createElement(RepayingCard, {
+      loan: loan({
+        status: "active",
+        installments: schedule.map((row) => ({
+          ...row,
+          paid: 0,
+          status: "due" as const,
+        })),
+        outstanding: 5_028_800,
+      }),
+      busy: null,
+      run,
+      balance: 3_000,
+      onTopUp: noop,
+    }),
+    primary: 1,
+  },
+  {
     name: "defaulted",
     element: createElement(DefaultedCard, {
       loan: loan({
