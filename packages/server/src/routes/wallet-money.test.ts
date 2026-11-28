@@ -52,13 +52,6 @@ interface Wallet {
 const wallet = async (did = USER): Promise<Wallet> =>
   (await (await t.call(did, "GET", "/wallet")).json()) as Wallet;
 
-const qris = {
-  payment_request_id: "pr-1",
-  status: "REQUIRES_ACTION",
-  actions: [
-    { type: "PRESENT_TO_CUSTOMER", descriptor: "QR_STRING", value: "000201QR" },
-  ],
-};
 const bank = {
   bank: "BCA",
   accountNumber: "1234567890",
@@ -73,88 +66,132 @@ async function reference(id: string): Promise<string> {
   return row?.referenceId ?? "";
 }
 
+const page = {
+  id: "inv-1",
+  invoice_url: "https://checkout.test/inv-1",
+  status: "PENDING",
+};
+
 describe("topping up", () => {
-  async function start(amount = 500_000) {
-    stubProviders({ "/v3/payment_requests": qris });
-    const response = await t.call(USER, "POST", "/wallet/topups", { amount });
+  /** Asks for a payment page; answers what the app got and what Xendit was sent. */
+  async function start(amount = 500_000, returnUrl?: string) {
+    const sent: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      expect(String(url)).toBe("https://api.xendit.co/v2/invoices");
+      sent.push(JSON.parse(String(init?.body)));
+      return Response.json(page);
+    });
+    const response = await t.call(USER, "POST", "/wallet/topups", {
+      amount,
+      ...(returnUrl ? { returnUrl } : {}),
+    });
+    vi.restoreAllMocks();
     expect(response.status).toBe(201);
-    return (await response.json()) as {
+    const topup = (await response.json()) as {
       id: string;
-      qrString: string;
+      paymentUrl: string;
       amount: number;
     };
+    return { ...topup, sent: sent[0] ?? {} };
   }
+  /** Xendit's callback for a payment page. */
+  const report = async (id: string, status: string, token?: string) =>
+    xenditWebhook(
+      t,
+      {
+        id: "inv-1",
+        external_id: await reference(id),
+        status,
+        paid_amount: 500_000,
+      },
+      token,
+    );
 
-  it("shows a QRIS code and adds nothing until it is paid", async () => {
-    const topup = await start();
-    expect(topup).toMatchObject({ qrString: "000201QR", amount: 500_000 });
-    expect(await wallet()).toMatchObject({ balance: 0, topupAvailable: true });
-    expect((await wallet()).transfers[0]).toMatchObject({
+  it("sends the payer to a page where they choose how to pay", async () => {
+    const topup = await start(500_000, "https://lokartha.test/lend");
+    expect(topup).toMatchObject({
+      paymentUrl: page.invoice_url,
+      amount: 500_000,
+    });
+    expect(topup.sent).toMatchObject({
+      amount: 500_000,
+      currency: "IDR",
+      success_redirect_url: "https://lokartha.test/lend",
+      failure_redirect_url: "https://lokartha.test/lend",
+    });
+    // No method is chosen for them.
+    expect(topup.sent).not.toHaveProperty("payment_methods");
+    const view = await wallet();
+    expect(view).toMatchObject({ balance: 0, topupAvailable: true });
+    expect(view.transfers[0]).toMatchObject({
       kind: "topup",
       status: "pending",
+      paymentUrl: page.invoice_url,
+      qrString: null,
+      bank: null,
     });
   });
 
-  it("adds the money once, however often Xendit reports it", async () => {
+  it("never sends the payer back to someone else's site", async () => {
+    const response = await t.call(USER, "POST", "/wallet/topups", {
+      amount: 500_000,
+      returnUrl: "https://evil.test/steal",
+    });
+    expect(response.status).toBe(400);
+  });
+
+  it.each(["PAID", "SETTLED"])(
+    "adds the money once, however often Xendit reports %s",
+    async (status) => {
+      const topup = await start();
+      expect((await report(topup.id, status)).status).toBe(200);
+      expect((await report(topup.id, status)).status).toBe(200);
+      const after = await wallet();
+      expect(after.balance).toBe(500_000);
+      expect(after.entries).toEqual([
+        expect.objectContaining({ kind: "topup", amount: 500_000 }),
+      ]);
+      expect(after.transfers[0]).toMatchObject({
+        status: "succeeded",
+        paymentUrl: null,
+      });
+    },
+  );
+
+  it("closes a page that expired unpaid", async () => {
     const topup = await start();
-    const paid = {
-      event: "payment.capture",
-      data: {
-        reference_id: await reference(topup.id),
-        status: "SUCCEEDED",
-        captures: [{ capture_amount: 500_000 }],
-      },
-    };
-    expect((await xenditWebhook(t, paid)).status).toBe(200);
-    expect((await xenditWebhook(t, paid)).status).toBe(200);
-    const after = await wallet();
-    expect(after.balance).toBe(500_000);
-    expect(after.entries).toEqual([
-      expect.objectContaining({ kind: "topup", amount: 500_000 }),
-    ]);
-    expect(after.transfers[0]?.status).toBe("succeeded");
+    await report(topup.id, "EXPIRED");
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({ status: "EXPIRED" }),
+    );
+    const view = await wallet();
+    expect(view.balance).toBe(0);
+    expect(view.transfers[0]?.status).toBe("failed");
   });
 
   it("ignores a report without the callback token", async () => {
     const topup = await start();
-    const response = await xenditWebhook(
-      t,
-      {
-        event: "payment.capture",
-        data: {
-          reference_id: await reference(topup.id),
-          status: "SUCCEEDED",
-          request_amount: 500_000,
-        },
-      },
-      "wrong",
+    expect((await report(topup.id, "PAID", "wrong")).status).toBe(401);
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({ status: "PENDING" }),
     );
-    expect(response.status).toBe(401);
     expect((await wallet()).balance).toBe(0);
   });
 
-  it.each([9_999, 25_000_001, 10_000.5])("refuses %s", async (amount) => {
+  it.each([9_999, 200_000_001, 10_000.5])("refuses %s", async (amount) => {
     const response = await t.call(USER, "POST", "/wallet/topups", { amount });
     expect(response.status).toBe(400);
   });
 
-  it("can mark a test-mode code as paid through Xendit", async () => {
+  it("is marked paid on Xendit's own page, not from the app", async () => {
     const topup = await start();
-    stubProviders({ "/simulate": { status: "PENDING" } });
     const response = await t.call(
       USER,
       "POST",
       `/wallet/topups/${topup.id}/simulate`,
       {},
     );
-    expect(response.status).toBe(200);
-    const other = await t.call(
-      "did:privy:other",
-      "POST",
-      `/wallet/topups/${topup.id}/simulate`,
-      {},
-    );
-    expect(other.status).toBe(404);
+    expect(response.status).toBe(404);
   });
 });
 
@@ -307,7 +344,7 @@ describe("when the Xendit callback never arrives", () => {
     status: Record<string, unknown>,
   ) {
     if (kind === "topup") {
-      stubProviders({ "/v3/payment_requests": qris });
+      stubProviders({ "/v2/invoices": page });
       await t.call(USER, "POST", "/wallet/topups", { amount: 500_000 });
     } else {
       await giveMoney(t, USER, 1_000_000);
@@ -328,16 +365,16 @@ describe("when the Xendit callback never arrives", () => {
 
   it("asks Xendit and credits a paid top-up, once", async () => {
     const asked = await after("topup", {
-      status: "SUCCEEDED",
-      request_amount: 500_000,
+      status: "SETTLED",
+      paid_amount: 500_000,
     });
     expect((await wallet()).balance).toBe(500_000);
     expect((await wallet()).balance).toBe(500_000);
-    expect(asked).toEqual(["https://api.xendit.co/v3/payment_requests/pr-1"]);
+    expect(asked).toEqual(["https://api.xendit.co/v2/invoices/inv-1"]);
     expect((await wallet()).transfers[0]?.status).toBe("succeeded");
   });
 
-  it.each(["EXPIRED", "FAILED", "CANCELED"])(
+  it.each(["EXPIRED"])(
     "closes a top-up that ended as %s without adding money",
     async (status) => {
       await after("topup", { status });

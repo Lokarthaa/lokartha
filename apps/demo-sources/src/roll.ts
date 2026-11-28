@@ -1,4 +1,8 @@
-import { addDays, type BankStatement } from "@lokartha/shared";
+import {
+  addDays,
+  type BankStatement,
+  type PersonaData,
+} from "@lokartha/shared";
 
 const DAY_MS = 86_400_000;
 
@@ -29,5 +33,29 @@ export function rollStatement(
       ...row,
       date: move(row.date),
     })),
+  };
+}
+
+/** A persona's statement rolled forward, with its QRIS sales moved alongside. */
+export function rollPersona(data: PersonaData, today: string): PersonaData {
+  const statement = rollStatement(data.statement, today);
+  const days =
+    (Date.parse(`${statement.periodEnd}T00:00:00Z`) -
+      Date.parse(`${data.statement.periodEnd}T00:00:00Z`)) /
+    DAY_MS;
+  return {
+    ...data,
+    statement,
+    ...(data.qris
+      ? {
+          qris: {
+            ...data.qris,
+            settlements: data.qris.settlements.map((row) => ({
+              ...row,
+              date: addDays(row.date, days),
+            })),
+          },
+        }
+      : {}),
   };
 }

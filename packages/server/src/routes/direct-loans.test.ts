@@ -1,5 +1,5 @@
 /** Level 1: a verified business asks, proves income, is funded by one or more lenders and repays. */
-import { addDays, generatePersona } from "@lokartha/shared";
+import { addDays } from "@lokartha/shared";
 import { eq } from "drizzle-orm";
 import {
   afterAll,
@@ -25,6 +25,7 @@ import {
   giveMoney,
   holderName,
   proveIncome,
+  sample,
   stubProviders,
   verifyIdentity,
   xenditWebhook,
@@ -267,9 +268,9 @@ describe("proof of income and score", () => {
     );
   });
 
-  it("needs a recent statement of at least three months", async () => {
+  it("needs a recent statement of six months", async () => {
     const { id } = await apply();
-    const { statement } = generatePersona("warung_qris_lancar", 1);
+    const { statement } = sample();
     const { accountOpenedAt: _opened, ...base } = statement;
     const old = {
       ...base,
@@ -281,12 +282,12 @@ describe("proof of income and score", () => {
       })),
     };
     expect(await code(proveIncome(t, id, { payload: old }))).toBe("STALE_DATA");
+    // Four months are no longer enough.
+    const from = addDays(statement.periodEnd, -120);
     const short = {
       ...statement,
-      periodStart: "2026-09-15",
-      transactions: statement.transactions.filter(
-        (row) => row.date >= "2026-09-15",
-      ),
+      periodStart: from,
+      transactions: statement.transactions.filter((row) => row.date >= from),
     };
     expect(await code(proveIncome(t, id, { payload: short }))).toBe(
       "INCOMPLETE_BANK_EVIDENCE",

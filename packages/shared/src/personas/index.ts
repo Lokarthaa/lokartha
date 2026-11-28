@@ -4,4 +4,5 @@ export {
   generatePersona,
   type PersonaData,
 } from "./generate";
+export { sixMonthHistory } from "./history";
 export { mulberry32 } from "./prng";

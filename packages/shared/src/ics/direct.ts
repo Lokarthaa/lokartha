@@ -23,7 +23,7 @@ import type { Grade } from "./types";
 const { minPrincipal, maxPrincipal } = SEGMENT_PARAMS.micro;
 
 export const DIRECT_RULES = {
-  version: "l1-1.1.0",
+  version: "l1-2.0.0",
   weights: { stability: 35, cashflow: 25, utility: 10, external: 10 },
   /** ASSUMPTION: the PRD gives no scale for a loan under special mention. */
   specialMentionScore: 50,
@@ -33,8 +33,11 @@ export const DIRECT_RULES = {
   /** ASSUMPTION (PRD gives no scale): DSCR 1,0x scores 0 and 2,0x scores 100. */
   dscrFor0: 1,
   dscrFor100: 2,
-  months: 3,
+  /** Six months of statement and QRIS sales (PRD v3 §2.1). */
+  months: 6,
   monthDays: 30,
+  /** The eligibility gate: QRIS money in each of this many months. */
+  qrisMonths: 6,
   principalStep: 100_000,
   /** Payments that show utility discipline (PRD §4.1: electricity, telecom). */
   utility:
@@ -48,8 +51,8 @@ export type DirectRejectReason =
   | "GRADE_D"
   | "DSCR_TOO_LOW"
   | "BELOW_MINIMUM"
-  /** PRD §4.2: grade B needs sales evidence besides the bank statement. */
-  | "EVIDENCE_NEEDED";
+  /** PRD v3 §2.1: QRIS has not been used for six months. */
+  | "QRIS_REQUIRED";
 
 export interface DirectScore {
   score: number;
@@ -96,6 +99,26 @@ export function utilityMonths(
   }
   return months.size;
 }
+
+/** Months of the window with at least one day of QRIS money. */
+export function qrisMonths(
+  settlements: ReadonlyArray<{ date: string }>,
+  window: { start: string; end: string },
+): number {
+  const start = dayNumber(window.start);
+  const months = new Set<number>();
+  for (const row of settlements) {
+    if (row.date < window.start || row.date > window.end) continue;
+    const month = Math.floor(
+      (dayNumber(row.date) - start) / DIRECT_RULES.monthDays,
+    );
+    months.add(Math.min(month, DIRECT_RULES.months - 1));
+  }
+  return months.size;
+}
+
+export const belowQrisGate = (months: number | undefined): boolean =>
+  months !== undefined && months < DIRECT_RULES.qrisMonths;
 
 /** Everything repaid on a loan, per rupiah lent, at a grade's rate. */
 function dueFactor(aprBps: number, tenorDays: number): number {
@@ -174,8 +197,8 @@ export function scoreDirect(input: {
   defaultedBefore: boolean;
   /** The verdict of the check against other lenders, when one was made. */
   externalCheck?: "clear" | "special_mention" | "arrears";
-  /** Whether QRIS or till sales were shown too; `false` is a plain no. */
-  salesEvidence?: boolean;
+  /** Months of the window with QRIS sales; the gate is off when left out. */
+  qrisMonths?: number;
 }): DirectScore {
   const { features, requested, tenorDays } = input;
   const { months, monthDays } = DIRECT_RULES;
@@ -222,10 +245,8 @@ export function scoreDirect(input: {
   if (input.defaultedBefore) return refuse("DEFAULTED");
   if (arrears) return refuse("ARREARS");
   if (blocked) return refuse("ANOMALY");
+  if (belowQrisGate(input.qrisMonths)) return refuse("QRIS_REQUIRED");
   if (grade === "D") return refuse("GRADE_D");
-  if (grade === "B" && input.salesEvidence === false) {
-    return refuse("EVIDENCE_NEEDED");
-  }
 
   const aprBps = GRADE_APR_BPS[grade];
   const newServiceAllowed =

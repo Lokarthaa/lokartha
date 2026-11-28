@@ -16,7 +16,7 @@ import {
   reclaimCallbackToken,
   sameToken,
 } from "../integrations/reclaim";
-import { verifyXenditToken } from "../integrations/xendit";
+import { PAID_INVOICE, verifyXenditToken } from "../integrations/xendit";
 import { Router } from "../router";
 import { recordDirectIdentity } from "../services/direct-identity";
 import { settleTopup } from "../services/direct-loans";
@@ -113,6 +113,23 @@ export function webhookRoutes(deps: {
         const event = body?.event ?? "";
         const data = body?.data;
         const nowMs = clock.nowMs();
+        // A payment page reports itself at the top level, without an event.
+        const invoice = body as {
+          external_id?: string;
+          status?: string;
+          paid_amount?: number;
+        } | null;
+        if (
+          invoice?.external_id?.startsWith("wt-") &&
+          PAID_INVOICE.includes(invoice.status ?? "")
+        ) {
+          await settleTopup(c.var.db, {
+            referenceId: invoice.external_id,
+            amount: invoice.paid_amount ?? 0,
+            nowMs,
+          });
+          return c.json({ ok: true });
+        }
         if (!data?.reference_id) return c.json({ ok: true });
         if (event === "payment.capture" && data.status === "SUCCEEDED") {
           const captured =

@@ -14,6 +14,7 @@ import {
   type PersonaId,
   SAMPLE_BUYER,
   signInvoiceProof,
+  sixMonthHistory,
 } from "@lokartha/shared";
 import { z } from "zod";
 import type { DemoSourcesConfig } from "./config";
@@ -28,18 +29,13 @@ export const BANK_PROFILES = [
     expected: { passes: true, grade: "A" },
   },
   {
-    id: "pekerja_informal_bergaji",
-    label: "Gaji kecil, tanpa penjualan QRIS",
-    expected: { passes: false, grade: "B" },
-  },
-  {
     id: "warung_transfer_berputar",
     label: "Banyak transfer berputar",
     expected: { passes: true, grade: "C" },
   },
   {
-    id: "warung_tanpa_qris",
-    label: "Pengeluaran besar",
+    id: "warung_pinjol_tersembunyi",
+    label: "Banyak cicilan pinjol",
     expected: { passes: false, grade: "C" },
   },
   {
@@ -55,7 +51,10 @@ export const BANK_PROFILES = [
 ] as const;
 
 const CODE_TTL_MS = 10 * 60_000;
-const MONTHS = 3;
+/** How many days of QRIS sales each choice keeps; all of them for six months. */
+const QRIS_DAYS = { "6": null, "3": 90, "0": 0 } as const;
+const MONTH_DAYS = 30;
+const DAY_MS = 86_400_000;
 const SHOWN_ROWS = 15;
 
 /** An empty form field means "leave it as it is". */
@@ -74,6 +73,8 @@ export const Choice = z.object({
     .regex(/^[A-Za-z][A-Za-z ]{1,19}$/)
     .default("Tiruan"),
   kondisi: z.enum(PERSONA_IDS).default("warung_qris_lancar"),
+  /** How long the business has taken QRIS payments, in months. */
+  qris: z.enum(["6", "3", "0"]).default("6"),
   /** Money coming in per month; the account's own when left empty. */
   pemasukan: optionalNumber(whole(500_000, 1_000_000_000)),
   nilai: whole(1_000_000, 100_000_000_000).default(80_000_000),
@@ -148,12 +149,18 @@ const total = (statement: BankStatement, direction: "in" | "out") =>
       .map((tx) => tx.amount),
   );
 
+const monthsOf = (statement: BankStatement): number =>
+  ((Date.parse(statement.periodEnd) - Date.parse(statement.periodStart)) /
+    DAY_MS +
+    1) /
+  MONTH_DAYS;
+
 /** Every amount scaled so the money coming in matches, balances recomputed. */
 export function scaleStatement(
   statement: BankStatement,
   monthlyIn: number,
 ): BankStatement {
-  const current = total(statement, "in") / MONTHS;
+  const current = total(statement, "in") / monthsOf(statement);
   if (current <= 0) return statement;
   const factor = monthlyIn / current;
   let balance = Math.round(statement.openingBalance * factor);
@@ -168,14 +175,31 @@ export function scaleStatement(
   };
 }
 
+/** The account as chosen at the bank, with six months of history. */
 function accountOf(
   choice: Choice,
   personaData: (id: PersonaId) => PersonaData,
 ): PersonaData {
-  const data = personaData(choice.kondisi);
-  return choice.pemasukan
-    ? { ...data, statement: scaleStatement(data.statement, choice.pemasukan) }
-    : data;
+  const { qris, ...data } = sixMonthHistory(personaData(choice.kondisi));
+  const keep = QRIS_DAYS[choice.qris];
+  const from =
+    keep === null
+      ? ""
+      : new Date(Date.parse(data.statement.periodEnd) - (keep - 1) * DAY_MS)
+          .toISOString()
+          .slice(0, 10);
+  const settlements = (qris?.settlements ?? []).filter(
+    (row) => row.date >= from,
+  );
+  return {
+    ...data,
+    statement: choice.pemasukan
+      ? scaleStatement(data.statement, choice.pemasukan)
+      : data.statement,
+    ...(qris && keep !== 0 && settlements.length > 0
+      ? { qris: { ...qris, settlements } }
+      : {}),
+  };
 }
 
 /** The signed data a code stands for, bound to one request. */
@@ -293,7 +317,7 @@ export function connectPage(input: {
   const { choice, returnTo } = input;
   const { statement } = accountOf(choice, input.personaData);
   const monthly = (direction: "in" | "out") =>
-    rupiah(Math.round(total(statement, direction) / MONTHS));
+    rupiah(Math.round(total(statement, direction) / monthsOf(statement)));
   const balance =
     statement.transactions.at(-1)?.balanceAfter ?? statement.openingBalance;
   const rows = statement.transactions
@@ -349,6 +373,11 @@ ${select(
   BANK_PROFILES.map((row) => [row.id, row.label] as const),
 )}
 ${number("pemasukan", "Uang masuk per bulan (Rp)", choice.pemasukan ? String(choice.pemasukan) : "", "Kosongkan untuk memakai angka bawaan.")}
+${select("qris", "Sudah berapa lama menerima pembayaran QRIS", choice.qris, [
+  ["6", "6 bulan atau lebih"],
+  ["3", "Baru 3 bulan"],
+  ["0", "Tidak pakai QRIS"],
+])}
 <button type="submit" formmethod="get">Muat ulang data</button>
 </section>
 <section><h2>${escapeHtml(statement.accountHolderName)}</h2>
@@ -363,7 +392,7 @@ ${number("pemasukan", "Uang masuk per bulan (Rp)", choice.pemasukan ? String(cho
 <section><h2>Transaksi terbaru</h2><table>${rows}</table></section>
 ${invoice}
 <section><h2>Lokartha meminta izin</h2>
-<small>Yang dibagikan: mutasi rekening 3 bulan, penjualan QRIS bila ada, riwayat pinjaman${choice.product === "invoice" ? ", dan faktur di atas" : ""}. Kata sandimu tidak ikut.</small>
+<small>Yang dibagikan: mutasi rekening 6 bulan, penjualan QRIS bila ada, riwayat pinjaman${choice.product === "invoice" ? ", dan faktur di atas" : ""}. Kata sandimu tidak ikut.</small>
 <button type="submit" class="primary">Izinkan Lokartha mengambil data</button>
 </section>
 </form>

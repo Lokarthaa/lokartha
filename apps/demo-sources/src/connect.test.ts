@@ -3,6 +3,8 @@ import {
   addDays,
   DevProofVerifier,
   externalCheckOf,
+  extractHistory,
+  qrisMonths,
   RuleBasedExtractor,
   scoreDirect,
   verifyInvoiceProof,
@@ -119,6 +121,22 @@ async function verified(h: Harness, code: string) {
   };
 }
 
+const days = (statement: { periodStart: string; periodEnd: string }) =>
+  (Date.parse(statement.periodEnd) - Date.parse(statement.periodStart)) /
+    86_400_000 +
+  1;
+/** Months with QRIS sales in the six month window the app scores. */
+const monthsOf = (data: Awaited<ReturnType<typeof verified>>) =>
+  qrisMonths(
+    data.sales?.ok && data.sales.source.kind === "qris"
+      ? data.sales.source.data.settlements
+      : [],
+    {
+      start: addDays(data.statement.periodEnd, -181),
+      end: data.statement.periodEnd,
+    },
+  );
+
 describe("opening the connection", () => {
   it("asks to log in first, then comes back to the same request", async () => {
     const h = harness();
@@ -219,7 +237,9 @@ describe("the data handed over", () => {
     const income = statement.transactions
       .filter((tx) => tx.direction === "in")
       .reduce((total, tx) => total + tx.amount, 0);
-    expect(Math.abs(income / 3 - 30_000_000)).toBeLessThan(100);
+    expect(Math.abs(income / (days(statement) / 30) - 30_000_000)).toBeLessThan(
+      200,
+    );
     let balance = statement.openingBalance;
     for (const tx of statement.transactions) {
       balance += tx.direction === "in" ? tx.amount : -tx.amount;
@@ -266,15 +286,31 @@ describe("the data handed over", () => {
   });
 });
 
+describe("six months of history (PRD §2.1)", () => {
+  it("shares a statement and QRIS sales covering them", async () => {
+    const h = harness({ rollToToday: true });
+    const data = await verified(h, await allow(h));
+    expect(days(data.statement)).toBeGreaterThanOrEqual(182);
+    expect(monthsOf(data)).toBe(6);
+  });
+
+  it.each([
+    ["3", 3],
+    ["0", 0],
+  ])("can show a shop with %s months of QRIS", async (qris, months) => {
+    const h = harness({ rollToToday: true });
+    const data = await verified(h, await allow(h, { qris }));
+    expect(monthsOf(data)).toBe(months);
+  });
+});
+
 describe("what each account condition leads to", () => {
   it.each(BANK_PROFILES)("$label", async ({ id, expected }) => {
     const h = harness({ rollToToday: true });
-    const { statement, credit, sales } = await verified(
-      h,
-      await allow(h, { kondisi: id }),
-    );
+    const data = await verified(h, await allow(h, { kondisi: id }));
+    const { statement, credit, sales } = data;
     if (sales) expect(sales).toMatchObject({ ok: true });
-    const features = new RuleBasedExtractor().extract({
+    const features = extractHistory(new RuleBasedExtractor(), {
       statement,
       applicant: {
         ekycName: statement.accountHolderName,
@@ -289,8 +325,7 @@ describe("what each account condition leads to", () => {
       tenorDays: 28,
       defaultedBefore: false,
       externalCheck: externalCheckOf(credit),
-      // Grade B also needs QRIS sales, shared when the account has them.
-      salesEvidence: sales !== undefined,
+      qrisMonths: monthsOf(data),
     });
     expect([result.rejectReason === null, result.grade]).toEqual([
       expected.passes,

@@ -5,12 +5,15 @@ import {
   DIRECT_RULES,
   type DirectScore,
   externalCheckOf,
+  extractHistory,
   GRADE_APR_BPS,
+  HISTORY_DAYS,
   type IdebReport,
   type InvoiceScore,
   lateFee,
   lenderDue,
   type ProofVerifier,
+  qrisMonths,
   RuleBasedExtractor,
   SEGMENT_PARAMS,
   scoreDirect,
@@ -1069,17 +1072,27 @@ export async function proveDirectIncome(
               key: config.fingerprintKey,
             })
           : null;
-      let salesEvidence = false;
+      /** Settlement days from the QRIS proof, when one came. */
+      let sales: Array<{ date: string }> | undefined;
       if (input.qrisProof !== undefined) {
-        const sales = await verifier.verify(input.qrisProof, expected);
-        if (!sales.ok) throw new ApiError(422, sales.reason);
-        if (sales.source.kind !== "qris") {
+        const shown = await verifier.verify(input.qrisProof, expected);
+        if (!shown.ok) throw new ApiError(422, shown.reason);
+        if (shown.source.kind !== "qris") {
           throw new ApiError(422, "INCOMPLETE");
         }
-        salesEvidence = true;
+        sales = shown.source.data.settlements;
+      } else if (!input.demo) {
+        // A real connection may deliver QRIS later; a demo one shares all it has.
+        throw new ApiError(422, "INCOMPLETE_QRIS_EVIDENCE");
       }
       if (statement.periodEnd < addDays(isoDay(nowMs), -FRESH_DAYS)) {
         throw new ApiError(422, "STALE_DATA");
+      }
+      if (
+        daysBetween(statement.periodStart, statement.periodEnd) + 1 <
+        HISTORY_DAYS
+      ) {
+        throw new ApiError(422, "INCOMPLETE_BANK_EVIDENCE");
       }
       const accountHmac = hmacHex(
         config.fingerprintKey,
@@ -1111,7 +1124,7 @@ export async function proveDirectIncome(
         input.demo || !identity?.nameEnc
           ? statement.accountHolderName
           : decryptJson<string>(config.columnKey, identity.nameEnc);
-      const features = new RuleBasedExtractor().extract({
+      const features = extractHistory(new RuleBasedExtractor(), {
         statement,
         applicant: {
           ekycName,
@@ -1139,6 +1152,7 @@ export async function proveDirectIncome(
         statement,
         features,
         defaultedBefore: defaulted !== undefined || banned !== undefined,
+        qrisMonths: qrisMonths(sales ?? [], features.window),
         ...(credit ? { externalCheck: externalCheckOf(credit) } : {}),
       };
       let score: DirectScore | InvoiceScore;
@@ -1172,7 +1186,6 @@ export async function proveDirectIncome(
           ...shared,
           requested: loan.requested,
           tenorDays: loan.tenorDays,
-          salesEvidence,
         });
       }
       const rejected = score.rejectReason !== null;

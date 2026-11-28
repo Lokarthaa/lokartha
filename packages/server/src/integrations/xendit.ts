@@ -170,6 +170,58 @@ export async function createVirtualAccount(
   };
 }
 
+/**
+ * Xendit's hosted payment page (`/v2/invoices`): the payer picks a virtual
+ * account, QRIS, an e-wallet or a retail outlet there. In test mode the page
+ * itself offers to simulate the payment.
+ */
+export async function createInvoice(
+  secretKey: string,
+  input: {
+    referenceId: string;
+    amount: number;
+    description: string;
+    /** Where the page sends the payer when done, paid or not. */
+    returnUrl?: string;
+  },
+): Promise<{ id: string; url: string }> {
+  const created = await call<{ id: string; invoice_url: string }>(
+    secretKey,
+    "/v2/invoices",
+    {
+      body: {
+        external_id: input.referenceId,
+        amount: input.amount,
+        currency: "IDR",
+        description: input.description,
+        ...(input.returnUrl
+          ? {
+              success_redirect_url: input.returnUrl,
+              failure_redirect_url: input.returnUrl,
+            }
+          : {}),
+      },
+    },
+  );
+  return { id: created.id, url: created.invoice_url };
+}
+
+/** Where a payment page stands; `PAID` becomes `SETTLED` later. */
+export async function getInvoice(
+  secretKey: string,
+  invoiceId: string,
+): Promise<{ status: string; amount: number }> {
+  const found = await call<{ status: string; paid_amount?: number }>(
+    secretKey,
+    `/v2/invoices/${encodeURIComponent(invoiceId)}`,
+    { method: "GET" },
+  );
+  return { status: found.status, amount: found.paid_amount ?? 0 };
+}
+
+/** The statuses of a payment page that has been paid. */
+export const PAID_INVOICE = ["PAID", "SETTLED"];
+
 /** Test mode only: pays a payment request as if a customer scanned it. */
 export function simulatePayment(
   secretKey: string,

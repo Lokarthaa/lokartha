@@ -4,6 +4,7 @@ import {
   DevProofVerifier,
   generatePersona,
   type PersonaId,
+  sixMonthHistory,
 } from "@lokartha/shared";
 import { eq } from "drizzle-orm";
 import { vi } from "vitest";
@@ -36,6 +37,10 @@ export const DIRECT_OVERRIDES = {
     xendit: { secretKey: "xnd_test", webhookToken: XENDIT_TOKEN },
   },
 };
+
+/** A sample shop with the six months of history the PRD asks for. */
+export const sample = (shop: PersonaId = SHOP) =>
+  sixMonthHistory(generatePersona(shop, 1));
 
 /** The name on the sample shop's bank account. */
 export const holderName = (shop: PersonaId = SHOP): string =>
@@ -140,8 +145,17 @@ export async function proveIncome(
     .where(eq(directLoans.id, loanId));
   if (!row) throw new Error("no loan");
   const nowMs = options.nowMs ?? TEST_NOW_MS;
+  const at = { timestampS: Math.floor(nowMs / 1000) - 60 };
+  // A shop without QRIS borrows the sample shop's: these tests are about the rest.
+  const sales = sample(options.shop);
+  const qrisProof = await signProof(
+    sales.qris ? sales : sample(),
+    "qris",
+    options.refs ?? row,
+    at,
+  );
   const proof = await signProof(
-    generatePersona(options.shop ?? SHOP, 1),
+    sample(options.shop),
     "bank",
     options.refs ?? row,
     {
@@ -156,7 +170,7 @@ export async function proveIncome(
       nowMs,
       verifier: new DevProofVerifier(),
     },
-    { loanId, proof },
+    { loanId, proof, qrisProof },
   );
   if (options.offerOnly || scored.status !== "offered") return scored;
   return acceptDirectOffer(t.db, {

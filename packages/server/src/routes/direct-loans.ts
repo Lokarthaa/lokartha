@@ -7,8 +7,8 @@ import { z } from "zod";
 import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
 import type { Db } from "../db/client";
-import { ApiError, InvalidRequest, NotFound } from "../errors";
-import { limitBody, parseBody, rateLimit } from "../http";
+import { ApiError, NotFound } from "../errors";
+import { limitBody, ownReturnUrl, parseBody, rateLimit } from "../http";
 import {
   proofsOf,
   ReclaimProofVerifier,
@@ -142,28 +142,6 @@ export const directLoanWebhooks = ({
     },
   );
 
-/** Only the configured app or the browser's own origin may receive the redirect. */
-function identityCallback(
-  config: ApiConfig,
-  requestOrigin: string | undefined,
-  returnUrl: string,
-): string {
-  const target = new URL(returnUrl);
-  const allowed = new Set<string>();
-  if (config.integrations.publicAppUrl) {
-    allowed.add(new URL(config.integrations.publicAppUrl).origin);
-  }
-  if (requestOrigin) {
-    try {
-      allowed.add(new URL(requestOrigin).origin);
-    } catch {
-      // A malformed header cannot widen the allow list.
-    }
-  }
-  if (!allowed.has(target.origin)) throw new InvalidRequest();
-  return target.toString();
-}
-
 const loanId = (raw: string): string => {
   const parsed = z.uuid().safeParse(raw);
   if (!parsed.success) throw new NotFound();
@@ -198,8 +176,8 @@ export const directLoanRoutes = ({
           nowMs: clock.nowMs(),
           ...(returnUrl
             ? {
-                callbackUrl: identityCallback(
-                  config,
+                callbackUrl: ownReturnUrl(
+                  config.integrations.publicAppUrl,
                   c.req.header("origin"),
                   returnUrl,
                 ),

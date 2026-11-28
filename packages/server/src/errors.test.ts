@@ -260,7 +260,7 @@ describe("API_ERROR_CODES", () => {
       "services/direct-loans.ts: new ApiError(422, result.reason)",
       "services/direct-loans.ts: new ApiError(422, result.reason)",
       "services/direct-loans.ts: new ApiError(422, report.reason)",
-      "services/direct-loans.ts: new ApiError(422, sales.reason)",
+      "services/direct-loans.ts: new ApiError(422, shown.reason)",
       "services/proof-intake.ts: new ApiError(422, result.reason)",
     ]);
   });

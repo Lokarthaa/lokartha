@@ -1,7 +1,6 @@
 /** Level 2: financing an invoice (PRD §6.2), from request to repayment. */
 import {
   addDaysIso,
-  generatePersona,
   type InvoiceSampleId,
   isoDay,
   sampleInvoice,
@@ -12,7 +11,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { directInvoices } from "../db/schema";
 import { type TestApp, testApp } from "../test/app";
 import { TEST_NOW_MS, TEST_NOW_S } from "../test/auth";
-import { DIRECT_OVERRIDES, giveMoney, holderName } from "../test/direct";
+import {
+  DIRECT_OVERRIDES,
+  giveMoney,
+  holderName,
+  sample,
+} from "../test/direct";
 import { DEV_KEYS, signProof } from "../test/proofs";
 
 let t: TestApp;
@@ -79,11 +83,12 @@ async function proofs(
   binding: { applicationRef: string; applicantRef: string },
   options: { sample?: InvoiceSampleId; serial?: string } = {},
 ) {
-  const persona = generatePersona("warung_qris_lancar", 1);
+  const persona = sample("warung_qris_lancar");
   const at = { timestampS: TEST_NOW_S - 60 };
   return {
     proof: await signProof(persona, "bank", binding, at),
     creditProof: await signProof(persona, "ideb", binding, at),
+    qrisProof: await signProof(persona, "qris", binding, at),
     invoiceProof: await signInvoiceProof({
       url: "http://localhost:4100/bank/api/dev-proof",
       payload: sampleInvoice({

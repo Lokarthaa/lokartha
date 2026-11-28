@@ -100,3 +100,26 @@ export function rateLimit(options: RateLimitOptions): Middleware {
     await next();
   };
 }
+
+/**
+ * A page a third party may send the user back to: one of ours, either the
+ * configured app or the origin the request came from.
+ */
+export function ownReturnUrl(
+  publicAppUrl: string | null,
+  requestOrigin: string | undefined,
+  returnUrl: string,
+): string {
+  const allowed = new Set<string>();
+  for (const candidate of [publicAppUrl, requestOrigin]) {
+    if (!candidate) continue;
+    try {
+      allowed.add(new URL(candidate).origin);
+    } catch {
+      // A malformed header cannot widen the allow list.
+    }
+  }
+  const target = new URL(returnUrl);
+  if (!allowed.has(target.origin)) throw new InvalidRequest();
+  return target.toString();
+}

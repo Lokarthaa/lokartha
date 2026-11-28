@@ -67,8 +67,10 @@ export {
   type ExtractedFeatures,
   ExtractedFeaturesSchema,
   type ExtractorInput,
+  extractHistory,
   type FeatureExtractor,
   GAJI_KEYWORDS,
+  HISTORY_DAYS,
   isQrisCredit,
   MOCK_LENDERS,
   MOCK_SUPPLIERS,
@@ -104,6 +106,7 @@ export {
   IcsResultSchema,
   type IcsSubscores,
   lin,
+  qrisMonths,
   REASON_CODES,
   type Reason,
   type ReasonCode,
@@ -138,6 +141,7 @@ export {
   PERSONA_IDS,
   type PersonaData,
   type PersonaId,
+  sixMonthHistory,
 } from "./personas";
 export {
   BindingRef,

@@ -12,12 +12,17 @@ import {
   SEGMENT_PARAMS,
   sizeFinancing,
 } from "../lending";
-import { assess, DIRECT_RULES, type DirectScore } from "./direct";
+import {
+  assess,
+  belowQrisGate,
+  DIRECT_RULES,
+  type DirectScore,
+} from "./direct";
 
 const SMALL = SEGMENT_PARAMS.small;
 
 export const INVOICE_RULES = {
-  version: "l2-1.0.0",
+  version: "l2-2.0.0",
   /** PRD §2: the small segment borrows for 30 to 180 days. */
   minTermDays: SMALL.minTenorDays,
   maxTermDays: SMALL.maxTenorDays,
@@ -34,6 +39,7 @@ export type InvoiceRejectReason =
   | "ANOMALY"
   | "SELLER_MISMATCH"
   | "INVOICE_PAID"
+  | "QRIS_REQUIRED"
   | "INVOICE_TERM"
   | "BUYER_UNPROVEN"
   | "GRADE_D"
@@ -62,6 +68,8 @@ export function scoreInvoice(input: {
   today: string;
   defaultedBefore: boolean;
   externalCheck?: "clear" | "special_mention" | "arrears";
+  /** Months of the window with QRIS sales; the gate is off when left out. */
+  qrisMonths?: number;
 }): InvoiceScore {
   const { statement, features, invoice } = input;
   const { months, monthDays, minDscr, principalStep } = DIRECT_RULES;
@@ -128,6 +136,7 @@ export function scoreInvoice(input: {
   if (input.defaultedBefore) return refuse("DEFAULTED");
   if (input.externalCheck === "arrears") return refuse("ARREARS");
   if (blocked) return refuse("ANOMALY");
+  if (belowQrisGate(input.qrisMonths)) return refuse("QRIS_REQUIRED");
   if (nameKey(invoice.seller.name) !== nameKey(statement.accountHolderName)) {
     return refuse("SELLER_MISMATCH");
   }

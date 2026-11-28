@@ -1,8 +1,7 @@
-import { generatePersona } from "@lokartha/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type TestApp, testApp } from "../test/app";
 import { TEST_NOW_MS } from "../test/auth";
-import { DIRECT_OVERRIDES } from "../test/direct";
+import { DIRECT_OVERRIDES, sample } from "../test/direct";
 import { signProof } from "../test/proofs";
 
 let t: TestApp;
@@ -29,19 +28,29 @@ describe("demo bank proof", () => {
       await t.call(did, "GET", `/direct-loans/${loan.id}/demo/binding`)
     ).json()) as { applicationRef: string; applicantRef: string };
     const proof = await signProof(
-      generatePersona("warung_qris_lancar", 1),
+      sample("warung_qris_lancar"),
       "bank",
       binding,
       { timestampS: Math.floor(TEST_NOW_MS / 1000) - 60 },
     );
+    const qrisProof = await signProof(
+      sample("warung_qris_lancar"),
+
+      "qris",
+
+      binding,
+
+      { timestampS: Math.floor(TEST_NOW_MS / 1000) - 60 },
+    );
+
     const scored = await t.call(
       did,
+
       "POST",
+
       `/direct-loans/${loan.id}/demo/proof`,
-      {
-        proof,
-        dataConsent: true,
-      },
+
+      { proof, qrisProof, dataConsent: true },
     );
     expect(scored.status).toBe(200);
     expect(await scored.json()).toMatchObject({
@@ -64,7 +73,7 @@ describe("demo bank proof", () => {
       await t.call(did, "GET", `/direct-loans/${loan.id}/demo/binding`)
     ).json()) as { applicationRef: string; applicantRef: string };
     const proof = await signProof(
-      generatePersona("warung_qris_lancar", 1),
+      sample("warung_qris_lancar"),
       "bank",
       binding,
       { timestampS: Math.floor(TEST_NOW_MS / 1000) - 60 },
@@ -73,7 +82,18 @@ describe("demo bank proof", () => {
       did,
       "POST",
       `/direct-loans/${loan.id}/demo/proof`,
-      { proof, dataConsent: true },
+      {
+        proof,
+        qrisProof: await signProof(
+          sample("warung_qris_lancar"),
+          "qris",
+          binding,
+          {
+            timestampS: Math.floor(TEST_NOW_MS / 1000) - 60,
+          },
+        ),
+        dataConsent: true,
+      },
     );
     expect(scored.status).toBe(200);
     expect(await scored.json()).toMatchObject({
@@ -124,10 +144,10 @@ describe("demo credit history check", () => {
   }
   const sign = (
     shop: "warung_qris_lancar" | "warung_kol3_arus_kas_bagus",
-    kind: "bank" | "ideb",
+    kind: "bank" | "ideb" | "qris",
     binding: { applicationRef: string; applicantRef: string },
   ) =>
-    signProof(generatePersona(shop, 1), kind, binding, {
+    signProof(sample(shop), kind, binding, {
       timestampS: Math.floor(TEST_NOW_MS / 1000) - 60,
     });
   const send = (did: string, id: string, body: object) =>
@@ -148,6 +168,7 @@ describe("demo credit history check", () => {
     const response = await send(did, id, {
       proof: await sign(shop, "bank", binding),
       creditProof: await sign(shop, "ideb", binding),
+      qrisProof: await sign(shop, "qris", binding),
     });
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject(expected);

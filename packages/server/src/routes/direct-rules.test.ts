@@ -4,7 +4,7 @@
  * grade B, and the metrics to measure.
  */
 import {
-  generatePersona,
+  addDaysIso,
   isoDay,
   type PersonaId,
   sampleInvoice,
@@ -31,6 +31,7 @@ import {
   demoIdentity,
   giveMoney,
   holderName,
+  sample,
   stubProviders,
   xenditWebhook,
 } from "../test/direct";
@@ -101,7 +102,13 @@ const accept = (id: string, did = OWNER) =>
 
 /** A scored request: a cash-flow loan, or an invoice when `invoice` is set. */
 async function scored(
-  options: { shop?: PersonaId; invoice?: boolean; qris?: boolean } = {},
+  options: {
+    shop?: PersonaId;
+    invoice?: boolean;
+    qris?: boolean;
+    /** Keep only the last days of QRIS sales. */
+    qrisDays?: number;
+  } = {},
 ) {
   const shop = options.shop ?? "warung_qris_lancar";
   await demoIdentity(t, OWNER);
@@ -127,7 +134,7 @@ async function scored(
     applicationRef: string;
     applicantRef: string;
   };
-  const persona = generatePersona(shop, 1);
+  const persona = sample(shop);
   const at = { timestampS: TEST_NOW_S - 60 };
   const [status, result] = await call(
     OWNER,
@@ -138,7 +145,22 @@ async function scored(
       proof: await signProof(persona, "bank", refs, at),
       creditProof: await signProof(persona, "ideb", refs, at),
       ...(options.qris !== false && persona.qris
-        ? { qrisProof: await signProof(persona, "qris", refs, at) }
+        ? {
+            qrisProof: await signProof(persona, "qris", refs, {
+              ...at,
+              payload: {
+                ...persona.qris,
+                settlements: persona.qris.settlements.filter(
+                  (row) =>
+                    row.date >=
+                    addDaysIso(
+                      persona.statement.periodEnd,
+                      -(options.qrisDays ?? 400),
+                    ),
+                ),
+              },
+            }),
+          }
         : {}),
       ...(options.invoice
         ? {
@@ -228,15 +250,18 @@ describe("the 7 day funding window", () => {
   });
 });
 
-describe("extra evidence for grade B (PRD §4.2)", () => {
-  it("is not asked of grade A", async () => {
-    expect(await scored({ qris: false })).toMatchObject({ status: "offered" });
+describe("the QRIS gate (PRD §2.1: six months)", () => {
+  it("passes a shop with six months of QRIS sales", async () => {
+    expect(await scored()).toMatchObject({ status: "offered" });
   });
 
-  it("refuses a grade B shop that shows no QRIS sales", async () => {
-    expect(await scored({ shop: "pekerja_informal_bergaji" })).toMatchObject({
+  it.each([
+    ["shows no QRIS sales", { qris: false }],
+    ["has only three months of them", { qrisDays: 90 }],
+  ])("refuses a shop that %s", async (_, options) => {
+    expect(await scored(options)).toMatchObject({
       status: "rejected",
-      rejectReason: "EVIDENCE_NEEDED",
+      rejectReason: "QRIS_REQUIRED",
     });
   });
 });
@@ -403,7 +428,7 @@ describe("the buyer confirming an invoice", () => {
   });
 });
 
-describe("virtual accounts for one's own saldo and loan", () => {
+describe("repaying a loan by virtual account", () => {
   const va = {
     payment_request_id: "pr-va-2",
     status: "REQUIRES_ACTION",
@@ -412,27 +437,22 @@ describe("virtual accounts for one's own saldo and loan", () => {
     ],
   };
 
-  it("tops up by bank transfer", async () => {
+  it("answers the account to transfer to, and refuses unknown banks", async () => {
+    const loan = await listed();
+    await demoIdentity(t, LENDER);
+    await giveMoney(t, LENDER, 5_000_000);
+    await fund(LENDER, loan.id, 5_000_000);
     stubProviders({ "/v3/payment_requests": va });
-    const [status, created] = await call(OWNER, "POST", "/wallet/topups", {
-      amount: 60_000_000,
-      bank: "BCA",
-    });
-    expect([status, created]).toMatchObject([
+    const pay = (bank: string) =>
+      call(OWNER, "POST", `/direct-loans/${loan.id}/payments/qris`, {
+        amount: 100_000,
+        bank,
+      });
+    expect(await pay("BCA")).toMatchObject([
       201,
       { bank: "BCA", accountNumber: "3816000", qrString: null },
     ]);
-    expect((await wallet(OWNER)).transfers[0]?.bank).toBe("BCA");
-  });
-
-  it("keeps a QRIS code within its limit and refuses unknown banks", async () => {
-    stubProviders({ "/v3/payment_requests": va });
-    for (const body of [
-      { amount: 26_000_000 },
-      { amount: 100_000, bank: "XYZ" },
-    ]) {
-      expect((await call(OWNER, "POST", "/wallet/topups", body))[0]).toBe(400);
-    }
+    expect((await pay("XYZ"))[0]).toBe(400);
   });
 });
 

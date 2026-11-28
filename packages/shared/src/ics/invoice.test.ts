@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { externalCheckOf } from "../credit/external-check";
-import { addDays, RuleBasedExtractor } from "../features";
+import { addDays, extractHistory, RuleBasedExtractor } from "../features";
 import { type InvoiceSampleId, sampleInvoice } from "../invoice/samples";
-import { generatePersona } from "../personas";
+import { generatePersona, sixMonthHistory } from "../personas";
 import { INVOICE_RULES, scoreInvoice } from "./invoice";
 
-const persona = generatePersona("warung_qris_lancar", 1);
+const persona = sixMonthHistory(generatePersona("warung_qris_lancar", 1));
 const { statement } = persona;
-const features = new RuleBasedExtractor().extract({
+const features = extractHistory(new RuleBasedExtractor(), {
   statement,
   applicant: {
     ekycName: statement.accountHolderName,
@@ -64,6 +64,11 @@ describe("scoreInvoice", () => {
       rejectReason: reason,
       principal: 0,
     });
+  });
+
+  it("refuses a business without six months of QRIS sales", () => {
+    expect(score({ qrisMonths: 5 }).rejectReason).toBe("QRIS_REQUIRED");
+    expect(score({ qrisMonths: 6 }).rejectReason).toBeNull();
   });
 
   it("refuses a term longer than 180 days", () => {

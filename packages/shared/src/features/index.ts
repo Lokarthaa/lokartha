@@ -12,6 +12,7 @@ export {
   isQrisCredit,
 } from "./categorize";
 export { CONFIDENCE_SCALE, roundConfidence } from "./confidence";
+export { extractHistory, HISTORY_DAYS } from "./history";
 export {
   BELANJA_KEYWORDS,
   EWALLET_TOPUP_KEYWORDS,

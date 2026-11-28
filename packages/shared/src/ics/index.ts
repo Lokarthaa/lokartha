@@ -2,6 +2,7 @@ export {
   DIRECT_RULES,
   type DirectRejectReason,
   type DirectScore,
+  qrisMonths,
   scoreDirect,
   utilityMonths,
 } from "./direct";

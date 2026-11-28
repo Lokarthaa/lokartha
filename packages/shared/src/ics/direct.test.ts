@@ -1,16 +1,16 @@
 /** Level 1 score from the PRD §4 variables a bank statement can prove. */
 import { describe, expect, it } from "vitest";
 import { externalCheckOf } from "../credit/external-check";
-import { addDays, RuleBasedExtractor } from "../features";
-import { generatePersona, type PersonaId } from "../personas";
-import { DIRECT_RULES, scoreDirect, utilityMonths } from "./direct";
+import { addDays, extractHistory, RuleBasedExtractor } from "../features";
+import { generatePersona, type PersonaId, sixMonthHistory } from "../personas";
+import { DIRECT_RULES, qrisMonths, scoreDirect, utilityMonths } from "./direct";
 
 function evidence(
   id: PersonaId,
   options: { name?: string; reused?: boolean } = {},
 ) {
-  const { statement } = generatePersona(id, 1);
-  const features = new RuleBasedExtractor().extract({
+  const { statement } = sixMonthHistory(generatePersona(id, 1));
+  const features = extractHistory(new RuleBasedExtractor(), {
     statement,
     applicant: {
       ekycName: options.name ?? statement.accountHolderName,
@@ -213,5 +213,28 @@ describe("credit history check (PRD §4.1, 10%)", () => {
     expect(
       scored([{ ...facility(5), outstanding: 0 }]).rejectReason,
     ).toBeNull();
+  });
+});
+
+describe("the QRIS gate (6 months)", () => {
+  const settlements = (months: number) =>
+    Array.from({ length: months }, (_, i) => ({
+      date: addDays("2026-05-03", (6 - months + i) * 30),
+    }));
+  const window = { start: "2026-05-03", end: "2026-10-31" };
+
+  it("refuses a shop below six months, whatever its score", () => {
+    const shop = { ...evidence("warung_qris_lancar"), ...ask };
+    expect(scoreDirect({ ...shop, qrisMonths: 5 })).toMatchObject({
+      principal: 0,
+      rejectReason: "QRIS_REQUIRED",
+    });
+    expect(scoreDirect({ ...shop, qrisMonths: 6 }).rejectReason).toBeNull();
+  });
+
+  it("counts the months of the window with QRIS money", () => {
+    expect(qrisMonths(settlements(6), window)).toBe(6);
+    expect(qrisMonths(settlements(3), window)).toBe(3);
+    expect(qrisMonths([{ date: "2025-01-01" }], window)).toBe(0);
   });
 });

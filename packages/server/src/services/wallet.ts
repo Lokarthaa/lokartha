@@ -17,13 +17,16 @@ import {
 } from "../db/schema";
 import { ApiError, InvalidRequest, NotFound } from "../errors";
 import {
+  createInvoice,
   createPayout,
   createQrisPayment,
   createVirtualAccount,
   findPayout,
+  getInvoice,
   getPaymentRequest,
   getPayout,
   isRefusal,
+  PAID_INVOICE,
   simulatePayment,
   XenditError,
 } from "../integrations/xendit";
@@ -34,6 +37,8 @@ export const MAX_TOPUP = 25_000_000;
 /** ASSUMPTION: enough to repay the largest invoice loan in one transfer. */
 export const MAX_VA_TOPUP = 200_000_000;
 
+/** Marks a top-up paid on Xendit's hosted page; `qrString` holds its address. */
+export const CHECKOUT_SOURCE = "CHECKOUT";
 /** Prefix of `bank` on a top-up made by virtual account. */
 export const VA_SOURCE = "VA:";
 /** Marks a top-up that came from a USDC swap rather than from Xendit. */
@@ -60,6 +65,8 @@ export interface WalletView {
     qrString: string | null;
     /** The virtual account to transfer to, for a top-up made that way. */
     accountNumber: string | null;
+    /** The unpaid payment page of a top-up made that way. */
+    paymentUrl: string | null;
     bank: string | null;
     accountHolder: string | null;
     accountLast4: string | null;
@@ -130,6 +137,19 @@ export async function debit(
 
 const iso = (date: Date): string => date.toISOString();
 
+/** What the owner needs to see of how a movement is paid. */
+function paymentOf(row: typeof walletTransfers.$inferSelect) {
+  const checkout = row.bank === CHECKOUT_SOURCE;
+  const account = row.bank?.startsWith(VA_SOURCE) === true;
+  return {
+    qrString: checkout || account ? null : row.qrString,
+    accountNumber: account ? row.qrString : null,
+    /** The way back to an unpaid payment page. */
+    paymentUrl: checkout && row.status === "pending" ? row.qrString : null,
+    bank: checkout ? null : (row.bank?.replace(VA_SOURCE, "") ?? null),
+  };
+}
+
 export async function walletView(
   db: Db,
   config: Pick<ApiConfig, "integrations">,
@@ -160,9 +180,7 @@ export async function walletView(
       forLoan: row.referenceId.startsWith("wt-repay-"),
       status: row.status,
       amount: row.amount,
-      qrString: row.bank?.startsWith(VA_SOURCE) ? null : row.qrString,
-      accountNumber: row.bank?.startsWith(VA_SOURCE) ? row.qrString : null,
-      bank: row.bank?.replace(VA_SOURCE, "") ?? null,
+      ...paymentOf(row),
       accountHolder: row.accountHolder,
       accountLast4: row.accountLast4,
       failureCode: row.failureCode,
@@ -180,7 +198,10 @@ const xenditOf = (config: ApiConfig) => {
 
 const reference = (): string => `wt-${randomUUID()}`;
 
-/** Money in by a QRIS code, or by transfer to a virtual account. */
+/**
+ * Money in: by a payment page where the payer chooses how, or by a QRIS code or
+ * virtual account shown in the app.
+ */
 export async function startTopup(
   db: Db,
   config: ApiConfig,
@@ -188,6 +209,8 @@ export async function startTopup(
     userId: string;
     amount: number;
     bank?: VirtualAccountBank;
+    /** Pay on Xendit's page instead, returning to `returnUrl`. */
+    checkout?: { returnUrl?: string };
     /** Says what the money pays for; a plain top-up when left out. */
     referenceId?: string;
     description?: string;
@@ -198,6 +221,7 @@ export async function startTopup(
   qrString: string | null;
   bank: VirtualAccountBank | null;
   accountNumber: string | null;
+  paymentUrl: string | null;
 }> {
   const xendit = xenditOf(config);
   const ref = input.referenceId ?? reference();
@@ -207,9 +231,16 @@ export async function startTopup(
     description: input.description ?? "Isi saldo Lokartha",
   };
   let providerId: string;
-  /** The QR text, or the virtual account number: what the payer uses. */
+  /** The page address, QR text or account number: what the payer uses. */
   let code: string;
-  if (input.bank) {
+  if (input.checkout) {
+    const invoice = await createInvoice(xendit.secretKey, {
+      ...request,
+      ...input.checkout,
+    });
+    providerId = invoice.id;
+    code = invoice.url;
+  } else if (input.bank) {
     const account = await createVirtualAccount(xendit.secretKey, {
       ...request,
       bank: input.bank,
@@ -231,16 +262,21 @@ export async function startTopup(
       referenceId: ref,
       providerId,
       qrString: code,
-      ...(input.bank ? { bank: `${VA_SOURCE}${input.bank}` } : {}),
+      ...(input.checkout
+        ? { bank: CHECKOUT_SOURCE }
+        : input.bank
+          ? { bank: `${VA_SOURCE}${input.bank}` }
+          : {}),
     })
     .returning();
   if (!row) throw new Error("wallet transfer insert returned no row");
   return {
     id: row.id,
     amount: row.amount,
-    qrString: input.bank ? null : code,
+    qrString: input.checkout || input.bank ? null : code,
     bank: input.bank ?? null,
     accountNumber: input.bank ? code : null,
+    paymentUrl: input.checkout ? code : null,
   };
 }
 
@@ -261,7 +297,15 @@ export async function simulateTopup(
         eq(walletTransfers.kind, "topup"),
       ),
     );
-  if (!row || !row.providerId || row.bank === SWAP_SOURCE) throw new NotFound();
+  // A payment page is simulated on the page itself.
+  if (
+    !row ||
+    !row.providerId ||
+    row.bank === SWAP_SOURCE ||
+    row.bank === CHECKOUT_SOURCE
+  ) {
+    throw new NotFound();
+  }
   await simulatePayment(xendit.secretKey, row.providerId, row.amount);
 }
 
@@ -529,8 +573,12 @@ export async function refreshPendingTransfers(
           await settleWalletWithdrawal(db, { ...settled, ...payout });
           return;
         }
-        const payment = await getPaymentRequest(xendit.secretKey, id);
-        if (payment.status === "SUCCEEDED") {
+        const checkout = row.bank === CHECKOUT_SOURCE;
+        const payment = checkout
+          ? await getInvoice(xendit.secretKey, id)
+          : await getPaymentRequest(xendit.secretKey, id);
+        const paid = checkout ? PAID_INVOICE : ["SUCCEEDED"];
+        if (paid.includes(payment.status)) {
           await (input.settleTopup ?? settleWalletTopup)(db, {
             ...settled,
             amount: payment.amount,

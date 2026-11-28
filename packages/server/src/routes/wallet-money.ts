@@ -1,14 +1,10 @@
-import {
-  PAYOUT_DESTINATIONS,
-  type PayoutDestination,
-  VIRTUAL_ACCOUNT_BANKS,
-} from "@lokartha/shared";
+import { PAYOUT_DESTINATIONS, type PayoutDestination } from "@lokartha/shared";
 import { type Address, type Hex, isAddress } from "viem";
 import { z } from "zod";
 import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
 import type { Db } from "../db/client";
-import { limitBody, parseBody, rateLimit } from "../http";
+import { limitBody, ownReturnUrl, parseBody, rateLimit } from "../http";
 import { usdcRateSource } from "../integrations/rates";
 import type { UsdcGateway } from "../integrations/usdc";
 import { Router } from "../router";
@@ -20,7 +16,6 @@ import {
   settleSwap,
 } from "../services/usdc";
 import {
-  MAX_TOPUP,
   MAX_VA_TOPUP,
   MIN_TOPUP,
   refreshPendingTransfers,
@@ -30,13 +25,11 @@ import {
   walletView,
 } from "../services/wallet";
 
-const Topup = z
-  .strictObject({
-    amount: z.number().int().min(MIN_TOPUP).max(MAX_VA_TOPUP),
-    /** A virtual account at this bank; a QRIS code when left out. */
-    bank: z.enum(VIRTUAL_ACCOUNT_BANKS).optional(),
-  })
-  .refine((body) => body.bank !== undefined || body.amount <= MAX_TOPUP);
+const Topup = z.strictObject({
+  amount: z.number().int().min(MIN_TOPUP).max(MAX_VA_TOPUP),
+  /** The app page the payment page sends the payer back to. */
+  returnUrl: z.url().optional(),
+});
 
 const Withdrawal = z.strictObject({
   amount: z.number().int().positive(),
@@ -113,12 +106,20 @@ export const walletMoneyRoutes = ({
       return c.json(await walletView(c.var.db, config, c.var.user.id));
     })
     .post("/wallet/topups", limitBody(), limiter, async (c) => {
-      const { amount, bank } = await parseBody(c, Topup);
+      const { amount, returnUrl } = await parseBody(c, Topup);
       return c.json(
         await startTopup(c.var.db, config, {
           userId: c.var.user.id,
           amount,
-          ...(bank ? { bank } : {}),
+          checkout: returnUrl
+            ? {
+                returnUrl: ownReturnUrl(
+                  config.integrations.publicAppUrl,
+                  c.req.header("origin"),
+                  returnUrl,
+                ),
+              }
+            : {},
         }),
         201,
       );
