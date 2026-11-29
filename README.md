@@ -91,6 +91,19 @@ It runs six scenarios in order, each in a koperasi of its own:
 
 The exit code is 0 when every scenario passes and 1 when any fails or the setup cannot run. Some figures (the QRIS shares, for example) differ from run to run because the loan references are random; the totals are checked on every run. The same runner runs as an end-to-end test in the test suite, which also checks the ledger and every koperasi's escrow against its pool afterwards, and that a reconciliation leaves no alarm open.
 
+## Deploying the demo sources
+
+The mock data sources can run on Vercel, so a zkTLS attestor can reach them over public HTTPS. Create a Vercel project from this repository with these settings:
+
+- Root Directory: `apps/demo-sources` (leave "Include source files outside of the Root Directory" enabled, since the app uses the `@lokartha/shared` workspace package).
+- Framework Preset: Hono. The default install command (`bun install`, picked from `bun.lock`) is fine, and no build command or output directory is needed. `apps/demo-sources/vercel.json` selects the Bun runtime.
+
+Set these environment variables in the project: `DEMO_SOURCES_LOGIN_PASSWORD`, `DEMO_SOURCES_SESSION_SECRET`, `DEMO_SOURCES_BANK_SIGNER_KEY`, `DEMO_SOURCES_QRIS_SIGNER_KEY`, `DEMO_SOURCES_HR_SIGNER_KEY`, `DEMO_SOURCES_IDEB_SIGNER_KEY`, `DEMO_SOURCES_PERSONA_SEED` and `DEMO_SOURCES_PUBLIC_URL`. Set `DEMO_SOURCES_PUBLIC_URL` to the origin you will serve from, for example `https://sources.example.com`, because the signed proof URLs are built from it. Then add that domain to the project. `DEMO_SOURCES_HOST` and `DEMO_SOURCES_PORT` are not used on Vercel.
+
+On Vercel the app always sets `Secure` session cookies, and it refuses to start when a variable is missing or invalid (including `DEMO_SOURCES_PUBLIC_URL`). Sessions are signed cookies, so no state is shared between instances; the login rate limit is kept in memory, so it applies per instance.
+
+The data is synthetic and the signer keys are for testnet use only. Use throwaway values for the password and keys, never real credentials.
+
 ## Running the contracts locally
 
 Start anvil in a separate terminal, then deploy and run the demo:
