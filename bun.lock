@@ -50,6 +50,7 @@
       "name": "@lokartha/indexer",
       "dependencies": {
         "envio": "3.17.1",
+        "viem": "~2.57",
       },
       "devDependencies": {
         "@types/node": "~22.20.5",

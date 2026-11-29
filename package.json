@@ -32,6 +32,7 @@
     "db:migrate": "bun run --filter @lokartha/api db:migrate",
     "indexer:codegen": "bun run --filter @lokartha/indexer codegen",
     "indexer:dev:local": "bun run --filter @lokartha/indexer dev:local",
+    "indexer:verify:local": "bun run --filter @lokartha/indexer verify:local",
     "indexer:test": "bun run --filter @lokartha/indexer test",
     "abi:export": "bun scripts/export-abi.ts"
   },
