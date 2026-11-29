@@ -3,6 +3,7 @@ import {
   getChainState,
   getGovernance,
   getPool,
+  logId,
   lower,
   savePool,
 } from "../lib/state.ts";
@@ -87,16 +88,53 @@ indexer.onEvent(
   },
 );
 
-// Light log events; indexed in the governance and attestation task.
 indexer.onEvent(
   { contract: "KoperasiPoolFactory", event: "ScorerSet" },
-  async () => {},
+  async ({ event, context }) => {
+    const { chainId, block, params } = event;
+    const current = lower(params.current);
+    context.ConfigEvent.set({
+      id: logId(chainId, block.number, event.logIndex),
+      chainId,
+      contract: "KoperasiPoolFactory",
+      name: "ScorerSet",
+      address: current,
+      timestamp: BigInt(block.timestamp),
+    });
+    const state = await getChainState(context, chainId, block.timestamp);
+    context.ChainState.set({
+      ...state,
+      scorer: current,
+      updatedAt: BigInt(block.timestamp),
+    });
+  },
 );
+
 indexer.onEvent(
   { contract: "KoperasiPoolFactory", event: "ScoreConsumed" },
-  async () => {},
+  async ({ event, context }) => {
+    const { chainId, block, params } = event;
+    context.ScoreConsumed.set({
+      id: logId(chainId, block.number, event.logIndex),
+      chainId,
+      digest: params.digest,
+      nonce: params.nonce,
+      pool: lower(params.pool),
+      timestamp: BigInt(block.timestamp),
+    });
+  },
 );
+
 indexer.onEvent(
   { contract: "KoperasiPoolFactory", event: "LoanIdConsumed" },
-  async () => {},
+  async ({ event, context }) => {
+    const { chainId, block, params } = event;
+    context.LoanIdConsumed.set({
+      id: `${chainId}-${params.loanId}`,
+      chainId,
+      loanId: params.loanId,
+      pool: lower(params.pool),
+      timestamp: BigInt(block.timestamp),
+    });
+  },
 );
