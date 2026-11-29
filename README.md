@@ -65,7 +65,7 @@ Run from the repository root with `bun run <script>`.
 | `api:dev:local`          | Like `api:dev`, against a local anvil node: fills in the chain variables and the anvil role keys, and turns on the simulated clock (deploy first)       |
 | `indexer:codegen`        | Generate the indexer config from the deployment files and run Envio codegen                                                                             |
 | `indexer:dev:local`      | Run the indexer against a local anvil node (deploy first); starts Postgres and Hasura in Docker and serves GraphQL on port 8080                         |
-| `indexer:verify:local`   | Compare what the local indexer serves with the local chain (pool cash, loans, signers); exits 1 on any difference                                       |
+| `indexer:verify:local`   | Compare what the local indexer serves with the local chain (pools, loans, signers, withdrawals, delayed changes); exits 1 on any difference             |
 | `indexer:test`           | Run the indexer's handler tests; no Docker needed                                                                                                       |
 | `demo`                   | Run the whole loan story on a throwaway local chain and database, one command and no setup (see [Demo](#demo))                                          |
 
@@ -151,7 +151,17 @@ Cash and settings of a koperasi's pool change only with the signers' EIP-712 app
 
 `apps/indexer` is an [Envio HyperIndex](https://docs.envio.dev) indexer. It follows the contracts and keeps a queryable copy of their state: pools (cash, outstanding principal, pause flags, settings), loans and their payments, withdrawals, delayed changes and recoveries, signers, attestations and a daily snapshot per pool. Every entity id starts with the chain id, so several chains can share one database. The indexer holds on-chain data only, with no personal data, and it can be rebuilt from block 0 at any time; a replay gives identical entities.
 
-The indexer reads the contract addresses from `contracts/deployments/<chainId>.json` and indexes only chains that have such a file. Without any file (a clean checkout), codegen and the tests fall back to zero-address placeholders on the local chain, which a real run never indexes. Local anvil (31337) syncs over RPC; Base Sepolia (84532) uses Envio HyperSync.
+The indexer reads the contract addresses from `contracts/deployments/<chainId>.json` and indexes only chains that have such a file. Local anvil (31337) syncs over RPC; Base Sepolia (84532) uses Envio HyperSync. Config generation has three modes:
+
+- With no `INDEXER_CHAINS`, every chain that has a deployment file is indexed. Without any file (a clean checkout), codegen falls back to zero-address placeholders on the local chain, which is only for typechecking and never indexes real data.
+- `INDEXER_CHAINS=31337,84532` names chains explicitly. A named chain without a deployment file is an error, unless `INDEXER_PLACEHOLDERS=1` is set (the tests do this, then regenerate the default config).
+- Indexing starts at block 0, or at `startBlock` of the deployment file, or at `INDEXER_START_BLOCK_<chainId>` when that variable is set (it wins over the file).
+
+Notes for consumers of the data:
+
+- A pool's `cash` follows the token's `Transfer` events into and out of pools the indexer already knows. A transfer to a pool address before `PoolCreated` is indexed is not counted. `idleCash` is `cash - pendingWithdrawals`, the contract's `idleCash()`.
+- A signer recovery bumps `Governance.signerEpoch`. Every change that was still `proposed` then gets the status `stale`: the contract refuses to execute it, though it can still be cancelled (status `cancelled`). A change carries the `epoch` it was proposed under.
+- `PoolDailySnapshot` has a row only for each day on which a pool changed. For a gap-free series, carry the last value forward.
 
 - **Prerequisites.** Docker or Podman, for the Postgres and Hasura containers that `envio dev` starts. Base Sepolia (HyperSync) also needs an Envio API token in `.env` as `ENVIO_API_TOKEN`; the local anvil run does not.
 - **Run it against anvil.** Start anvil, deploy, optionally run the demo, then start the indexer:

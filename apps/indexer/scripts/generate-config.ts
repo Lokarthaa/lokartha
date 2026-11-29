@@ -81,10 +81,12 @@ function readDeployment(chainId: number): Deployment | undefined {
   return JSON.parse(readFileSync(file, "utf8")) as Deployment;
 }
 
-// INDEXER_CHAINS (comma-separated chain ids) names the chains explicitly; a
-// chain without a deployment file then uses placeholders (the tests need both
-// chains). Without it, only chains that have a deployment file are indexed;
-// when there is none (CI), 31337 with placeholders keeps codegen working.
+// INDEXER_CHAINS (comma-separated chain ids) names the chains explicitly. A
+// named chain needs its deployment file, so a typo or a missing deploy fails
+// loudly instead of indexing the zero address; INDEXER_PLACEHOLDERS=1 allows
+// placeholders instead (the tests need both chains). Without INDEXER_CHAINS,
+// only chains that have a deployment file are indexed; when there is none
+// (CI), 31337 with placeholders keeps codegen working.
 function selectChains(): { id: number; deployment: Deployment }[] {
   const explicit = process.env.INDEXER_CHAINS?.split(",").map((c) =>
     Number(c.trim()),
@@ -94,10 +96,17 @@ function selectChains(): { id: number; deployment: Deployment }[] {
     if (unknown.length > 0) {
       throw new Error(`INDEXER_CHAINS has unsupported chains: ${unknown}`);
     }
-    return explicit.map((id) => ({
-      id,
-      deployment: readDeployment(id) ?? { ...PLACEHOLDER, chainId: id },
-    }));
+    const placeholders = process.env.INDEXER_PLACEHOLDERS === "1";
+    return explicit.map((id) => {
+      const deployment = readDeployment(id);
+      if (deployment) return { id, deployment };
+      if (!placeholders) {
+        throw new Error(
+          `INDEXER_CHAINS names chain ${id} but contracts/deployments/${id}.json does not exist; deploy first or set INDEXER_PLACEHOLDERS=1`,
+        );
+      }
+      return { id, deployment: { ...PLACEHOLDER, chainId: id } };
+    });
   }
   const deployed = NETWORKS.flatMap(({ id }) => {
     const deployment = readDeployment(id);
@@ -108,6 +117,18 @@ function selectChains(): { id: number; deployment: Deployment }[] {
     : [{ id: 31337, deployment: PLACEHOLDER }];
 }
 
+// INDEXER_START_BLOCK_<chainId> overrides the deployment file's startBlock;
+// without either, indexing starts at block 0.
+function startBlock(id: number, d: Deployment): number {
+  const raw = process.env[`INDEXER_START_BLOCK_${id}`];
+  if (raw === undefined || raw === "") return d.startBlock ?? 0;
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`INDEXER_START_BLOCK_${id} must be a block number: ${raw}`);
+  }
+  return value;
+}
+
 function chainBlock(
   id: number,
   transport: readonly string[],
@@ -115,7 +136,7 @@ function chainBlock(
 ): string[] {
   return [
     `  - id: ${id}`,
-    `    start_block: ${d.startBlock ?? 0}`,
+    `    start_block: ${startBlock(id, d)}`,
     ...transport,
     "    contracts:",
     "      - name: KoperasiPoolFactory",
