@@ -2,8 +2,8 @@ import type { PersonaId } from "@lokartha/shared";
 import type { Hono } from "hono";
 import { generatePrivateKey } from "viem/accounts";
 import { expect } from "vitest";
-import { createApp } from "./app";
 import type { DemoSourcesConfig } from "./config";
+import { createApp } from "./create-app";
 
 export const PASSWORD = "demo-password-for-tests";
 export const SECRET = "test-session-secret-with-at-least-32-chars";

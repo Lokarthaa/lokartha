@@ -1,6 +1,6 @@
 import type { Hono } from "hono";
-import { createApp } from "./app";
 import { loadConfig } from "./config";
+import { createApp } from "./create-app";
 
 /**
  * Builds the app for a serverless host (Vercel). Cookies are always `Secure`,
