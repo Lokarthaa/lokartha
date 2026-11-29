@@ -281,6 +281,17 @@ function realisticEvents(): Item[] {
   gov("ChangeCancelled", { changeId: bytes32(0xc2), by: MANAGER }, 42);
 
   // Signer changes and a recovery.
+  // Still pending when the recovery executes, so it becomes stale.
+  gov(
+    "ChangeProposed",
+    {
+      changeId: bytes32(0xc3),
+      kind: 0n,
+      payload: `0x${"00".repeat(31)}03`,
+      executableAt: BigInt(T0 + 43 * 6 * 3_600 + 259_200),
+    },
+    43,
+  );
   gov("SignerRemoved", { account: OFFICER, role: 1n }, 43);
   gov(
     "RecoveryProposed",
@@ -383,6 +394,10 @@ describe("replay determinism", () => {
       (tables.PoolDailySnapshot ?? []).map((r) => r.id.split("-").pop()),
     );
     expect(days.size).toBeGreaterThan(3);
+    const statuses = (tables.PendingChange ?? []).map(
+      (r) => (r as unknown as { status: string }).status,
+    );
+    expect(statuses).toContain("stale");
   });
 
   it("gives identical entities for the same events in two fresh indexers", async () => {

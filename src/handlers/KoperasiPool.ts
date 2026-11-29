@@ -4,6 +4,7 @@ import {
   getPool,
   getWithdrawal,
   LIVE_STATUSES,
+  logId,
   lower,
   savePool,
   withdrawalId,
@@ -259,7 +260,7 @@ indexer.onEvent(
       updatedAt: BigInt(block.timestamp),
     });
     context.Payment.set({
-      id: `${chainId}-${block.number}-${event.logIndex}`,
+      id: logId(chainId, block.number, event.logIndex),
       chainId,
       loan_id: loan.id,
       pool_id: pool.id,

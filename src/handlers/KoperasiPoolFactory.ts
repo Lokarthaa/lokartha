@@ -66,6 +66,7 @@ indexer.onEvent(
     );
     context.ChainState.set({
       ...state,
+      factory: lower(event.srcAddress),
       globalPaused: true,
       updatedAt: BigInt(event.block.timestamp),
     });
@@ -82,6 +83,7 @@ indexer.onEvent(
     );
     context.ChainState.set({
       ...state,
+      factory: lower(event.srcAddress),
       globalPaused: false,
       updatedAt: BigInt(event.block.timestamp),
     });
@@ -104,6 +106,7 @@ indexer.onEvent(
     const state = await getChainState(context, chainId, block.timestamp);
     context.ChainState.set({
       ...state,
+      factory: lower(event.srcAddress),
       scorer: current,
       updatedAt: BigInt(block.timestamp),
     });

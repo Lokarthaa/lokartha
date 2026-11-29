@@ -80,6 +80,21 @@ describe("pool registry", () => {
     ).toBe(false);
   });
 
+  it("records the factory address from any factory event", async () => {
+    const events = [
+      factoryEvent("GlobalPaused", { by: STRANGER }),
+      factoryEvent("GlobalUnpaused", { by: STRANGER }),
+      factoryEvent("ScorerSet", { previous: STRANGER, current: STRANGER }),
+    ];
+    for (const event of events) {
+      const indexer = createTestIndexer();
+      await run(indexer, [event]);
+      expect(
+        (await indexer.ChainState.getOrThrow(String(CHAIN_A))).factory,
+      ).toMatch(/^0x[0-9a-f]{40}$/);
+    }
+  });
+
   it("keeps the global pause per chain", async () => {
     const indexer = createTestIndexer();
     await run(indexer, [factoryEvent("GlobalPaused", { by: STRANGER })]);

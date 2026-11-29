@@ -3,6 +3,7 @@ import { indexer } from "envio";
 import {
   applyGovernanceSetting,
   type Context,
+  getGovernance,
   governanceId,
   logId,
   lower,
@@ -91,6 +92,17 @@ indexer.onEvent(
   },
 );
 
+// The contract's ChangeKind enum, in declaration order.
+const CHANGE_KINDS = [
+  "add_signer",
+  "remove_signer",
+  "set_params",
+  "set_withdrawal_account",
+  "set_off_ramp",
+] as const;
+const kindName = (kind: bigint): string =>
+  CHANGE_KINDS[Number(kind)] ?? String(kind);
+
 const changeId = (chainId: number, governance: string, id: string): string =>
   `${governanceId(chainId, governance)}-${id}`;
 
@@ -102,6 +114,7 @@ async function getChange(
   kind: string,
   timestamp: number,
 ): Promise<PendingChange> {
+  const { signerEpoch } = await getGovernance(context, chainId, governance);
   return context.PendingChange.getOrCreate({
     id: changeId(chainId, governance, id),
     chainId,
@@ -109,6 +122,7 @@ async function getChange(
     changeId: id,
     kind,
     status: "proposed",
+    epoch: signerEpoch,
     payload: "0x",
     executableAt: 0n,
     cancelledBy: undefined,
@@ -125,12 +139,12 @@ indexer.onEvent(
       chainId,
       srcAddress,
       params.changeId,
-      String(params.kind),
+      kindName(params.kind),
       block.timestamp,
     );
     context.PendingChange.set({
       ...change,
-      kind: String(params.kind),
+      kind: kindName(params.kind),
       status: "proposed",
       payload: params.payload,
       executableAt: params.executableAt,
@@ -215,6 +229,26 @@ indexer.onEvent(
       "recovery",
       block.timestamp,
     );
+    // The recovery replaced the signer set: every change proposed before it
+    // can no longer execute (StaleChange), though it can still be cancelled.
+    const link = await getGovernance(context, chainId, srcAddress);
+    context.Governance.set({ ...link, signerEpoch: link.signerEpoch + 1 });
+    const open = await context.PendingChange.getWhere({
+      governance: { _eq: lower(srcAddress) },
+    });
+    for (const other of open) {
+      if (
+        other.chainId === chainId &&
+        other.status === "proposed" &&
+        other.kind !== "recovery"
+      ) {
+        context.PendingChange.set({
+          ...other,
+          status: "stale",
+          updatedAt: BigInt(block.timestamp),
+        });
+      }
+    }
     context.PendingChange.set({
       ...change,
       status: "executed",
