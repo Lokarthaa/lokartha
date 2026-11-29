@@ -8,7 +8,7 @@
     "dev:local": "INDEXER_CHAINS=31337 bun run generate-config && envio dev",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "verify:local": "bun scripts/verify-local.ts",
-    "test": "INDEXER_CHAINS=31337,84532 bun run codegen && vitest run"
+    "test": "INDEXER_CHAINS=31337,84532 INDEXER_PLACEHOLDERS=1 bun run codegen && vitest run; status=$?; bun run generate-config; exit $status"
   },
   "dependencies": {
     "envio": "3.17.1",
