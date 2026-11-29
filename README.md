@@ -63,6 +63,10 @@ Run from the repository root with `bun run <script>`.
 | `demo-sources:dev`       | Serve the mock data sources (bank, QRIS merchant, HR portal, credit bureau) with synthetic data; fill in the `DEMO_SOURCES_*` variables in `.env` first |
 | `api:dev`                | Serve the API (Hono on Bun); fill in the API variables in `.env` first                                                                                  |
 | `api:dev:local`          | Like `api:dev`, against a local anvil node: fills in the chain variables and the anvil role keys, and turns on the simulated clock (deploy first)       |
+| `indexer:codegen`        | Generate the indexer config from the deployment files and run Envio codegen                                                                             |
+| `indexer:dev:local`      | Run the indexer against a local anvil node (deploy first); starts Postgres and Hasura in Docker and serves GraphQL on port 8080                         |
+| `indexer:verify:local`   | Compare what the local indexer serves with the local chain (pool cash, loans, signers); exits 1 on any difference                                       |
+| `indexer:test`           | Run the indexer's handler tests; no Docker needed                                                                                                       |
 | `demo`                   | Run the whole loan story on a throwaway local chain and database, one command and no setup (see [Demo](#demo))                                          |
 
 ## Demo
@@ -143,6 +147,26 @@ Cash and settings of a koperasi's pool change only with the signers' EIP-712 app
 - **Simulator.** `GET /simulator?poolValue&utilizationBps&lossRateBps&aprBps&termWeeks` is open to any signed-in user. It projects one lending cycle of a pool with the contract's interest arithmetic and no service fee, and returns interest earned, loss written down and net return in Rupiah (rounded down, with the exact units; the net return can be negative). `poolValue` is whole Rupiah from 1 to 1,000,000,000,000, the rates are 0 to 10000 basis points (`aprBps` at most 3600) and `termWeeks` is 2 to 12.
 - **Known limitations.** A manual reconciliation run between two simulated days can briefly open a `qris_gap` that closes on the next day. QRIS sales are refused for a day the database clock has not reached.
 
+## Indexer
+
+`apps/indexer` is an [Envio HyperIndex](https://docs.envio.dev) indexer. It follows the contracts and keeps a queryable copy of their state: pools (cash, outstanding principal, pause flags, settings), loans and their payments, withdrawals, delayed changes and recoveries, signers, attestations and a daily snapshot per pool. Every entity id starts with the chain id, so several chains can share one database. The indexer holds on-chain data only, with no personal data, and it can be rebuilt from block 0 at any time; a replay gives identical entities.
+
+The indexer reads the contract addresses from `contracts/deployments/<chainId>.json` and indexes only chains that have such a file. Without any file (a clean checkout), codegen and the tests fall back to zero-address placeholders on the local chain, which a real run never indexes. Local anvil (31337) syncs over RPC; Base Sepolia (84532) uses Envio HyperSync.
+
+- **Prerequisites.** Docker or Podman, for the Postgres and Hasura containers that `envio dev` starts. Base Sepolia (HyperSync) also needs an Envio API token in `.env` as `ENVIO_API_TOKEN`; the local anvil run does not.
+- **Run it against anvil.** Start anvil, deploy, optionally run the demo, then start the indexer:
+
+  ```sh
+  anvil                          # terminal 1
+  bun run contracts:deploy:local
+  bun run contracts:demo:local
+  bun run indexer:dev:local      # terminal 2: leave it running
+  bun run indexer:verify:local   # terminal 3: compare the indexer with the chain
+  ```
+
+- **GraphQL.** The local run serves GraphQL at `http://127.0.0.1:8080/v1/graphql` (Hasura; the console is at `http://127.0.0.1:8080`). Entities are root fields, for example `{ Pool { id cash outstandingPrincipal } Loan { id status outstanding } }`. Run `bunx envio stop` in `apps/indexer` to stop the containers and delete the indexed data; the next run indexes again from block 0.
+- **Tests.** `bun run indexer:test` runs the handlers against simulated events and needs no Docker.
+
 ## Security notes
 
 This is an MVP for a testnet, not production software.
@@ -172,6 +196,7 @@ Tokens leave a pool only to the koperasi-approved off-ramp or to the fixed fee r
 ```
 contracts/          Solidity contracts, tests and deploy scripts (Foundry)
 apps/api/           Lokartha API: identity, applications, proofs, scoring, credit review, approvals, disbursement and the on-chain relayer (Hono on Bun)
+apps/indexer/       Envio indexer: pools, loans, payments, withdrawals, governance and attestations (GraphQL)
 apps/demo-sources/  Mock bank, QRIS merchant, HR portal and credit bureau serving synthetic data (Hono on Bun)
 packages/shared/    Shared TypeScript types, constants and contract ABIs
 backend/            Reserved for backend work (empty for now)
@@ -180,4 +205,4 @@ scripts/            Repository scripts
 .github/workflows/  CI: commit lint, TypeScript, contracts, Slither, secret scan, dependency audit
 ```
 
-Planned: `apps/web` (Next.js) and `apps/indexer` (Envio).
+Planned: `apps/web` (Next.js).
