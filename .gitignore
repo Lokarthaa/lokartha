@@ -44,3 +44,6 @@ apps/indexer/envio-env.d.ts
 apps/indexer/config.yaml
 apps/indexer/abis/
 apps/indexer/persisted_state.envio.json
+
+# Vercel bundle of the demo sources (bun run build:vercel)
+apps/demo-sources/index.js
