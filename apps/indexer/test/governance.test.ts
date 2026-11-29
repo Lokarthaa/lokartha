@@ -141,7 +141,8 @@ describe("delayed changes", () => {
       chainId: CHAIN_A,
       governance: GOV,
       changeId,
-      kind: "4",
+      kind: "set_off_ramp",
+      epoch: 0,
       status: "proposed",
       payload,
       executableAt: BigInt(T0 + 259_200),
@@ -176,6 +177,116 @@ describe("delayed changes", () => {
     expect(
       await indexer.PendingChange.getOrThrow(`${govId()}-${changeId}`),
     ).toMatchObject({
+      status: "cancelled",
+      cancelledBy: MANAGER,
+    });
+  });
+
+  it("names every change kind", async () => {
+    const indexer = createTestIndexer();
+    const names = [
+      "add_signer",
+      "remove_signer",
+      "set_params",
+      "set_withdrawal_account",
+      "set_off_ramp",
+    ];
+    await run(indexer, [
+      poolCreated(),
+      ...names.map((_, kind) =>
+        govEvent("ChangeProposed", {
+          changeId: bytes32(0xe0 + kind),
+          kind: BigInt(kind),
+          payload,
+          executableAt: 99n,
+        }),
+      ),
+    ]);
+    const rows = await indexer.PendingChange.getAll();
+    expect(
+      names.map(
+        (_, kind) =>
+          rows.find((r) => r.changeId === bytes32(0xe0 + kind))?.kind,
+      ),
+    ).toEqual(names);
+  });
+
+  it("marks proposed changes stale when a recovery executes", async () => {
+    const indexer = createTestIndexer();
+    const open = bytes32(0xc1);
+    const done = bytes32(0xc2);
+    const rec = bytes32(0xd1);
+    const propose = (changeId: string) =>
+      govEvent("ChangeProposed", {
+        changeId,
+        kind: 2n,
+        payload,
+        executableAt: 99n,
+      });
+    await run(indexer, [
+      poolCreated(),
+      propose(open),
+      propose(done),
+      govEvent("ChangeExecuted", { changeId: done }, { block: 2 }),
+      govEvent("RecoveryProposed", { recoveryId: rec, executableAt: 5n }),
+    ]);
+    // Another governance on the same chain must not be touched.
+    const otherGov = "0x00000000000000000000000000000000000b0002";
+    await run(indexer, [
+      poolCreated({
+        block: 3,
+        pool: "0x00000000000000000000000000000000000a0002",
+        gov: otherGov,
+        ref: bytes32(0x12),
+      }),
+    ]);
+    await run(indexer, [
+      govEvent(
+        "ChangeProposed",
+        { changeId: open, kind: 2n, payload, executableAt: 99n },
+        { gov: otherGov, block: 4 },
+      ),
+    ]);
+    await run(indexer, [
+      govEvent("RecoveryExecuted", { recoveryId: rec }, { block: 5 }),
+    ]);
+
+    const get = (id: string) => indexer.PendingChange.getOrThrow(id);
+    expect(await get(`${govId()}-${open}`)).toMatchObject({ status: "stale" });
+    expect(await get(`${govId()}-${done}`)).toMatchObject({
+      status: "executed",
+    });
+    expect(await get(`${govId()}-${rec}`)).toMatchObject({
+      status: "executed",
+    });
+    expect(await get(`${CHAIN_A}-${otherGov}-${open}`)).toMatchObject({
+      status: "proposed",
+      epoch: 0,
+    });
+    expect(await indexer.Governance.getOrThrow(govId())).toMatchObject({
+      signerEpoch: 1,
+    });
+
+    // Changes proposed after the recovery carry the new epoch.
+    const fresh = bytes32(0xc3);
+    await run(
+      indexer,
+      [propose(fresh)].map((i) => ({ ...i, block: { ...i.block, number: 6 } })),
+    );
+    expect(await get(`${govId()}-${fresh}`)).toMatchObject({
+      status: "proposed",
+      epoch: 1,
+    });
+
+    // A stale change can still be cancelled.
+    await run(indexer, [
+      govEvent(
+        "ChangeCancelled",
+        { changeId: open, by: MANAGER },
+        { block: 7 },
+      ),
+    ]);
+    expect(await get(`${govId()}-${open}`)).toMatchObject({
       status: "cancelled",
       cancelledBy: MANAGER,
     });

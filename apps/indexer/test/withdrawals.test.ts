@@ -55,6 +55,7 @@ describe("withdrawals", () => {
     expect(await indexer.Pool.getOrThrow(poolId())).toMatchObject({
       cash: 5_000n,
       pendingWithdrawals: 2_000n,
+      idleCash: 3_000n,
     });
 
     await run(indexer, [
@@ -73,6 +74,7 @@ describe("withdrawals", () => {
     expect(await indexer.Pool.getOrThrow(poolId())).toMatchObject({
       cash: 3_000n,
       pendingWithdrawals: 0n,
+      idleCash: 3_000n,
     });
   });
 
@@ -94,6 +96,7 @@ describe("withdrawals", () => {
     expect(await indexer.Pool.getOrThrow(poolId())).toMatchObject({
       cash: 5_000n,
       pendingWithdrawals: 0n,
+      idleCash: 5_000n,
     });
   });
 });

@@ -77,6 +77,7 @@ export async function getPool(
     koperasiRef: "",
     governance: "",
     cash: 0n,
+    idleCash: 0n,
     totalFunded: 0n,
     pendingWithdrawals: 0n,
     paused: false,
@@ -105,6 +106,7 @@ export async function getGovernance(
     paramsJson: undefined,
     offRamp: undefined,
     withdrawalAccountRef: undefined,
+    signerEpoch: 0,
   });
 }
 
@@ -161,7 +163,8 @@ export async function savePool(
   timestamp: number,
   repaid = 0n,
 ): Promise<void> {
-  context.Pool.set(pool);
+  // The contract's idle cash: funds not owed to a withdrawal request.
+  context.Pool.set({ ...pool, idleCash: pool.cash - pool.pendingWithdrawals });
   const day = wibDay(timestamp);
   const id = `${pool.id}-${day}`;
   const existing = await context.PoolDailySnapshot.get(id);

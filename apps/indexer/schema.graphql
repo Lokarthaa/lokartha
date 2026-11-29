@@ -26,7 +26,11 @@ type Pool {
   address: String!
   koperasiRef: String!
   governance: String!
-  cash: BigInt! # MockIDRX.balanceOf(pool), from Transfer events
+  # MockIDRX.balanceOf(pool), from Transfer events into and out of known
+  # pools. A transfer to a pool address before PoolCreated is indexed is not
+  # counted.
+  cash: BigInt!
+  idleCash: BigInt! # cash - pendingWithdrawals, the contract's idleCash()
   totalFunded: BigInt! # sum of Funded amounts
   pendingWithdrawals: BigInt! # requested and not yet executed or cancelled
   paused: Boolean! # the pool's own flag only (PoolPaused / PoolUnpaused)
@@ -51,6 +55,9 @@ type Governance {
   paramsJson: String
   offRamp: String
   withdrawalAccountRef: String
+  # Number of executed recoveries, mirrors the contract's signer epoch. A
+  # recovery voids every change proposed under an earlier epoch.
+  signerEpoch: Int!
 }
 
 type Loan {
@@ -123,10 +130,18 @@ type Withdrawal {
 type PendingChange {
   id: ID! # `${chainId}-${governanceAddress}-${changeId}`
   chainId: Int!
-  governance: String!
+  governance: String! @index
   changeId: String!
-  kind: String! # numeric ChangeKind, or "recovery"
-  status: String! # proposed, executed, cancelled
+  # add_signer, remove_signer, set_params, set_withdrawal_account,
+  # set_off_ramp (the contract's ChangeKind order), or "recovery".
+  kind: String!
+  # proposed, executed, cancelled, or stale: a recovery executed after the
+  # change was proposed, so executeChange reverts with StaleChange. A stale
+  # change can still be cancelled.
+  status: String!
+  # Governance signerEpoch when it was proposed. Always
+  # stale <=> status proposed and epoch < Governance.signerEpoch.
+  epoch: Int!
   payload: String!
   executableAt: BigInt!
   cancelledBy: String
@@ -154,6 +169,8 @@ type Attestation {
   timestamp: BigInt!
 }
 
+# One row per pool and WIB day, only for days on which the pool changed. A
+# consumer that needs a gap-free series carries the last value forward.
 type PoolDailySnapshot {
   id: ID! # `${chainId}-${poolAddress}-${dayWIB}`
   chainId: Int!
