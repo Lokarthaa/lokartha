@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "bun --watch src/main.ts",
     "start": "bun src/main.ts",
+    "build:vercel": "bun build src/serverless.ts --target=bun --external hono --outfile=index.js",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {

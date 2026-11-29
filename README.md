@@ -96,7 +96,7 @@ The exit code is 0 when every scenario passes and 1 when any fails or the setup 
 The mock data sources can run on Vercel, so a zkTLS attestor can reach them over public HTTPS. Create a Vercel project from this repository with these settings:
 
 - Root Directory: `apps/demo-sources` (leave "Include source files outside of the Root Directory" enabled, since the app uses the `@lokartha/shared` workspace package).
-- Framework Preset: Hono. The default install command (`bun install`, picked from `bun.lock`) is fine, and no build command or output directory is needed. `apps/demo-sources/vercel.json` selects the Bun runtime.
+- Framework Preset: Hono. Leave the install command, build command and output directory at their defaults. `apps/demo-sources/vercel.json` selects the Bun runtime and sets the build command to `bun run build:vercel`, which bundles `src/serverless.ts` and the workspace packages it uses into `index.js`, the file Vercel serves.
 
 Set these environment variables in the project: `DEMO_SOURCES_LOGIN_PASSWORD`, `DEMO_SOURCES_SESSION_SECRET`, `DEMO_SOURCES_BANK_SIGNER_KEY`, `DEMO_SOURCES_QRIS_SIGNER_KEY`, `DEMO_SOURCES_HR_SIGNER_KEY`, `DEMO_SOURCES_IDEB_SIGNER_KEY`, `DEMO_SOURCES_PERSONA_SEED` and `DEMO_SOURCES_PUBLIC_URL`. Set `DEMO_SOURCES_PUBLIC_URL` to the origin you will serve from, for example `https://sources.example.com`, because the signed proof URLs are built from it. Then add that domain to the project. `DEMO_SOURCES_HOST` and `DEMO_SOURCES_PORT` are not used on Vercel.
 

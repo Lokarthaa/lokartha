@@ -40,7 +40,7 @@ describe("vercel entry", () => {
     for (const [name, value] of Object.entries(env())) {
       vi.stubEnv(name, value);
     }
-    const { default: app } = await import("./index");
+    const { default: app } = await import("./serverless");
     expect(typeof app.fetch).toBe("function");
     const response = await app.fetch(
       new Request("https://sources.example.test/bank/login"),
