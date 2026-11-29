@@ -1,5 +1,5 @@
 import { indexer } from "envio";
-import { poolId, savePool } from "../lib/state.ts";
+import { logId, lower, poolId, savePool } from "../lib/state.ts";
 
 // A pool's cash is MockIDRX.balanceOf(pool), so it follows the token's
 // Transfer events (mints, disbursements, fee payouts, withdrawals) and nothing
@@ -32,7 +32,58 @@ indexer.onEvent(
   },
 );
 
-// History rows are written in the governance and attestations task.
-indexer.onEvent({ contract: "MockIDRX", event: "RegistrySet" }, async () => {});
-indexer.onEvent({ contract: "MockIDRX", event: "PoolMint" }, async () => {});
-indexer.onEvent({ contract: "MockIDRX", event: "OffRampBurn" }, async () => {});
+// Mints and burns are kept as history only: counting them again would double
+// the cash that the Transfer events already account for.
+indexer.onEvent(
+  { contract: "MockIDRX", event: "PoolMint" },
+  async ({ event, context }) => {
+    const { chainId, block, params } = event;
+    const repayment = params.kind === 1n;
+    context.TokenEvent.set({
+      id: logId(chainId, block.number, event.logIndex),
+      chainId,
+      pool_id: poolId(chainId, params.pool),
+      kind: repayment ? "mint_repayment" : "mint_deposit",
+      amount: params.amount,
+      holder: undefined,
+      ref: params.ref,
+      loanId: repayment ? params.loanId : undefined,
+      blockNumber: BigInt(block.number),
+      timestamp: BigInt(block.timestamp),
+    });
+  },
+);
+
+indexer.onEvent(
+  { contract: "MockIDRX", event: "OffRampBurn" },
+  async ({ event, context }) => {
+    const { chainId, block, params } = event;
+    context.TokenEvent.set({
+      id: logId(chainId, block.number, event.logIndex),
+      chainId,
+      pool_id: poolId(chainId, params.pool),
+      kind: "burn",
+      amount: params.amount,
+      holder: lower(params.holder),
+      ref: params.ref,
+      loanId: undefined,
+      blockNumber: BigInt(block.number),
+      timestamp: BigInt(block.timestamp),
+    });
+  },
+);
+
+indexer.onEvent(
+  { contract: "MockIDRX", event: "RegistrySet" },
+  async ({ event, context }) => {
+    const { chainId, block } = event;
+    context.ConfigEvent.set({
+      id: logId(chainId, block.number, event.logIndex),
+      chainId,
+      contract: "MockIDRX",
+      name: "RegistrySet",
+      address: lower(event.params.registry),
+      timestamp: BigInt(block.timestamp),
+    });
+  },
+);

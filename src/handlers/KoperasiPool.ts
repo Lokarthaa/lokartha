@@ -1,5 +1,13 @@
 import { indexer } from "envio";
-import { getLoan, getPool, LIVE_STATUSES, savePool } from "../lib/state.ts";
+import {
+  getLoan,
+  getPool,
+  getWithdrawal,
+  LIVE_STATUSES,
+  lower,
+  savePool,
+  withdrawalId,
+} from "../lib/state.ts";
 
 // Loan statuses follow the contract's LoanStatus. ReverificationRequested and
 // TermsConfirmed do not change it on-chain, so they only fill fields.
@@ -386,16 +394,88 @@ indexer.onEvent(
   },
 );
 
-// Withdrawals are indexed in the governance and withdrawals task.
+// Withdrawals are emitted by the pool. Cash only moves with the Transfer on
+// execution, so the amounts here only maintain `pendingWithdrawals`.
 indexer.onEvent(
   { contract: "KoperasiPool", event: "WithdrawalRequested" },
-  async () => {},
+  async ({ event, context }) => {
+    const { chainId, srcAddress, params, block } = event;
+    const pool = await getPool(context, chainId, srcAddress, block);
+    context.Withdrawal.set({
+      id: withdrawalId(chainId, srcAddress, params.requestId),
+      chainId,
+      pool_id: pool.id,
+      requestId: params.requestId,
+      status: "requested",
+      amount: params.amount,
+      accountRef: params.accountRef,
+      executableAt: params.executableAt,
+      // The contract fixes the off-ramp registered at request time.
+      offRamp: pool.offRamp,
+      cancelledBy: undefined,
+      requestedAt: BigInt(block.timestamp),
+      updatedAt: BigInt(block.timestamp),
+    });
+    await savePool(
+      context,
+      { ...pool, pendingWithdrawals: pool.pendingWithdrawals + params.amount },
+      block.timestamp,
+    );
+  },
 );
+
 indexer.onEvent(
   { contract: "KoperasiPool", event: "WithdrawalExecuted" },
-  async () => {},
+  async ({ event, context }) => {
+    const { chainId, srcAddress, params, block } = event;
+    const pool = await getPool(context, chainId, srcAddress, block);
+    const withdrawal = await getWithdrawal(
+      context,
+      chainId,
+      srcAddress,
+      params.requestId,
+      block.timestamp,
+    );
+    context.Withdrawal.set({
+      ...withdrawal,
+      status: "executed",
+      amount: params.amount,
+      offRamp: lower(params.offRamp),
+      updatedAt: BigInt(block.timestamp),
+    });
+    await savePool(
+      context,
+      { ...pool, pendingWithdrawals: pool.pendingWithdrawals - params.amount },
+      block.timestamp,
+    );
+  },
 );
+
 indexer.onEvent(
   { contract: "KoperasiPool", event: "WithdrawalCancelled" },
-  async () => {},
+  async ({ event, context }) => {
+    const { chainId, srcAddress, params, block } = event;
+    const pool = await getPool(context, chainId, srcAddress, block);
+    const withdrawal = await getWithdrawal(
+      context,
+      chainId,
+      srcAddress,
+      params.requestId,
+      block.timestamp,
+    );
+    context.Withdrawal.set({
+      ...withdrawal,
+      status: "cancelled",
+      cancelledBy: lower(params.signer),
+      updatedAt: BigInt(block.timestamp),
+    });
+    await savePool(
+      context,
+      {
+        ...pool,
+        pendingWithdrawals: pool.pendingWithdrawals - withdrawal.amount,
+      },
+      block.timestamp,
+    );
+  },
 );

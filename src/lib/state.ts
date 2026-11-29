@@ -7,6 +7,7 @@ import type {
   Loan,
   Pool,
   PoolDailySnapshot,
+  Withdrawal,
 } from "envio";
 
 export type Context = EvmOnEventContext;
@@ -27,6 +28,11 @@ export const loanEntityId = (
   pool: string,
   loanId: string,
 ): string => `${chainId}-${lower(pool)}-${loanId}`;
+export const withdrawalId = (
+  chainId: number,
+  pool: string,
+  requestId: string,
+): string => `${chainId}-${lower(pool)}-${requestId}`;
 /** Id of a per-log row: unique per chain, independent of the transaction. */
 export const logId = (
   chainId: number,
@@ -171,3 +177,57 @@ export async function savePool(
   };
   context.PoolDailySnapshot.set(snapshot);
 }
+
+/** The withdrawal row; a placeholder when its request was not seen. */
+export async function getWithdrawal(
+  context: Context,
+  chainId: number,
+  pool: string,
+  requestId: string,
+  timestamp: number,
+): Promise<Withdrawal> {
+  return context.Withdrawal.getOrCreate({
+    id: withdrawalId(chainId, pool, requestId),
+    chainId,
+    pool_id: poolId(chainId, pool),
+    requestId,
+    status: "requested",
+    amount: 0n,
+    accountRef: "",
+    executableAt: 0n,
+    offRamp: undefined,
+    cancelledBy: undefined,
+    requestedAt: BigInt(timestamp),
+    updatedAt: BigInt(timestamp),
+  });
+}
+
+type GovernancePatch = {
+  maxLoanBps?: number;
+  paramsJson?: string;
+  offRamp?: string;
+  withdrawalAccountRef?: string;
+};
+
+/**
+ * Stores a governance setting on the governance row and, when the pool is
+ * known, on the pool. A setting seen before PoolCreated is copied then.
+ */
+export async function applyGovernanceSetting(
+  context: Context,
+  chainId: number,
+  governance: string,
+  patch: GovernancePatch,
+): Promise<void> {
+  const link = await getGovernance(context, chainId, governance);
+  context.Governance.set({ ...link, ...patch });
+  if (link.pool_id === "") return;
+  const pool = await context.Pool.get(link.pool_id);
+  if (pool) context.Pool.set({ ...pool, ...patch });
+}
+
+/** JSON with bigints written as decimal strings. */
+export const toJson = (value: unknown): string =>
+  JSON.stringify(value, (_key, v) =>
+    typeof v === "bigint" ? v.toString() : v,
+  );
