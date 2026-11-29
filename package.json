@@ -7,10 +7,12 @@
     "codegen": "bun run generate-config && envio codegen",
     "dev:local": "INDEXER_CHAINS=31337 bun run generate-config && envio dev",
     "typecheck": "tsc --noEmit -p tsconfig.json",
+    "verify:local": "bun scripts/verify-local.ts",
     "test": "INDEXER_CHAINS=31337,84532 bun run codegen && vitest run"
   },
   "dependencies": {
-    "envio": "3.17.1"
+    "envio": "3.17.1",
+    "viem": "~2.57"
   },
   "devDependencies": {
     "@types/node": "~22.20.5",
