@@ -1,5 +1,5 @@
-import { createApp } from "./app";
 import { loadConfig } from "./config";
+import { createApp } from "./create-app";
 
 function start(): void {
   let config: ReturnType<typeof loadConfig>;
