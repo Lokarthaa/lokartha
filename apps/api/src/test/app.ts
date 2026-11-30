@@ -57,6 +57,7 @@ export const testConfig: ApiConfig = {
     payroll: address,
     ideb: address,
   },
+  reclaim: null,
   corsOrigins: [],
   allowUnsafeDbLogin: false,
   allowSimClock: false,
