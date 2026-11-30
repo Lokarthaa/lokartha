@@ -1,4 +1,4 @@
-import { DevProofVerifier, IdebReport, ProofBinding } from "@lokartha/shared";
+import { IdebReport, ProofBinding } from "@lokartha/shared";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -29,7 +29,6 @@ export function proofRoutes(deps: {
   clock: Clock;
 }): Hono<AppEnv> {
   const { config, clock } = deps;
-  const verifier = new DevProofVerifier();
   // One limiter for both routes: proofs and uploads count against the same 30.
   const limiter = rateLimit({
     key: (c) => c.var.user.id,
@@ -72,7 +71,7 @@ export function proofRoutes(deps: {
         const body = await parseBody(c, ProofBody);
         const borrower = await borrowerOf(db, application);
         const result = await intakeProof(
-          { db, config, clock, verifier },
+          { db, config, clock },
           application,
           borrower,
           body,

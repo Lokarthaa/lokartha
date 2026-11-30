@@ -1,11 +1,14 @@
 import {
   addDays,
+  DevProofVerifier,
   type IdebReport,
   type ProofVerifier,
+  ReclaimProofVerifier,
   type SourceKind,
   type VerifiedSource,
 } from "@lokartha/shared";
 import { eq } from "drizzle-orm";
+import type { Address } from "viem";
 import type { ApplicationRow, BorrowerRow } from "../auth/guards";
 import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
@@ -17,8 +20,12 @@ import {
   idebReports,
   sourceData,
   sourceProofs,
+  VERIFIER_KIND_DEV,
+  VERIFIER_KIND_RECLAIM,
+  type VerifierKind,
 } from "../db/schema";
 import { ApiError } from "../errors";
+import { isRecord } from "../util/values";
 import { audit } from "./audit";
 import { requireActiveConsent } from "./consents";
 import { MONTHLY_PROOF_MONTHS, priorMonths } from "./months";
@@ -46,10 +53,9 @@ export interface IntakeDeps {
   db: Db;
   config: Pick<
     ApiConfig,
-    "devWitnesses" | "nullifierKey" | "fingerprintKey" | "columnKey"
+    "devWitnesses" | "reclaim" | "nullifierKey" | "fingerprintKey" | "columnKey"
   >;
   clock: Clock;
-  verifier: ProofVerifier;
   /** Verifier proof age limit in seconds; one day unless set. */
   maxAgeS?: number;
 }
@@ -113,8 +119,62 @@ function isFresh(
   }
 }
 
+/** The `claimData.provider` of every real Reclaim http proof; dev proofs name a `lokartha-dev/...` provider. */
+const RECLAIM_HTTP_PROVIDER = "http";
+
+interface SelectedVerifier {
+  verifier: ProofVerifier;
+  verifierKind: VerifierKind;
+  trusted: Record<SourceKind, Address[]>;
+}
+
+function isReclaimProof(proof: unknown): boolean {
+  return (
+    isRecord(proof) &&
+    isRecord(proof.claimData) &&
+    proof.claimData.provider === RECLAIM_HTTP_PROVIDER
+  );
+}
+
 /**
- * Verify, check and store one dev proof for the owner of `application`.
+ * The verifier for a proof and the witnesses it may be signed by: Reclaim http
+ * proofs go to the Reclaim verifier and its attestors (bank and QRIS only),
+ * everything else to the dev verifier and the dev witnesses. A Reclaim proof
+ * is refused when Reclaim is not configured.
+ */
+function selectVerifier(
+  config: IntakeDeps["config"],
+  proof: unknown,
+): SelectedVerifier {
+  if (!isReclaimProof(proof)) {
+    const dev = config.devWitnesses;
+    return {
+      verifier: new DevProofVerifier(),
+      verifierKind: VERIFIER_KIND_DEV,
+      trusted: {
+        bank: [dev.bank],
+        qris: [dev.qris],
+        payroll: [dev.payroll],
+        ideb: [dev.ideb],
+      },
+    };
+  }
+  const { reclaim } = config;
+  if (reclaim === null) throw new ApiError(422, "UNKNOWN_PROVIDER");
+  return {
+    verifier: new ReclaimProofVerifier({ providers: reclaim.providers }),
+    verifierKind: VERIFIER_KIND_RECLAIM,
+    trusted: {
+      bank: reclaim.attestors,
+      qris: reclaim.attestors,
+      payroll: [],
+      ideb: [],
+    },
+  };
+}
+
+/**
+ * Verify, check and store one proof (dev or Reclaim) for the owner of `application`.
  * Everything is written in one transaction: a rejected proof leaves nothing.
  */
 export async function intakeProof(
@@ -123,7 +183,7 @@ export async function intakeProof(
   borrower: IntakeBorrower,
   body: IntakeBody,
 ): Promise<IntakeResult> {
-  const { db, config, clock, verifier } = deps;
+  const { db, config, clock } = deps;
   const { applicationDate } = application;
   if (
     body.month !== undefined &&
@@ -133,18 +193,16 @@ export async function intakeProof(
   }
 
   const nowS = Math.floor(clock.nowMs() / 1000);
-  const trusted = config.devWitnesses;
+  const { verifier, verifierKind, trusted } = selectVerifier(
+    config,
+    body.proof,
+  );
   const result = await verifier.verify(body.proof, {
     applicationRef: application.applicationRef,
     applicantRef: borrower.applicantRef,
     nowS,
     maxAgeS: deps.maxAgeS ?? DEFAULT_MAX_AGE_S,
-    trustedWitnesses: {
-      bank: [trusted.bank],
-      qris: [trusted.qris],
-      payroll: [trusted.payroll],
-      ideb: [trusted.ideb],
-    },
+    trustedWitnesses: trusted,
     month: body.month,
   });
   if (!result.ok) throw new ApiError(422, result.reason);
@@ -183,6 +241,7 @@ export async function intakeProof(
           claimIdentifier: result.claimIdentifier,
           nullifier: hmacHex(config.nullifierKey, result.claimIdentifier),
           witness: result.witness,
+          verifierKind,
           proofTimestamp: new Date(result.timestampS * 1000),
         })
         .returning({ id: sourceProofs.id });

@@ -1,11 +1,17 @@
+import { readFileSync } from "node:fs";
 import {
   type BankStatement,
+  canonicalJson,
+  claimIdentifier,
   type DevProof,
   type PersonaData,
+  type ReclaimProof,
   type SourceKind,
+  serializeClaim,
   signDevProof,
 } from "@lokartha/shared";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import type { ReclaimConfig } from "../config";
 import { TEST_NOW_S } from "./auth";
 
 /** One dev witness key per source kind; vitest loads this module once per file. */
@@ -96,5 +102,108 @@ export function statementOfMonth(
     transactions: statement.transactions.filter((tx) =>
       tx.date.startsWith(`${month}-`),
     ),
+  };
+}
+
+/** The Reclaim attestor of the real bank proof fixture. */
+export const REAL_RECLAIM_ATTESTOR =
+  "0x244897572368eadf65bfbc5aec98d8e5443a9072";
+export const REAL_RECLAIM_BINDING: ProofBinding = {
+  applicationRef: "test-app-0001",
+  applicantRef: "test-applicant-0001",
+};
+/** When the attestor signed the real proof: 2026-11-30T02:00:18Z. */
+export const REAL_RECLAIM_TIMESTAMP_S = 1_796_004_018;
+
+/** A real Reclaim bank statement proof (fictional demo data), bound to `REAL_RECLAIM_BINDING`. */
+export function realReclaimProof(): ReclaimProof {
+  return JSON.parse(
+    readFileSync(
+      new URL(
+        "../../../../packages/shared/src/proofs/__fixtures__/reclaim-bank-statement.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  ) as ReclaimProof;
+}
+
+/** An attestor key for synthetic Reclaim proofs; vitest loads this module once per file. */
+export const RECLAIM_ATTESTOR_KEY = generatePrivateKey();
+
+const RECLAIM_ORIGIN = "https://lokartha-iota.vercel.app";
+const RECLAIM_HASHES = {
+  bank: "0x3250bbeee2f18dbffed056f967e4ed45ac42395d716169c008dc6f2ff4a3b8d4",
+  qris: `0x${"11".repeat(32)}`,
+} as const;
+const RECLAIM_PATHS = {
+  bank: "/bank/api/statement",
+  qris: "/qris/api/settlements",
+} as const;
+
+/**
+ * The Reclaim config that trusts the real attestor and `RECLAIM_ATTESTOR_KEY`
+ * for bank and QRIS proofs at the demo sources.
+ */
+export const RECLAIM_CONFIG: ReclaimConfig = {
+  attestors: [
+    REAL_RECLAIM_ATTESTOR,
+    privateKeyToAccount(RECLAIM_ATTESTOR_KEY).address,
+  ],
+  providers: {
+    bank: {
+      providerHashes: [RECLAIM_HASHES.bank],
+      url: `${RECLAIM_ORIGIN}${RECLAIM_PATHS.bank}`,
+    },
+    qris: {
+      providerHashes: [RECLAIM_HASHES.qris],
+      url: `${RECLAIM_ORIGIN}${RECLAIM_PATHS.qris}`,
+    },
+  },
+};
+
+/**
+ * A Reclaim-shaped proof (`provider: "http"`, refs and provider hash in the
+ * signed context) of `persona`'s bank or QRIS data, signed by an attestor key.
+ */
+export async function signReclaimProof(
+  persona: PersonaData,
+  kind: "bank" | "qris",
+  binding: ProofBinding,
+  opts: ProofOptions = {},
+): Promise<ReclaimProof> {
+  const attestor = privateKeyToAccount(opts.key ?? RECLAIM_ATTESTOR_KEY);
+  const owner = privateKeyToAccount(generatePrivateKey()).address;
+  const timestampS = opts.timestampS ?? TEST_NOW_S - 60;
+  const data = canonicalJson(opts.payload ?? payloadOf(persona, kind));
+  const path = `${RECLAIM_ORIGIN}${RECLAIM_PATHS[kind]}`;
+  const parameters = canonicalJson({
+    url: opts.month ? `${path}?month=${opts.month}` : path,
+    method: "GET",
+  });
+  const context = canonicalJson({
+    ...binding,
+    extractedParameters: { data },
+    providerHash: RECLAIM_HASHES[kind],
+    reclaimSessionId: "session-1",
+  });
+  const identifier = claimIdentifier("http", parameters, context);
+  const signature = await attestor.signMessage({
+    message: serializeClaim({ identifier, owner, timestampS, epoch: 1 }),
+  });
+  return {
+    identifier,
+    claimData: {
+      provider: "http",
+      parameters,
+      owner,
+      timestampS,
+      context,
+      identifier,
+      epoch: 1,
+    },
+    signatures: [signature],
+    witnesses: [{ id: attestor.address, url: "https://attestor.invalid/x" }],
+    extractedParameterValues: { data },
   };
 }
