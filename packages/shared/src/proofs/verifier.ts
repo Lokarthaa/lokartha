@@ -80,7 +80,7 @@ export interface ProofVerifier {
   verify(proof: unknown, expect: ProofExpectation): Promise<VerifyResult>;
 }
 
-const reject = (reason: ProofRejectReason): VerifyResult => ({
+export const reject = (reason: ProofRejectReason): VerifyResult => ({
   ok: false,
   reason,
 });
@@ -95,7 +95,7 @@ const ContextMessage = z.object({
 });
 const ClaimParameters = z.object({ url: z.string() });
 
-interface ParsedClaim {
+export interface ParsedClaim {
   applicationRef: string;
   applicantRef: string;
   data: string;
@@ -103,7 +103,7 @@ interface ParsedClaim {
   month: string | null;
 }
 
-function parseJson(text: string): unknown {
+export function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
@@ -111,7 +111,7 @@ function parseJson(text: string): unknown {
   }
 }
 
-function queryMonth(url: string): string | null | undefined {
+export function queryMonth(url: string): string | null | undefined {
   try {
     const months = new URL(url).searchParams.getAll("month");
     if (months.length > 1) return undefined;
@@ -142,7 +142,7 @@ function kindOf(provider: string): SourceKind | undefined {
   return kinds.find((kind) => PROVIDERS[kind] === provider);
 }
 
-const sameAddress = (a: string, b: string): boolean =>
+export const sameAddress = (a: string, b: string): boolean =>
   a.toLowerCase() === b.toLowerCase();
 
 function sameBinding(expected: string, actual: string): boolean {
@@ -158,7 +158,7 @@ function sameMonth(
   return MONTH.test(expected) && expected === actual;
 }
 
-async function recoverSigner(
+export async function recoverSigner(
   claim: Parameters<typeof serializeClaim>[0],
   signature: Hex,
 ): Promise<Address | undefined> {
@@ -242,6 +242,77 @@ function accountFingerprintOf(source: VerifiedSource): string | null {
   return source.kind === "bank" ? source.data.accountFingerprint : null;
 }
 
+export function isTrustedWitness(
+  expect: ProofExpectation,
+  kind: SourceKind,
+  signer: Address,
+): boolean {
+  const configured = expect.trustedWitnesses?.[kind];
+  const trusted = Array.isArray(configured) ? configured : [];
+  return trusted.some((a) => sameAddress(a, signer));
+}
+
+/** Whether a month query may appear on this kind's url: per-month bank and QRIS proofs only. */
+export const allowsMonth = (kind: SourceKind): boolean =>
+  kind === "bank" || kind === "qris";
+
+/**
+ * The checks every verifier runs once the claim is authentic and the signer is
+ * trusted: binding and month, freshness, payload shape, completeness, result.
+ * In order: WRONG_APPLICATION, WRONG_APPLICANT, STALE, FUTURE_TIMESTAMP,
+ * MALFORMED_DATA, INCOMPLETE.
+ */
+export function finishVerification(args: {
+  kind: SourceKind;
+  claim: ParsedClaim;
+  expect: ProofExpectation;
+  signer: Address;
+  claimIdentifier: Hex;
+  timestampS: number;
+}): VerifyResult {
+  const { kind, claim, expect, signer, timestampS } = args;
+  if (
+    !sameBinding(expect.applicationRef, claim.applicationRef) ||
+    !sameMonth(expect.month, claim.month)
+  ) {
+    return reject("WRONG_APPLICATION");
+  }
+  if (!sameBinding(expect.applicantRef, claim.applicantRef)) {
+    return reject("WRONG_APPLICANT");
+  }
+
+  const maxAgeS = expect.maxAgeS ?? DEFAULT_MAX_AGE_S;
+  // Fail closed on a clock or age limit that cannot be trusted.
+  if (
+    !Number.isSafeInteger(expect.nowS) ||
+    !Number.isFinite(maxAgeS) ||
+    maxAgeS <= 0 ||
+    expect.nowS - timestampS > maxAgeS
+  ) {
+    return reject("STALE");
+  }
+  if (timestampS - expect.nowS > MAX_FUTURE_SKEW_S) {
+    return reject("FUTURE_TIMESTAMP");
+  }
+
+  const source = parseSource(kind, claim.data);
+  if (source === null) return reject("MALFORMED_DATA");
+  if (claim.month !== null && !datesInMonth(source, claim.month)) {
+    return reject("MALFORMED_DATA");
+  }
+  if (!isComplete(source, claim.month)) return reject("INCOMPLETE");
+
+  return {
+    ok: true,
+    source,
+    claimIdentifier: args.claimIdentifier,
+    accountFingerprint: accountFingerprintOf(source),
+    month: claim.month,
+    witness: signer,
+    timestampS,
+  };
+}
+
 /** Verifies dev proofs signed by demo-source witness keys. Pure: no I/O, never throws. */
 export class DevProofVerifier implements ProofVerifier {
   async verify(
@@ -262,7 +333,7 @@ export class DevProofVerifier implements ProofVerifier {
     const kind = kindOf(claimData.provider);
     if (kind === undefined) return reject("UNKNOWN_PROVIDER");
     // A month applies to per-month bank and QRIS proofs only.
-    if (claim.month !== null && kind !== "bank" && kind !== "qris") {
+    if (claim.month !== null && !allowsMonth(kind)) {
       return reject("MALFORMED");
     }
 
@@ -295,52 +366,17 @@ export class DevProofVerifier implements ProofVerifier {
     ) {
       return reject("BAD_SIGNATURE");
     }
-    const configured = expect.trustedWitnesses?.[kind];
-    const trusted = Array.isArray(configured) ? configured : [];
-    if (!trusted.some((a) => sameAddress(a, signer))) {
+    if (!isTrustedWitness(expect, kind, signer)) {
       return reject("UNTRUSTED_WITNESS");
     }
 
-    if (
-      !sameBinding(expect.applicationRef, claim.applicationRef) ||
-      !sameMonth(expect.month, claim.month)
-    ) {
-      return reject("WRONG_APPLICATION");
-    }
-    if (!sameBinding(expect.applicantRef, claim.applicantRef)) {
-      return reject("WRONG_APPLICANT");
-    }
-
-    const { timestampS } = claimData;
-    const maxAgeS = expect.maxAgeS ?? DEFAULT_MAX_AGE_S;
-    // Fail closed on a clock or age limit that cannot be trusted.
-    if (
-      !Number.isSafeInteger(expect.nowS) ||
-      !Number.isFinite(maxAgeS) ||
-      maxAgeS <= 0 ||
-      expect.nowS - timestampS > maxAgeS
-    ) {
-      return reject("STALE");
-    }
-    if (timestampS - expect.nowS > MAX_FUTURE_SKEW_S) {
-      return reject("FUTURE_TIMESTAMP");
-    }
-
-    const source = parseSource(kind, claim.data);
-    if (source === null) return reject("MALFORMED_DATA");
-    if (claim.month !== null && !datesInMonth(source, claim.month)) {
-      return reject("MALFORMED_DATA");
-    }
-    if (!isComplete(source, claim.month)) return reject("INCOMPLETE");
-
-    return {
-      ok: true,
-      source,
+    return finishVerification({
+      kind,
+      claim,
+      expect,
+      signer,
       claimIdentifier: claimData.identifier,
-      accountFingerprint: accountFingerprintOf(source),
-      month: claim.month,
-      witness: signer,
-      timestampS,
-    };
+      timestampS: claimData.timestampS,
+    });
   }
 }
