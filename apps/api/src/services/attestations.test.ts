@@ -1,4 +1,6 @@
 import type { VerifiedSource } from "@lokartha/shared";
+import { verifyTypedData } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { hmacHex } from "../crypto";
 import { attestations, relayerJobs } from "../db/schema";
@@ -8,6 +10,7 @@ import { seedApplication } from "../test/seed";
 import {
   attestationFresh,
   attestationPeriodEnd,
+  attestationVerifierKind,
   enqueueAttestation,
   REGISTRY_MAX_PERIOD_AGE_S,
 } from "./attestations";
@@ -74,6 +77,26 @@ describe("attestationFresh", () => {
   });
 });
 
+describe("attestationVerifierKind", () => {
+  const dev = { verifierKind: 0 as const };
+  const reclaim = { verifierKind: 1 as const };
+
+  it("is Reclaim only when every proof is", () => {
+    expect(attestationVerifierKind([reclaim, reclaim])).toBe(1);
+    expect(attestationVerifierKind([reclaim])).toBe(1);
+  });
+
+  it("is dev when any proof is dev, whatever the order", () => {
+    expect(attestationVerifierKind([dev, reclaim])).toBe(0);
+    expect(attestationVerifierKind([reclaim, dev, reclaim])).toBe(0);
+    expect(attestationVerifierKind([dev])).toBe(0);
+  });
+
+  it("is dev when no proof stands behind it", () => {
+    expect(attestationVerifierKind([])).toBe(0);
+  });
+});
+
 describe("enqueueAttestation", () => {
   let t: TestDb;
   beforeAll(async () => {
@@ -93,6 +116,7 @@ describe("enqueueAttestation", () => {
     application: { id: applicationId, applicationRef: "ref-0123456789" },
     kind: "bank" as const,
     claimIdentifiers: ["0xb", "0xa"],
+    verifierKind: 0 as 0 | 1,
     periodEnd: NOV_1,
     nowS: NOV_1 + 3_600,
     ...over,
@@ -162,5 +186,80 @@ describe("enqueueAttestation", () => {
     );
     const [row] = await t.db.select().from(attestations);
     expect(row?.periodEnd).toBe(NOV_1 + 60 - 300);
+  });
+
+  describe("verifier kind", () => {
+    const REGISTRY_DOMAIN = {
+      name: "Lokartha Attestation Registry",
+      version: "1",
+      chainId: testConfig.chain.chainId,
+      verifyingContract: testConfig.chain.deployments.attestationRegistry,
+    } as const;
+
+    async function queuedMessage() {
+      const [job] = await t.db.select().from(relayerJobs);
+      if (!job) throw new Error("no job queued");
+      const [message, signature] = job.args as [
+        {
+          applicationRef: `0x${string}`;
+          commitment: `0x${string}`;
+          periodEnd: string;
+          nullifier: `0x${string}`;
+          verifierKind: number;
+          deadline: string;
+        },
+        `0x${string}`,
+      ];
+      return { message, signature };
+    }
+
+    it.each([0, 1] as const)(
+      "queues and signs verifier kind %i",
+      async (verifierKind) => {
+        const { applicationId } = await seedApplication(t.db);
+        await enqueueAttestation(
+          t.db,
+          testConfig,
+          input(applicationId, { verifierKind }),
+        );
+        const { message, signature } = await queuedMessage();
+        expect(message.verifierKind).toBe(verifierKind);
+        const valid = await verifyTypedData({
+          address: privateKeyToAccount(testConfig.chain.keys.attestor).address,
+          domain: REGISTRY_DOMAIN,
+          types: {
+            Attestation: [
+              { name: "applicationRef", type: "bytes32" },
+              { name: "commitment", type: "bytes32" },
+              { name: "periodEnd", type: "uint64" },
+              { name: "nullifier", type: "bytes32" },
+              { name: "verifierKind", type: "uint8" },
+              { name: "deadline", type: "uint256" },
+            ],
+          },
+          primaryType: "Attestation",
+          message: {
+            ...message,
+            periodEnd: BigInt(message.periodEnd),
+            deadline: BigInt(message.deadline),
+          },
+          signature,
+        });
+        expect(valid).toBe(true);
+      },
+    );
+
+    it("keeps the nullifier the same whatever the verifier kind", async () => {
+      const { applicationId } = await seedApplication(t.db);
+      await enqueueAttestation(
+        t.db,
+        testConfig,
+        input(applicationId, { verifierKind: 1 }),
+      );
+      const [row] = await t.db.select().from(attestations);
+      expect(row?.nullifier).toBe(
+        `0x${hmacHex(testConfig.nullifierKey, "attest:bank:0xa,0xb")}`,
+      );
+    });
   });
 });

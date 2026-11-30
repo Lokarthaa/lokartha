@@ -29,6 +29,7 @@ import {
   type AttestedKind,
   attestationFresh,
   attestationPeriodEnd,
+  attestationVerifierKind,
   enqueueAttestation,
 } from "./attestations";
 import { audit } from "./audit";
@@ -85,6 +86,7 @@ async function loadEvidence(
     .select({
       kind: sourceProofs.kind,
       claimIdentifier: sourceProofs.claimIdentifier,
+      verifierKind: sourceProofs.verifierKind,
       month: sourceProofs.month,
       proofTimestamp: sourceProofs.proofTimestamp,
       payloadEnc: sourceData.payloadEnc,
@@ -107,6 +109,7 @@ async function loadEvidence(
   for (const row of rows) {
     const common = {
       claimIdentifier: row.claimIdentifier,
+      verifierKind: row.verifierKind,
       month: row.month,
       timestampS: Math.floor(row.proofTimestamp.getTime() / 1000),
     };
@@ -295,6 +298,7 @@ export async function extractFeatures(
         application,
         kind,
         claimIdentifiers: used.map((p) => p.claimIdentifier),
+        verifierKind: attestationVerifierKind(used),
         periodEnd: periodEnd as number,
         nowS,
       });

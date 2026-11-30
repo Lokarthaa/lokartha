@@ -11,6 +11,9 @@ import {
   applications,
   attestations,
   relayerJobs,
+  VERIFIER_KIND_DEV,
+  VERIFIER_KIND_RECLAIM,
+  type VerifierKind,
 } from "../db/schema";
 import type { JobHandler } from "../relayer/handlers";
 import { enqueue, type JobRow } from "../relayer/jobs";
@@ -22,8 +25,6 @@ export type AttestedKind = (typeof ATTESTED_KINDS)[number];
 const SECONDS_PER_DAY = 86_400;
 /** How long the signed attestation may wait to be sent. */
 export const ATTESTATION_TTL_S = 3_600;
-/** `verifierKind` 0: the dev witness. */
-const VERIFIER_KIND_DEV = 0;
 
 /** The EIP-712 domain name and version of the registry, as the contract defines them. */
 const DOMAIN = { name: "Lokartha Attestation Registry", version: "1" } as const;
@@ -95,11 +96,27 @@ export function attestationFresh(periodEnd: number, nowS: number): boolean {
   return nowS - periodEnd <= REGISTRY_MAX_PERIOD_AGE_S - FRESHNESS_MARGIN_S;
 }
 
+/**
+ * The registry's `verifierKind` of an attestation over `proofs`: Reclaim only
+ * when every proof behind it was verified as Reclaim, dev otherwise. The lowest
+ * assurance among the proofs wins, so a dev proof is never attested as Reclaim.
+ */
+export function attestationVerifierKind(
+  proofs: readonly { verifierKind: VerifierKind }[],
+): VerifierKind {
+  const allReclaim =
+    proofs.length > 0 &&
+    proofs.every((proof) => proof.verifierKind === VERIFIER_KIND_RECLAIM);
+  return allReclaim ? VERIFIER_KIND_RECLAIM : VERIFIER_KIND_DEV;
+}
+
 export interface NewAttestation {
   application: { id: string; applicationRef: string };
   kind: AttestedKind;
   /** The claim identifiers of the proofs the assembled evidence was built from. */
   claimIdentifiers: string[];
+  /** The registry's `verifierKind`: see `attestationVerifierKind`. */
+  verifierKind: VerifierKind;
   periodEnd: number;
   nowS: number;
 }
@@ -108,6 +125,7 @@ interface SignedRecord {
   application: { id: string; applicationRef: string };
   nullifier: Hex;
   commitment: Hex;
+  verifierKind: VerifierKind;
   periodEnd: number;
   nowS: number;
   idempotencyKey: string;
@@ -126,7 +144,7 @@ async function queueRecord(
     commitment: record.commitment,
     periodEnd: BigInt(record.periodEnd),
     nullifier: record.nullifier,
-    verifierKind: VERIFIER_KIND_DEV,
+    verifierKind: record.verifierKind,
     deadline: BigInt(record.nowS + ATTESTATION_TTL_S),
   };
   const signature = await privateKeyToAccount(
@@ -214,6 +232,7 @@ export async function enqueueAttestation(
       application,
       nullifier,
       commitment: existing.commitment as Hex,
+      verifierKind: input.verifierKind,
       periodEnd,
       nowS,
       idempotencyKey: `${baseKey}:${attempts}`,
@@ -231,6 +250,7 @@ export async function enqueueAttestation(
     application,
     nullifier,
     commitment,
+    verifierKind: input.verifierKind,
     periodEnd,
     nowS,
     idempotencyKey: baseKey,

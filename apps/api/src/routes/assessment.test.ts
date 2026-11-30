@@ -45,13 +45,15 @@ import { testDb } from "../test/db";
 import {
   DEV_WITNESSES,
   type ProofOptions,
+  RECLAIM_CONFIG,
   signProof,
+  signReclaimProof,
   statementOfMonth,
 } from "../test/proofs";
 
 let t: TestApp;
 beforeAll(async () => {
-  t = await testApp({ devWitnesses: DEV_WITNESSES });
+  t = await testApp({ devWitnesses: DEV_WITNESSES, reclaim: RECLAIM_CONFIG });
 });
 afterAll(async () => {
   await t.close();
@@ -155,22 +157,21 @@ async function enroll(
   return { did, borrower, application };
 }
 
-/** Submit one proof; fails the test setup unless it is accepted. */
+/** Submit one proof, a dev one unless `reclaim`; fails the test setup unless it is accepted. */
 async function prove(
   enrolled: Enrolled,
   persona: PersonaData,
   kind: SourceKind,
-  opts: ProofOptions = {},
+  opts: ProofOptions & { reclaim?: boolean } = {},
 ): Promise<void> {
-  const proof = await signProof(
-    persona,
-    kind,
-    {
-      applicationRef: enrolled.application.applicationRef,
-      applicantRef: enrolled.borrower.applicantRef,
-    },
-    opts,
-  );
+  const binding = {
+    applicationRef: enrolled.application.applicationRef,
+    applicantRef: enrolled.borrower.applicantRef,
+  };
+  const proof =
+    opts.reclaim && (kind === "bank" || kind === "qris")
+      ? await signReclaimProof(persona, kind, binding, opts)
+      : await signProof(persona, kind, binding, opts);
   const response = await t.call(
     enrolled.did,
     "POST",
@@ -633,6 +634,61 @@ describe("POST /applications/:id/features, attestation freshness", () => {
     expect((await features(enrolled)).status).toBe(201);
     const rows = await t.db.select().from(attestations);
     expect(rows.map((row) => row.kind).sort()).toEqual(["bank", "payroll"]);
+  });
+});
+
+describe("POST /applications/:id/features, attestation verifier kind", () => {
+  /** The `verifierKind` each queued record job carries, by evidence kind. */
+  async function queuedKinds(): Promise<Record<string, number>> {
+    const rows = await t.db
+      .select({ kind: attestations.kind, args: relayerJobs.args })
+      .from(attestations)
+      .innerJoin(relayerJobs, eq(relayerJobs.id, attestations.relayerJobId));
+    return Object.fromEntries(
+      rows.map((row) => [
+        row.kind,
+        (row.args as [{ verifierKind: number }])[0].verifierKind,
+      ]),
+    );
+  }
+
+  it("attests dev evidence as kind 0", async () => {
+    const enrolled = await enroll(await koperasi(), WARUNG);
+    await prove(enrolled, lancar, "bank");
+    await prove(enrolled, lancar, "qris");
+    expect((await features(enrolled)).status).toBe(201);
+    expect(await queuedKinds()).toEqual({ bank: 0, qris: 0 });
+  });
+
+  it("attests evidence that is all Reclaim as kind 1", async () => {
+    const enrolled = await enroll(await koperasi(), WARUNG);
+    await prove(enrolled, lancar, "bank", { reclaim: true });
+    await prove(enrolled, lancar, "qris", { reclaim: true });
+    expect((await features(enrolled)).status).toBe(201);
+    expect(await queuedKinds()).toEqual({ bank: 1, qris: 1 });
+  });
+
+  it("attests each kind of evidence on its own proofs", async () => {
+    const enrolled = await enroll(await koperasi(), WARUNG);
+    await prove(enrolled, lancar, "bank", { reclaim: true });
+    await prove(enrolled, lancar, "qris");
+    expect((await features(enrolled)).status).toBe(201);
+    expect(await queuedKinds()).toEqual({ bank: 1, qris: 0 });
+  });
+
+  it("attests evidence of Reclaim and dev proofs mixed as kind 0", async () => {
+    const enrolled = await enroll(await koperasi(), WARUNG);
+    const months = ["2026-08", "2026-09", "2026-10"];
+    for (const month of months) {
+      await prove(enrolled, lancar, "bank", {
+        month,
+        payload: statementOfMonth(lancar.statement, month),
+        reclaim: month !== "2026-08",
+      });
+    }
+    await prove(enrolled, lancar, "qris", { reclaim: true });
+    expect((await features(enrolled)).status).toBe(201);
+    expect(await queuedKinds()).toEqual({ bank: 0, qris: 1 });
   });
 });
 

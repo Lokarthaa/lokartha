@@ -5,6 +5,7 @@ import {
   type PayrollSlips,
   type QrisSettlements,
 } from "@lokartha/shared";
+import type { VerifierKind } from "../db/schema";
 import { MONTHLY_PROOF_MONTHS, priorMonths } from "./months";
 
 /** The stored data of one verified proof. */
@@ -15,6 +16,8 @@ export interface Evidence<T> {
   timestampS: number;
   /** The proof's claim identifier: the attestation names the proofs it covers by it. */
   claimIdentifier: string;
+  /** Which verifier accepted the proof; an attestation is only as strong as the weakest proof behind it. */
+  verifierKind: VerifierKind;
   data: T;
 }
 

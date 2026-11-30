@@ -28,6 +28,7 @@ const monthly = (
   month,
   timestampS,
   claimIdentifier: `claim-${month}-${timestampS}`,
+  verifierKind: 0,
   data: statementOfMonth(statement, month),
 });
 const full = (
@@ -37,6 +38,7 @@ const full = (
   month: null,
   timestampS,
   claimIdentifier: `claim-full-${timestampS}`,
+  verifierKind: 0,
   data,
 });
 
@@ -127,12 +129,14 @@ describe("assembleBankStatement", () => {
           month: "2026-09",
           timestampS: 1,
           claimIdentifier: "c1quiet",
+          verifierKind: 0,
           data: quiet,
         },
         {
           month: "2026-10",
           timestampS: 1,
           claimIdentifier: "c1afterQuiet",
+          verifierKind: 0,
           data: afterQuiet,
         },
       ],
@@ -254,6 +258,7 @@ const qrisMonth = (month: string, timestampS = 1_000): VerifiedQrisPayload => ({
   month,
   timestampS,
   claimIdentifier: `claim-qris-${month}-${timestampS}`,
+  verifierKind: 0,
   data: {
     ...QRIS,
     settlements: QRIS.settlements.filter((s) => s.date.startsWith(`${month}-`)),
@@ -281,11 +286,18 @@ describe("assembleQris", () => {
     expect(
       qrisData(
         [
-          { month: null, timestampS: 1, claimIdentifier: "c1QRIS", data: QRIS },
+          {
+            month: null,
+            timestampS: 1,
+            claimIdentifier: "c1QRIS",
+            verifierKind: 0,
+            data: QRIS,
+          },
           {
             month: null,
             timestampS: 2,
             claimIdentifier: "c2newer",
+            verifierKind: 0,
             data: newer,
           },
         ],
@@ -357,11 +369,18 @@ describe("newestPayroll", () => {
     const newer = { ...payroll, employerName: "NEWER" };
     expect(
       payrollData([
-        { month: null, timestampS: 5, claimIdentifier: "c5newer", data: newer },
+        {
+          month: null,
+          timestampS: 5,
+          claimIdentifier: "c5newer",
+          verifierKind: 0,
+          data: newer,
+        },
         {
           month: null,
           timestampS: 1,
           claimIdentifier: "c1payroll",
+          verifierKind: 0,
           data: payroll,
         },
       ]),
@@ -401,12 +420,14 @@ describe("the proofs an assembly reports as used", () => {
       month: null,
       timestampS: 1,
       claimIdentifier: "p1",
+      verifierKind: 0 as const,
       data: payroll,
     };
     const newer = {
       month: null,
       timestampS: 2,
       claimIdentifier: "p2",
+      verifierKind: 0 as const,
       data: payroll,
     };
     expect(newestPayroll([older, newer])?.used).toEqual([newer]);
