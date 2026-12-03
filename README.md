@@ -31,7 +31,7 @@ Run from the repository root with `bun run <script>`.
 
 | Script                   | Description                                                                             |
 | ------------------------ | --------------------------------------------------------------------------------------- |
-| `dev`                    | Next.js app (UI and the API under `/api`) on http://localhost:3001                      |
+| `dev`                    | Next.js app (UI and the API under `/api`) on http://localhost:3000                      |
 | `dev:local`              | Same, pointed at a local anvil node and `contracts/deployments/31337.json`              |
 | `relayer`                | The relayer worker that sends queued contract calls; run it next to `dev`               |
 | `db:generate`            | Generate a migration into `supabase/migrations` from `packages/server/src/db/schema.ts` |

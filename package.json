@@ -27,7 +27,7 @@
     "demo-sources:dev": "bun run --filter @lokartha/demo-sources dev",
     "dev": "bun run --filter @lokartha/web dev",
     "dev:apps": "bun run dev & bun run demo-sources:dev & wait",
-    "tunnel": "ngrok http 3001",
+    "tunnel": "ngrok http 3000",
     "demo:seed": "bun packages/server/src/scripts/seed-demo.ts",
     "indexer:dev": "bun run --filter @lokartha/indexer dev",
     "abi:export": "bun contracts/scripts/export-abi.ts",
