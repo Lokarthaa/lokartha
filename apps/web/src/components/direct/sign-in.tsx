@@ -5,12 +5,18 @@ import { useEffect, useState } from "react";
 import { readCarried } from "@/lib/landing";
 import { formatRupiah } from "@/lib/loan";
 
-/** Everyone signs in with Google only, nothing else to choose (docs/DESIGN.md 18.1). */
+/** Borrowers and buyers sign in without a wallet; lenders may also use their own wallet. */
 export const LOGIN_METHODS = {
-  borrower: ["google"],
-  lender: ["google"],
-  buyer: ["google"],
+  borrower: ["google", "email", "sms"],
+  lender: ["wallet", "google", "email", "sms"],
+  buyer: ["google", "email", "sms"],
 } as const;
+
+const HINT: Record<keyof typeof LOGIN_METHODS, string> = {
+  borrower: "Pakai akun Google, email, atau nomor HP. Tidak perlu kata sandi.",
+  lender: "Pakai wallet-mu, atau akun Google, email, atau nomor HP.",
+  buyer: "Pakai akun Google, email, atau nomor HP. Tidak perlu kata sandi.",
+};
 
 /** A short line above the button, only where there is something real to say. */
 const CONTEXT: Record<keyof typeof LOGIN_METHODS, string | null> = {
@@ -51,7 +57,7 @@ export function SignIn({ side }: { side: keyof typeof LOGIN_METHODS }) {
     <section className="masuk">
       <div className="masuk-isi">
         <h1>Masuk</h1>
-        <p className="muted">Pakai akun Google-mu.</p>
+        <p className="muted">{HINT[side]}</p>
         {context ? <p>{context}</p> : null}
         {carried ? (
           <p>
@@ -71,10 +77,10 @@ export function SignIn({ side }: { side: keyof typeof LOGIN_METHODS }) {
           disabled={phase === "opening"}
         >
           {phase === "opening"
-            ? "Membuka Google"
+            ? "Membuka halaman masuk"
             : phase === "failed"
               ? "Coba lagi"
-              : "Masuk dengan Google"}
+              : "Masuk"}
         </button>
       </div>
     </section>
