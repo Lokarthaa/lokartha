@@ -45,6 +45,8 @@ contract MockIDRXTest is Test {
     event RegistrySet(address indexed registry);
     event PoolMint(address indexed pool, uint256 amount, MintKind kind, bytes32 indexed ref, bytes32 loanId);
     event OffRampBurn(address indexed pool, address indexed holder, uint256 amount, bytes32 indexed ref);
+    event WalletMint(address indexed to, uint256 amount, bytes32 indexed ref);
+    event Redeemed(address indexed holder, uint256 amount, bytes32 indexed redemptionId);
 
     function setUp() public {
         token = new MockIDRX(deployer);
@@ -323,5 +325,90 @@ contract MockIDRXTest is Test {
         token.mintToPool(address(pool), 1000, MintKind.Deposit, REF_1, bytes32(0));
         vm.prank(address(pool));
         assertTrue(token.transfer(offRamp, 1000));
+    }
+
+    // --- wallet mint and redeem (level 1) ---
+
+    function test_mintToWallet_mintsAndEmits() public {
+        vm.expectEmit(true, true, false, true, address(token));
+        emit WalletMint(alice, 5000, REF_1);
+        vm.prank(bridge);
+        token.mintToWallet(alice, 5000, REF_1);
+        assertEq(token.balanceOf(alice), 5000);
+        assertEq(token.totalSupply(), 5000);
+        assertTrue(token.refUsed(REF_1));
+    }
+
+    function test_mintToWallet_onlyBridge() public {
+        vm.prank(alice);
+        vm.expectRevert(MockIDRX.NotBridge.selector);
+        token.mintToWallet(alice, 5000, REF_1);
+    }
+
+    function test_mintToWallet_refIsSingleUseAcrossAllMints() public {
+        vm.startPrank(bridge);
+        token.mintToWallet(alice, 100, REF_1);
+        vm.expectRevert(MockIDRX.RefAlreadyUsed.selector);
+        token.mintToWallet(bob, 100, REF_1);
+        vm.expectRevert(MockIDRX.RefAlreadyUsed.selector);
+        token.mintToPool(address(pool), 100, MintKind.Deposit, REF_1, bytes32(0));
+        vm.stopPrank();
+    }
+
+    function test_mintToWallet_rejectsAPool() public {
+        vm.prank(bridge);
+        vm.expectRevert(MockIDRX.PoolNotAWallet.selector);
+        token.mintToWallet(address(pool), 100, REF_1);
+    }
+
+    function test_mintToWallet_rejectsBeforeRegistry() public {
+        MockIDRX fresh = new MockIDRX(deployer);
+        vm.prank(bridge);
+        vm.expectRevert(MockIDRX.RegistryNotSet.selector);
+        fresh.mintToWallet(alice, 100, REF_1);
+    }
+
+    function test_redeem_burnsOwnTokensAndNumbersTheId() public {
+        vm.prank(bridge);
+        token.mintToWallet(alice, 1000, REF_1);
+
+        bytes32 first = keccak256(abi.encode(alice, uint256(0)));
+        vm.expectEmit(true, true, false, true, address(token));
+        emit Redeemed(alice, 300, first);
+        vm.prank(alice);
+        assertEq(token.redeem(300), first);
+
+        bytes32 second = keccak256(abi.encode(alice, uint256(1)));
+        vm.prank(alice);
+        assertEq(token.redeem(200), second);
+
+        assertEq(token.balanceOf(alice), 500);
+        assertEq(token.totalSupply(), 500);
+        assertEq(token.redemptions(alice), 2);
+        assertTrue(first != second);
+    }
+
+    function test_redeem_cannotBurnMoreThanOwned() public {
+        vm.prank(bridge);
+        token.mintToWallet(alice, 100, REF_1);
+        vm.prank(alice);
+        vm.expectRevert();
+        token.redeem(101);
+    }
+
+    function test_redeem_doesNotUseUpABridgeReference() public {
+        vm.prank(bridge);
+        token.mintToWallet(alice, 100, REF_1);
+        vm.prank(alice);
+        token.redeem(50);
+        // The bridge can still use any reference it likes: a holder cannot pick one.
+        vm.prank(bridge);
+        token.mintToWallet(bob, 100, REF_2);
+    }
+
+    function test_redeem_poolCannotRedeem() public {
+        vm.prank(address(pool));
+        vm.expectRevert(MockIDRX.PoolNotAWallet.selector);
+        token.redeem(1);
     }
 }

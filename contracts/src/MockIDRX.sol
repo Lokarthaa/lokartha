@@ -11,7 +11,9 @@ import {MintKind, Roles} from "./types/LokarthaTypes.sol";
 /// @notice Testnet stand-in for IDRX (2 decimals, 1 Rupiah = 100 units). Supply is created only
 ///         by the bridge, only into registered pools, and destroyed only from a pool's off-ramp
 ///         or fee-recipient balance.
-/// @dev Every bridge reference is single-use across deposits, repayments and burns. Transfers into
+/// @dev Besides pools, the bridge can mint to a user's wallet ({mintToWallet}) and a holder can burn their own
+///      tokens to cash out ({redeem}); both are for level 1 direct loans, which do not use a pool.
+///      Every bridge reference is single-use across deposits, repayments and burns. Transfers into
 ///      registered pools are blocked so balances can only reach a pool through {mintToPool}.
 contract MockIDRX is ERC20, ReentrancyGuard {
     /// @notice Address allowed to set the registry, once.
@@ -41,6 +43,8 @@ contract MockIDRX is ERC20, ReentrancyGuard {
     error InvalidBurnHolder();
     /// @notice Tokens cannot be transferred into a registered pool.
     error TransferToPoolNotAllowed();
+    /// @notice A pool cannot be the target or the source of a wallet mint or redemption.
+    error PoolNotAWallet();
 
     /// @notice The registry was set.
     /// @param registry The registry address.
@@ -58,6 +62,20 @@ contract MockIDRX is ERC20, ReentrancyGuard {
     /// @param amount Amount burned.
     /// @param ref Single-use bridge reference.
     event OffRampBurn(address indexed pool, address indexed holder, uint256 amount, bytes32 indexed ref);
+
+    /// @notice Tokens were minted into a user's wallet.
+    /// @param to Receiving wallet.
+    /// @param amount Amount minted.
+    /// @param ref Single-use bridge reference.
+    event WalletMint(address indexed to, uint256 amount, bytes32 indexed ref);
+    /// @notice A holder burned their own tokens to be paid out in Rupiah.
+    /// @param holder Address whose balance was burned.
+    /// @param amount Amount burned.
+    /// @param redemptionId Id the off-ramp pays against: a hash of the holder and their redemption count.
+    event Redeemed(address indexed holder, uint256 amount, bytes32 indexed redemptionId);
+
+    /// @notice How many times each holder redeemed; part of the next redemption id.
+    mapping(address holder => uint256) public redemptions;
 
     /// @param deployer_ Address allowed to call {setRegistry} once.
     constructor(address deployer_) ERC20("Mock IDRX", "mIDRX") {
@@ -110,6 +128,33 @@ contract MockIDRX is ERC20, ReentrancyGuard {
 
         _burn(holder, amount);
         emit OffRampBurn(pool, holder, amount, ref);
+    }
+
+    /// @notice Mints `amount` to a user's wallet. BRIDGE only. A top-up paid in Rupiah ends here.
+    /// @param to Wallet receiving the tokens; not a registered pool.
+    /// @param amount Amount to mint, in token units.
+    /// @param ref Single-use bridge reference.
+    function mintToWallet(address to, uint256 amount, bytes32 ref) external nonReentrant {
+        IPoolRegistry reg = _requireBridge();
+        if (reg.isPool(to)) revert PoolNotAWallet();
+        _useRef(ref);
+
+        _mint(to, amount);
+        emit WalletMint(to, amount, ref);
+    }
+
+    /// @notice Burns the caller's own tokens so the off-ramp pays out Rupiah. The caller cannot choose
+    ///         the id, so nobody can use up a reference the bridge is about to use.
+    /// @param amount Amount to burn, in token units.
+    /// @return redemptionId Id the off-ramp pays against.
+    function redeem(uint256 amount) external returns (bytes32 redemptionId) {
+        IPoolRegistry reg = registry;
+        if (address(reg) == address(0)) revert RegistryNotSet();
+        if (reg.isPool(msg.sender)) revert PoolNotAWallet();
+
+        redemptionId = keccak256(abi.encode(msg.sender, redemptions[msg.sender]++));
+        _burn(msg.sender, amount);
+        emit Redeemed(msg.sender, amount, redemptionId);
     }
 
     /// @inheritdoc ERC20
