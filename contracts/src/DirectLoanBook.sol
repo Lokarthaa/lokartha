@@ -1,0 +1,362 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.38;
+
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+import {IRoleRegistry} from "./interfaces/IRoleRegistry.sol";
+import {LoanMath} from "./libraries/LoanMath.sol";
+import {Limits, Roles} from "./types/LokarthaTypes.sol";
+
+/// @title DirectLoanBook
+/// @notice Level 1 direct loans (PRD 6.1): a borrower asks, many lenders fund part of it, the money is paid
+///         out when it is full, repayments are split between the lenders by share, and a loan more than 90
+///         days late is marked in default. There is no koperasi and no pool; this contract only keeps the
+///         record of who owes whom and holds the tokens in between.
+/// @dev Amounts are token units (MockIDRX: 1 Rupiah = 100 units). The borrower's score and the schedule are
+///      decided off-chain; the contract bounds them (see {create}) and does not trust the operator beyond that.
+///      Lenders are paid first, up to everything the schedule owes them; the platform's part of the interest
+///      is paid last, from what is repaid above that. A late fee is charged and kept off-chain.
+///      Rounding: each lender's claim is rounded down, so up to one unit per lender stays in the contract.
+contract DirectLoanBook is ReentrancyGuard {
+    using SafeERC20 for IERC20;
+
+    /// @notice Where a loan stands.
+    enum Status {
+        None,
+        Open,
+        Active,
+        Repaid,
+        Cancelled,
+        Defaulted
+    }
+
+    /// @notice One loan.
+    struct Loan {
+        address borrower;
+        Status status;
+        uint8 termWeeks;
+        uint16 aprBps;
+        /// @dev Last second lenders may fund.
+        uint64 fundingEnds;
+        /// @dev When it was paid out; the weekly schedule counts from here.
+        uint64 startedAt;
+        uint256 principal;
+        uint256 funded;
+        /// @dev Principal plus interest, as scheduled off-chain.
+        uint256 totalDue;
+        uint256 repaid;
+    }
+
+    /// @notice A request waits this long for lenders (PRD 6.3).
+    uint256 public constant FUNDING_WINDOW = 7 days;
+    /// @notice Smallest share of a loan one lender can take, Rp100.000, unless it is what is left.
+    uint256 public constant MIN_CONTRIBUTION = 100_000 * Limits.RUPIAH;
+    /// @notice The platform's part of the borrower's yearly rate, in basis points (PRD v3 5.2).
+    uint256 public constant PLATFORM_FEE_BPS = 150;
+
+    /// @notice Token loans are paid in.
+    IERC20 public immutable asset;
+    /// @notice Provides the OPERATOR role.
+    IRoleRegistry public immutable roles;
+    /// @notice Receives the platform's part of the interest.
+    address public immutable feeRecipient;
+
+    mapping(bytes32 id => Loan) private _loans;
+    /// @notice What a lender put into a loan.
+    mapping(bytes32 id => mapping(address lender => uint256)) public shareOf;
+    /// @notice What a lender already took out of a loan's repayments.
+    mapping(bytes32 id => mapping(address lender => uint256)) public claimedBy;
+    /// @notice What the platform already took out of a loan's repayments.
+    mapping(bytes32 id => uint256) public platformClaimed;
+
+    /// @notice A zero address was given.
+    error ZeroAddress();
+    /// @notice The caller does not hold the OPERATOR role.
+    error NotOperator();
+    /// @notice A loan with this id already exists.
+    error LoanExists();
+    /// @notice No loan has this id.
+    error NoSuchLoan();
+    /// @notice The loan is not in a state that allows this.
+    error WrongStatus(Status status);
+    /// @notice Principal or total due is out of range or not a whole number of Rupiah.
+    error InvalidAmount();
+    /// @notice The borrower cannot fund their own loan.
+    error SelfFunding();
+    /// @notice The funding window has closed.
+    error FundingClosed();
+    /// @notice The funding window is still open.
+    error FundingStillOpen();
+    /// @notice A share is below the minimum and is not what is left.
+    error BelowMinimum();
+    /// @notice The amount is larger than what is left to fund or to repay.
+    error ExceedsRemaining();
+    /// @notice Only the borrower or an operator may do this.
+    error NotAllowed();
+    /// @notice Nothing to take.
+    error NothingToClaim();
+    /// @notice The loan is not more than 90 days late.
+    error NotInDefault();
+
+    /// @notice A request was opened to lenders.
+    event LoanCreated(
+        bytes32 indexed id,
+        address indexed borrower,
+        uint256 principal,
+        uint256 totalDue,
+        uint16 aprBps,
+        uint8 termWeeks,
+        uint64 fundingEnds
+    );
+    /// @notice A lender funded part of a loan.
+    event Funded(bytes32 indexed id, address indexed lender, uint256 amount, uint256 funded);
+    /// @notice The loan is full and the principal was paid to the borrower.
+    event Activated(bytes32 indexed id, address indexed borrower, uint256 principal);
+    /// @notice The loan was cancelled or ran out of time; lenders can take their money back.
+    event Cancelled(bytes32 indexed id);
+    /// @notice A lender took their money back from a cancelled loan.
+    event Refunded(bytes32 indexed id, address indexed lender, uint256 amount);
+    /// @notice The borrower, or someone for them, paid part of the loan.
+    event Repaid(bytes32 indexed id, address indexed payer, uint256 amount, uint256 repaid);
+    /// @notice Everything scheduled was repaid.
+    event Closed(bytes32 indexed id);
+    /// @notice A lender took what they are owed so far.
+    event Claimed(bytes32 indexed id, address indexed lender, uint256 amount);
+    /// @notice The platform took its part of the interest.
+    event PlatformClaimed(bytes32 indexed id, address indexed to, uint256 amount);
+    /// @notice The loan was marked in default.
+    event Defaulted(bytes32 indexed id, uint256 repaid, uint256 totalDue);
+
+    /// @param asset_ Token loans are paid in.
+    /// @param roles_ Registry that says who is an operator.
+    /// @param feeRecipient_ Receives the platform's part of the interest.
+    constructor(IERC20 asset_, IRoleRegistry roles_, address feeRecipient_) {
+        if (address(asset_) == address(0) || address(roles_) == address(0) || feeRecipient_ == address(0)) {
+            revert ZeroAddress();
+        }
+        asset = asset_;
+        roles = roles_;
+        feeRecipient = feeRecipient_;
+    }
+
+    // ------------------------------------------------------------------ opening
+
+    /// @notice Opens a scored request to lenders. OPERATOR only.
+    /// @dev `totalDue` comes from the off-chain schedule, which rounds each installment to the Rupiah. It may
+    ///      not be below the principal or above the on-chain annuity (rounded up), so the operator cannot
+    ///      charge more than the formula allows. The term and rate are checked by {LoanMath}.
+    /// @param id Reference of the request, the same as in the database.
+    /// @param borrower Receives the principal once the loan is full.
+    /// @param principal Amount asked, Rp2 million to Rp25 million.
+    /// @param aprBps Yearly rate in basis points.
+    /// @param termWeeks Number of weekly installments, 2 to 12.
+    /// @param totalDue Principal plus interest.
+    function create(bytes32 id, address borrower, uint256 principal, uint16 aprBps, uint8 termWeeks, uint256 totalDue)
+        external
+    {
+        if (!roles.hasRole(Roles.OPERATOR, msg.sender)) revert NotOperator();
+        if (borrower == address(0)) revert ZeroAddress();
+        if (_loans[id].status != Status.None) revert LoanExists();
+        if (
+            principal < Limits.MIN_PRINCIPAL || principal > Limits.MAX_PRINCIPAL || principal % Limits.RUPIAH != 0
+                || totalDue < principal || totalDue % Limits.RUPIAH != 0
+                || totalDue > LoanMath.weeklyInstallment(principal, aprBps, termWeeks) * termWeeks
+        ) revert InvalidAmount();
+
+        // forge-lint: disable-next-line(unsafe-typecast)
+        uint64 fundingEnds = uint64(block.timestamp + FUNDING_WINDOW);
+        _loans[id] = Loan({
+            borrower: borrower,
+            status: Status.Open,
+            termWeeks: termWeeks,
+            aprBps: aprBps,
+            fundingEnds: fundingEnds,
+            startedAt: 0,
+            principal: principal,
+            funded: 0,
+            totalDue: totalDue,
+            repaid: 0
+        });
+        // The only external call before this is a view on the role registry.
+        // forge-lint: disable-next-line(reentrancy-events)
+        emit LoanCreated(id, borrower, principal, totalDue, aprBps, termWeeks, fundingEnds);
+    }
+
+    // ------------------------------------------------------------------ funding
+
+    /// @notice Puts `amount` of the caller's tokens into an open loan. When the loan is full the principal is
+    ///         paid to the borrower. The caller must have approved this contract for `amount`.
+    /// @param id Loan to fund.
+    /// @param amount At least {MIN_CONTRIBUTION}, unless it is exactly what is left; never more than is left.
+    function fund(bytes32 id, uint256 amount) external nonReentrant {
+        Loan storage loan = _open(id);
+        // forge-lint: disable-next-line(block-timestamp)
+        if (block.timestamp > loan.fundingEnds) revert FundingClosed();
+        if (msg.sender == loan.borrower) revert SelfFunding();
+
+        uint256 left = loan.principal - loan.funded;
+        if (amount == 0 || amount > left) revert ExceedsRemaining();
+        if (amount < MIN_CONTRIBUTION && amount != left) revert BelowMinimum();
+
+        shareOf[id][msg.sender] += amount;
+        loan.funded += amount;
+        bool full = loan.funded == loan.principal;
+        if (full) {
+            loan.status = Status.Active;
+            // forge-lint: disable-next-line(unsafe-typecast)
+            loan.startedAt = uint64(block.timestamp);
+        }
+        emit Funded(id, msg.sender, amount, loan.funded);
+
+        asset.safeTransferFrom(msg.sender, address(this), amount);
+        if (full) {
+            emit Activated(id, loan.borrower, loan.principal);
+            asset.safeTransfer(loan.borrower, loan.principal);
+        }
+    }
+
+    /// @notice Withdraws an open request before it is full. The borrower or an operator.
+    /// @param id Loan to cancel.
+    function cancel(bytes32 id) external {
+        Loan storage loan = _open(id);
+        if (msg.sender != loan.borrower && !roles.hasRole(Roles.OPERATOR, msg.sender)) revert NotAllowed();
+        loan.status = Status.Cancelled;
+        emit Cancelled(id);
+    }
+
+    /// @notice Closes an open request whose funding window ran out. Anyone may call it.
+    /// @param id Loan to close.
+    function expire(bytes32 id) external {
+        Loan storage loan = _open(id);
+        // forge-lint: disable-next-line(block-timestamp)
+        if (block.timestamp <= loan.fundingEnds) revert FundingStillOpen();
+        loan.status = Status.Cancelled;
+        emit Cancelled(id);
+    }
+
+    /// @notice Takes back the caller's share of a cancelled loan. Each lender pulls their own, so one
+    ///         lender can never block the others.
+    /// @param id Cancelled loan.
+    function refund(bytes32 id) external nonReentrant {
+        Loan storage loan = _loans[id];
+        if (loan.status != Status.Cancelled) revert WrongStatus(loan.status);
+        uint256 amount = shareOf[id][msg.sender];
+        if (amount == 0) revert NothingToClaim();
+        shareOf[id][msg.sender] = 0;
+        emit Refunded(id, msg.sender, amount);
+        asset.safeTransfer(msg.sender, amount);
+    }
+
+    // ------------------------------------------------------------------ repaying
+
+    /// @notice Pays part of what a running loan owes. Anyone may pay, so the borrower can pay from any
+    ///         wallet. The caller must have approved this contract for `amount`.
+    /// @param id Loan being repaid, active or in default.
+    /// @param amount At most what is still owed.
+    function repay(bytes32 id, uint256 amount) external nonReentrant {
+        Loan storage loan = _loans[id];
+        if (loan.status != Status.Active && loan.status != Status.Defaulted) revert WrongStatus(loan.status);
+        if (amount == 0 || amount > loan.totalDue - loan.repaid) revert ExceedsRemaining();
+
+        loan.repaid += amount;
+        emit Repaid(id, msg.sender, amount, loan.repaid);
+        if (loan.repaid == loan.totalDue) {
+            loan.status = Status.Repaid;
+            emit Closed(id);
+        }
+        asset.safeTransferFrom(msg.sender, address(this), amount);
+    }
+
+    /// @notice Marks a loan in default once its oldest unpaid installment is more than 90 days late
+    ///         (PRD 7.2). Anyone may call it. What is still owed stays owed: later repayments are shared
+    ///         the same way.
+    /// @param id Active loan.
+    function markDefault(bytes32 id) external {
+        Loan storage loan = _loans[id];
+        if (loan.status != Status.Active) revert WrongStatus(loan.status);
+        // forge-lint: disable-next-line(block-timestamp)
+        uint256 late = LoanMath.daysPastDue(loan.startedAt, loan.totalDue, loan.termWeeks, loan.repaid, block.timestamp);
+        if (late <= Limits.DEFAULT_AFTER_DAYS) revert NotInDefault();
+        loan.status = Status.Defaulted;
+        emit Defaulted(id, loan.repaid, loan.totalDue);
+    }
+
+    // ------------------------------------------------------------------ taking what is owed
+
+    /// @notice What the schedule owes lenders in all: principal plus interest, minus the platform's part of
+    ///         the interest.
+    /// @param id Loan.
+    /// @return What lenders are owed in all.
+    function lendersDue(bytes32 id) public view returns (uint256) {
+        Loan storage loan = _existing(id);
+        uint256 interest = loan.totalDue - loan.principal;
+        // Rounded to the nearest unit, like the schedule off-chain.
+        uint256 platform = loan.aprBps == 0 ? 0 : (interest * PLATFORM_FEE_BPS + loan.aprBps / 2) / loan.aprBps;
+        return loan.totalDue - Math.min(platform, interest);
+    }
+
+    /// @notice What a lender can take out now.
+    /// @param id Loan.
+    /// @param lender The lender.
+    /// @return Units the lender can claim: their share of everything repaid so far (up to what lenders are
+    ///         owed), less what they already took.
+    function claimable(bytes32 id, address lender) public view returns (uint256) {
+        Loan storage loan = _existing(id);
+        if (loan.status == Status.Open || loan.status == Status.Cancelled) return 0;
+        uint256 toLenders = Math.min(loan.repaid, lendersDue(id));
+        return Math.mulDiv(shareOf[id][lender], toLenders, loan.principal) - claimedBy[id][lender];
+    }
+
+    /// @notice Takes what the caller is owed so far.
+    /// @param id Loan.
+    function claim(bytes32 id) external nonReentrant {
+        uint256 amount = claimable(id, msg.sender);
+        if (amount == 0) revert NothingToClaim();
+        claimedBy[id][msg.sender] += amount;
+        // State is updated first and the token call comes after; nonReentrant guards both.
+        // forge-lint: disable-next-line(reentrancy-events)
+        emit Claimed(id, msg.sender, amount);
+        asset.safeTransfer(msg.sender, amount);
+    }
+
+    /// @notice What the platform can take out now: whatever was repaid above what lenders are owed.
+    /// @param id Loan.
+    /// @return Units the platform can claim.
+    function platformClaimable(bytes32 id) public view returns (uint256) {
+        Loan storage loan = _existing(id);
+        uint256 due = lendersDue(id);
+        return loan.repaid > due ? loan.repaid - due - platformClaimed[id] : 0;
+    }
+
+    /// @notice Sends the platform's part to {feeRecipient}. Anyone may call it.
+    /// @param id Loan.
+    function claimPlatform(bytes32 id) external nonReentrant {
+        uint256 amount = platformClaimable(id);
+        if (amount == 0) revert NothingToClaim();
+        platformClaimed[id] += amount;
+        // forge-lint: disable-next-line(reentrancy-events)
+        emit PlatformClaimed(id, feeRecipient, amount);
+        asset.safeTransfer(feeRecipient, amount);
+    }
+
+    /// @notice The loan record.
+    /// @param id Loan.
+    /// @return The stored loan; its status is None when the id is unknown.
+    function loanOf(bytes32 id) external view returns (Loan memory) {
+        return _loans[id];
+    }
+
+    // ------------------------------------------------------------------ internal
+
+    function _existing(bytes32 id) private view returns (Loan storage loan) {
+        loan = _loans[id];
+        if (loan.status == Status.None) revert NoSuchLoan();
+    }
+
+    function _open(bytes32 id) private view returns (Loan storage loan) {
+        loan = _loans[id];
+        if (loan.status != Status.Open) revert WrongStatus(loan.status);
+    }
+}
