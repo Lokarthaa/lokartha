@@ -1,38 +1,236 @@
-# One row per koperasi pool created by the factory.
+# Every entity id is prefixed with the chain id (`${chainId}-...`) because the
+# same address or reference can exist on two chains. Raw values (pool address,
+# loan id, ...) are stored in their own fields. Addresses are lowercase.
+
+type ChainState {
+  id: ID! # chainId
+  chainId: Int!
+  factory: String
+  scorer: String
+  globalPaused: Boolean!
+  updatedAt: BigInt!
+}
+
+type Koperasi {
+  id: ID! # `${chainId}-${koperasiRef}`
+  chainId: Int!
+  koperasiRef: String!
+  pool_id: String!
+  createdAtBlock: BigInt!
+  createdAtTimestamp: BigInt!
+}
+
 type Pool {
-  id: ID! # pool address
+  id: ID! # `${chainId}-${poolAddress}`
+  chainId: Int!
+  address: String!
   koperasiRef: String!
   governance: String!
-  createdBlock: BigInt!
-  txHash: String!
+  # MockIDRX.balanceOf(pool), from Transfer events into and out of known
+  # pools. A transfer to a pool address before PoolCreated is indexed is not
+  # counted.
+  cash: BigInt!
+  idleCash: BigInt! # cash - pendingWithdrawals, the contract's idleCash()
+  totalFunded: BigInt! # sum of Funded amounts
+  pendingWithdrawals: BigInt! # requested and not yet executed or cancelled
+  paused: Boolean! # the pool's own flag only (PoolPaused / PoolUnpaused)
+  maxLoanBps: Int
+  paramsJson: String # last ParamsSet payload as JSON, bigints as strings
+  offRamp: String
+  withdrawalAccountRef: String
+  activeLoans: Int! # loans in the active or restructured status
+  outstandingPrincipal: BigInt! # the contract's outstandingPrincipal
+  createdAtBlock: BigInt!
+  createdAtTimestamp: BigInt!
 }
 
-# One row per loan id, updated by each lifecycle event of its pool.
+# Maps a governance clone to its pool. Also holds the governance state that is
+# copied to the pool, so events that arrive before PoolCreated are not lost.
+type Governance {
+  id: ID! # `${chainId}-${governanceAddress}`
+  chainId: Int!
+  address: String!
+  pool_id: String! # empty until PoolCreated is indexed
+  maxLoanBps: Int
+  paramsJson: String
+  offRamp: String
+  withdrawalAccountRef: String
+  # Number of executed recoveries, mirrors the contract's signer epoch. A
+  # recovery voids every change proposed under an earlier epoch.
+  signerEpoch: Int!
+}
+
 type Loan {
-  id: ID! # bytes32 loanId
-  pool: String! @index
-  status: String! @index
-  principal: BigInt
-  totalDue: BigInt
-  aprBps: Int
+  id: ID! # `${chainId}-${poolAddress}-${loanId}`
+  chainId: Int!
+  pool_id: String!
+  poolAddress: String!
+  loanId: String!
+  # Contract LoanStatus: submitted, in_review, approved, rejected, cancelled,
+  # active, restructured, repaid, defaulted, written_off.
+  # ReverificationRequested and TermsConfirmed do not change the contract
+  # status, so they only touch the fields below.
+  status: String!
+  applicationCommitment: String
+  consentCommitment: String
+  decisionCommitment: String
+  termsCommitment: String
+  reverificationCommitment: String
+  reverificationCount: Int!
+  principal: BigInt!
   termWeeks: Int
-  isOverride: Boolean
-  repaidAmount: BigInt!
-  submittedBlock: BigInt!
-  approvedBlock: BigInt
-  disbursedBlock: BigInt
-  closedBlock: BigInt
-  lastEventBlock: BigInt!
+  aprBps: Int
+  isOverride: Boolean!
+  totalDue: BigInt! # principal plus interest over the original schedule
+  totalPaid: BigInt!
+  outstanding: BigInt! # totalDue - totalPaid, what is still owed
+  principalRepaid: BigInt!
+  outstandingPrincipal: BigInt! # principal - principalRepaid - writtenDown
+  scheduleWeeks: Int
+  scheduleDue: BigInt!
+  offRampRef: String
+  daysPastDue: BigInt
+  restructureCount: Int!
+  writtenDown: BigInt!
+  submittedAt: BigInt!
+  approvedAt: BigInt
+  disbursedAt: BigInt
+  updatedAt: BigInt!
 }
 
-# One row per on-chain attestation of verified evidence.
+type Payment {
+  id: ID! # `${chainId}-${blockNumber}-${logIndex}`
+  chainId: Int!
+  loan_id: String!
+  pool_id: String!
+  amount: BigInt!
+  principalPart: BigInt!
+  interestPart: BigInt!
+  fee: BigInt!
+  paymentRef: String!
+  blockNumber: BigInt!
+  timestamp: BigInt!
+}
+
+type Withdrawal {
+  id: ID! # `${chainId}-${poolAddress}-${requestId}`
+  chainId: Int!
+  pool_id: String!
+  requestId: String!
+  status: String! # requested, executed, cancelled
+  amount: BigInt!
+  accountRef: String!
+  executableAt: BigInt!
+  offRamp: String
+  cancelledBy: String
+  requestedAt: BigInt!
+  updatedAt: BigInt!
+}
+
+type PendingChange {
+  id: ID! # `${chainId}-${governanceAddress}-${changeId}`
+  chainId: Int!
+  governance: String! @index
+  changeId: String!
+  # add_signer, remove_signer, set_params, set_withdrawal_account,
+  # set_off_ramp (the contract's ChangeKind order), or "recovery".
+  kind: String!
+  # proposed, executed, cancelled, or stale: a recovery executed after the
+  # change was proposed, so executeChange reverts with StaleChange. A stale
+  # change can still be cancelled.
+  status: String!
+  # Governance signerEpoch when it was proposed. Always
+  # stale <=> status proposed and epoch < Governance.signerEpoch.
+  epoch: Int!
+  payload: String!
+  executableAt: BigInt!
+  cancelledBy: String
+  updatedAt: BigInt!
+}
+
+type Signer {
+  id: ID! # `${chainId}-${governanceAddress}-${account}-${role}`
+  chainId: Int!
+  governance: String!
+  account: String!
+  role: Int!
+  active: Boolean!
+  updatedAt: BigInt!
+}
+
 type Attestation {
-  id: ID! # tx hash + log index
-  applicationRef: String! @index
+  id: ID! # `${chainId}-${attestationId}`
+  chainId: Int!
+  attestationId: String!
+  applicationRef: String!
   commitment: String!
   periodEnd: BigInt!
   verifierKind: Int!
-  registry: String! @index
+  timestamp: BigInt!
+}
+
+# One row per pool and WIB day, only for days on which the pool changed. A
+# consumer that needs a gap-free series carries the last value forward.
+type PoolDailySnapshot {
+  id: ID! # `${chainId}-${poolAddress}-${dayWIB}`
+  chainId: Int!
+  pool_id: String!
+  dayWIB: Int! # floor((timestamp + 7h) / 1 day)
+  cash: BigInt! # closing values: the latest state seen that day
+  activeLoans: Int!
+  outstanding: BigInt!
+  repaid: BigInt! # sum of repayment amounts that day
+}
+
+# Token movements from the bridge, kept as history. They never change cash:
+# cash only follows Transfer events.
+type TokenEvent {
+  id: ID! # `${chainId}-${blockNumber}-${logIndex}`
+  chainId: Int!
+  pool_id: String!
+  kind: String! # mint_deposit, mint_repayment, burn
+  amount: BigInt!
+  holder: String
+  ref: String!
+  loanId: String
   blockNumber: BigInt!
-  txHash: String!
+  timestamp: BigInt!
+}
+
+# Light log entities so that every event is indexed.
+type ApprovalUsed {
+  id: ID! # `${chainId}-${blockNumber}-${logIndex}`
+  chainId: Int!
+  governance: String!
+  signer: String!
+  action: Int!
+  subject: String!
+  nonce: BigInt!
+  timestamp: BigInt!
+}
+
+type ScoreConsumed {
+  id: ID! # `${chainId}-${blockNumber}-${logIndex}`
+  chainId: Int!
+  digest: String!
+  nonce: BigInt!
+  pool: String!
+  timestamp: BigInt!
+}
+
+type LoanIdConsumed {
+  id: ID! # `${chainId}-${loanId}`
+  chainId: Int!
+  loanId: String!
+  pool: String!
+  timestamp: BigInt!
+}
+
+type ConfigEvent {
+  id: ID! # `${chainId}-${blockNumber}-${logIndex}`
+  chainId: Int!
+  contract: String!
+  name: String! # ScorerSet, RegistrySet
+  address: String
+  timestamp: BigInt!
 }
