@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { getAddress } from "viem";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseDeployments, readDeployments } from "./deployments";
 
@@ -20,6 +21,10 @@ const FORGE_JSON = {
   scorer: addr(9),
   bridge: addr(10),
   roleAdmin: addr(11),
+  directLoanBook: addr(12),
+  lokarthaCreditSft: addr(13),
+  invoiceBook: addr(14),
+  feeRecipient: addr(15),
 };
 
 describe("parseDeployments", () => {
@@ -27,6 +32,10 @@ describe("parseDeployments", () => {
     const parsed = parseDeployments(FORGE_JSON);
     expect(parsed.chainId).toBe(31337);
     expect(parsed.mockIdrx).toBe(addr(1));
+    expect(parsed.directLoanBook).toBe(getAddress(addr(12)));
+    expect(parsed.creditSft).toBe(getAddress(addr(13)));
+    expect(parsed.invoiceBook).toBe(getAddress(addr(14)));
+    expect(parsed.feeRecipient).toBe(getAddress(addr(15)));
     expect(parsed.attestationRegistry).toBe(addr(2));
     expect(parsed.factory).toBe(addr(5));
   });

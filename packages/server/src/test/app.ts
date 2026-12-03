@@ -67,6 +67,10 @@ export const testConfig: ApiConfig = {
       mockIdrx: address,
       attestationRegistry: address,
       factory: address,
+      directLoanBook: address,
+      creditSft: address,
+      invoiceBook: address,
+      feeRecipient: address,
       poolImplementation: address,
       governanceImplementation: address,
       roles: {

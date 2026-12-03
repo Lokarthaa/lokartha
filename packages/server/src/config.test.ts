@@ -24,6 +24,10 @@ writeFileSync(
     scorer: addr(9),
     bridge: addr(10),
     roleAdmin: addr(11),
+    directLoanBook: addr(12),
+    lokarthaCreditSft: addr(13),
+    invoiceBook: addr(14),
+    feeRecipient: addr(15),
   }),
 );
 afterAll(() => rmSync(deploymentsDir, { recursive: true, force: true }));
