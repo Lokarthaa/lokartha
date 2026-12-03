@@ -4,7 +4,7 @@ export const metadata = { title: "Ukuran kinerja · Lokartha" };
 
 export default function MetricsPage() {
   return (
-    <main>
+    <main id="isi">
       <DirectMetrics />
     </main>
   );

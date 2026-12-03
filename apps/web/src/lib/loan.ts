@@ -51,14 +51,14 @@ export function simulate(
   return { aprBps, schedule, totalDue, totalInterest: totalDue - principal };
 }
 
-const rupiahFormat = new Intl.NumberFormat("id-ID", {
-  style: "currency",
-  currency: "IDR",
+const rupiahDigits = new Intl.NumberFormat("id-ID", {
   maximumFractionDigits: 0,
 });
 
+/** "Rp253.500": the prefix is glued to the number, dots between thousands (docs/DESIGN.md 12). */
 export function formatRupiah(rp: number): string {
-  return rupiahFormat.format(rp);
+  const digits = rupiahDigits.format(Math.abs(rp));
+  return `${rp < 0 ? "-" : ""}Rp${digits}`;
 }
 
 export function formatPercent(fraction: number): string {

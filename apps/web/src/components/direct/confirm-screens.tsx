@@ -93,16 +93,19 @@ export function InvoiceConfirmView({
           disabled={busy !== null || !agreed}
           onClick={() => onAnswer(true)}
         >
-          {busy === "answer" ? "Mengirim…" : "Benar, saya konfirmasi"}
+          {busy === "answer" ? "Mengirim…" : "Benar, faktur ini milik mereka"}
         </button>
         <button
           type="button"
-          className="link"
+          className="button block"
           disabled={busy !== null}
           onClick={() => onAnswer(false)}
         >
-          Faktur ini tidak benar
+          Bukan, ada yang salah
         </button>
+        <p className="muted small">
+          Kamu tidak perlu mendaftar. Halaman ini hanya untuk faktur ini.
+        </p>
       </section>
     );
   }
@@ -116,7 +119,7 @@ export function InvoiceConfirmView({
             ? "Faktur ini sudah ditandai tidak benar."
             : invoice.status === "confirmed"
               ? "Faktur ini sudah dikonfirmasi dari akun lain."
-              : "Tautan ini sudah tidak bisa dipakai. Minta penjual mengajukan lagi."}
+              : "Tautan ini sudah tidak berlaku. Minta penjual mengirim ulang."}
         </p>
       </section>
     );

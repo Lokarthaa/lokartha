@@ -4,7 +4,7 @@ export const metadata = { title: "Danai usaha · Lokartha" };
 
 export default function LendPage() {
   return (
-    <main>
+    <main id="isi">
       <DirectLender />
     </main>
   );

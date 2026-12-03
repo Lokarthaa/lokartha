@@ -1,80 +1,48 @@
 "use client";
 
-import { buildSchedule } from "@lokartha/shared";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { RATES } from "@/lib/direct";
+import { setHeroExample } from "@/lib/hero-store";
 import {
   AMOUNT,
-  RATES,
-  SIM_LATE_DAYS,
-  simulateLoan,
-  WEEKS,
-} from "@/lib/direct";
+  amountInRange,
+  applyHref,
+  heroQuote,
+  LATE_FEE,
+  WEEK_CHOICES,
+  WEEKS_START,
+} from "@/lib/landing";
 import { formatBps, formatRupiah } from "@/lib/loan";
+import { Dekor } from "../ui/dekor";
 import { JadwalSekat } from "../ui/jadwal";
 import { MapSekat } from "../ui/map";
 import { RupiahInput } from "../ui/rupiah-input";
 
-const WEEK_CHOICES = Array.from(
-  { length: WEEKS.max - WEEKS.min + 1 },
-  (_, i) => WEEKS.min + i,
-);
+const today = () => new Date().toISOString().slice(0, 10);
 
 /**
  * The first screen: the visitor types an amount and a map opens with every
- * installment. Empty until something is typed. The math is the system's own
- * (same schedule, same rate table, same late fee), at the highest rate so
- * nothing is promised; the real rate comes after the business check.
+ * installment. Empty until something is typed (docs/DESIGN.md 8 and 17.4). The
+ * math is the system's own (same schedule, rate table and late fee), at the
+ * highest rate so nothing is promised.
  */
 export function HeroPinjam() {
   const [amountText, setAmountText] = useState("");
-  const [weeks, setWeeks] = useState(WEEKS.min + 2);
+  const [weeks, setWeeks] = useState<number>(WEEKS_START);
   const amount = Number(amountText) || 0;
   const typed = amountText !== "";
-  const inRange = amount >= AMOUNT.min && amount <= AMOUNT.max;
+  const inRange = amountInRange(amount);
+  const quote = heroQuote(amount, weeks, today());
 
-  let preview: null | {
-    rows: Array<{
-      seq: number;
-      dueDate: string;
-      principal: number;
-      interest: number;
-      paid: number;
-      status: "due";
-    }>;
-    weekly: number;
-    total: number;
-    feeOneDay: number;
-  } = null;
-  if (inRange) {
-    const start = new Date().toISOString().slice(0, 10);
-    const schedule = buildSchedule({
-      principal: amount,
-      aprBps: RATES.worst,
-      tenorDays: weeks * 7,
-      repayment: "weekly",
-      startDate: start,
-    });
-    const sim = simulateLoan({ amount, weeks, grade: "C", lateDays: 1 });
-    preview = {
-      rows: schedule.map((row) => ({
-        seq: row.seq,
-        dueDate: row.dueDate,
-        principal: row.principal,
-        interest: row.interest,
-        paid: 0,
-        status: "due" as const,
-      })),
-      weekly: sim.weekly,
-      total: sim.total,
-      feeOneDay: sim.lateFee,
-    };
-  }
+  useEffect(() => {
+    setHeroExample(quote ? { amount, weeks, cost: quote.cost } : null);
+  }, [amount, weeks, quote]);
 
   return (
     <>
       <div className="hero-kiri">
-        <h1>Pinjam untuk usahamu, cicil tiap minggu.</h1>
+        <h1 id="judul">Pinjam untuk usahamu, cicil tiap minggu.</h1>
         <div className="form">
           <RupiahInput
             label="Kamu butuh berapa?"
@@ -84,58 +52,76 @@ export function HeroPinjam() {
             aria-invalid={typed && !inRange}
           >
             <span className={typed && !inRange ? "error" : "muted"}>
-              Antara {formatRupiah(AMOUNT.min)} dan {formatRupiah(AMOUNT.max)}.
+              Pinjaman mulai {formatRupiah(AMOUNT.min)} sampai{" "}
+              {formatRupiah(AMOUNT.max)}.
             </span>
           </RupiahInput>
-          <label>
-            Berapa minggu?
-            <select
-              value={weeks}
-              onChange={(event) => setWeeks(Number(event.target.value))}
-            >
+          <fieldset className="pilih-minggu">
+            <legend>Berapa minggu?</legend>
+            <div className="segmented">
               {WEEK_CHOICES.map((value) => (
-                <option key={value} value={value}>
-                  {value} minggu
-                </option>
+                <label
+                  key={value}
+                  className={value === weeks ? "selected" : undefined}
+                >
+                  <input
+                    type="radio"
+                    name="minggu"
+                    value={value}
+                    checked={value === weeks}
+                    onChange={() => setWeeks(value)}
+                    className="visually-hidden"
+                  />
+                  {value}
+                </label>
               ))}
-            </select>
-          </label>
+            </div>
+          </fieldset>
         </div>
-        {preview ? (
-          <p>
-            Perkiraan: <strong>{formatRupiah(preview.weekly)}</strong> tiap
-            minggu, total {formatRupiah(preview.total)}.
-          </p>
+        {quote ? (
+          <div className="hero-hitung" aria-live="polite">
+            <p>
+              Perkiraan: <strong>{formatRupiah(quote.weekly)}</strong> tiap
+              minggu, total {formatRupiah(quote.total)}.
+            </p>
+            <p>
+              Telat dikenai denda {formatRupiah(quote.feePerDay)} per hari,
+              maksimal {formatRupiah(quote.feeMax)}.
+            </p>
+          </div>
         ) : null}
-        <Link className="button primary" href="/apply">
+        <Link className="button primary" href={applyHref(amount, weeks)}>
           Cek apakah usahamu bisa
         </Link>
+        <p className="pendana-tautan">
+          <Link href="#pendana" className="link">
+            Aku mau mendanai
+          </Link>
+        </p>
       </div>
       <div className="hero-kanan">
-        {preview ? (
+        {quote ? (
           <>
             <MapSekat
-              skema="kunyit"
+              skema="langit"
               nama={`Pinjaman ${formatRupiah(amount)}`}
               buka
               rata
             >
-              <JadwalSekat
-                installments={preview.rows}
-                today={new Date().toISOString().slice(0, 10)}
-              />
+              <JadwalSekat installments={quote.rows} today={today()} />
             </MapSekat>
             <p className="hero-label">
               Perkiraan, belum persetujuan. Pengajuan dinilai dari data usahamu.
-              Hitungan ini memakai biaya pinjam paling tinggi,{" "}
-              {formatBps(RATES.worst)} per tahun; hasil cek usahamu bisa lebih
-              murah, sampai {formatBps(RATES.best)}.
-              {preview.feeOneDay > 0
-                ? ` Telat satu hari, dendanya ${formatRupiah(preview.feeOneDay)} untuk cicilan pertama.`
-                : ""}
+            </p>
+            <p className="hero-label">
+              Hitungan memakai biaya pinjam tertinggi, {formatBps(RATES.worst)}{" "}
+              per tahun. Hasil cek usahamu bisa lebih murah, sampai{" "}
+              {formatBps(RATES.best)}. Denda telat{" "}
+              {formatBps(LATE_FEE.perDayBps)} per hari dari cicilan yang telat.
             </p>
           </>
         ) : null}
+        <Dekor name="matahari" size={56} className="hero-matahari" />
       </div>
     </>
   );

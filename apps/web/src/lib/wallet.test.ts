@@ -120,7 +120,7 @@ describe("swapProblem", () => {
 
   it("names what stops it", () => {
     expect(swapProblem({ ...ok, units: null })).toMatch(/jumlah/i);
-    expect(swapProblem({ ...ok, units: 100_000 })).toMatch(/Rp\s10\.000/);
+    expect(swapProblem({ ...ok, units: 100_000 })).toMatch(/Rp\s?10\.000/);
     expect(
       swapProblem({ ...ok, units: 2_000_000_000, balance: "3000000000" }),
     ).toMatch(/25\.000\.000/);

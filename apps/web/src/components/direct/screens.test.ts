@@ -11,6 +11,7 @@ vi.mock("@privy-io/react-auth", () => ({
     login: () => {},
     getAccessToken: async () => null,
   }),
+  useLogin: () => ({ login: () => {} }),
 }));
 
 /**
@@ -127,7 +128,7 @@ describe("the next thing to do is on screen", () => {
 
   it("asks the borrower to agree to the offer, late fee included", () => {
     const text = textOf("offer");
-    expect(text).toMatch(/Saya setuju/);
+    expect(text).toMatch(/Aku paham denda dan akibat telat/);
     expect(text).toContain("5.072.000");
     expect(text).toMatch(/0,1% per hari/);
     expect(text).toMatch(/5%/);
@@ -156,8 +157,8 @@ describe("the next thing to do is on screen", () => {
 
   it("warns a lender that nothing guarantees the money", () => {
     const text = textOf("fund-confirm", lenderFixtures);
-    expect(text).toMatch(/tidak ada jaminan/i);
-    expect(text).toMatch(/Saya paham/);
+    expect(text).toMatch(/tidak ada agunan/i);
+    expect(text).toMatch(/Aku paham/);
   });
 
   it("tells a lender their rate after the platform's part", () => {
@@ -221,10 +222,10 @@ describe("the next thing to do is on screen", () => {
   });
 
   it("marks each turn of a loan with a stamp", () => {
-    expect(textOf("waiting")).toMatch(/Disetujui/);
-    expect(textOf("repaying-just-paid-out")).toMatch(/Cair/);
+    expect(textOf("waiting")).toMatch(/Dikumpulkan/);
+    expect(textOf("repaying-just-paid-out")).toMatch(/Berjalan/);
     expect(textOf("repaid")).toMatch(/Lunas/);
-    expect(textOf("defaulted")).toMatch(/Gagal bayar/);
+    expect(textOf("defaulted")).toMatch(/Macet/);
     expect(textOf("repaid")).not.toMatch(/🎉/);
   });
 

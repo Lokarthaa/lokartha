@@ -1,50 +1,84 @@
 "use client";
 
-import { usePrivy } from "@privy-io/react-auth";
+import { useLogin } from "@privy-io/react-auth";
+import { useEffect, useState } from "react";
+import { readCarried } from "@/lib/landing";
+import { formatRupiah } from "@/lib/loan";
+import { Bunting } from "../ui/dekor";
 
-/** Borrowers sign in without a wallet; lenders may also use their own wallet. */
+/** Everyone signs in with Google only, nothing else to choose (docs/DESIGN.md 18.1). */
 export const LOGIN_METHODS = {
-  borrower: ["google", "email", "sms"],
-  lender: ["wallet", "google", "email", "sms"],
-  buyer: ["google", "email", "sms"],
+  borrower: ["google"],
+  lender: ["google"],
+  buyer: ["google"],
 } as const;
 
-const COPY = {
-  borrower: {
-    title: "Pinjam modal usaha",
-    body: "Rp2 juta sampai Rp25 juta, dicicil tiap minggu. Bunga 9–12% per tahun sesuai penilaian, tanpa jaminan.",
-    button: "Masuk untuk mengajukan",
-    hint: "Pakai akun Google, email, atau nomor HP. Tidak perlu membuat kata sandi.",
-  },
-  buyer: {
-    title: "Konfirmasi faktur",
-    body: "Penjual memintamu membenarkan sebuah faktur. Masuk dulu supaya jawabanmu tercatat atas namamu.",
-    button: "Masuk untuk melihat faktur",
-    hint: "Pakai akun Google, email, atau nomor HP.",
-  },
-  lender: {
-    title: "Danai usaha kecil",
-    body: "Pilih usaha yang sudah dinilai dari pemasukannya, danai, lalu terima pembayarannya kembali beserta bunga.",
-    button: "Masuk untuk mendanai",
-    hint: "Pakai wallet kamu, atau akun Google, email, atau nomor HP.",
-  },
+/** A short line above the button, only where there is something real to say. */
+const CONTEXT: Record<keyof typeof LOGIN_METHODS, string | null> = {
+  borrower: null,
+  lender: null,
+  buyer:
+    "Penjual memintamu membenarkan sebuah faktur. Masuk dulu supaya jawabanmu tercatat atas namamu.",
 };
 
+type Phase = "idle" | "opening" | "failed";
+
+/** Privy reports a closed window with this code; it is not an error to show. */
+const isCancel = (error: unknown): boolean =>
+  typeof error === "string"
+    ? error === "exited_auth_flow"
+    : /exited_auth_flow|user_exited|closed/i.test(String(error));
+
 export function SignIn({ side }: { side: keyof typeof LOGIN_METHODS }) {
-  const { login } = usePrivy();
-  const copy = COPY[side];
+  const [phase, setPhase] = useState<Phase>("idle");
+  const { login } = useLogin({
+    onError: (error) => setPhase(isCancel(error) ? "idle" : "failed"),
+  });
+  const [carried, setCarried] = useState<{
+    amount: number;
+    weeks: number;
+  } | null>(null);
+  useEffect(() => {
+    setCarried(readCarried(window.location.search));
+  }, []);
+
+  const start = () => {
+    setPhase("opening");
+    login({ loginMethods: [...LOGIN_METHODS[side]] });
+  };
+  const context = side === "borrower" ? null : CONTEXT[side];
+
   return (
-    <section className="task">
-      <h1>{copy.title}</h1>
-      <p className="muted">{copy.body}</p>
-      <button
-        type="button"
-        className="button primary block"
-        onClick={() => login({ loginMethods: [...LOGIN_METHODS[side]] })}
-      >
-        {copy.button}
-      </button>
-      <p className="muted small">{copy.hint}</p>
+    <section className="masuk">
+      <Bunting />
+      <div className="masuk-isi">
+        <h1>Masuk</h1>
+        <p className="muted">Pakai akun Google-mu.</p>
+        {context ? <p>{context}</p> : null}
+        {carried ? (
+          <p>
+            Kamu mau cek pinjaman {formatRupiah(carried.amount)} untuk{" "}
+            {carried.weeks} minggu.
+          </p>
+        ) : null}
+        {phase === "failed" ? (
+          <p className="notice error" role="alert">
+            Belum bisa masuk. Coba lagi sebentar.
+          </p>
+        ) : null}
+        <button
+          type="button"
+          className="button primary block"
+          onClick={start}
+          disabled={phase === "opening"}
+        >
+          {phase === "opening"
+            ? "Membuka Google"
+            : phase === "failed"
+              ? "Coba lagi"
+              : "Masuk dengan Google"}
+        </button>
+      </div>
     </section>
   );
 }

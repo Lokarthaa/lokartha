@@ -4,7 +4,7 @@ export const metadata = { title: "Akun · Lokartha" };
 
 export default function AkunPage() {
   return (
-    <main>
+    <main id="isi">
       <Account />
     </main>
   );

@@ -14,14 +14,15 @@ import {
   lendingTotals,
   MIN_CONTRIBUTION,
 } from "@/lib/direct";
+import { FUNDING_DAYS } from "@/lib/landing";
 import { formatBps, formatDay, formatRupiah } from "@/lib/loan";
 import { AngkaUtama } from "../ui/angka-utama";
 import { BarisPengajuan } from "../ui/baris-pengajuan";
+import { Dekor } from "../ui/dekor";
 import { MapSekat, skemaOf } from "../ui/map";
 import { PernyataanRisiko } from "../ui/pernyataan-risiko";
 import { RupiahInput } from "../ui/rupiah-input";
-import { SekatIsian } from "../ui/sekat";
-import { GradeBadge } from "./borrower-screens";
+import { HitungMundur, SekatIsian } from "../ui/sekat";
 
 /** One request opened: the map, what comes back, the risk, then the way to fund. */
 function RequestDetail({
@@ -68,11 +69,20 @@ function RequestDetail({
         Terkumpul {formatRupiah(loan.funded)} dari {formatRupiah(loan.amount)}.
         {loan.fundingEndsAt ? ` Ditutup ${formatDay(loan.fundingEndsAt)}.` : ""}
       </p>
-      {loan.grade && loan.grade !== "D" ? (
-        <p>
-          <GradeBadge grade={loan.grade} />
-        </p>
+      {loan.fundingEndsAt ? (
+        <HitungMundur
+          sisaHari={Math.max(
+            0,
+            Math.ceil(
+              (Date.parse(loan.fundingEndsAt) - Date.now()) / 86_400_000,
+            ),
+          )}
+        />
       ) : null}
+      <p className="small">
+        Pendanaan semua atau tidak sama sekali: kalau dalam {FUNDING_DAYS} hari
+        belum penuh, uangmu kembali otomatis.
+      </p>
       {loan.invoice ? (
         <>
           <p>
@@ -150,6 +160,15 @@ function RequestDetail({
               </span>
             </RupiahInput>
           </div>
+          {valid ? (
+            <p className="serius">
+              Kalau lancar, kembali ±{" "}
+              {formatRupiah(expectedBack({ ...loan, myShare: amount }))} dalam{" "}
+              {loan.invoice ? `${loan.tenorDays} hari` : `${weeks} minggu`}.
+              Kalau gagal bayar, uangmu bisa berkurang sampai{" "}
+              {formatRupiah(amount)}.
+            </p>
+          ) : null}
           <PernyataanRisiko />
           <button
             type="button"
@@ -157,7 +176,7 @@ function RequestDetail({
             disabled={busy !== null || !valid}
             onClick={() => setConfirming(true)}
           >
-            Danai
+            {valid ? `Danai ${formatRupiah(amount)}` : "Danai"}
           </button>
         </>
       )}
@@ -217,18 +236,15 @@ export function FundConfirm({
       <p>
         Danai <strong>{formatRupiah(amount)}</strong> untuk {businessName}?
       </p>
-      <PernyataanRisiko>
-        Tidak ada jaminan dan tidak ada dana cadangan untuk menutup rugi. Kalau
-        peminjam telat atau tidak membayar, uangmu bisa kembali sebagian atau
-        tidak sama sekali. Bunga yang tertulis bukan janji.
-      </PernyataanRisiko>
+      <PernyataanRisiko />
+      <p className="small">Bunga yang tertulis bukan janji.</p>
       <label className="agree">
         <input
           type="checkbox"
           checked={agreed}
           onChange={(event) => setAgreed(event.target.checked)}
         />
-        <span>Saya paham risikonya dan tetap mau mendanai.</span>
+        <span>Aku paham uangku bisa berkurang.</span>
       </label>
       <div className="actions">
         <button
@@ -237,7 +253,7 @@ export function FundConfirm({
           disabled={locked || !agreed}
           onClick={onConfirm}
         >
-          {busy ? "Memproses…" : "Ya, danai"}
+          {busy ? "Memproses…" : `Danai ${formatRupiah(amount)}`}
         </button>
         <button
           type="button"
@@ -306,6 +322,7 @@ export function LenderHome({
         <h2 id="open-requests">Butuh pendana</h2>
         {!selected ? (
           <p className="empty">
+            <Dekor name="semangka" size={64} className="dekor-ilustrasi" />
             Belum ada pengajuan yang bisa didanai. Halaman ini memeriksa sendiri
             tiap beberapa detik.
           </p>

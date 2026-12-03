@@ -167,8 +167,8 @@ export function directQuote(
 export const SIM_GRADES = ["A", "B", "C"] as const;
 export type SimGrade = (typeof SIM_GRADES)[number];
 
-/** The most days late the simulator shows: the days reminders are sent. */
-export const SIM_LATE_DAYS = 7;
+/** The most days late the simulator shows (docs/DESIGN.md 6: 0 to 14). */
+export const SIM_LATE_DAYS = 14;
 
 export interface Simulation {
   aprBps: number;
@@ -321,7 +321,7 @@ export function fundedStatus(
     case "repaid":
       return "Lunas";
     case "defaulted":
-      return "Gagal bayar";
+      return "Macet";
     case "cancelled":
       return "Batal, uang kembali";
     default:

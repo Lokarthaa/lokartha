@@ -4,7 +4,7 @@ export const metadata = { title: "Senior Pool · Lokartha" };
 
 export default function InvestorPage() {
   return (
-    <main>
+    <main id="isi">
       <InvestorPanel />
     </main>
   );

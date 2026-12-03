@@ -7,7 +7,6 @@ import { Loading } from "../loading";
 import { IdentityCard } from "./borrower-screens";
 import { LenderHome } from "./lender-screens";
 import { SignIn } from "./sign-in";
-import { UsdcTopup } from "./usdc-topup";
 import { useOverview } from "./use-overview";
 import { WalletPanel } from "./wallet-panel";
 
@@ -117,7 +116,6 @@ function Lending() {
           run={run}
           demoTools={demoTools}
         />
-        <UsdcTopup onDone={() => run("refresh", async () => {})} />
       </LenderHome>
     </>
   );

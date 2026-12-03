@@ -4,7 +4,7 @@ export const metadata = { title: "Admin · Lokartha" };
 
 export default function AdminPage() {
   return (
-    <main>
+    <main id="isi">
       <header className="hero compact">
         <h1>Kelola koperasi</h1>
         <p className="lead">

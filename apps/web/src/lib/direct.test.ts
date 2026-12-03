@@ -239,7 +239,7 @@ describe("what a lender sees", () => {
     ["open", "Menunggu terkumpul"],
     ["active", "Lancar"],
     ["repaid", "Lunas"],
-    ["defaulted", "Gagal bayar"],
+    ["defaulted", "Macet"],
     ["cancelled", "Batal, uang kembali"],
   ] as const)("calls a %s loan %s", (status, label) => {
     expect(fundedStatus(status)).toBe(label);
@@ -380,10 +380,10 @@ describe("simulateLoan", () => {
     expect(simulateLoan({ ...base, grade: "C", lateDays: 0 }).lateFee).toBe(0);
   });
 
-  it("stops at seven days, where the reminders stop", () => {
-    const seven = simulateLoan({ ...base, grade: "C", lateDays: 7 });
+  it("stops at fourteen days, the end of the slider", () => {
+    const fourteen = simulateLoan({ ...base, grade: "C", lateDays: 14 });
     expect(simulateLoan({ ...base, grade: "C", lateDays: 40 }).lateFee).toBe(
-      seven.lateFee,
+      fourteen.lateFee,
     );
   });
 });

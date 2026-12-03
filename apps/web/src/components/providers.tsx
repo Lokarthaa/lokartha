@@ -10,7 +10,7 @@ const appId = process.env.NEXT_PUBLIC_PRIVY_APP_ID;
 export function Providers({ children }: { children: ReactNode }) {
   if (!appId) {
     return (
-      <main>
+      <main id="isi">
         <p className="notice" role="alert">
           <code>NEXT_PUBLIC_PRIVY_APP_ID</code> belum diisi. Isi di{" "}
           <code>.env.local</code> di root repositori, lalu restart server.

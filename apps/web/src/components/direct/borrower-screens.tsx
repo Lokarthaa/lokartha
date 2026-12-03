@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  buildSchedule,
   PAYOUT_DESTINATION_CODES,
   PAYOUT_DESTINATIONS,
 } from "@lokartha/shared";
@@ -15,20 +16,35 @@ import {
   type SimGrade,
   WEEKS,
 } from "@/lib/direct";
-import { formatDay, formatHari, formatRupiah } from "@/lib/loan";
+import {
+  DEFAULT_DAYS,
+  FUNDING_DAYS,
+  heroQuote,
+  LATE_FEE,
+  QRIS_MONTHS,
+  readCarried,
+} from "@/lib/landing";
+import { formatBps, formatDay, formatHari, formatRupiah } from "@/lib/loan";
 import { useApi } from "@/lib/use-api";
 import type { Run } from "../borrower/run";
 import { AngkaUtama } from "../ui/angka-utama";
 import { BannerTelat } from "../ui/banner-telat";
+import { Dekor } from "../ui/dekor";
 import { JadwalSekat } from "../ui/jadwal";
 import { Kertas } from "../ui/kertas";
 import { MapSekat, skemaOf } from "../ui/map";
 import { RupiahInput } from "../ui/rupiah-input";
-import { SekatIsian } from "../ui/sekat";
+import { HitungMundur, Sekat, SekatIsian } from "../ui/sekat";
 import { SimulatorTelat } from "./simulator-telat";
 import { Stamp } from "./stamp";
 
 const todayIso = (): string => new Date().toISOString().slice(0, 10);
+
+const percent = (bps: number): string => formatBps(bps).replace(",0%", "%");
+
+/** Whole days from now until `iso`, at least 0. */
+const daysUntil = (iso: string): number =>
+  Math.max(0, Math.ceil((Date.parse(iso) - Date.now()) / 86_400_000));
 
 /** Everyday words for each grade (PRD §4.2). */
 export const GRADE_WORD = {
@@ -63,18 +79,21 @@ export function IdentityCard({
   return (
     <section className="task">
       <h1>Cek identitas</h1>
-      <p className="muted">
-        Kami perlu memastikan nama dan KTP kamu sebelum{" "}
-        {side === "lender" ? "kamu bisa mendanai" : "pengajuan bisa diproses"}.
-        Foto KTP dan swafoto dicek lewat layanan resmi, lalu hasilnya disimpan
-        terenkripsi.
-      </p>
-      <ul className="promise">
-        <li>Kata sandi dan foto KTP tidak disimpan di sini.</li>
-        <li>
-          Hanya nama dan nomor KTP yang dipakai untuk mencocokkan rekening.
-        </li>
-      </ul>
+      <dl className="facts">
+        <dt>Yang diminta</dt>
+        <dd>KTP dan foto wajah.</dd>
+        <dt>Kenapa</dt>
+        <dd>
+          {side === "lender"
+            ? "Supaya semua orang di Lokartha terbukti nyata, sebelum kamu bisa mendanai."
+            : "Supaya pendana tahu peminjam itu nyata, sebelum pengajuanmu diproses."}
+        </dd>
+        <dt>Yang menyimpan</dt>
+        <dd>
+          Penyedia cek identitas, bukan Lokartha. Hanya nama dan nomor KTP yang
+          kami pakai untuk mencocokkan rekening.
+        </dd>
+      </dl>
       {status === "failed" ? (
         <p className="notice error" role="alert">
           Pengecekan belum berhasil. Coba lagi atau periksa cahaya saat memotret
@@ -87,7 +106,11 @@ export function IdentityCard({
         disabled={busy !== null}
         onClick={onStart}
       >
-        {busy === "identity" ? "Membuka…" : "Mulai cek identitas"}
+        {busy === "identity"
+          ? "Membuka…"
+          : status === "failed"
+            ? "Ulangi"
+            : "Mulai cek identitas"}
       </button>
       <button
         type="button"
@@ -107,10 +130,15 @@ export function IdentityCard({
           {busy === "identity-demo" ? "Mengisi…" : "Pakai KTP contoh (demo)"}
         </button>
       ) : null}
-      <p className="muted small">
-        Setelah identitasmu terkonfirmasi, kamu bisa{" "}
-        {side === "lender" ? "mendanai" : "mengajukan pinjaman"}.
-      </p>
+      <details className="fold">
+        <summary>Kenapa perlu?</summary>
+        <p>
+          Pendana meminjamkan uang ke orang yang tidak mereka kenal. Cek
+          identitas membuat tiap akun terhubung ke satu orang nyata, jadi
+          setelah identitasmu terkonfirmasi kamu bisa{" "}
+          {side === "lender" ? "mendanai" : "mengajukan pinjaman"}.
+        </p>
+      </details>
     </section>
   );
 }
@@ -144,11 +172,20 @@ export function BankPicker({
   const locked = busy !== null || !agreed;
   return (
     <section className="task">
-      <h1>Pilih bank</h1>
+      <h1>Hubungkan rekening usahamu</h1>
       <p className="muted">
-        Pilih rekening tempat uang usahamu masuk. Kata sandinya tidak pernah
-        masuk ke Lokartha.
+        Kami membaca mutasi untuk menghitung berapa yang bisa kamu pinjam. Pilih
+        rekening tempat uang usahamu masuk.
       </p>
+      <dl className="facts">
+        <dt>Yang kami baca</dt>
+        <dd>Mutasi 6 bulan terakhir dan penjualan QRIS.</dd>
+        <dt>Yang tidak</dt>
+        <dd>
+          Kata sandi bank, saldo untuk dipindahkan, dan data pribadi di luar
+          usaha.
+        </dd>
+      </dl>
       <label className="agree">
         <input
           type="checkbox"
@@ -211,49 +248,18 @@ export function BankPicker({
   );
 }
 
-const INVOICE_STEPS = [
-  "Membaca faktur",
-  "Mengecek pembayaran dari pembeli",
-  "Mengecek riwayat pinjaman",
-  "Menentukan jumlah cair dan biaya pinjam",
-] as const;
-
-const SCORING_STEPS = [
-  "Membaca mutasi 6 bulan terakhir",
-  "Menghitung pemasukan dan pengeluaran",
-  "Mengecek riwayat pinjaman",
-  "Menilai kelayakan dan menentukan biaya pinjam",
-] as const;
-
 export function ScoringCard({ invoice = false }: { invoice?: boolean }) {
-  const steps = invoice ? INVOICE_STEPS : SCORING_STEPS;
-  const [step, setStep] = useState(0);
-  useEffect(() => {
-    const timer = window.setInterval(
-      // Both lists have the same number of steps.
-      () => setStep((value) => Math.min(value + 1, SCORING_STEPS.length - 1)),
-      900,
-    );
-    return () => window.clearInterval(timer);
-  }, []);
   return (
-    <section className="task" aria-live="polite">
+    <section className="task" aria-live="polite" aria-busy="true">
       <h1>{invoice ? "Memeriksa faktur" : "Membaca mutasi"}</h1>
       <p className="muted">
-        Sebentar, kami baca datanya dan hitung kelayakan usahamu.
+        {invoice
+          ? "Kami membaca faktur, mengecek pembayaran dari pembeli dan riwayat pinjamanmu, lalu menentukan jumlah cair dan biaya pinjam."
+          : "Kami membaca mutasi 6 bulan terakhir, menghitung pemasukan dan pengeluaran, mengecek riwayat pinjaman, lalu menentukan biaya pinjam."}{" "}
+        Halaman ini berubah sendiri begitu selesai.
       </p>
-      <ol className="scoring">
-        {steps.map((label, index) => (
-          <li
-            key={label}
-            className={
-              index < step ? "done" : index === step ? "now" : undefined
-            }
-          >
-            {label}
-          </li>
-        ))}
-      </ol>
+      <div className="skeleton skeleton-line" />
+      <div className="skeleton skeleton-line" />
     </section>
   );
 }
@@ -321,11 +327,12 @@ export function ExpiredCard({
 }) {
   return (
     <section className="task">
+      <Stamp tone="bad">Tidak terkumpul</Stamp>
       <h1>Pendanaan belum terpenuhi</h1>
       <p className="muted">
-        Pengajuan {formatRupiah(loan.amount)} tidak terkumpul penuh dalam 7
-        hari, jadi ditutup. Uang pendana sudah dikembalikan dan kamu tidak kena
-        biaya apa pun.
+        Pengajuan {formatRupiah(loan.amount)} tidak terkumpul penuh dalam{" "}
+        {FUNDING_DAYS} hari, jadi ditutup. Uang pendana sudah dikembalikan dan
+        kamu tidak kena biaya apa pun.
       </p>
       <button type="button" className="button primary block" onClick={onNew}>
         Ajukan lagi
@@ -354,8 +361,19 @@ export function OfferCard({
     loan.grade === "A" || loan.grade === "B" || loan.grade === "C"
       ? (loan.grade as SimGrade)
       : undefined;
+  // The dates are fixed when the money is paid out, so the map shows the order
+  // and the amounts, computed with the system's own schedule.
+  const offerRows = loan.invoice
+    ? []
+    : buildSchedule({
+        principal: loan.amount,
+        aprBps: loan.aprBps,
+        tenorDays: loan.tenorDays,
+        repayment: "weekly",
+        startDate: todayIso(),
+      });
   return (
-    <section className="task">
+    <section className="task" data-zona="uang">
       <h1>Tawaran untuk usahamu</h1>
       <p className="muted">
         Pengajuanmu lolos. Cek tawarannya;{" "}
@@ -375,7 +393,32 @@ export function OfferCard({
           catatan={`Total ${formatRupiah(loan.totalDue)}`}
         />
       )}
-      <Kertas className="nota">
+      {offerRows.length > 0 ? (
+        <MapSekat
+          skema={skemaOf(loan.product)}
+          nama={loan.businessName}
+          buka
+          rata
+        >
+          <ol className="sekat-list">
+            {offerRows.map((row, index) => (
+              <Sekat
+                key={row.seq}
+                urut={index}
+                tanggal={`Cicilan ${row.seq}`}
+                jumlah={row.amount}
+                status="due"
+              />
+            ))}
+          </ol>
+        </MapSekat>
+      ) : null}
+      {offerRows.length > 0 ? (
+        <p className="muted small">
+          Tanggal pasti ditentukan saat dana cair, tiap 7 hari sesudahnya.
+        </p>
+      ) : null}
+      <Kertas className="nota" catatan>
         {loan.invoice ? (
           <InvoiceFacts loan={loan} receipt />
         ) : (
@@ -418,19 +461,24 @@ export function OfferCard({
           {...(simGrade ? { grade: simGrade } : {})}
         />
       )}
-      <p className="notice">
-        Telat bayar kena denda 0,1% per hari dari jumlah yang telat, paling
-        banyak 5% dari pinjaman. Lewat 90 hari tercatat gagal bayar.
-      </p>
+      <div className="notice serius">
+        <p>
+          Telat bayar kena denda {formatBps(LATE_FEE.perDayBps)} per hari dari
+          jumlah yang telat, paling banyak {percent(LATE_FEE.capBps)} dari
+          pinjaman.
+        </p>
+        <p>
+          Pengajuan berikutnya ditunda sampai lunas. Lewat {DEFAULT_DAYS} hari,
+          pinjaman ditandai macet.
+        </p>
+      </div>
       <label className="agree">
         <input
           type="checkbox"
           checked={agreed}
           onChange={(event) => setAgreed(event.target.checked)}
         />
-        <span>
-          Saya setuju dengan jumlah, biaya pinjam, jadwal, dan dendanya.
-        </span>
+        <span>Aku paham denda dan akibat telat.</span>
       </label>
       <button
         type="button"
@@ -466,16 +514,18 @@ export function ChooseProduct({
 }) {
   return (
     <section className="task">
+      <Dekor name="keranjang" size={72} className="dekor-ilustrasi" />
       <h1>Belum ada pinjaman</h1>
       <p className="muted">
-        Cek apakah usahamu bisa dibiayai. Syaratnya: usahamu sudah menerima
-        pembayaran QRIS minimal 6 bulan.
+        Keranjangmu masih kosong. Cek berapa yang bisa kamu pinjam. Syaratnya:
+        usahamu sudah menerima pembayaran QRIS minimal {QRIS_MONTHS} bulan.
       </p>
       <div className="choices">
-        <MapSekat skema="kunyit" nama="Pinjaman">
+        <MapSekat skema="langit" nama="Kebutuhan usaha">
           <p>
-            Uang tunai untuk tambah stok atau biaya usaha, Rp2 juta sampai Rp25
-            juta. Dicicil tiap minggu selama 2–12 minggu.
+            Uang tunai untuk tambah stok atau biaya usaha,{" "}
+            {formatRupiah(AMOUNT.min)} sampai {formatRupiah(AMOUNT.max)}.
+            Dicicil tiap minggu selama {WEEKS.min}–{WEEKS.max} minggu.
           </p>
           <button
             type="button"
@@ -485,7 +535,7 @@ export function ChooseProduct({
             Ajukan pinjaman
           </button>
         </MapSekat>
-        <MapSekat skema="teal" nama="Tagihan">
+        <MapSekat skema="daisy" nama="Tagihan pembeli">
           <p>
             Pembeli belum bayar fakturmu? Cairkan 70% dulu, Rp25 juta sampai
             Rp150 juta. Bayar sekaligus saat faktur jatuh tempo.
@@ -651,8 +701,15 @@ export function ApplyForm({
 }) {
   const [businessName, setBusinessName] = useState("");
   const [purpose, setPurpose] = useState("Tambah stok dagangan");
-  const [amountText, setAmountText] = useState("5000000");
+  const [amountText, setAmountText] = useState("");
   const [weeks, setWeeks] = useState(4);
+  // What was typed on the landing page, if the visitor came from there.
+  useEffect(() => {
+    const carried = readCarried(window.location.search);
+    if (!carried) return;
+    setAmountText(String(carried.amount));
+    setWeeks(carried.weeks);
+  }, []);
   const amount = Number(amountText) || 0;
   const amountOk = amount >= AMOUNT.min && amount <= AMOUNT.max;
   const best = directQuote(
@@ -687,8 +744,9 @@ export function ApplyForm({
           onChange={setAmountText}
           aria-invalid={!amountOk}
         >
-          <span className={amountOk ? "muted" : "error"}>
-            Antara {formatRupiah(AMOUNT.min)} dan {formatRupiah(AMOUNT.max)}.
+          <span className={amountOk || amountText === "" ? "muted" : "error"}>
+            Pinjaman mulai {formatRupiah(AMOUNT.min)} sampai{" "}
+            {formatRupiah(AMOUNT.max)}.
           </span>
         </RupiahInput>
         <label>
@@ -703,7 +761,22 @@ export function ApplyForm({
           />
         </label>
 
-        {amountOk ? <SimulatorTelat amount={amount} weeks={weeks} /> : null}
+        {amountOk ? (
+          <>
+            <MapSekat
+              skema="langit"
+              nama={`Pinjaman ${formatRupiah(amount)}`}
+              buka
+              rata
+            >
+              <JadwalSekat
+                installments={heroQuote(amount, weeks, todayIso())?.rows ?? []}
+                today={todayIso()}
+              />
+            </MapSekat>
+            <SimulatorTelat amount={amount} weeks={weeks} />
+          </>
+        ) : null}
 
         <label>
           Nama usaha
@@ -860,7 +933,7 @@ export function WaitingCard({
   }
   return (
     <section className="task">
-      <Stamp>Disetujui</Stamp>
+      <Stamp>Dikumpulkan</Stamp>
       <h1>Menunggu pendana</h1>
       <p className="muted">
         Pengajuanmu sudah dilihat para pendana. Bisa didanai beberapa orang
@@ -905,11 +978,15 @@ export function WaitingCard({
           Terkumpul {formatRupiah(loan.funded)} dari {formatRupiah(loan.amount)}
           .
         </p>
+        {loan.fundingEndsAt ? (
+          <HitungMundur sisaHari={daysUntil(loan.fundingEndsAt)} />
+        ) : null}
       </MapSekat>
       {loan.fundingEndsAt ? (
         <p className="muted small">
-          Ditutup {formatDay(loan.fundingEndsAt)}. Kalau belum penuh, dana
-          pendana dikembalikan.
+          Ditutup {formatDay(loan.fundingEndsAt)}. Kalau dalam {FUNDING_DAYS}{" "}
+          hari belum penuh, pengajuan dibatalkan dan dana pendana dikembalikan.
+          Kamu tidak kena biaya.
         </p>
       ) : null}
       <div className="upnext">
@@ -1136,7 +1213,7 @@ export function RepayingCard({
   const late =
     loan.daysLate > 0 || (next !== null && next.dueDate < todayIso());
   return (
-    <section className="task">
+    <section className="task" data-zona="uang">
       {late ? (
         <BannerTelat
           judul={
@@ -1147,11 +1224,13 @@ export function RepayingCard({
                 : "Cicilan belum masuk"
           }
         >
-          Denda sampai hari ini {formatRupiah(loan.lateFee)}. Lewat 90 hari,
-          pinjaman tercatat gagal bayar.
+          Denda sampai hari ini {formatRupiah(loan.lateFee)}. Pengajuan baru
+          ditunda sampai lunas. Denda bertambah tiap hari sampai{" "}
+          {percent(LATE_FEE.capBps)} dari pinjaman. Lewat {DEFAULT_DAYS} hari,
+          pinjaman ditandai macet dan pendana diberi tahu.
         </BannerTelat>
       ) : null}
-      {justPaidOut ? <Stamp>Cair</Stamp> : null}
+      {justPaidOut ? <Stamp>Berjalan</Stamp> : null}
       <h1>
         {loan.invoice
           ? late
@@ -1192,14 +1271,14 @@ export function DefaultedCard({
   onTopUp?: () => void;
 }) {
   return (
-    <section className="task">
+    <section className="task" data-zona="uang">
       <BannerTelat
         judul={`${loan.invoice ? "Pembayaran" : "Cicilan"} sudah lewat ${loan.daysLate} hari`}
       >
-        Pinjaman ini tercatat gagal bayar, dan pengajuan baru belum bisa
-        diterima sampai sisa pinjaman dilunasi.
+        Pinjaman ini ditandai macet, dan pengajuan baru belum bisa diterima
+        sampai sisa pinjaman dilunasi.
       </BannerTelat>
-      <Stamp tone="bad">Gagal bayar</Stamp>
+      <Stamp tone="bad">Macet</Stamp>
       <h1>Pembayaran terlambat</h1>
       <Repayment
         loan={loan}
@@ -1247,7 +1326,7 @@ const REFUSAL: Record<NonNullable<DirectLoan["rejectReason"]>, string> = {
   ARREARS:
     "Ada pinjaman di tempat lain yang pembayarannya macet. Selesaikan dulu, lalu ajukan lagi.",
   DEFAULTED:
-    "Ada pinjaman sebelumnya yang tercatat gagal bayar. Lunasi dulu sebelum mengajukan lagi.",
+    "Ada pinjaman sebelumnya yang ditandai macet. Lunasi dulu sebelum mengajukan lagi.",
   ANOMALY:
     "Data rekening ini tidak bisa dipakai: pemiliknya tidak cocok, atau rekeningnya sudah dipakai usaha lain.",
   GRADE_D: "Hasil penilaian pemasukanmu belum memenuhi syarat pinjaman.",
@@ -1264,10 +1343,9 @@ const REFUSAL: Record<NonNullable<DirectLoan["rejectReason"]>, string> = {
     "Pembeli di faktur ini belum cukup sering membayar ke rekeningmu. Minimal 2 kali dalam 6 bulan.",
   GRADE_TOO_LOW:
     "Nilai usahamu belum cukup untuk pencairan faktur. Kamu masih bisa mencoba pinjaman biasa.",
-  QRIS_REQUIRED:
-    "Usahamu belum menerima pembayaran QRIS selama 6 bulan. Ajukan lagi setelah genap 6 bulan.",
+  QRIS_REQUIRED: `Usahamu belum menerima pembayaran QRIS selama ${QRIS_MONTHS} bulan. Ajukan lagi setelah genap ${QRIS_MONTHS} bulan.`,
   BUYER_DENIED: "Pembeli menyatakan faktur ini tidak benar.",
-  UNFILLED: "Pendanaan tidak terpenuhi dalam 7 hari.",
+  UNFILLED: `Pendanaan tidak terpenuhi dalam ${FUNDING_DAYS} hari.`,
 };
 
 /** Reasons that read differently when an invoice is what was refused. */

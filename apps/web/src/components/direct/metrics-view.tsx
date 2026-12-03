@@ -21,7 +21,7 @@ export function MetricsView({ metrics }: { metrics: Metrics }) {
   const rows: Array<[string, string]> = [
     ["Lolos penilaian", share(metrics.passed, metrics.scored)],
     ["Terisi penuh dalam 7 hari", share(metrics.filledInTime, metrics.listed)],
-    ["Gagal bayar", share(metrics.defaulted, metrics.disbursed)],
+    ["Macet", share(metrics.defaulted, metrics.disbursed)],
     ["Lunas tepat waktu", share(metrics.repaidOnTime, metrics.due)],
     [
       "Rata-rata waktu sampai cair",

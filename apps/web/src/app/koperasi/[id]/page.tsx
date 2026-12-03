@@ -9,7 +9,7 @@ export default async function ApplicationPage({
 }) {
   const { id } = await params;
   return (
-    <main>
+    <main id="isi">
       <ApplicationReview id={id} />
     </main>
   );

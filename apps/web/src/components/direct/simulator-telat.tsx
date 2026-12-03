@@ -12,6 +12,7 @@ import {
   type SimGrade,
   simulateLoan,
 } from "@/lib/direct";
+import { DEFAULT_DAYS } from "@/lib/landing";
 import { formatBps, formatRupiah } from "@/lib/loan";
 import { AngkaUtama } from "../ui/angka-utama";
 
@@ -112,7 +113,7 @@ export function SimulatorTelat({
       </label>
       {lateDays > 0 ? (
         <>
-          <p className="notice error">
+          <p className="notice error serius">
             Denda {formatRupiah(sim.lateFee)}, jadi cicilan itu jadi{" "}
             {formatRupiah(sim.firstWithFee)}.
           </p>
@@ -123,8 +124,8 @@ export function SimulatorTelat({
               pinjaman.
             </li>
             <li>
-              Lewat 90 hari, pinjaman tercatat gagal bayar dan pengajuan baru
-              tidak diterima sampai sisanya lunas.
+              Pengajuan berikutnya ditunda sampai lunas. Lewat {DEFAULT_DAYS}{" "}
+              hari, pinjaman ditandai macet.
             </li>
           </ul>
         </>

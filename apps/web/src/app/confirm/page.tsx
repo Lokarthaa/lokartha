@@ -9,7 +9,7 @@ export default async function ConfirmPage({
 }) {
   const { loan = "", kode = "" } = await searchParams;
   return (
-    <main>
+    <main id="isi">
       <BuyerConfirm loanId={loan} token={kode} />
     </main>
   );

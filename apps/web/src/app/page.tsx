@@ -1,152 +1,267 @@
-import {
-  LATE_FEE_CAP_BPS,
-  LATE_FEE_PER_DAY_BPS,
-  PLATFORM_FEE_BPS,
-} from "@lokartha/shared";
+import { PLATFORM_FEE_BPS } from "@lokartha/shared";
 import Link from "next/link";
+import { BiayaContoh } from "@/components/home/biaya-contoh";
+import { CaraKerja } from "@/components/home/cara-kerja";
 import { HeroPinjam } from "@/components/home/hero";
+import { Bunting, Dekor, PembatasBunga } from "@/components/ui/dekor";
 import { MapSekat } from "@/components/ui/map";
-import { AMOUNT, RATES, WEEKS } from "@/lib/direct";
+import { PernyataanRisiko } from "@/components/ui/pernyataan-risiko";
+import { SekatTanya } from "@/components/ui/sekat";
+import {
+  AMOUNT,
+  DEFAULT_DAYS,
+  FUNDING_DAYS,
+  LATE_FEE,
+  MIN_CONTRIBUTION,
+  QRIS_MONTHS,
+  WEEKS,
+} from "@/lib/landing";
 import { formatBps, formatRupiah } from "@/lib/loan";
+
+export const metadata = {
+  title: "Lokartha: pinjaman usaha kecil, cicilan mingguan",
+  description:
+    "Pinjam untuk usahamu dan cicil tiap minggu. Hitung sendiri cicilanmu, risiko dan biayanya ditulis jujur.",
+};
 
 const percent = (bps: number): string => formatBps(bps).replace(",0%", "%");
 
-const steps = [
-  {
-    title: "Usaha mengajukan",
-    body: "Pilih jumlah dan lama cicilan. Cicilan per minggunya langsung kelihatan.",
-  },
-  {
-    title: "Pemasukan dicek",
-    body: "Hubungkan rekening bank. Pemasukan 6 bulan terakhir dicek (syarat: QRIS minimal 6 bulan). Hasilnya menentukan biaya pinjam dan pinjaman maksimal.",
-  },
-  {
-    title: "Pendana memilih",
-    body: "Siapa pun bisa jadi pendana: pilih usaha yang mau didanai, lalu danai sebagian atau seluruhnya.",
-  },
-  {
-    title: "Dicicil tiap minggu",
-    body: "Usaha membayar cicilan, pendana melihat uangnya kembali sampai lunas.",
-  },
+const syarat = [
+  `Usahamu sudah memakai QRIS minimal ${QRIS_MONTHS} bulan.`,
+  "Kamu punya rekening usaha yang terpisah dari rekening pribadi.",
+  "Kamu lolos cek identitas.",
 ];
 
-const questions = [
+const pertanyaan: Array<[string, string]> = [
   [
-    "Apa syarat mengajukan?",
-    "Usahamu sudah menerima pembayaran QRIS minimal 6 bulan, dan identitasmu dicek.",
-  ],
-  ["Perlu jaminan?", "Tidak perlu jaminan."],
-  [
-    "Kapan uangnya cair?",
-    "Begitu pengajuanmu terisi penuh oleh pendana, uangnya langsung masuk ke saldo kamu.",
+    "Lokartha itu apa?",
+    "Tempat usaha kecil meminjam dan membayar cicilan tiap minggu. Pinjamannya didanai bersama oleh beberapa pendana, dan semua uangnya dalam Rupiah.",
   ],
   [
-    "Apa kata sandi bank saya terlihat?",
+    "Siapa yang bisa mengajukan?",
+    `Usaha yang sudah memakai QRIS minimal ${QRIS_MONTHS} bulan, punya rekening usaha terpisah, dan lolos cek identitas.`,
+  ],
+  [
+    "Berapa pinjaman dan lama cicilan?",
+    `Pinjaman mulai ${formatRupiah(AMOUNT.min)} sampai ${formatRupiah(AMOUNT.max)}, dicicil tiap minggu selama ${WEEKS.min} sampai ${WEEKS.max} minggu. Pinjaman maksimalmu ditentukan dari data usahamu.`,
+  ],
+  [
+    "Kenapa rekening usaha harus dihubungkan?",
+    "Dari mutasi rekening, kami menghitung berapa yang bisa kamu pinjam. Yang dibaca hanya mutasi enam bulan terakhir, dan kamu setuju lebih dulu di setiap sesi.",
+  ],
+  [
+    "Apakah kata sandiku dibaca?",
     "Tidak. Kata sandi bankmu tidak kami lihat atau simpan.",
+  ],
+  [
+    "Apa itu denda?",
+    `Biaya kalau cicilan telat. Denda ${formatBps(LATE_FEE.perDayBps)} per hari dari cicilan yang telat, maksimal ${percent(LATE_FEE.capBps)} dari pinjaman.`,
+  ],
+  [
+    "Apakah pendana bisa rugi?",
+    "Bisa. Tidak ada agunan dan belum ada dana cadangan. Kalau pinjaman macet, kerugian dibagi sesuai porsi tiap pendana.",
+  ],
+  [
+    "Bagaimana cara bayar cicilan?",
+    "Lewat QRIS atau virtual account bank. Jumlahnya tampil di layar dan tidak bisa diubah.",
+  ],
+  [
+    "Bagaimana cara menarik uang bagi pendana?",
+    "Pilih Tarik ke bank di halaman Saldo. Uang masuk ke rekening yang namanya cocok dengan nama di KTP.",
   ],
 ];
 
 export default function Home() {
   return (
-    <main className="home">
-      <header className="hero">
-        <HeroPinjam />
-      </header>
-
-      <section aria-labelledby="products">
-        <h2 id="products">Dua cara dapat dana</h2>
-        <div className="choices">
-          <MapSekat skema="kunyit" nama="Pinjaman">
-            <p>
-              Untuk menambah stok atau biaya usaha. Dicicil tiap minggu selama{" "}
-              {WEEKS.min}–{WEEKS.max} minggu, dari {formatRupiah(AMOUNT.min)}{" "}
-              sampai {formatRupiah(AMOUNT.max)}.
-            </p>
-          </MapSekat>
-          <MapSekat skema="teal" nama="Tagihan">
-            <p>
-              Untuk usaha yang punya tagihan tempo dari pembeli. Tagihan
-              dibuktikan dulu, lalu dicairkan sebagian dan dibayar sekali saat
-              jatuh tempo.
-            </p>
-          </MapSekat>
+    <main id="isi" className="home polos">
+      <section className="band hero-band" aria-labelledby="judul">
+        <Bunting />
+        <div className="wadah hero">
+          <HeroPinjam />
         </div>
       </section>
 
-      <section aria-labelledby="pendana">
-        <h2 id="pendana">Untuk pendana</h2>
-        <p>
-          Pendana memilih usaha yang mau didanai, lalu menerima cicilannya
-          kembali. Ada risiko: baca bagian di bawah sebelum mendanai.
-        </p>
-        <p className="pendana-tautan">
-          <Link href="/lend">Lihat pengajuan yang bisa didanai</Link>
-        </p>
+      <div className="taplak-jeda" aria-hidden="true" />
+
+      <section className="band" aria-labelledby="jenis">
+        <div className="wadah">
+          <h2 id="jenis">Dua jenis pinjaman</h2>
+          <div className="dua-map">
+            <MapSekat skema="langit" nama="Kebutuhan usaha">
+              <h3>Pinjaman untuk kebutuhan usaha</h3>
+              <p>
+                Pinjam sesuai penjualan usahamu, bayar tiap minggu dari omzet.
+              </p>
+              <dl className="facts">
+                <dt>Dibaca dari</dt>
+                <dd>Mutasi rekening usaha dan data QRIS</dd>
+                <dt>Cocok untuk</dt>
+                <dd>Beli stok, tambah modal kerja</dd>
+              </dl>
+            </MapSekat>
+            <MapSekat skema="daisy" nama="Tagihan pembeli">
+              <h3>Pinjaman dari tagihan pembeli</h3>
+              <p>
+                Tagihanmu ke pembeli sudah ada, tapi belum dibayar. Kamu dapat
+                dananya dulu, pembeli yang melunasi.
+              </p>
+              <dl className="facts">
+                <dt>Dibaca dari</dt>
+                <dd>Faktur dan konfirmasi pembeli</dd>
+                <dt>Cocok untuk</dt>
+                <dd>Menunggu pembeli bayar tempo</dd>
+              </dl>
+            </MapSekat>
+          </div>
+        </div>
       </section>
 
-      <section aria-labelledby="how">
-        <h2 id="how">Cara kerja</h2>
-        <ol className="process">
-          {steps.map((step) => (
-            <li key={step.title}>
-              <h3>{step.title}</h3>
-              <p>{step.body}</p>
-            </li>
-          ))}
-        </ol>
+      <div className="taplak-jeda" aria-hidden="true">
+        <Dekor name="kupu" size={48} className="jeda-kupu" />
+      </div>
+
+      <section className="band" aria-labelledby="syarat">
+        <div className="wadah">
+          <h2 id="syarat">Siapa yang bisa mengajukan</h2>
+          <ul className="syarat">
+            {syarat.map((item) => (
+              <li key={item}>
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={2.5}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M4 12.5l5 5L20 6.5" />
+                </svg>
+                {item}
+              </li>
+            ))}
+          </ul>
+          <p>Kalau belum memenuhi, kami beri tahu apa yang perlu dilengkapi.</p>
+        </div>
       </section>
 
-      <section aria-labelledby="risk">
-        <h2 id="risk">Risiko dan biaya</h2>
-        <h3>Kalau kamu meminjam</h3>
-        <ul className="risiko-daftar">
-          <li>
-            Biaya pinjam {percent(RATES.best)} sampai {percent(RATES.worst)} per
-            tahun, tergantung hasil cek usahamu. Totalnya dalam rupiah tampil
-            sebelum kamu setuju.
-          </li>
-          <li>
-            Telat bayar kena denda {percent(LATE_FEE_PER_DAY_BPS)} per hari dari
-            jumlah yang telat, paling banyak {percent(LATE_FEE_CAP_BPS)} dari
-            pinjaman.
-          </li>
-          <li>
-            Lewat 90 hari, pinjaman tercatat gagal bayar dan pengajuan baru
-            tidak diterima sampai sisanya lunas.
-          </li>
-        </ul>
-        <h3>Kalau kamu mendanai</h3>
-        <ul className="risiko-daftar">
-          <li>
-            Tidak ada jaminan dan tidak ada dana cadangan untuk menutup rugi.
-            Pendana bisa rugi sebagian atau seluruhnya.
-          </li>
-          <li>
-            Dari bunga peminjam, platform mengambil {percent(PLATFORM_FEE_BPS)}{" "}
-            per tahun. Bunga yang tertulis bukan janji.
-          </li>
-          <li>
-            Kalau pengajuan belum terisi penuh dalam 7 hari, dana pendana
-            dikembalikan.
-          </li>
-        </ul>
+      <div className="taplak-jeda" aria-hidden="true" />
+
+      <section className="band band-cara" aria-labelledby="how" id="cara-kerja">
+        <Dekor name="awan" size={96} className="awan awan-a" />
+        <Dekor name="awan" size={72} className="awan awan-b" />
+        <div className="wadah">
+          <h2 id="how">Cara kerja</h2>
+          <CaraKerja />
+        </div>
       </section>
 
-      <section aria-labelledby="faq" className="faq">
-        <h2 id="faq">Pertanyaan umum</h2>
-        {questions.map(([question, answer]) => (
-          <details key={question}>
-            <summary>{question}</summary>
-            <p>{answer}</p>
-          </details>
-        ))}
+      <section
+        className="band band-rumput"
+        aria-labelledby="judul-pendana"
+        id="pendana"
+      >
+        <Dekor name="tenda" size={240} className="tenda-pendana" />
+        <div className="wadah">
+          <h2 id="judul-pendana">Danai usaha kecil, sebagian-sebagian.</h2>
+          <p>
+            Kamu danai bersama pendana lain. Satu pinjaman didanai oleh beberapa
+            orang. Mulai {formatRupiah(MIN_CONTRIBUTION)}.
+          </p>
+          <PernyataanRisiko>
+            Uangmu bisa berkurang. Tidak ada agunan dan belum ada dana cadangan.
+            Kalau pinjaman macet, kerugian dibagi sesuai porsimu.
+          </PernyataanRisiko>
+          <Link className="button primary" href="/lend">
+            Daftar sebagai pendana
+          </Link>
+        </div>
       </section>
 
-      <footer>
-        <p>
-          Dana disalurkan lewat rekening bank atas nama usaha. Baca syarat dan
-          ketentuan sebelum mengajukan.
-        </p>
+      <section className="band" aria-labelledby="risk" id="risiko">
+        <Dekor name="payung" size={64} className="payung" />
+        <div className="wadah">
+          <h2 id="risk">Risiko dan biaya</h2>
+          <dl className="tanya-jawab">
+            <div>
+              <dt>Berapa biaya pinjam?</dt>
+              <dd>
+                <BiayaContoh />
+              </dd>
+            </div>
+            <div>
+              <dt>Berapa denda telat?</dt>
+              <dd>
+                {formatBps(LATE_FEE.perDayBps)} dari cicilan yang telat per
+                hari, maksimal {percent(LATE_FEE.capBps)} dari pinjaman.
+              </dd>
+            </div>
+            <div>
+              <dt>Apa akibat telat bagi peminjam?</dt>
+              <dd>Pengajuan berikutnya ditunda sampai lunas.</dd>
+            </div>
+            <div>
+              <dt>Apa akibat lewat {DEFAULT_DAYS} hari?</dt>
+              <dd>Pinjaman ditandai macet.</dd>
+            </div>
+            <div>
+              <dt>Apa risiko bagi pendana?</dt>
+              <dd>
+                Uang bisa berkurang. Tidak ada agunan dan dana cadangan. Dari
+                biaya pinjam, platform mengambil {percent(PLATFORM_FEE_BPS)} per
+                tahun.
+              </dd>
+            </div>
+            <div>
+              <dt>Bagaimana kalau pengajuan tidak terisi penuh?</dt>
+              <dd>
+                Kalau belum penuh dalam {FUNDING_DAYS} hari, dana pendana
+                dikembalikan dan pengajuan dibatalkan tanpa biaya.
+              </dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <div className="taplak-jeda" aria-hidden="true" />
+
+      <section className="band" aria-labelledby="faq" id="faq">
+        <div className="wadah">
+          <h2 id="faq">Pertanyaan umum</h2>
+          <ul className="sekat-list sekat-tanya-daftar">
+            {pertanyaan.map(([tanya, jawab]) => (
+              <SekatTanya key={tanya} tanya={tanya} grup="faq">
+                <p>{jawab}</p>
+              </SekatTanya>
+            ))}
+          </ul>
+          <PembatasBunga />
+        </div>
+      </section>
+
+      <section className="band band-daisy" aria-labelledby="penutup">
+        <div className="wadah">
+          <h2 id="penutup">Hitung dulu cicilanmu, baru putuskan.</h2>
+          <Link className="button primary" href="/apply">
+            Cek apakah usahamu bisa
+          </Link>
+        </div>
+      </section>
+
+      <footer className="footer-landing">
+        <div className="wadah">
+          <nav aria-label="Tautan bawah">
+            <ul>
+              <li>
+                <a href="#faq">Bantuan</a>
+              </li>
+              <li>
+                <a href="#risiko">Risiko</a>
+              </li>
+            </ul>
+          </nav>
+          <p>Lokartha adalah pinjaman usaha kecil dengan cicilan mingguan.</p>
+        </div>
       </footer>
     </main>
   );
