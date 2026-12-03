@@ -24,6 +24,11 @@ const ABI = parseAbi([
   "function transferWithAuthorization(address from, address to, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce, uint8 v, bytes32 r, bytes32 s)",
 ]);
 
+const SWAP_ABI = parseAbi([
+  "function rate() view returns (uint256)",
+  "function swapWithAuthorization(address from, uint256 usdcIn, uint256 minIdrxOut, uint256 validBefore, bytes32 nonce, uint8 v, bytes32 r, bytes32 s) returns (uint256)",
+]);
+
 export interface Authorization {
   from: Address;
   /** USDC base units (6 decimals). */
@@ -31,41 +36,55 @@ export interface Authorization {
   /** Unix seconds after which the chain refuses it. */
   validBefore: number;
   nonce: Hex;
+  /** Least MockIDRX units the swap may pay, so a rate change cannot cost the holder. Used only with a swap. */
+  minIdrxOut?: bigint;
 }
 
 export type SignedAuthorization = Authorization & { signature: Hex };
 
-/** The EIP-3009 message a holder signs, so that someone else can pay the gas. */
+const AUTHORIZATION_FIELDS = [
+  { name: "from", type: "address" },
+  { name: "to", type: "address" },
+  { name: "value", type: "uint256" },
+  { name: "validAfter", type: "uint256" },
+  { name: "validBefore", type: "uint256" },
+  { name: "nonce", type: "bytes32" },
+] as const;
+
+/**
+ * The EIP-3009 message a holder signs, so that someone else can pay the gas. Without a swap it moves the USDC to
+ * the treasury; with one it is a receive-authorization to the swap, which only the swap can use.
+ */
 export function authorizationTypedData(
-  gateway: Pick<UsdcGateway, "chainId" | "token" | "treasury">,
+  gateway: Pick<UsdcGateway, "chainId" | "token" | "treasury" | "swap">,
   authorization: Authorization,
 ) {
+  const domain = {
+    name: "USDC",
+    version: "2",
+    chainId: gateway.chainId,
+    verifyingContract: gateway.token,
+  };
+  const message = {
+    from: authorization.from,
+    to: gateway.swap?.address ?? gateway.treasury,
+    value: authorization.value,
+    validAfter: 0n,
+    validBefore: BigInt(authorization.validBefore),
+    nonce: authorization.nonce,
+  };
+  const primaryType = gateway.swap
+    ? ("ReceiveWithAuthorization" as const)
+    : ("TransferWithAuthorization" as const);
   return {
-    domain: {
-      name: "USDC",
-      version: "2",
-      chainId: gateway.chainId,
-      verifyingContract: gateway.token,
-    },
-    types: {
-      TransferWithAuthorization: [
-        { name: "from", type: "address" },
-        { name: "to", type: "address" },
-        { name: "value", type: "uint256" },
-        { name: "validAfter", type: "uint256" },
-        { name: "validBefore", type: "uint256" },
-        { name: "nonce", type: "bytes32" },
-      ],
-    },
-    primaryType: "TransferWithAuthorization" as const,
-    message: {
-      from: authorization.from,
-      to: gateway.treasury,
-      value: authorization.value,
-      validAfter: 0n,
-      validBefore: BigInt(authorization.validBefore),
-      nonce: authorization.nonce,
-    },
+    domain,
+    // Only the message's own type is listed: a signer rejects types the message does not use.
+    types: { [primaryType]: AUTHORIZATION_FIELDS } as Record<
+      typeof primaryType,
+      typeof AUTHORIZATION_FIELDS
+    >,
+    primaryType,
+    message,
   };
 }
 
@@ -75,6 +94,8 @@ export interface UsdcGateway {
   token: Address;
   /** Where swapped USDC goes. */
   treasury: Address;
+  /** The USDC to MockIDRX swap, when there is one: USDC goes into it, and its rate sets the Rupiah. */
+  swap?: { address: Address; rate(): Promise<bigint> };
   balanceOf(owner: Address): Promise<bigint>;
   /**
    * Submits a signed transfer to the treasury. `record` gets the transaction
@@ -105,6 +126,7 @@ export function chainUsdc(chain: ChainConfig): UsdcGateway | null {
   const clients = chainClients(chain);
   const relayer = clients.wallets.relayer;
   const treasury = clients.wallets.bridge.account.address;
+  const swapAddress = chain.usdcSwap;
   // One transaction is prepared and sent at a time, so nonces do not collide.
   let queue: Promise<unknown> = Promise.resolve();
 
@@ -113,22 +135,37 @@ export function chainUsdc(chain: ChainConfig): UsdcGateway | null {
     record: (hash: Hex) => Promise<void>,
   ): Promise<void> {
     const { r, s, yParity } = parseSignature(authorization.signature);
-    const data = encodeFunctionData({
-      abi: ABI,
-      functionName: "transferWithAuthorization",
-      args: [
-        authorization.from,
-        treasury,
-        authorization.value,
-        0n,
-        BigInt(authorization.validBefore),
-        authorization.nonce,
-        yParity + 27,
-        r,
-        s,
-      ],
-    });
-    const to = token as Address;
+    const data = swapAddress
+      ? encodeFunctionData({
+          abi: SWAP_ABI,
+          functionName: "swapWithAuthorization",
+          args: [
+            authorization.from,
+            authorization.value,
+            authorization.minIdrxOut ?? 0n,
+            BigInt(authorization.validBefore),
+            authorization.nonce,
+            yParity + 27,
+            r,
+            s,
+          ],
+        })
+      : encodeFunctionData({
+          abi: ABI,
+          functionName: "transferWithAuthorization",
+          args: [
+            authorization.from,
+            treasury,
+            authorization.value,
+            0n,
+            BigInt(authorization.validBefore),
+            authorization.nonce,
+            yParity + 27,
+            r,
+            s,
+          ],
+        });
+    const to = swapAddress ?? (token as Address);
     // A refusal shows up here, before any gas is spent.
     await clients.public.call({ account: relayer.account, to, data });
     const nonce = await clients.public.getTransactionCount({
@@ -149,6 +186,19 @@ export function chainUsdc(chain: ChainConfig): UsdcGateway | null {
     chainId: chain.chainId,
     token,
     treasury,
+    ...(swapAddress
+      ? {
+          swap: {
+            address: swapAddress,
+            rate: () =>
+              clients.public.readContract({
+                address: swapAddress,
+                abi: SWAP_ABI,
+                functionName: "rate",
+              }),
+          },
+        }
+      : {}),
     balanceOf: (owner) =>
       clients.public.readContract({
         address: token,

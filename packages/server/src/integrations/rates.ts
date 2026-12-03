@@ -55,3 +55,23 @@ export function usdcRateSource(clock: Clock): RateSource {
     return rate;
   };
 }
+
+/** MockIDRX has 2 decimals, so the swap's rate counts hundredths of a Rupiah per USDC. */
+const IDRX_UNITS_PER_RUPIAH = 100;
+
+/** The swap contract's own rate, so the Rupiah a holder is credited is what the swap pays. */
+export function swapRateSource(
+  swap: { rate(): Promise<bigint> },
+  clock: Clock,
+): RateSource {
+  return async () => {
+    const units = await swap.rate().catch((error) => {
+      console.error("swap rate could not be read", error);
+      throw new ApiError(503, "RATE_UNAVAILABLE");
+    });
+    return {
+      idrPerUsdc: Number(units) / IDRX_UNITS_PER_RUPIAH,
+      updatedAt: new Date(clock.nowMs()).toISOString(),
+    };
+  };
+}

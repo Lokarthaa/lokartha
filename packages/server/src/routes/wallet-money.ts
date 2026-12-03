@@ -5,7 +5,7 @@ import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
 import type { Db } from "../db/client";
 import { limitBody, ownReturnUrl, parseBody, rateLimit } from "../http";
-import { usdcRateSource } from "../integrations/rates";
+import { swapRateSource, usdcRateSource } from "../integrations/rates";
 import type { UsdcGateway } from "../integrations/usdc";
 import { Router } from "../router";
 import { settleTopup } from "../services/direct-loans";
@@ -72,7 +72,9 @@ export const walletMoneyRoutes = ({
   config: ApiConfig;
   usdc: UsdcGateway | null;
 }): Router => {
-  const rate = usdcRateSource(clock);
+  const rate = usdc?.swap
+    ? swapRateSource(usdc.swap, clock)
+    : usdcRateSource(clock);
   const swapDeps = (db: Db) => ({
     db,
     gateway: usdc,

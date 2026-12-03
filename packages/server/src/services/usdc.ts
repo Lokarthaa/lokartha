@@ -167,6 +167,8 @@ export async function executeSwap(
     value: BigInt(input.units),
     validBefore: input.validBefore,
     nonce,
+    // MockIDRX has 2 decimals: a swap that pays less than the quoted Rupiah is refused.
+    minIdrxOut: BigInt(input.idr) * 100n,
   };
   const genuine = await verifyTypedData({
     ...authorizationTypedData(gateway, authorization),

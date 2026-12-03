@@ -19,4 +19,6 @@ export interface ChainConfig {
   /** Receives pool service fees. */
   feeRecipient: Address;
   deployments: Deployments;
+  /** The USDC to MockIDRX swap. When set, a USDC top-up goes through it at its rate; otherwise it is a plain transfer. */
+  usdcSwap?: Address;
 }

@@ -124,6 +124,7 @@ const EnvSchema = z.object({
     .positive({ message: "must be a positive integer" }),
   DEPLOYMENTS_FILE: z.string().min(1),
   FEE_RECIPIENT_ADDRESS: WitnessAddress,
+  USDC_SWAP_ADDRESS: WitnessAddress.optional(),
   RELAYER_PRIVATE_KEY: PrivateKey,
   ATTESTOR_PRIVATE_KEY: PrivateKey,
   SCORER_PRIVATE_KEY: PrivateKey,
@@ -176,6 +177,7 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
     CHAIN_ID: present(env.CHAIN_ID),
     DEPLOYMENTS_FILE: present(env.DEPLOYMENTS_FILE),
     FEE_RECIPIENT_ADDRESS: present(env.FEE_RECIPIENT_ADDRESS),
+    USDC_SWAP_ADDRESS: present(env.USDC_SWAP_ADDRESS),
     RELAYER_PRIVATE_KEY: present(env.RELAYER_PRIVATE_KEY),
     ATTESTOR_PRIVATE_KEY: present(env.ATTESTOR_PRIVATE_KEY),
     SCORER_PRIVATE_KEY: present(env.SCORER_PRIVATE_KEY),
@@ -277,6 +279,9 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
       keys: roleKeys,
       feeRecipient: values.FEE_RECIPIENT_ADDRESS,
       deployments,
+      ...(values.USDC_SWAP_ADDRESS
+        ? { usdcSwap: values.USDC_SWAP_ADDRESS }
+        : {}),
     },
     relayerPollMs: values.RELAYER_POLL_MS,
     integrations: loadIntegrations(env),
