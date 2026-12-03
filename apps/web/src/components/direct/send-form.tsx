@@ -8,6 +8,7 @@ import {
 import { useState } from "react";
 import { formatRupiah } from "@/lib/loan";
 import { transferProblem } from "@/lib/wallet";
+import { RupiahInput } from "../ui/rupiah-input";
 
 export interface Transfer {
   amount: number;
@@ -108,15 +109,9 @@ export function SendForm({
           placeholder="Toko Grosir Jaya"
         />
       </label>
-      <label>
-        Nominal (Rp)
-        <input
-          inputMode="numeric"
-          value={raw}
-          onChange={(e) => setRaw(e.target.value)}
-        />
+      <RupiahInput label="Nominal" value={raw} onChange={setRaw}>
         <span className="muted">Saldo kamu {formatRupiah(balance)}.</span>
-      </label>
+      </RupiahInput>
       <label>
         Catatan untuk penerima (boleh dikosongkan)
         <input

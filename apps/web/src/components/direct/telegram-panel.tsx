@@ -9,7 +9,12 @@ interface Status {
 }
 
 /** Late-payment reminders on Telegram: link the chat, or stop them. Hidden until the bot is set up. */
-export function TelegramPanel() {
+export function TelegramPanel({
+  explainMissing = false,
+}: {
+  /** On the account page: say so when reminders are not set up, instead of showing nothing. */
+  explainMissing?: boolean;
+}) {
   const call = useApi();
   const [status, setStatus] = useState<Status | null>(null);
   const [busy, setBusy] = useState(false);
@@ -29,6 +34,14 @@ export function TelegramPanel() {
     return () => window.removeEventListener("focus", load);
   }, [load]);
 
+  if (status && !status.available && explainMissing) {
+    return (
+      <section className="task" aria-labelledby="telegram">
+        <h2 id="telegram">Pengingat lewat Telegram</h2>
+        <p className="muted">Pengingat Telegram belum tersedia saat ini.</p>
+      </section>
+    );
+  }
   if (!status?.available) return null;
 
   const act = async (action: () => Promise<void>) => {

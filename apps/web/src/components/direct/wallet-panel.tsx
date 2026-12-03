@@ -5,6 +5,7 @@ import { formatRupiah } from "@/lib/loan";
 import { useApi } from "@/lib/use-api";
 import { TOPUP, transferTitle, type WalletView } from "@/lib/wallet";
 import type { Run } from "../borrower/run";
+import { RupiahInput } from "../ui/rupiah-input";
 import { SendForm } from "./send-form";
 
 /** Saldo, top-up on a payment page, and transfers out. */
@@ -33,25 +34,23 @@ export function WalletPanel({
     <section className="task wallet-panel" aria-labelledby="saldo">
       <div className="wallet-head">
         <div>
-          <span className="muted">Saldo kamu</span>
-          <h2 id="saldo">{formatRupiah(balance)}</h2>
+          <h2 id="saldo">Saldo kamu</h2>
+          <p className="angka-saldo">{formatRupiah(balance)}</p>
         </div>
       </div>
 
       {wallet?.topupAvailable ? (
         <div className="form">
-          <label>
-            Nominal isi saldo (Rp)
-            <input
-              inputMode="numeric"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-            />
+          <RupiahInput
+            label="Nominal isi saldo"
+            value={amount}
+            onChange={setAmount}
+          >
             <span className="muted">
               {formatRupiah(TOPUP.min)} sampai {formatRupiah(TOPUP.max)}. Di
               halaman berikutnya kamu pilih sendiri cara bayarnya.
             </span>
-          </label>
+          </RupiahInput>
         </div>
       ) : (
         <p className="notice">Isi saldo belum tersedia.</p>

@@ -62,6 +62,41 @@ function Lending() {
         saldo={wallet?.balance ?? 0}
         busy={busy}
         verified={identity === "verified"}
+        identity={
+          identity !== null && identity !== "verified" ? (
+            <div id="identitas">
+              <IdentityCard
+                side="lender"
+                status={identity}
+                busy={busy}
+                onStart={() =>
+                  run("identity", async () => {
+                    const here = window.location.origin;
+                    const session = await call<{ url: string }>(
+                      "/identity/session",
+                      {
+                        body: here.startsWith("https://")
+                          ? { returnUrl: `${here}/lend` }
+                          : {},
+                      },
+                    );
+                    window.location.assign(session.url);
+                  })
+                }
+                onRefresh={() => run("refresh-identity", loadIdentity)}
+                {...(demoTools
+                  ? {
+                      onDemo: () =>
+                        run("identity-demo", async () => {
+                          await call("/identity/demo", { body: {} });
+                          await loadIdentity();
+                        }),
+                    }
+                  : {})}
+              />
+            </div>
+          ) : null
+        }
         onTopUp={() =>
           document
             .getElementById("saldo")
@@ -76,39 +111,6 @@ function Lending() {
           })
         }
       >
-        {identity !== null && identity !== "verified" ? (
-          <div id="identitas">
-            <IdentityCard
-              side="lender"
-              status={identity}
-              busy={busy}
-              onStart={() =>
-                run("identity", async () => {
-                  const here = window.location.origin;
-                  const session = await call<{ url: string }>(
-                    "/identity/session",
-                    {
-                      body: here.startsWith("https://")
-                        ? { returnUrl: `${here}/lend` }
-                        : {},
-                    },
-                  );
-                  window.location.assign(session.url);
-                })
-              }
-              onRefresh={() => run("refresh-identity", loadIdentity)}
-              {...(demoTools
-                ? {
-                    onDemo: () =>
-                      run("identity-demo", async () => {
-                        await call("/identity/demo", { body: {} });
-                        await loadIdentity();
-                      }),
-                  }
-                : {})}
-            />
-          </div>
-        ) : null}
         <WalletPanel
           wallet={wallet}
           busy={busy}

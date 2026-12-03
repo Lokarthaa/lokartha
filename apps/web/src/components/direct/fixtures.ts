@@ -706,8 +706,8 @@ export const lenderFixtures: Fixture[] = [
       onFund: noop,
       onTopUp: noop,
     }),
-    // One "Danai" per request; each asks again before it commits.
-    primary: 2,
+    // The first request is open beside the list; its "Danai" asks again before it commits.
+    primary: 1,
   },
   {
     name: "home-invoice",

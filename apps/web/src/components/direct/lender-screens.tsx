@@ -15,9 +15,16 @@ import {
   MIN_CONTRIBUTION,
 } from "@/lib/direct";
 import { formatBps, formatDay, formatRupiah } from "@/lib/loan";
+import { AngkaUtama } from "../ui/angka-utama";
+import { BarisPengajuan } from "../ui/baris-pengajuan";
+import { MapSekat, skemaOf } from "../ui/map";
+import { PernyataanRisiko } from "../ui/pernyataan-risiko";
+import { RupiahInput } from "../ui/rupiah-input";
+import { SekatIsian } from "../ui/sekat";
 import { GradeBadge } from "./borrower-screens";
 
-function RequestCard({
+/** One request opened: the map, what comes back, the risk, then the way to fund. */
+function RequestDetail({
   loan,
   saldo,
   busy,
@@ -46,23 +53,30 @@ function RequestCard({
   const valid = problem === null;
   // The saldo cannot cover even the smallest share.
   const broke = saldo < Math.min(MIN_CONTRIBUTION, remaining);
+  const share =
+    loan.amount > 0 ? Math.round((loan.funded / loan.amount) * 100) : 0;
   return (
-    <li className="request">
-      <div className="request-head">
-        <div>
-          <strong>{loan.businessName}</strong>
-          <span className="muted">{loan.purpose}</span>
-        </div>
-        {loan.grade && loan.grade !== "D" ? (
+    <MapSekat skema={skemaOf(loan.product)} nama={loan.businessName} buka>
+      <p className="muted">{loan.purpose}</p>
+      <AngkaUtama
+        label="Sisa yang perlu didanai"
+        angka={formatRupiah(remaining)}
+        catatan={`dari ${formatRupiah(loan.amount)}`}
+      />
+      <SekatIsian persen={share} />
+      <p className="muted small">
+        Terkumpul {formatRupiah(loan.funded)} dari {formatRupiah(loan.amount)}.
+        {loan.fundingEndsAt ? ` Ditutup ${formatDay(loan.fundingEndsAt)}.` : ""}
+      </p>
+      {loan.grade && loan.grade !== "D" ? (
+        <p>
           <GradeBadge grade={loan.grade} />
-        ) : null}
-      </div>
-      <p className="request-amount">{formatRupiah(loan.amount)}</p>
+        </p>
+      ) : null}
       {loan.invoice ? (
         <>
-          <p className="muted">
-            <span className="tag">Faktur</span> Kembali ke pendana{" "}
-            {formatRupiah(loan.lenderDue)} sekali bayar pada{" "}
+          <p>
+            Kembali ke pendana {formatRupiah(loan.lenderDue)} sekali bayar pada{" "}
             {formatDay(loan.invoice.dueDate)} ({loan.tenorDays} hari), bunga{" "}
             {formatBps(lenderRateBps(loan))} per tahun untuk pendana.
           </p>
@@ -77,7 +91,7 @@ function RequestCard({
           </p>
         </>
       ) : (
-        <p className="muted">
+        <p>
           Kembali ke pendana {formatRupiah(loan.lenderDue)} dalam {weeks}{" "}
           minggu, bunga {formatBps(lenderRateBps(loan))} per tahun untuk
           pendana.
@@ -89,24 +103,6 @@ function RequestCard({
           <span className="muted"> · dinilai dari mutasi bank 6 bulan</span>
         </p>
       ) : null}
-      {loan.funded > 0 ? (
-        <>
-          <div className="meter" aria-hidden="true">
-            <span
-              style={{
-                width: `${Math.min(100, Math.round((loan.funded / loan.amount) * 100))}%`,
-              }}
-            />
-          </div>
-          <p className="muted small">
-            Terkumpul {formatRupiah(loan.funded)} dari{" "}
-            {formatRupiah(loan.amount)}.
-          </p>
-        </>
-      ) : null}
-      {loan.fundingEndsAt ? (
-        <p className="muted small">Ditutup {formatDay(loan.fundingEndsAt)}.</p>
-      ) : null}
       {!verified ? (
         <button
           type="button"
@@ -117,7 +113,7 @@ function RequestCard({
               ?.scrollIntoView({ behavior: "smooth" })
           }
         >
-          Verifikasi KTP dulu
+          Cek identitas dulu
         </button>
       ) : broke ? (
         <button
@@ -139,13 +135,12 @@ function RequestCard({
       ) : (
         <>
           <div className="form">
-            <label>
-              Nominal pendanaan (Rp)
-              <input
-                inputMode="numeric"
-                value={typed ?? String(amount)}
-                onChange={(e) => setTyped(e.target.value)}
-              />
+            <RupiahInput
+              label="Nominal pendanaan"
+              value={typed ?? String(amount)}
+              onChange={setTyped}
+              aria-invalid={problem !== null}
+            >
               <span className={problem ? "error" : "muted"}>
                 {problem === "short_saldo"
                   ? `Saldo kamu ${formatRupiah(saldo)}, kurang dari nominal ini.`
@@ -153,8 +148,9 @@ function RequestCard({
                     ? `Paling banyak ${formatRupiah(remaining)}.`
                     : `Minimal ${formatRupiah(MIN_CONTRIBUTION)}, sisa ${formatRupiah(remaining)}. Bisa patungan dengan pendana lain.`}
               </span>
-            </label>
+            </RupiahInput>
           </div>
+          <PernyataanRisiko />
           <button
             type="button"
             className="button primary block"
@@ -165,7 +161,7 @@ function RequestCard({
           </button>
         </>
       )}
-    </li>
+    </MapSekat>
   );
 }
 
@@ -175,26 +171,25 @@ function FundedRow({ loan }: { loan: DirectLoan }) {
   const next = nextInstallment(loan.installments);
   const share = expected > 0 ? Math.round((back / expected) * 100) : 0;
   return (
-    <li className="funded">
-      <div className="funded-head">
-        <strong>{loan.businessName}</strong>
-        <span className={fundedBadge(loan.status, loan.daysLate)}>
-          {fundedStatus(loan.status, loan.daysLate)}
-        </span>
-      </div>
-      <div className="meter" aria-hidden="true">
-        <span style={{ width: `${Math.min(100, share)}%` }} />
-      </div>
-      <p className="muted">
-        Porsi kamu {formatRupiah(loan.myShare)} · sudah kembali{" "}
-        {formatRupiah(back)} dari ± {formatRupiah(expected)} (sudah dipotong
-        bagian platform)
-        {next && loan.status === "active"
-          ? loan.invoice
-            ? ` · dibayar sekaligus ${formatDay(next.dueDate)} oleh usaha ini, dari faktur ke ${loan.invoice.buyerName}`
-            : ` · cicilan berikutnya ${formatDay(next.dueDate)}`
-          : ""}
-      </p>
+    <li>
+      <MapSekat skema={skemaOf(loan.product)} nama={loan.businessName}>
+        <div className="funded-head">
+          <span className="muted">Porsi kamu {formatRupiah(loan.myShare)}</span>
+          <span className={fundedBadge(loan.status, loan.daysLate)}>
+            {fundedStatus(loan.status, loan.daysLate)}
+          </span>
+        </div>
+        <SekatIsian persen={share} />
+        <p className="muted">
+          Sudah kembali {formatRupiah(back)} dari ± {formatRupiah(expected)}{" "}
+          (sudah dipotong bagian platform)
+          {next && loan.status === "active"
+            ? loan.invoice
+              ? ` · dibayar sekaligus ${formatDay(next.dueDate)} oleh usaha ini, dari faktur ke ${loan.invoice.buyerName}`
+              : ` · cicilan berikutnya ${formatDay(next.dueDate)}`
+            : ""}
+        </p>
+      </MapSekat>
     </li>
   );
 }
@@ -222,11 +217,11 @@ export function FundConfirm({
       <p>
         Danai <strong>{formatRupiah(amount)}</strong> untuk {businessName}?
       </p>
-      <p className="notice">
-        Tidak ada jaminan. Kalau peminjam telat atau tidak membayar, uangmu bisa
-        kembali sebagian atau tidak sama sekali. Bunga yang tertulis bukan
-        janji.
-      </p>
+      <PernyataanRisiko>
+        Tidak ada jaminan dan tidak ada dana cadangan untuk menutup rugi. Kalau
+        peminjam telat atau tidak membayar, uangmu bisa kembali sebagian atau
+        tidak sama sekali. Bunga yang tertulis bukan janji.
+      </PernyataanRisiko>
       <label className="agree">
         <input
           type="checkbox"
@@ -264,6 +259,7 @@ export function LenderHome({
   onFund,
   onTopUp,
   verified = true,
+  identity,
   children,
 }: {
   overview: DirectOverview;
@@ -273,10 +269,17 @@ export function LenderHome({
   onTopUp: () => void;
   /** The lender's identity has been checked. */
   verified?: boolean;
-  /** The saldo box, shown before the requests it pays for. */
+  /** The identity check, shown before the requests while it is not done. */
+  identity?: ReactNode;
+  /** The saldo box, after the requests it pays for. */
   children?: ReactNode;
 }) {
   const { lent, back } = lendingTotals(overview.lending);
+  const [pickedId, setPickedId] = useState<string | null>(null);
+  // On a phone the list and the detail take turns; on a wide screen both show.
+  const [view, setView] = useState<"list" | "detail">("list");
+  const selected =
+    overview.open.find((loan) => loan.id === pickedId) ?? overview.open[0];
 
   return (
     <div className="lender">
@@ -289,55 +292,90 @@ export function LenderHome({
           tahun.
         </p>
         {overview.lending.length > 0 ? (
-          <div className="totals">
-            <div>
-              <span className="muted">Porsi kamu</span>
-              <strong>{formatRupiah(lent)}</strong>
-            </div>
-            <div>
-              <span className="muted">Sudah kembali</span>
-              <strong>{formatRupiah(back)}</strong>
-            </div>
-          </div>
+          <AngkaUtama
+            label="Porsi kamu yang sedang dipinjamkan"
+            angka={formatRupiah(lent)}
+            catatan={`Sudah kembali ${formatRupiah(back)}`}
+          />
         ) : null}
       </section>
 
-      {children}
+      {identity}
 
       <section aria-labelledby="open-requests">
         <h2 id="open-requests">Butuh pendana</h2>
-        {overview.open.length === 0 ? (
+        {!selected ? (
           <p className="empty">
-            Belum ada pengajuan baru. Halaman ini memeriksa sendiri tiap
-            beberapa detik.
+            Belum ada pengajuan yang bisa didanai. Halaman ini memeriksa sendiri
+            tiap beberapa detik.
           </p>
         ) : (
-          <ul className="requests">
-            {overview.open.map((loan) => (
-              <RequestCard
-                key={loan.id}
-                loan={loan}
+          <div className="split" data-view={view}>
+            <div className="split-list">
+              <ul className="requests">
+                {overview.open.map((loan) => (
+                  <BarisPengajuan
+                    key={loan.id}
+                    skema={skemaOf(loan.product)}
+                    nama={loan.businessName}
+                    nominal={formatRupiah(loan.amount)}
+                    persen={
+                      loan.amount > 0
+                        ? Math.round((loan.funded / loan.amount) * 100)
+                        : 0
+                    }
+                    dipilih={loan.id === selected.id}
+                    keterangan={loan.purpose}
+                  >
+                    <button
+                      type="button"
+                      className="button small"
+                      aria-pressed={loan.id === selected.id}
+                      onClick={() => {
+                        setPickedId(loan.id);
+                        setView("detail");
+                      }}
+                    >
+                      Lihat
+                    </button>
+                  </BarisPengajuan>
+                ))}
+              </ul>
+            </div>
+            <div className="split-detail">
+              <button
+                type="button"
+                className="link split-kembali"
+                onClick={() => setView("list")}
+              >
+                Kembali ke daftar
+              </button>
+              <RequestDetail
+                key={selected.id}
+                loan={selected}
                 saldo={saldo}
                 busy={busy}
                 onFund={onFund}
                 onTopUp={onTopUp}
                 verified={verified}
               />
-            ))}
-          </ul>
+            </div>
+          </div>
         )}
       </section>
 
       {overview.lending.length > 0 ? (
         <section aria-labelledby="my-funding">
           <h2 id="my-funding">Warung yang kamu danai</h2>
-          <ul className="funded-list">
+          <ul className="rak">
             {overview.lending.map((loan) => (
               <FundedRow key={loan.id} loan={loan} />
             ))}
           </ul>
         </section>
       ) : null}
+
+      {children}
     </div>
   );
 }

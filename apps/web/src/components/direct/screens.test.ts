@@ -82,7 +82,7 @@ describe("the next thing to do is on screen", () => {
 
   it("calls what is left to pay what it is: interest included", () => {
     expect(textOf("repaying")).toMatch(/Sisa yang harus dibayar/);
-    expect(textOf("repaying")).toMatch(/termasuk bunga/);
+    expect(textOf("repaying")).toMatch(/termasuk biaya pinjam/);
   });
 
   it("explains why the income shown is lower than the bank's", () => {
@@ -148,7 +148,7 @@ describe("the next thing to do is on screen", () => {
 
   it("reminds a late borrower what the delay costs, and offers QRIS", () => {
     const text = textOf("repaying-late");
-    expect(text).toMatch(/lewat 3 hari/);
+    expect(text).toMatch(/telat 3 hari/i);
     expect(text).toContain("3.775");
     expect(text).toMatch(/Bayar dari bank atau dompet digital/);
     expect(textOf("repaying")).not.toMatch(/denda berjalan/i);
@@ -210,7 +210,7 @@ describe("the next thing to do is on screen", () => {
 
   it("keeps a lender from funding before the identity check", () => {
     const text = textOf("home-unverified", lenderFixtures);
-    expect(text).toMatch(/Verifikasi KTP dulu/);
+    expect(text).toMatch(/Cek identitas dulu/);
     expect(textOf("identity-lender")).toMatch(/mendanai/);
   });
 

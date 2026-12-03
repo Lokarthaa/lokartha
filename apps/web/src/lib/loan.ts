@@ -81,3 +81,13 @@ export function formatDay(iso: string): string {
     timeZone: "UTC",
   });
 }
+
+/** "Kamis, 11 Des": the weekday matters, installments fall due on one. */
+export function formatHari(iso: string): string {
+  return new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString("id-ID", {
+    weekday: "long",
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  });
+}

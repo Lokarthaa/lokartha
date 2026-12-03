@@ -1,6 +1,7 @@
 "use client";
 
 import { usePrivy } from "@privy-io/react-auth";
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, demoProof, type LendingParams } from "@/lib/api";
 import {
@@ -20,6 +21,7 @@ import {
   IdentityCard,
   InvoiceApplyForm,
   OfferCard,
+  RakSelesai,
   RejectedCard,
   RepaidCard,
   RepayingCard,
@@ -29,7 +31,6 @@ import {
 } from "./borrower-screens";
 import { JourneyBar } from "./journey";
 import { SignIn } from "./sign-in";
-import { TelegramPanel } from "./telegram-panel";
 import { useOverview } from "./use-overview";
 import { WalletPanel } from "./wallet-panel";
 
@@ -396,8 +397,13 @@ function Borrowing() {
       ) : (
         screen
       )}
+      {current.stage === "apply" ? (
+        <RakSelesai loans={overview.borrowing} />
+      ) : null}
       {"loan" in current && current.loan.status === "active" ? (
-        <TelegramPanel />
+        <p>
+          <Link href="/akun">Atur pengingat Telegram</Link>
+        </p>
       ) : null}
       {showWallet(wallet, current.stage) ? (
         <WalletPanel
