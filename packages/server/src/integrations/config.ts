@@ -16,6 +16,16 @@ export interface IntegrationsConfig {
     providers: Partial<Record<SourceKind, string>>;
   } | null;
   xendit: { secretKey: string; webhookToken: string } | null;
+  /** Late-payment reminders through a Telegram bot. */
+  telegram?: {
+    botToken: string;
+    /** The bot's @name without the @, for the link the user opens. */
+    botUsername: string;
+    /** Telegram sends it back on every webhook call (`secret_token`). */
+    webhookSecret: string;
+    /** The bearer token a scheduler sends to run the reminders. */
+    cronSecret: string;
+  } | null;
 }
 
 export const NO_INTEGRATIONS: IntegrationsConfig = {
@@ -23,6 +33,7 @@ export const NO_INTEGRATIONS: IntegrationsConfig = {
   didit: null,
   reclaim: null,
   xendit: null,
+  telegram: null,
 };
 
 const value = (env: Record<string, string | undefined>, name: string) => {
@@ -67,6 +78,12 @@ export function loadIntegrations(
     secretKey: "XENDIT_SECRET_KEY",
     webhookToken: "XENDIT_WEBHOOK_TOKEN",
   });
+  const telegram = group({
+    botToken: "TELEGRAM_BOT_TOKEN",
+    botUsername: "TELEGRAM_BOT_USERNAME",
+    webhookSecret: "TELEGRAM_WEBHOOK_SECRET",
+    cronSecret: "CRON_SECRET",
+  });
   const providers: Partial<Record<SourceKind, string>> = {};
   for (const [kind, name] of [
     ["bank", "RECLAIM_PROVIDER_BANK"],
@@ -79,7 +96,7 @@ export function loadIntegrations(
   }
   const publicAppUrl =
     value(env, "PUBLIC_APP_URL")?.replace(/\/+$/, "") ?? null;
-  if ((didit || reclaimCore || xendit) && !publicAppUrl) {
+  if ((didit || reclaimCore || xendit || telegram) && !publicAppUrl) {
     problems.push("PUBLIC_APP_URL");
   }
   if (problems.length > 0) {
@@ -92,5 +109,11 @@ export function loadIntegrations(
     didit,
     reclaim: reclaimCore ? { ...reclaimCore, providers } : null,
     xendit,
+    telegram: telegram
+      ? {
+          ...telegram,
+          botUsername: telegram.botUsername.replace(/^@/, ""),
+        }
+      : null,
   };
 }

@@ -1109,3 +1109,35 @@ export const directInstallments = pgTable(
   },
   (t) => [unique("direct_installments_loan_seq_key").on(t.loanId, t.seq)],
 );
+
+/**
+ * A user's Telegram chat, for payment reminders. The link starts in the app
+ * (a short-lived code) and is finished when the user sends that code to the bot.
+ */
+export const telegramLinks = pgTable("telegram_links", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id),
+  /** Sent to the bot as `/start <code>`; replaced each time the user asks for a new link. */
+  code: text("code").notNull().unique(),
+  codeExpiresAt: timestamp("code_expires_at", { withTimezone: true }).notNull(),
+  chatId: text("chat_id").unique(),
+  linkedAt: timestamp("linked_at", { withTimezone: true }),
+  createdAt: createdAt(),
+});
+
+/** One late-payment reminder per installment per day late, so a repeated run never sends twice. */
+export const lateReminders = pgTable(
+  "late_reminders",
+  {
+    id: id(),
+    installmentId: uuid("installment_id")
+      .notNull()
+      .references(() => directInstallments.id),
+    dayLate: integer("day_late").notNull(),
+    sentAt: timestamp("sent_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique("late_reminders_installment_day_key").on(t.installmentId, t.dayLate),
+  ],
+);

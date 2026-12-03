@@ -155,6 +155,13 @@
       "when": 1795801358494,
       "tag": "20261127174238_buyer_confirmation",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796276402126,
+      "tag": "20261203054002_telegram_reminders",
+      "breakpoints": true
     }
   ]
 }

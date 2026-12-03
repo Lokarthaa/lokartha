@@ -20,6 +20,7 @@ import { meRoutes } from "./routes/me";
 import { membershipRoutes } from "./routes/memberships";
 import { proofRoutes } from "./routes/proofs";
 import { relayerJobRoutes } from "./routes/relayer-jobs";
+import { telegramRoutes, telegramWebhooks } from "./routes/telegram";
 import { walletRoutes } from "./routes/wallet";
 import { walletMoneyRoutes } from "./routes/wallet-money";
 import { webhookRoutes } from "./routes/webhooks";
@@ -62,9 +63,11 @@ export function createApp(deps: AppDeps): App {
     "/",
     directLoanWebhooks({ config: deps.config, clock: deps.clock }),
   );
+  app.route("/", telegramWebhooks({ config: deps.config, clock: deps.clock }));
   app.use(requireAuth(deps));
 
   app.route("/", meRoutes);
+  app.route("/", telegramRoutes({ config: deps.config, clock: deps.clock }));
   app.route("/", walletRoutes(deps));
   app.route(
     "/",
