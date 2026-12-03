@@ -6,6 +6,7 @@ export {
   koperasiPoolFactoryAbi,
   lokarthaCreditSftAbi,
   mockIdrxAbi,
+  mockUsdcSwapAbi,
   poolGovernanceAbi,
 } from "./abi";
 export { canonicalJson, hashCanonical } from "./canonical";

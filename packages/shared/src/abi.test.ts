@@ -7,6 +7,7 @@ import {
   koperasiPoolFactoryAbi,
   lokarthaCreditSftAbi,
   mockIdrxAbi,
+  mockUsdcSwapAbi,
   poolGovernanceAbi,
 } from "./index";
 
@@ -22,6 +23,7 @@ const cases: [string, readonly AbiItem[], string][] = [
   ["invoiceBookAbi", invoiceBookAbi, "fund"],
   ["lokarthaCreditSftAbi", lokarthaCreditSftAbi, "slotOf"],
   ["mockIdrxAbi", mockIdrxAbi, "settleRedemption"],
+  ["mockUsdcSwapAbi", mockUsdcSwapAbi, "swap"],
 ];
 
 describe("contract abis", () => {
