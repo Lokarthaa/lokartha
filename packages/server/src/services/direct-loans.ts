@@ -18,7 +18,6 @@ import {
   SEGMENT_PARAMS,
   scoreDirect,
   scoreInvoice,
-  type VirtualAccountBank,
   verifyInvoiceProof,
 } from "@lokartha/shared";
 import { and, asc, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
@@ -43,7 +42,6 @@ import {
   debit,
   lockWallet,
   MAX_TOPUP,
-  MAX_VA_TOPUP,
   MIN_TOPUP,
   settleWalletTopup,
   startTopup,
@@ -434,6 +432,56 @@ async function views(
       repayments.filter((row) => row.loanId === loan.id),
     ),
   );
+}
+
+/**
+ * Active loans with an unpaid installment past its due date, for the late
+ * reminders. `installmentId` is the oldest unpaid one; a day late counts from it.
+ */
+export async function lateLoans(db: Db, nowMs: number) {
+  const loans = await db
+    .select()
+    .from(directLoans)
+    .where(eq(directLoans.status, "active"));
+  const seen = await views(
+    db,
+    loans,
+    "00000000-0000-0000-0000-000000000000",
+    nowMs,
+  );
+  const rows = loans.length
+    ? await db
+        .select()
+        .from(directInstallments)
+        .where(
+          inArray(
+            directInstallments.loanId,
+            loans.map((loan) => loan.id),
+          ),
+        )
+        .orderBy(asc(directInstallments.seq))
+    : [];
+  return seen.flatMap((view) => {
+    const loan = loans.find((row) => row.id === view.id);
+    const oldest = rows.find(
+      (row) =>
+        row.loanId === view.id && row.paid < row.principal + row.interest,
+    );
+    // Settling default may have changed the status while the views were built.
+    if (!loan || !oldest || view.status !== "active" || view.daysLate < 1) {
+      return [];
+    }
+    return [
+      {
+        borrowerUserId: loan.borrowerUserId,
+        businessName: view.businessName,
+        installmentId: oldest.id,
+        daysLate: view.daysLate,
+        outstanding: view.outstanding,
+        lateFee: view.lateFee,
+      },
+    ];
+  });
 }
 
 async function one(db: Db, loan: LoanRow, viewerId: string, nowMs: number) {
@@ -1245,13 +1293,14 @@ export async function loanOwed(
   return current.outstanding + current.lateFee;
 }
 
-// ---------------------------------------------------------------- repayment by code
+// ---------------------------------------------------------------- repayment on the payment page
 
 const REPAYMENT_REFERENCE = /^wt-repay-([0-9a-f-]{36})-/;
 
 /**
- * A QRIS code that pays a running loan. The money passes through the borrower's
- * saldo, so a code paid twice or too late is never lost.
+ * A payment page that pays a running loan: the payer picks the method there.
+ * The money passes through the borrower's saldo, so a page paid twice or too
+ * late is never lost.
  */
 export async function startRepayment(
   db: Db,
@@ -1260,8 +1309,7 @@ export async function startRepayment(
     loanId: string;
     userId: string;
     amount: number;
-    /** A virtual account at this bank; a QRIS code when left out. */
-    bank?: VirtualAccountBank;
+    returnUrl?: string;
     nowMs: number;
   },
 ) {
@@ -1274,12 +1322,9 @@ export async function startRepayment(
   if (owed <= 0) throw new ApiError(409, "LOAN_NOT_ACTIVE");
   return startTopup(db, config, {
     userId: input.userId,
-    // QRIS has its own floor and ceiling; anything extra stays as saldo.
-    amount: Math.max(
-      MIN_TOPUP,
-      Math.min(input.amount, owed, input.bank ? MAX_VA_TOPUP : MAX_TOPUP),
-    ),
-    ...(input.bank ? { bank: input.bank } : {}),
+    // The page has its own floor and ceiling; anything extra stays as saldo.
+    amount: Math.max(MIN_TOPUP, Math.min(input.amount, owed, MAX_TOPUP)),
+    ...(input.returnUrl ? { returnUrl: input.returnUrl } : {}),
     referenceId: `wt-repay-${loan.id}-${randomUUID()}`,
     description: "Bayar pinjaman Lokartha",
   });

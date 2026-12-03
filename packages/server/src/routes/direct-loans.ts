@@ -78,7 +78,8 @@ const DataConsent = z.strictObject({ dataConsent: z.boolean().optional() });
 const Acceptance = z.strictObject({ accept: z.literal(true) });
 const Repayment = z.strictObject({
   amount: z.number().int().positive(),
-  bank: z.enum(VIRTUAL_ACCOUNT_BANKS).optional(),
+  /** The app page the payment page sends the payer back to. */
+  returnUrl: z.url().optional(),
 });
 const LinkToken = z.string().regex(/^[0-9a-f]{64}$/);
 const Answer = z.strictObject({ token: LinkToken, agree: z.boolean() });
@@ -373,18 +374,26 @@ export const directLoanRoutes = ({
         );
       })
       .post(
-        "/direct-loans/:id/payments/qris",
+        "/direct-loans/:id/payments/checkout",
         limitBody(),
         limiter,
         async (c) => {
           const id = loanId(c.req.param("id"));
-          const { amount, bank } = await parseBody(c, Repayment);
+          const { amount, returnUrl } = await parseBody(c, Repayment);
           return c.json(
             await startRepayment(c.var.db, config, {
               loanId: id,
               userId: c.var.user.id,
               amount,
-              ...(bank ? { bank } : {}),
+              ...(returnUrl
+                ? {
+                    returnUrl: ownReturnUrl(
+                      config.integrations.publicAppUrl,
+                      c.req.header("origin"),
+                      returnUrl,
+                    ),
+                  }
+                : {}),
               nowMs: clock.nowMs(),
             }),
             201,

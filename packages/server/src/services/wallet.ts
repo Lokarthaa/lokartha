@@ -19,7 +19,6 @@ import { ApiError, InvalidRequest, NotFound } from "../errors";
 import {
   createInvoice,
   createPayout,
-  createQrisPayment,
   createVirtualAccount,
   findPayout,
   getInvoice,
@@ -33,9 +32,8 @@ import {
 
 /** Top-ups are whole Rupiah inside this range. */
 export const MIN_TOPUP = 10_000;
-export const MAX_TOPUP = 25_000_000;
-/** ASSUMPTION: enough to repay the largest invoice loan in one transfer. */
-export const MAX_VA_TOPUP = 200_000_000;
+/** ASSUMPTION: enough to repay the largest invoice loan in one payment. */
+export const MAX_TOPUP = 200_000_000;
 
 /** Marks a top-up paid on Xendit's hosted page; `qrString` holds its address. */
 export const CHECKOUT_SOURCE = "CHECKOUT";
@@ -199,8 +197,8 @@ const xenditOf = (config: ApiConfig) => {
 const reference = (): string => `wt-${randomUUID()}`;
 
 /**
- * Money in: by a payment page where the payer chooses how, or by a QRIS code or
- * virtual account shown in the app.
+ * Money in: on Xendit's page, where the payer chooses how, or to a virtual
+ * account at `bank` shown in the app (an invoice's buyer pays that way).
  */
 export async function startTopup(
   db: Db,
@@ -209,8 +207,8 @@ export async function startTopup(
     userId: string;
     amount: number;
     bank?: VirtualAccountBank;
-    /** Pay on Xendit's page instead, returning to `returnUrl`. */
-    checkout?: { returnUrl?: string };
+    /** The app page the payment page sends the payer back to. */
+    returnUrl?: string;
     /** Says what the money pays for; a plain top-up when left out. */
     referenceId?: string;
     description?: string;
@@ -218,7 +216,6 @@ export async function startTopup(
 ): Promise<{
   id: string;
   amount: number;
-  qrString: string | null;
   bank: VirtualAccountBank | null;
   accountNumber: string | null;
   paymentUrl: string | null;
@@ -231,16 +228,9 @@ export async function startTopup(
     description: input.description ?? "Isi saldo Lokartha",
   };
   let providerId: string;
-  /** The page address, QR text or account number: what the payer uses. */
+  /** The page address or the account number: what the payer uses. */
   let code: string;
-  if (input.checkout) {
-    const invoice = await createInvoice(xendit.secretKey, {
-      ...request,
-      ...input.checkout,
-    });
-    providerId = invoice.id;
-    code = invoice.url;
-  } else if (input.bank) {
+  if (input.bank) {
     const account = await createVirtualAccount(xendit.secretKey, {
       ...request,
       bank: input.bank,
@@ -248,9 +238,12 @@ export async function startTopup(
     providerId = account.paymentRequestId;
     code = account.accountNumber;
   } else {
-    const qris = await createQrisPayment(xendit.secretKey, request);
-    providerId = qris.paymentRequestId;
-    code = qris.qrString;
+    const invoice = await createInvoice(xendit.secretKey, {
+      ...request,
+      ...(input.returnUrl ? { returnUrl: input.returnUrl } : {}),
+    });
+    providerId = invoice.id;
+    code = invoice.url;
   }
   const [row] = await db
     .insert(walletTransfers)
@@ -262,21 +255,16 @@ export async function startTopup(
       referenceId: ref,
       providerId,
       qrString: code,
-      ...(input.checkout
-        ? { bank: CHECKOUT_SOURCE }
-        : input.bank
-          ? { bank: `${VA_SOURCE}${input.bank}` }
-          : {}),
+      bank: input.bank ? `${VA_SOURCE}${input.bank}` : CHECKOUT_SOURCE,
     })
     .returning();
   if (!row) throw new Error("wallet transfer insert returned no row");
   return {
     id: row.id,
     amount: row.amount,
-    qrString: input.checkout || input.bank ? null : code,
     bank: input.bank ?? null,
     accountNumber: input.bank ? code : null,
-    paymentUrl: input.checkout ? code : null,
+    paymentUrl: input.bank ? null : code,
   };
 }
 

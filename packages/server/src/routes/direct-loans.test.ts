@@ -621,13 +621,11 @@ describe("agreeing before anything happens", () => {
   });
 });
 
-describe("repaying by QRIS", () => {
-  const code = {
-    payment_request_id: "pr-repay",
-    status: "REQUIRES_ACTION",
-    actions: [
-      { type: "PRESENT_TO_CUSTOMER", descriptor: "QR_STRING", value: "QR" },
-    ],
+describe("repaying on the payment page", () => {
+  const page = {
+    id: "inv-repay",
+    invoice_url: "https://checkout.test/inv-repay",
+    status: "PENDING",
   };
   async function running(): Promise<Loan> {
     const loan = await listed();
@@ -635,12 +633,12 @@ describe("repaying by QRIS", () => {
     return json<Loan>(await fund(loan.id, 5_000_000));
   }
   async function ask(id: string, amount: number, did = WARUNG) {
-    stubProviders({ "/v3/payment_requests": code });
+    stubProviders({ "/v2/invoices": page });
     const response = await t.call(
       did,
       "POST",
-      `/direct-loans/${id}/payments/qris`,
-      { amount },
+      `/direct-loans/${id}/payments/checkout`,
+      { amount, returnUrl: "https://lokartha.test/apply" },
     );
     vi.restoreAllMocks();
     return response;
@@ -652,47 +650,45 @@ describe("repaying by QRIS", () => {
       .where(eq(walletTransfers.id, id));
     return row?.referenceId ?? "";
   }
-  const captured = (referenceId: string, amount: number) =>
+  const paidPage = (referenceId: string, amount: number) =>
     xenditWebhook(t, {
-      event: "payment.capture",
-      data: {
-        reference_id: referenceId,
-        status: "SUCCEEDED",
-        captures: [{ capture_amount: amount }],
-      },
+      id: page.id,
+      external_id: referenceId,
+      status: "PAID",
+      paid_amount: amount,
     });
   const firstDue = (loan: Loan) =>
     (loan.installments[0]?.principal ?? 0) +
     (loan.installments[0]?.interest ?? 0);
 
-  it("pays the loan as soon as the code is paid, once", async () => {
+  it("pays the loan as soon as the page is paid, once", async () => {
     const loan = await running();
     const due = firstDue(loan);
     const response = await ask(loan.id, due);
     expect(response.status).toBe(201);
-    const qr = await json<{ id: string; qrString: string; amount: number }>(
+    const made = await json<{ id: string; paymentUrl: string; amount: number }>(
       response,
     );
-    expect(qr).toMatchObject({ qrString: "QR", amount: due });
+    expect(made).toMatchObject({ paymentUrl: page.invoice_url, amount: due });
     expect((await overview(WARUNG)).borrowing[0]?.installments[0]?.paid).toBe(
       0,
     );
 
-    const ref = await referenceOf(qr.id);
-    await captured(ref, due);
-    await captured(ref, due);
+    const ref = await referenceOf(made.id);
+    await paidPage(ref, due);
+    await paidPage(ref, due);
     const [after] = (await overview(WARUNG)).borrowing;
     expect(after?.installments[0]?.status).toBe("paid");
     expect(await balance(WARUNG)).toBe(5_000_000);
     expect(await balance(LENDER)).toBe(due);
   });
 
-  it("also pays it when only a later check finds the code paid", async () => {
+  it("also pays it when only a later check finds the page paid", async () => {
     const loan = await running();
     const due = firstDue(loan);
     await ask(loan.id, due);
     vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
-      Response.json({ status: "SUCCEEDED", request_amount: due }),
+      Response.json({ status: "SETTLED", paid_amount: due }),
     );
     expect(await balance(WARUNG)).toBe(5_000_000);
     expect(await balance(LENDER)).toBe(due);
@@ -700,18 +696,18 @@ describe("repaying by QRIS", () => {
 
   it("asks for no more than is owed", async () => {
     const loan = await running();
-    const qr = await json<{ amount: number }>(await ask(loan.id, 20_000_000));
-    expect(qr.amount).toBe(loan.totalDue);
+    const made = await json<{ amount: number }>(await ask(loan.id, 20_000_000));
+    expect(made.amount).toBe(loan.totalDue);
   });
 
   it("keeps the money as saldo when the loan is already paid off", async () => {
     const loan = await running();
     const due = firstDue(loan);
-    const qr = await json<{ id: string }>(await ask(loan.id, due));
+    const made = await json<{ id: string }>(await ask(loan.id, due));
     await giveMoney(t, WARUNG, 100_000);
     await pay(loan.id, loan.totalDue);
     const before = await balance(WARUNG);
-    await captured(await referenceOf(qr.id), due);
+    await paidPage(await referenceOf(made.id), due);
     expect(await balance(WARUNG)).toBe(before + due);
   });
 

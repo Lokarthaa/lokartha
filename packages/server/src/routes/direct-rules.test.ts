@@ -428,34 +428,6 @@ describe("the buyer confirming an invoice", () => {
   });
 });
 
-describe("repaying a loan by virtual account", () => {
-  const va = {
-    payment_request_id: "pr-va-2",
-    status: "REQUIRES_ACTION",
-    actions: [
-      { descriptor: "VIRTUAL_ACCOUNT_NUMBER", value: "3816000", type: "x" },
-    ],
-  };
-
-  it("answers the account to transfer to, and refuses unknown banks", async () => {
-    const loan = await listed();
-    await demoIdentity(t, LENDER);
-    await giveMoney(t, LENDER, 5_000_000);
-    await fund(LENDER, loan.id, 5_000_000);
-    stubProviders({ "/v3/payment_requests": va });
-    const pay = (bank: string) =>
-      call(OWNER, "POST", `/direct-loans/${loan.id}/payments/qris`, {
-        amount: 100_000,
-        bank,
-      });
-    expect(await pay("BCA")).toMatchObject([
-      201,
-      { bank: "BCA", accountNumber: "3816000", qrString: null },
-    ]);
-    expect((await pay("XYZ"))[0]).toBe(400);
-  });
-});
-
 describe("metrics to measure (PRD §10)", () => {
   it("counts what happened, for admins only", async () => {
     const loan = await listed();

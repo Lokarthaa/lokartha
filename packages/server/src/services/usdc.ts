@@ -7,8 +7,10 @@ import { walletTransfers } from "../db/schema";
 import { ApiError } from "../errors";
 import type { RateSource } from "../integrations/rates";
 import { authorizationTypedData, type UsdcGateway } from "../integrations/usdc";
-import { MAX_TOPUP, MIN_TOPUP, SWAP_SOURCE, settleWalletTopup } from "./wallet";
+import { MIN_TOPUP, SWAP_SOURCE, settleWalletTopup } from "./wallet";
 
+/** The most one swap may be worth, in Rupiah. */
+const MAX_SWAP = 25_000_000;
 /** How long a quoted rate holds, and the signature stays usable. */
 const QUOTE_TTL_S = 600;
 /** A transfer still unseen after this can no longer be accepted by the chain. */
@@ -63,7 +65,7 @@ export async function quoteSwap(
   const gateway = requireGateway(deps.gateway);
   const { idrPerUsdc } = await deps.rate();
   const idr = rupiahFor(input.units, idrPerUsdc);
-  if (idr < MIN_TOPUP || idr > MAX_TOPUP) {
+  if (idr < MIN_TOPUP || idr > MAX_SWAP) {
     throw new ApiError(422, "TRANSFER_LIMIT");
   }
   const validBefore = Math.floor(deps.nowMs / 1000) + QUOTE_TTL_S;

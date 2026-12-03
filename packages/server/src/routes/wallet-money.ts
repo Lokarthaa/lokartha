@@ -16,7 +16,7 @@ import {
   settleSwap,
 } from "../services/usdc";
 import {
-  MAX_VA_TOPUP,
+  MAX_TOPUP,
   MIN_TOPUP,
   refreshPendingTransfers,
   requestWithdrawal,
@@ -26,7 +26,7 @@ import {
 } from "../services/wallet";
 
 const Topup = z.strictObject({
-  amount: z.number().int().min(MIN_TOPUP).max(MAX_VA_TOPUP),
+  amount: z.number().int().min(MIN_TOPUP).max(MAX_TOPUP),
   /** The app page the payment page sends the payer back to. */
   returnUrl: z.url().optional(),
 });
@@ -111,7 +111,7 @@ export const walletMoneyRoutes = ({
         await startTopup(c.var.db, config, {
           userId: c.var.user.id,
           amount,
-          checkout: returnUrl
+          ...(returnUrl
             ? {
                 returnUrl: ownReturnUrl(
                   config.integrations.publicAppUrl,
@@ -119,7 +119,7 @@ export const walletMoneyRoutes = ({
                   returnUrl,
                 ),
               }
-            : {},
+            : {}),
         }),
         201,
       );
