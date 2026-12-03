@@ -114,3 +114,46 @@ Grade A is approved and funded at once; B and C wait for the koperasi officer; D
 Each loan is funded by the koperasi's junior capital (20% micro, 15% small) and the Senior Pool,
 recorded as an ERC-3525 SFT, paid out to the mock neobank card and repaid down the waterfall.
 These ledgers live in the database for now; the contracts do not yet carry tranches or SFTs.
+
+## Deploying the demo sources
+
+The mock data sources can run on Vercel, so a zkTLS attestor can reach them over public HTTPS. Create a Vercel project from this repository with these settings:
+
+- Root Directory: `apps/demo-sources` (leave "Include source files outside of the Root Directory" enabled, since the app uses the `@lokartha/shared` workspace package).
+- Framework Preset: Hono. Leave the install command, build command and output directory at their defaults. `apps/demo-sources/vercel.json` selects the Bun runtime and sets the build command to `bun run build:vercel`, which bundles `src/serverless.ts` and the workspace packages it uses into `index.js`, the file Vercel serves.
+
+Set these environment variables in the project: `DEMO_SOURCES_LOGIN_PASSWORD`, `DEMO_SOURCES_SESSION_SECRET`, `DEMO_SOURCES_BANK_SIGNER_KEY`, `DEMO_SOURCES_QRIS_SIGNER_KEY`, `DEMO_SOURCES_HR_SIGNER_KEY`, `DEMO_SOURCES_IDEB_SIGNER_KEY`, `DEMO_SOURCES_PERSONA_SEED` and `DEMO_SOURCES_PUBLIC_URL`. Set `DEMO_SOURCES_PUBLIC_URL` to the origin you will serve from, for example `https://sources.example.com`, because the signed proof URLs are built from it. Then add that domain to the project. `DEMO_SOURCES_HOST` and `DEMO_SOURCES_PORT` are not used on Vercel.
+
+On Vercel the app always sets `Secure` session cookies, and it refuses to start when a variable is missing or invalid (including `DEMO_SOURCES_PUBLIC_URL`). Sessions are signed cookies, so no state is shared between instances; the login rate limit is kept in memory, so it applies per instance.
+
+The data is synthetic and the signer keys are for testnet use only. Use throwaway values for the password and keys, never real credentials.
+
+## Indexer
+
+`apps/indexer` is an [Envio HyperIndex](https://docs.envio.dev) indexer. It follows the contracts and keeps a queryable copy of their state: pools (cash, outstanding principal, pause flags, settings), loans and their payments, withdrawals, delayed changes and recoveries, signers, attestations and a daily snapshot per pool. Every entity id starts with the chain id, so several chains can share one database. The indexer holds on-chain data only, with no personal data, and it can be rebuilt from block 0 at any time; a replay gives identical entities.
+
+The indexer reads the contract addresses from `contracts/deployments/<chainId>.json` and indexes only chains that have such a file. Local anvil (31337) syncs over RPC; Base Sepolia (84532) uses Envio HyperSync. Config generation has three modes:
+
+- With no `INDEXER_CHAINS`, every chain that has a deployment file is indexed. Without any file (a clean checkout), codegen falls back to zero-address placeholders on the local chain, which is only for typechecking and never indexes real data.
+- `INDEXER_CHAINS=31337,84532` names chains explicitly. A named chain without a deployment file is an error, unless `INDEXER_PLACEHOLDERS=1` is set (the tests do this, then regenerate the default config).
+- Indexing starts at block 0, or at `startBlock` of the deployment file, or at `INDEXER_START_BLOCK_<chainId>` when that variable is set (it wins over the file).
+
+Notes for consumers of the data:
+
+- A pool's `cash` follows the token's `Transfer` events into and out of pools the indexer already knows. A transfer to a pool address before `PoolCreated` is indexed is not counted. `idleCash` is `cash - pendingWithdrawals`, the contract's `idleCash()`.
+- A signer recovery bumps `Governance.signerEpoch`. Every change that was still `proposed` then gets the status `stale`: the contract refuses to execute it, though it can still be cancelled (status `cancelled`). A change carries the `epoch` it was proposed under.
+- `PoolDailySnapshot` has a row only for each day on which a pool changed. For a gap-free series, carry the last value forward.
+
+- **Prerequisites.** Docker or Podman, for the Postgres and Hasura containers that `envio dev` starts. Base Sepolia (HyperSync) also needs an Envio API token in `.env` as `ENVIO_API_TOKEN`; the local anvil run does not.
+- **Run it against anvil.** Start anvil, deploy, optionally run the demo, then start the indexer:
+
+  ```sh
+  anvil                          # terminal 1
+  bun run contracts:deploy:local
+  bun run contracts:demo:local
+  bun run indexer:dev:local      # terminal 2: leave it running
+  bun run indexer:verify:local   # terminal 3: compare the indexer with the chain
+  ```
+
+- **GraphQL.** The local run serves GraphQL at `http://127.0.0.1:8080/v1/graphql` (Hasura; the console is at `http://127.0.0.1:8080`). Entities are root fields, for example `{ Pool { id cash outstandingPrincipal } Loan { id status outstanding } }`. Run `bunx envio stop` in `apps/indexer` to stop the containers and delete the indexed data; the next run indexes again from block 0.
+- **Tests.** `bun run indexer:test` runs the handlers against simulated events and needs no Docker.

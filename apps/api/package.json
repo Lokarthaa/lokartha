@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "bun --watch src/main.ts",
     "start": "bun src/main.ts",
+    "demo": "bun scripts/demo.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "bun src/db/migrate-cli.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json"

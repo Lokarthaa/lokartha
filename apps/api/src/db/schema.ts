@@ -846,9 +846,10 @@ export const poolPreparedApprovals = pgTable(
 /**
  * A pool-level approval whose signature the server verified against the
  * signer's bound wallet and their role on chain. `signer_role` is the role the
- * wallet holds on chain. A signer's nonce is used once, here as on chain;
- * `consumed_by_job_id` is the only column that changes, when the pool call that
- * carries the signature is queued.
+ * wallet holds on chain. A signer's nonce is used once, here as on chain. Two
+ * columns change, each once: `consumed_by_job_id`, when the pool call that
+ * carries the signature is queued, and `voided_at`, when the subject is dropped
+ * before any call carried it (no job exists to name).
  */
 export const poolSignedApprovals = pgTable(
   "pool_signed_approvals",
@@ -874,6 +875,7 @@ export const poolSignedApprovals = pgTable(
     consumedByJobId: uuid("consumed_by_job_id").references(
       () => relayerJobs.id,
     ),
+    voidedAt: timestamp("voided_at", { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [

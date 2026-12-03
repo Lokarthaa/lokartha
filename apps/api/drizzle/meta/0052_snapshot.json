@@ -1,0 +1,5464 @@
+{
+  "id": "cdd4ea83-53b4-4f7c-a4ef-482d7d4dc512",
+  "prevId": "163d5a63-6072-4760-b3b5-c57e6c41d44f",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "public.account_fingerprints": {
+      "name": "account_fingerprints",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "fingerprint_hmac": {
+          "name": "fingerprint_hmac",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "borrower_id": {
+          "name": "borrower_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "account_fingerprints_hmac_idx": {
+          "name": "account_fingerprints_hmac_idx",
+          "columns": [
+            {
+              "expression": "fingerprint_hmac",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "account_fingerprints_borrower_id_borrowers_id_fk": {
+          "name": "account_fingerprints_borrower_id_borrowers_id_fk",
+          "tableFrom": "account_fingerprints",
+          "tableTo": "borrowers",
+          "columnsFrom": ["borrower_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "account_fingerprints_hmac_borrower_key": {
+          "name": "account_fingerprints_hmac_borrower_key",
+          "nullsNotDistinct": false,
+          "columns": ["fingerprint_hmac", "borrower_id"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.applications": {
+      "name": "applications",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "borrower_id": {
+          "name": "borrower_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "koperasi_id": {
+          "name": "koperasi_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "application_ref": {
+          "name": "application_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount": {
+          "name": "amount",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tenor_weeks": {
+          "name": "tenor_weeks",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "purpose": {
+          "name": "purpose",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "application_date": {
+          "name": "application_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'draft'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "applications_borrower_id_borrowers_id_fk": {
+          "name": "applications_borrower_id_borrowers_id_fk",
+          "tableFrom": "applications",
+          "tableTo": "borrowers",
+          "columnsFrom": ["borrower_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "applications_koperasi_id_koperasi_id_fk": {
+          "name": "applications_koperasi_id_koperasi_id_fk",
+          "tableFrom": "applications",
+          "tableTo": "koperasi",
+          "columnsFrom": ["koperasi_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "applications_application_ref_unique": {
+          "name": "applications_application_ref_unique",
+          "nullsNotDistinct": false,
+          "columns": ["application_ref"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "applications_tenor_weeks_check": {
+          "name": "applications_tenor_weeks_check",
+          "value": "\"applications\".\"tenor_weeks\" between 2 and 12"
+        },
+        "applications_amount_check": {
+          "name": "applications_amount_check",
+          "value": "\"applications\".\"amount\" > 0"
+        },
+        "applications_application_ref_check": {
+          "name": "applications_application_ref_check",
+          "value": "\"applications\".\"application_ref\" ~ '^[A-Za-z0-9_-]{8,64}$'"
+        },
+        "applications_status_check": {
+          "name": "applications_status_check",
+          "value": "\"status\" in ('draft', 'submitted', 'under_review', 'approved', 'rejected', 'cancelled', 'active', 'repaid', 'restructured', 'defaulted', 'written_off')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.attestations": {
+      "name": "attestations",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "application_id": {
+          "name": "application_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "attestation_id": {
+          "name": "attestation_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "commitment": {
+          "name": "commitment",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "salt_enc": {
+          "name": "salt_enc",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "period_end": {
+          "name": "period_end",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "nullifier": {
+          "name": "nullifier",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "relayer_job_id": {
+          "name": "relayer_job_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "recorded_at": {
+          "name": "recorded_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "attestations_application_id_applications_id_fk": {
+          "name": "attestations_application_id_applications_id_fk",
+          "tableFrom": "attestations",
+          "tableTo": "applications",
+          "columnsFrom": ["application_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "attestations_relayer_job_id_relayer_jobs_id_fk": {
+          "name": "attestations_relayer_job_id_relayer_jobs_id_fk",
+          "tableFrom": "attestations",
+          "tableTo": "relayer_jobs",
+          "columnsFrom": ["relayer_job_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "attestations_attestation_id_unique": {
+          "name": "attestations_attestation_id_unique",
+          "nullsNotDistinct": false,
+          "columns": ["attestation_id"]
+        },
+        "attestations_nullifier_unique": {
+          "name": "attestations_nullifier_unique",
+          "nullsNotDistinct": false,
+          "columns": ["nullifier"]
+        },
+        "attestations_application_kind_nullifier_key": {
+          "name": "attestations_application_kind_nullifier_key",
+          "nullsNotDistinct": false,
+          "columns": ["application_id", "kind", "nullifier"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "attestations_kind_check": {
+          "name": "attestations_kind_check",
+          "value": "\"kind\" in ('bank', 'qris', 'payroll')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.audit_log": {
+      "name": "audit_log",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "actor_user_id": {
+          "name": "actor_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "action": {
+          "name": "action",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "object_type": {
+          "name": "object_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "object_id": {
+          "name": "object_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "at": {
+          "name": "at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "meta": {
+          "name": "meta",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "audit_log_action_object_idx": {
+          "name": "audit_log_action_object_idx",
+          "columns": [
+            {
+              "expression": "action",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "object_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "audit_log_actor_user_id_users_id_fk": {
+          "name": "audit_log_actor_user_id_users_id_fk",
+          "tableFrom": "audit_log",
+          "tableTo": "users",
+          "columnsFrom": ["actor_user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.borrowers": {
+      "name": "borrowers",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "koperasi_id": {
+          "name": "koperasi_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "applicant_ref": {
+          "name": "applicant_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "business_name": {
+          "name": "business_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "business_type": {
+          "name": "business_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "address": {
+          "name": "address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "business_location_enc": {
+          "name": "business_location_enc",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "borrowers_user_id_users_id_fk": {
+          "name": "borrowers_user_id_users_id_fk",
+          "tableFrom": "borrowers",
+          "tableTo": "users",
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "borrowers_koperasi_id_koperasi_id_fk": {
+          "name": "borrowers_koperasi_id_koperasi_id_fk",
+          "tableFrom": "borrowers",
+          "tableTo": "koperasi",
+          "columnsFrom": ["koperasi_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "borrowers_applicant_ref_unique": {
+          "name": "borrowers_applicant_ref_unique",
+          "nullsNotDistinct": false,
+          "columns": ["applicant_ref"]
+        },
+        "borrowers_user_koperasi_key": {
+          "name": "borrowers_user_koperasi_key",
+          "nullsNotDistinct": false,
+          "columns": ["user_id", "koperasi_id"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "borrowers_applicant_ref_check": {
+          "name": "borrowers_applicant_ref_check",
+          "value": "\"borrowers\".\"applicant_ref\" ~ '^[A-Za-z0-9_-]{8,64}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.chain_commitments": {
+      "name": "chain_commitments",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "application_id": {
+          "name": "application_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "salt_enc": {
+          "name": "salt_enc",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "commitment": {
+          "name": "commitment",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "preimage_hash": {
+          "name": "preimage_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "chain_commitments_application_id_applications_id_fk": {
+          "name": "chain_commitments_application_id_applications_id_fk",
+          "tableFrom": "chain_commitments",
+          "tableTo": "applications",
+          "columnsFrom": ["application_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "chain_commitments_application_kind_version_key": {
+          "name": "chain_commitments_application_kind_version_key",
+          "nullsNotDistinct": false,
+          "columns": ["application_id", "kind", "version"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "chain_commitments_kind_check": {
+          "name": "chain_commitments_kind_check",
+          "value": "\"kind\" in ('application', 'consent', 'feature', 'decision', 'terms')"
+        },
+        "chain_commitments_version_check": {
+          "name": "chain_commitments_version_check",
+          "value": "\"chain_commitments\".\"version\" = 1 or \"chain_commitments\".\"kind\" in ('feature', 'decision')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.collection_case_events": {
+      "name": "collection_case_events",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "case_id": {
+          "name": "case_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sim_day": {
+          "name": "sim_day",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "from_stage": {
+          "name": "from_stage",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "to_stage": {
+          "name": "to_stage",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "days_past_due": {
+          "name": "days_past_due",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "collection_case_events_case_idx": {
+          "name": "collection_case_events_case_idx",
+          "columns": [
+            {
+              "expression": "case_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "collection_case_events_case_id_collection_cases_id_fk": {
+          "name": "collection_case_events_case_id_collection_cases_id_fk",
+          "tableFrom": "collection_case_events",
+          "tableTo": "collection_cases",
+          "columnsFrom": ["case_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "collection_case_events_to_check": {
+          "name": "collection_case_events_to_check",
+          "value": "\"to_stage\" in ('current', 'reminder', 'field_visit', 'restructure_option', 'late', 'default_ready', 'written_off')"
+        },
+        "collection_case_events_from_check": {
+          "name": "collection_case_events_from_check",
+          "value": "\"collection_case_events\".\"from_stage\" is null or \"from_stage\" in ('current', 'reminder', 'field_visit', 'restructure_option', 'late', 'default_ready', 'written_off')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.collection_cases": {
+      "name": "collection_cases",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "application_id": {
+          "name": "application_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "stage": {
+          "name": "stage",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "days_past_due": {
+          "name": "days_past_due",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "stage_entered_on": {
+          "name": "stage_entered_on",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "collection_cases_application_id_applications_id_fk": {
+          "name": "collection_cases_application_id_applications_id_fk",
+          "tableFrom": "collection_cases",
+          "tableTo": "applications",
+          "columnsFrom": ["application_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "collection_cases_application_id_unique": {
+          "name": "collection_cases_application_id_unique",
+          "nullsNotDistinct": false,
+          "columns": ["application_id"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "collection_cases_stage_check": {
+          "name": "collection_cases_stage_check",
+          "value": "\"stage\" in ('current', 'reminder', 'field_visit', 'restructure_option', 'late', 'default_ready', 'written_off')"
+        },
+        "collection_cases_dpd_check": {
+          "name": "collection_cases_dpd_check",
+          "value": "\"collection_cases\".\"days_past_due\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.consents": {
+      "name": "consents",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "borrower_id": {
+          "name": "borrower_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scope": {
+          "name": "scope",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "text_version": {
+          "name": "text_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "granted_at": {
+          "name": "granted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "revoked_at": {
+          "name": "revoked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "consents_borrower_id_borrowers_id_fk": {
+          "name": "consents_borrower_id_borrowers_id_fk",
+          "tableFrom": "consents",
+          "tableTo": "borrowers",
+          "columnsFrom": ["borrower_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "consents_kind_check": {
+          "name": "consents_kind_check",
+          "value": "\"kind\" in ('cashflow_scoring', 'credit_history_review')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.credit_observations": {
+      "name": "credit_observations",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "application_id": {
+          "name": "application_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "observations_enc": {
+          "name": "observations_enc",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "credit_observations_application_id_applications_id_fk": {
+          "name": "credit_observations_application_id_applications_id_fk",
+          "tableFrom": "credit_observations",
+          "tableTo": "applications",
+          "columnsFrom": ["application_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "credit_observations_application_id_unique": {
+          "name": "credit_observations_application_id_unique",
+          "nullsNotDistinct": false,
+          "columns": ["application_id"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.credit_reviews": {
+      "name": "credit_reviews",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "application_id": {
+          "name": "application_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "officer_user_id": {
+          "name": "officer_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "dsr_bps": {
+          "name": "dsr_bps",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "flags": {
+          "name": "flags",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "note": {
+          "name": "note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "override_reason": {
+          "name": "override_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "signed_at": {
+          "name": "signed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "signature_hash": {
+          "name": "signature_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "credit_reviews_application_id_applications_id_fk": {
+          "name": "credit_reviews_application_id_applications_id_fk",
+          "tableFrom": "credit_reviews",
+          "tableTo": "applications",
+          "columnsFrom": ["application_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "credit_reviews_officer_user_id_users_id_fk": {
+          "name": "credit_reviews_officer_user_id_users_id_fk",
+          "tableFrom": "credit_reviews",
+          "tableTo": "users",
+          "columnsFrom": ["officer_user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.credit_scores": {
+      "name": "credit_scores",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "application_id": {
+          "name": "application_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "result": {
+          "name": "result",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "input_hash": {
+          "name": "input_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "rules_version": {
+          "name": "rules_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "rules_hash": {
+          "name": "rules_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "superseded_at": {
+          "name": "superseded_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "credit_scores_live_application_key": {
+          "name": "credit_scores_live_application_key",
+          "columns": [
+            {
+              "expression": "application_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"credit_scores\".\"superseded_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "credit_scores_application_id_applications_id_fk": {
+          "name": "credit_scores_application_id_applications_id_fk",
+          "tableFrom": "credit_scores",
+          "tableTo": "applications",
+          "columnsFrom": ["application_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.decisions": {
+      "name": "decisions",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "application_id": {
+          "name": "application_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "principal": {
+          "name": "principal",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "term_weeks": {
+          "name": "term_weeks",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason_hash": {
+          "name": "reason_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason_enc": {
+          "name": "reason_enc",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "override_reason": {
+          "name": "override_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "decided_by": {
+          "name": "decided_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "commitment_id": {
+          "name": "commitment_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "signed_score_id": {
+          "name": "signed_score_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "manager_required": {
+          "name": "manager_required",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'open'"
+        },
+        "relayer_job_id": {
+          "name": "relayer_job_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "decisions_open_application_key": {
+          "name": "decisions_open_application_key",
+          "columns": [
+            {
+              "expression": "application_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"decisions\".\"status\" = 'open'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "decisions_application_idx": {
+          "name": "decisions_application_idx",
+          "columns": [
+            {
+              "expression": "application_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "decisions_application_id_applications_id_fk": {
+          "name": "decisions_application_id_applications_id_fk",
+          "tableFrom": "decisions",
+          "tableTo": "applications",
+          "columnsFrom": ["application_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "decisions_decided_by_users_id_fk": {
+          "name": "decisions_decided_by_users_id_fk",
+          "tableFrom": "decisions",
+          "tableTo": "users",
+          "columnsFrom": ["decided_by"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "decisions_commitment_id_chain_commitments_id_fk": {
+          "name": "decisions_commitment_id_chain_commitments_id_fk",
+          "tableFrom": "decisions",
+          "tableTo": "chain_commitments",
+          "columnsFrom": ["commitment_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "decisions_signed_score_id_signed_scores_id_fk": {
+          "name": "decisions_signed_score_id_signed_scores_id_fk",
+          "tableFrom": "decisions",
+          "tableTo": "signed_scores",
+          "columnsFrom": ["signed_score_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "decisions_relayer_job_id_relayer_jobs_id_fk": {
+          "name": "decisions_relayer_job_id_relayer_jobs_id_fk",
+          "tableFrom": "decisions",
+          "tableTo": "relayer_jobs",
+          "columnsFrom": ["relayer_job_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "decisions_kind_check": {
+          "name": "decisions_kind_check",
+          "value": "\"kind\" in ('approve')"
+        },
+        "decisions_status_check": {
+          "name": "decisions_status_check",
+          "value": "\"status\" in ('open', 'submitted', 'superseded')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.extracted_features": {
+      "name": "extracted_features",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "application_id": {
+          "name": "application_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "model_version": {
+          "name": "model_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "output_hash": {
+          "name": "output_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "features_enc": {
+          "name": "features_enc",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "extracted_features_application_id_applications_id_fk": {
+          "name": "extracted_features_application_id_applications_id_fk",
+          "tableFrom": "extracted_features",
+          "tableTo": "applications",
+          "columnsFrom": ["application_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "extracted_features_application_id_unique": {
+          "name": "extracted_features_application_id_unique",
+          "nullsNotDistinct": false,
+          "columns": ["application_id"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.fiat_accounts": {
+      "name": "fiat_accounts",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "owner_kind": {
+          "name": "owner_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "borrower_id": {
+          "name": "borrower_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "koperasi_id": {
+          "name": "koperasi_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "balance": {
+          "name": "balance",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "fiat_accounts_borrower_id_borrowers_id_fk": {
+          "name": "fiat_accounts_borrower_id_borrowers_id_fk",
+          "tableFrom": "fiat_accounts",
+          "tableTo": "borrowers",
+          "columnsFrom": ["borrower_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "fiat_accounts_koperasi_id_koperasi_id_fk": {
+          "name": "fiat_accounts_koperasi_id_koperasi_id_fk",
+          "tableFrom": "fiat_accounts",
+          "tableTo": "koperasi",
+          "columnsFrom": ["koperasi_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "fiat_accounts_borrower_id_unique": {
+          "name": "fiat_accounts_borrower_id_unique",
+          "nullsNotDistinct": false,
+          "columns": ["borrower_id"]
+        },
+        "fiat_accounts_owner_koperasi_unique": {
+          "name": "fiat_accounts_owner_koperasi_unique",
+          "nullsNotDistinct": false,
+          "columns": ["owner_kind", "koperasi_id"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "fiat_accounts_owner_check": {
+          "name": "fiat_accounts_owner_check",
+          "value": "\"owner_kind\" in ('borrower', 'koperasi', 'koperasi_escrow')"
+        },
+        "fiat_accounts_balance_check": {
+          "name": "fiat_accounts_balance_check",
+          "value": "\"fiat_accounts\".\"balance\" >= 0"
+        },
+        "fiat_accounts_one_owner_check": {
+          "name": "fiat_accounts_one_owner_check",
+          "value": "(\"fiat_accounts\".\"owner_kind\" = 'borrower' and \"fiat_accounts\".\"borrower_id\" is not null and \"fiat_accounts\".\"koperasi_id\" is null) or (\"fiat_accounts\".\"owner_kind\" in ('koperasi', 'koperasi_escrow') and \"fiat_accounts\".\"koperasi_id\" is not null and \"fiat_accounts\".\"borrower_id\" is null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.fiat_deposits": {
+      "name": "fiat_deposits",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "koperasi_id": {
+          "name": "koperasi_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount": {
+          "name": "amount",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ref": {
+          "name": "ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "recorded_by": {
+          "name": "recorded_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "settle_job_id": {
+          "name": "settle_job_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "settled_at": {
+          "name": "settled_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "recorded_sim_at": {
+          "name": "recorded_sim_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "fiat_deposits_koperasi_id_koperasi_id_fk": {
+          "name": "fiat_deposits_koperasi_id_koperasi_id_fk",
+          "tableFrom": "fiat_deposits",
+          "tableTo": "koperasi",
+          "columnsFrom": ["koperasi_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "fiat_deposits_recorded_by_users_id_fk": {
+          "name": "fiat_deposits_recorded_by_users_id_fk",
+          "tableFrom": "fiat_deposits",
+          "tableTo": "users",
+          "columnsFrom": ["recorded_by"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "fiat_deposits_settle_job_id_relayer_jobs_id_fk": {
+          "name": "fiat_deposits_settle_job_id_relayer_jobs_id_fk",
+          "tableFrom": "fiat_deposits",
+          "tableTo": "relayer_jobs",
+          "columnsFrom": ["settle_job_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "fiat_deposits_ref_unique": {
+          "name": "fiat_deposits_ref_unique",
+          "nullsNotDistinct": false,
+          "columns": ["ref"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "fiat_deposits_status_check": {
+          "name": "fiat_deposits_status_check",
+          "value": "\"status\" in ('pending', 'settled', 'rejected')"
+        },
+        "fiat_deposits_amount_check": {
+          "name": "fiat_deposits_amount_check",
+          "value": "\"fiat_deposits\".\"amount\" > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.fiat_ledger": {
+      "name": "fiat_ledger",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "seq": {
+          "name": "seq",
+          "type": "bigserial",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount": {
+          "name": "amount",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "balance_after": {
+          "name": "balance_after",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "relayer_job_id": {
+          "name": "relayer_job_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "qris_sales_id": {
+          "name": "qris_sales_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "repayment_id": {
+          "name": "repayment_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "idempotency_key": {
+          "name": "idempotency_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "fiat_ledger_account_idx": {
+          "name": "fiat_ledger_account_idx",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "fiat_ledger_account_id_fiat_accounts_id_fk": {
+          "name": "fiat_ledger_account_id_fiat_accounts_id_fk",
+          "tableFrom": "fiat_ledger",
+          "tableTo": "fiat_accounts",
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "fiat_ledger_relayer_job_id_relayer_jobs_id_fk": {
+          "name": "fiat_ledger_relayer_job_id_relayer_jobs_id_fk",
+          "tableFrom": "fiat_ledger",
+          "tableTo": "relayer_jobs",
+          "columnsFrom": ["relayer_job_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "fiat_ledger_qris_sales_id_qris_sales_id_fk": {
+          "name": "fiat_ledger_qris_sales_id_qris_sales_id_fk",
+          "tableFrom": "fiat_ledger",
+          "tableTo": "qris_sales",
+          "columnsFrom": ["qris_sales_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "fiat_ledger_repayment_id_repayments_id_fk": {
+          "name": "fiat_ledger_repayment_id_repayments_id_fk",
+          "tableFrom": "fiat_ledger",
+          "tableTo": "repayments",
+          "columnsFrom": ["repayment_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "fiat_ledger_qris_sales_id_unique": {
+          "name": "fiat_ledger_qris_sales_id_unique",
+          "nullsNotDistinct": false,
+          "columns": ["qris_sales_id"]
+        },
+        "fiat_ledger_repayment_id_unique": {
+          "name": "fiat_ledger_repayment_id_unique",
+          "nullsNotDistinct": false,
+          "columns": ["repayment_id"]
+        },
+        "fiat_ledger_idempotency_key_unique": {
+          "name": "fiat_ledger_idempotency_key_unique",
+          "nullsNotDistinct": false,
+          "columns": ["idempotency_key"]
+        },
+        "fiat_ledger_job_account_key": {
+          "name": "fiat_ledger_job_account_key",
+          "nullsNotDistinct": false,
+          "columns": ["relayer_job_id", "account_id"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "fiat_ledger_kind_check": {
+          "name": "fiat_ledger_kind_check",
+          "value": "\"kind\" in ('disbursement', 'disbursement_escrow', 'koperasi_deposit', 'repayment_va', 'repayment_qris', 'sales_income', 'sales_refund', 'withdrawal', 'withdrawal_escrow')"
+        },
+        "fiat_ledger_amount_check": {
+          "name": "fiat_ledger_amount_check",
+          "value": "\"fiat_ledger\".\"amount\" <> 0"
+        },
+        "fiat_ledger_job_check": {
+          "name": "fiat_ledger_job_check",
+          "value": "(\"fiat_ledger\".\"kind\" in ('sales_income', 'sales_refund')) = (\"fiat_ledger\".\"relayer_job_id\" is null)"
+        },
+        "fiat_ledger_sales_check": {
+          "name": "fiat_ledger_sales_check",
+          "value": "(\"fiat_ledger\".\"kind\" = 'sales_income') = (\"fiat_ledger\".\"qris_sales_id\" is not null)"
+        },
+        "fiat_ledger_refund_check": {
+          "name": "fiat_ledger_refund_check",
+          "value": "(\"fiat_ledger\".\"kind\" = 'sales_refund') = (\"fiat_ledger\".\"repayment_id\" is not null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.field_visits": {
+      "name": "field_visits",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "application_id": {
+          "name": "application_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "officer_user_id": {
+          "name": "officer_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "form": {
+          "name": "form",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "photo_meta": {
+          "name": "photo_meta",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "location_enc": {
+          "name": "location_enc",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "distance_m": {
+          "name": "distance_m",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "flags": {
+          "name": "flags",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "captured_at": {
+          "name": "captured_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "field_visits_application_idx": {
+          "name": "field_visits_application_idx",
+          "columns": [
+            {
+              "expression": "application_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "field_visits_photo_sha256_idx": {
+          "name": "field_visits_photo_sha256_idx",
+          "columns": [
+            {
+              "expression": "(\"photo_meta\" ->> 'sha256')",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "field_visits_application_id_applications_id_fk": {
+          "name": "field_visits_application_id_applications_id_fk",
+          "tableFrom": "field_visits",
+          "tableTo": "applications",
+          "columnsFrom": ["application_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "field_visits_officer_user_id_users_id_fk": {
+          "name": "field_visits_officer_user_id_users_id_fk",
+          "tableFrom": "field_visits",
+          "tableTo": "users",
+          "columnsFrom": ["officer_user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.ics_inputs": {
+      "name": "ics_inputs",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "application_id": {
+          "name": "application_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "input": {
+          "name": "input",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "ics_inputs_application_id_applications_id_fk": {
+          "name": "ics_inputs_application_id_applications_id_fk",
+          "tableFrom": "ics_inputs",
+          "tableTo": "applications",
+          "columnsFrom": ["application_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "ics_inputs_application_id_unique": {
+          "name": "ics_inputs_application_id_unique",
+          "nullsNotDistinct": false,
+          "columns": ["application_id"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.ideb_reports": {
+      "name": "ideb_reports",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "application_id": {
+          "name": "application_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_proof_id": {
+          "name": "source_proof_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "verified": {
+          "name": "verified",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "report_enc": {
+          "name": "report_enc",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "ideb_reports_application_id_applications_id_fk": {
+          "name": "ideb_reports_application_id_applications_id_fk",
+          "tableFrom": "ideb_reports",
+          "tableTo": "applications",
+          "columnsFrom": ["application_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "ideb_reports_source_proof_id_source_proofs_id_fk": {
+          "name": "ideb_reports_source_proof_id_source_proofs_id_fk",
+          "tableFrom": "ideb_reports",
+          "tableTo": "source_proofs",
+          "columnsFrom": ["source_proof_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.koperasi": {
+      "name": "koperasi",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "slug": {
+          "name": "slug",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "pool_address": {
+          "name": "pool_address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "governance_address": {
+          "name": "governance_address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "dsr_limit_bps": {
+          "name": "dsr_limit_bps",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 3500
+        },
+        "qris_split_bps": {
+          "name": "qris_split_bps",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1000
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "koperasi_slug_unique": {
+          "name": "koperasi_slug_unique",
+          "nullsNotDistinct": false,
+          "columns": ["slug"]
+        },
+        "koperasi_pool_address_unique": {
+          "name": "koperasi_pool_address_unique",
+          "nullsNotDistinct": false,
+          "columns": ["pool_address"]
+        },
+        "koperasi_governance_address_unique": {
+          "name": "koperasi_governance_address_unique",
+          "nullsNotDistinct": false,
+          "columns": ["governance_address"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "koperasi_qris_split_bps_check": {
+          "name": "koperasi_qris_split_bps_check",
+          "value": "\"koperasi\".\"qris_split_bps\" between 0 and 10000"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.koperasi_commitments": {
+      "name": "koperasi_commitments",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "koperasi_id": {
+          "name": "koperasi_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "active": {
+          "name": "active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "salt_enc": {
+          "name": "salt_enc",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "commitment": {
+          "name": "commitment",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "preimage_hash": {
+          "name": "preimage_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "koperasi_commitments_active_key": {
+          "name": "koperasi_commitments_active_key",
+          "columns": [
+            {
+              "expression": "koperasi_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"koperasi_commitments\".\"active\"",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "koperasi_commitments_koperasi_id_koperasi_id_fk": {
+          "name": "koperasi_commitments_koperasi_id_koperasi_id_fk",
+          "tableFrom": "koperasi_commitments",
+          "tableTo": "koperasi",
+          "columnsFrom": ["koperasi_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "koperasi_commitments_koperasi_kind_version_key": {
+          "name": "koperasi_commitments_koperasi_kind_version_key",
+          "nullsNotDistinct": false,
+          "columns": ["koperasi_id", "kind", "version"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "koperasi_commitments_version_check": {
+          "name": "koperasi_commitments_version_check",
+          "value": "\"koperasi_commitments\".\"version\" >= 1"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.koperasi_members": {
+      "name": "koperasi_members",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "koperasi_id": {
+          "name": "koperasi_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "koperasi_members_user_id_users_id_fk": {
+          "name": "koperasi_members_user_id_users_id_fk",
+          "tableFrom": "koperasi_members",
+          "tableTo": "users",
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "koperasi_members_koperasi_id_koperasi_id_fk": {
+          "name": "koperasi_members_koperasi_id_koperasi_id_fk",
+          "tableFrom": "koperasi_members",
+          "tableTo": "koperasi",
+          "columnsFrom": ["koperasi_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "koperasi_members_user_koperasi_role_key": {
+          "name": "koperasi_members_user_koperasi_role_key",
+          "nullsNotDistinct": false,
+          "columns": ["user_id", "koperasi_id", "role"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "koperasi_members_role_check": {
+          "name": "koperasi_members_role_check",
+          "value": "\"role\" in ('borrower', 'koperasi_officer', 'koperasi_manager', 'koperasi_supervisor', 'member')"
+        },
+        "koperasi_members_status_check": {
+          "name": "koperasi_members_status_check",
+          "value": "\"status\" in ('pending', 'active')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.kyc_documents": {
+      "name": "kyc_documents",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "borrower_id": {
+          "name": "borrower_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ekyc_name_enc": {
+          "name": "ekyc_name_enc",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "nik_enc": {
+          "name": "nik_enc",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "fixture_id": {
+          "name": "fixture_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "kyc_documents_borrower_id_borrowers_id_fk": {
+          "name": "kyc_documents_borrower_id_borrowers_id_fk",
+          "tableFrom": "kyc_documents",
+          "tableTo": "borrowers",
+          "columnsFrom": ["borrower_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "kyc_documents_borrower_key": {
+          "name": "kyc_documents_borrower_key",
+          "nullsNotDistinct": false,
+          "columns": ["borrower_id"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "kyc_documents_status_check": {
+          "name": "kyc_documents_status_check",
+          "value": "\"status\" in ('pending', 'verified', 'failed')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.loan_terms": {
+      "name": "loan_terms",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "application_id": {
+          "name": "application_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "principal": {
+          "name": "principal",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "term_weeks": {
+          "name": "term_weeks",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "weekly_installment": {
+          "name": "weekly_installment",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "total_due": {
+          "name": "total_due",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "schedule": {
+          "name": "schedule",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "asked_for_other_fees": {
+          "name": "asked_for_other_fees",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "confirmed_at": {
+          "name": "confirmed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "terms_commitment_id": {
+          "name": "terms_commitment_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "off_ramp_ref": {
+          "name": "off_ramp_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "off_ramp_salt_enc": {
+          "name": "off_ramp_salt_enc",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "loan_terms_application_id_applications_id_fk": {
+          "name": "loan_terms_application_id_applications_id_fk",
+          "tableFrom": "loan_terms",
+          "tableTo": "applications",
+          "columnsFrom": ["application_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "loan_terms_terms_commitment_id_chain_commitments_id_fk": {
+          "name": "loan_terms_terms_commitment_id_chain_commitments_id_fk",
+          "tableFrom": "loan_terms",
+          "tableTo": "chain_commitments",
+          "columnsFrom": ["terms_commitment_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "loan_terms_application_id_unique": {
+          "name": "loan_terms_application_id_unique",
+          "nullsNotDistinct": false,
+          "columns": ["application_id"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.notifications_outbox": {
+      "name": "notifications_outbox",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "recipient_user_id": {
+          "name": "recipient_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "application_id": {
+          "name": "application_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "koperasi_id": {
+          "name": "koperasi_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "subject_id": {
+          "name": "subject_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sim_day": {
+          "name": "sim_day",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "payload": {
+          "name": "payload",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "read_at": {
+          "name": "read_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "notifications_outbox_recipient_idx": {
+          "name": "notifications_outbox_recipient_idx",
+          "columns": [
+            {
+              "expression": "recipient_user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "notifications_outbox_pool_notice_key": {
+          "name": "notifications_outbox_pool_notice_key",
+          "columns": [
+            {
+              "expression": "recipient_user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "subject_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"notifications_outbox\".\"subject_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "notifications_outbox_recipient_user_id_users_id_fk": {
+          "name": "notifications_outbox_recipient_user_id_users_id_fk",
+          "tableFrom": "notifications_outbox",
+          "tableTo": "users",
+          "columnsFrom": ["recipient_user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "notifications_outbox_application_id_applications_id_fk": {
+          "name": "notifications_outbox_application_id_applications_id_fk",
+          "tableFrom": "notifications_outbox",
+          "tableTo": "applications",
+          "columnsFrom": ["application_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "notifications_outbox_koperasi_id_koperasi_id_fk": {
+          "name": "notifications_outbox_koperasi_id_koperasi_id_fk",
+          "tableFrom": "notifications_outbox",
+          "tableTo": "koperasi",
+          "columnsFrom": ["koperasi_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "notifications_outbox_recipient_loan_kind_day_key": {
+          "name": "notifications_outbox_recipient_loan_kind_day_key",
+          "nullsNotDistinct": false,
+          "columns": ["recipient_user_id", "application_id", "kind", "sim_day"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "notifications_outbox_kind_check": {
+          "name": "notifications_outbox_kind_check",
+          "value": "\"kind\" in ('reminder_due_tomorrow', 'reminder_overdue', 'field_visit_task', 'restructure_option', 'default_ready', 'withdrawal_requested', 'withdrawal_paid', 'withdrawal_blocked', 'withdrawal_cancelled', 'change_proposed', 'change_executed', 'change_cancelled', 'change_superseded', 'recovery_proposed', 'recovery_executed', 'recovery_cancelled', 'pool_paused', 'pool_unpaused', 'reconciliation_alarm')"
+        },
+        "notifications_outbox_subject_check": {
+          "name": "notifications_outbox_subject_check",
+          "value": "(\"kind\" in ('reminder_due_tomorrow', 'reminder_overdue', 'field_visit_task', 'restructure_option', 'default_ready') and \"notifications_outbox\".\"application_id\" is not null and \"notifications_outbox\".\"koperasi_id\" is null and \"notifications_outbox\".\"subject_id\" is null) or (\"kind\" in ('withdrawal_requested', 'withdrawal_paid', 'withdrawal_blocked', 'withdrawal_cancelled', 'change_proposed', 'change_executed', 'change_cancelled', 'change_superseded', 'recovery_proposed', 'recovery_executed', 'recovery_cancelled', 'pool_paused', 'pool_unpaused', 'reconciliation_alarm') and \"notifications_outbox\".\"koperasi_id\" is not null and \"notifications_outbox\".\"subject_id\" is not null and \"notifications_outbox\".\"application_id\" is null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.pool_changes": {
+      "name": "pool_changes",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "koperasi_id": {
+          "name": "koperasi_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "params": {
+          "name": "params",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "payload": {
+          "name": "payload",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "change_id": {
+          "name": "change_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'signing'"
+        },
+        "executable_at": {
+          "name": "executable_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "proposed_by": {
+          "name": "proposed_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "propose_job_id": {
+          "name": "propose_job_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "execute_job_id": {
+          "name": "execute_job_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cancel_job_id": {
+          "name": "cancel_job_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_error": {
+          "name": "last_error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "execute_reverts": {
+          "name": "execute_reverts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "status_before_cancel": {
+          "name": "status_before_cancel",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "pool_changes_koperasi_idx": {
+          "name": "pool_changes_koperasi_idx",
+          "columns": [
+            {
+              "expression": "koperasi_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "pool_changes_status_idx": {
+          "name": "pool_changes_status_idx",
+          "columns": [
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "pool_changes_koperasi_id_koperasi_id_fk": {
+          "name": "pool_changes_koperasi_id_koperasi_id_fk",
+          "tableFrom": "pool_changes",
+          "tableTo": "koperasi",
+          "columnsFrom": ["koperasi_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "pool_changes_proposed_by_users_id_fk": {
+          "name": "pool_changes_proposed_by_users_id_fk",
+          "tableFrom": "pool_changes",
+          "tableTo": "users",
+          "columnsFrom": ["proposed_by"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "pool_changes_propose_job_id_relayer_jobs_id_fk": {
+          "name": "pool_changes_propose_job_id_relayer_jobs_id_fk",
+          "tableFrom": "pool_changes",
+          "tableTo": "relayer_jobs",
+          "columnsFrom": ["propose_job_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "pool_changes_execute_job_id_relayer_jobs_id_fk": {
+          "name": "pool_changes_execute_job_id_relayer_jobs_id_fk",
+          "tableFrom": "pool_changes",
+          "tableTo": "relayer_jobs",
+          "columnsFrom": ["execute_job_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "pool_changes_cancel_job_id_relayer_jobs_id_fk": {
+          "name": "pool_changes_cancel_job_id_relayer_jobs_id_fk",
+          "tableFrom": "pool_changes",
+          "tableTo": "relayer_jobs",
+          "columnsFrom": ["cancel_job_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "pool_changes_change_id_unique": {
+          "name": "pool_changes_change_id_unique",
+          "nullsNotDistinct": false,
+          "columns": ["change_id"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "pool_changes_kind_check": {
+          "name": "pool_changes_kind_check",
+          "value": "\"kind\" in ('AddSigner', 'RemoveSigner', 'SetParams', 'SetWithdrawalAccount', 'SetOffRamp')"
+        },
+        "pool_changes_status_check": {
+          "name": "pool_changes_status_check",
+          "value": "\"status\" in ('signing', 'proposing', 'pending', 'executing', 'executed', 'cancelling', 'cancelled', 'superseded', 'rejected')"
+        },
+        "pool_changes_status_before_cancel_check": {
+          "name": "pool_changes_status_before_cancel_check",
+          "value": "\"pool_changes\".\"status_before_cancel\" is null or \"pool_changes\".\"status_before_cancel\" = 'pending'"
+        },
+        "pool_changes_execute_reverts_check": {
+          "name": "pool_changes_execute_reverts_check",
+          "value": "\"pool_changes\".\"execute_reverts\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.pool_pause_events": {
+      "name": "pool_pause_events",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "scope": {
+          "name": "scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "koperasi_id": {
+          "name": "koperasi_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "action": {
+          "name": "action",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "calldata_hash": {
+          "name": "calldata_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'prepared'"
+        },
+        "tx_hash": {
+          "name": "tx_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "prepared_by": {
+          "name": "prepared_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "confirmed_at": {
+          "name": "confirmed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "recorded_at": {
+          "name": "recorded_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "prepared_at_chain": {
+          "name": "prepared_at_chain",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "pool_pause_events_target_idx": {
+          "name": "pool_pause_events_target_idx",
+          "columns": [
+            {
+              "expression": "scope",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "koperasi_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "action",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "pool_pause_events_koperasi_id_koperasi_id_fk": {
+          "name": "pool_pause_events_koperasi_id_koperasi_id_fk",
+          "tableFrom": "pool_pause_events",
+          "tableTo": "koperasi",
+          "columnsFrom": ["koperasi_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "pool_pause_events_prepared_by_users_id_fk": {
+          "name": "pool_pause_events_prepared_by_users_id_fk",
+          "tableFrom": "pool_pause_events",
+          "tableTo": "users",
+          "columnsFrom": ["prepared_by"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "pool_pause_events_tx_hash_unique": {
+          "name": "pool_pause_events_tx_hash_unique",
+          "nullsNotDistinct": false,
+          "columns": ["tx_hash"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "pool_pause_events_scope_check": {
+          "name": "pool_pause_events_scope_check",
+          "value": "\"scope\" in ('pool', 'global')"
+        },
+        "pool_pause_events_action_check": {
+          "name": "pool_pause_events_action_check",
+          "value": "\"action\" in ('pause', 'unpause')"
+        },
+        "pool_pause_events_status_check": {
+          "name": "pool_pause_events_status_check",
+          "value": "\"status\" in ('prepared', 'confirmed', 'discarded')"
+        },
+        "pool_pause_events_koperasi_check": {
+          "name": "pool_pause_events_koperasi_check",
+          "value": "(\"pool_pause_events\".\"scope\" = 'pool') = (\"pool_pause_events\".\"koperasi_id\" is not null)"
+        },
+        "pool_pause_events_confirmed_check": {
+          "name": "pool_pause_events_confirmed_check",
+          "value": "\"pool_pause_events\".\"status\" <> 'confirmed' or (\"pool_pause_events\".\"tx_hash\" is not null and \"pool_pause_events\".\"confirmed_at\" is not null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.pool_prepared_approvals": {
+      "name": "pool_prepared_approvals",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "koperasi_id": {
+          "name": "koperasi_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "subject_kind": {
+          "name": "subject_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "subject_id": {
+          "name": "subject_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "action": {
+          "name": "action",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "signer_user_id": {
+          "name": "signer_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "signer_role": {
+          "name": "signer_role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "subject_hex": {
+          "name": "subject_hex",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "params_hash": {
+          "name": "params_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "nonce": {
+          "name": "nonce",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "deadline": {
+          "name": "deadline",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "used_at": {
+          "name": "used_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "pool_prepared_approvals_subject_idx": {
+          "name": "pool_prepared_approvals_subject_idx",
+          "columns": [
+            {
+              "expression": "subject_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "action",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "pool_prepared_approvals_koperasi_id_koperasi_id_fk": {
+          "name": "pool_prepared_approvals_koperasi_id_koperasi_id_fk",
+          "tableFrom": "pool_prepared_approvals",
+          "tableTo": "koperasi",
+          "columnsFrom": ["koperasi_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "pool_prepared_approvals_signer_user_id_users_id_fk": {
+          "name": "pool_prepared_approvals_signer_user_id_users_id_fk",
+          "tableFrom": "pool_prepared_approvals",
+          "tableTo": "users",
+          "columnsFrom": ["signer_user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "pool_prepared_approvals_user_nonce_key": {
+          "name": "pool_prepared_approvals_user_nonce_key",
+          "nullsNotDistinct": false,
+          "columns": ["signer_user_id", "nonce"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "pool_prepared_approvals_action_check": {
+          "name": "pool_prepared_approvals_action_check",
+          "value": "\"action\" in ('Withdraw', 'CancelWithdrawal', 'ProposeChange', 'CancelChange', 'CancelRecovery')"
+        },
+        "pool_prepared_approvals_subject_kind_check": {
+          "name": "pool_prepared_approvals_subject_kind_check",
+          "value": "\"subject_kind\" in ('withdrawal', 'change', 'recovery')"
+        },
+        "pool_prepared_approvals_signer_role_check": {
+          "name": "pool_prepared_approvals_signer_role_check",
+          "value": "\"signer_role\" in ('manager', 'supervisor', 'any_signer', 'manager_or_supervisor')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.pool_provisioning": {
+      "name": "pool_provisioning",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "koperasi_id": {
+          "name": "koperasi_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "args_hashes": {
+          "name": "args_hashes",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "tx_hash": {
+          "name": "tx_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "pool_provisioning_koperasi_id_koperasi_id_fk": {
+          "name": "pool_provisioning_koperasi_id_koperasi_id_fk",
+          "tableFrom": "pool_provisioning",
+          "tableTo": "koperasi",
+          "columnsFrom": ["koperasi_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "pool_provisioning_koperasi_id_unique": {
+          "name": "pool_provisioning_koperasi_id_unique",
+          "nullsNotDistinct": false,
+          "columns": ["koperasi_id"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.pool_recoveries": {
+      "name": "pool_recoveries",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "koperasi_id": {
+          "name": "koperasi_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "new_signers": {
+          "name": "new_signers",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "old_signers": {
+          "name": "old_signers",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "calldata_hash": {
+          "name": "calldata_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "recovery_id": {
+          "name": "recovery_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'proposed'"
+        },
+        "executable_at": {
+          "name": "executable_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "proposed_by": {
+          "name": "proposed_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tx_hash": {
+          "name": "tx_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "execute_job_id": {
+          "name": "execute_job_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cancel_job_id": {
+          "name": "cancel_job_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_error": {
+          "name": "last_error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "retry_after": {
+          "name": "retry_after",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "execute_reverts": {
+          "name": "execute_reverts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "status_before_cancel": {
+          "name": "status_before_cancel",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "pool_recoveries_open_key": {
+          "name": "pool_recoveries_open_key",
+          "columns": [
+            {
+              "expression": "koperasi_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"pool_recoveries\".\"status\" in ('proposed', 'pending', 'executing', 'cancelling')",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "pool_recoveries_koperasi_idx": {
+          "name": "pool_recoveries_koperasi_idx",
+          "columns": [
+            {
+              "expression": "koperasi_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "pool_recoveries_status_idx": {
+          "name": "pool_recoveries_status_idx",
+          "columns": [
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "pool_recoveries_koperasi_id_koperasi_id_fk": {
+          "name": "pool_recoveries_koperasi_id_koperasi_id_fk",
+          "tableFrom": "pool_recoveries",
+          "tableTo": "koperasi",
+          "columnsFrom": ["koperasi_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "pool_recoveries_proposed_by_users_id_fk": {
+          "name": "pool_recoveries_proposed_by_users_id_fk",
+          "tableFrom": "pool_recoveries",
+          "tableTo": "users",
+          "columnsFrom": ["proposed_by"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "pool_recoveries_execute_job_id_relayer_jobs_id_fk": {
+          "name": "pool_recoveries_execute_job_id_relayer_jobs_id_fk",
+          "tableFrom": "pool_recoveries",
+          "tableTo": "relayer_jobs",
+          "columnsFrom": ["execute_job_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "pool_recoveries_cancel_job_id_relayer_jobs_id_fk": {
+          "name": "pool_recoveries_cancel_job_id_relayer_jobs_id_fk",
+          "tableFrom": "pool_recoveries",
+          "tableTo": "relayer_jobs",
+          "columnsFrom": ["cancel_job_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "pool_recoveries_tx_hash_unique": {
+          "name": "pool_recoveries_tx_hash_unique",
+          "nullsNotDistinct": false,
+          "columns": ["tx_hash"]
+        },
+        "pool_recoveries_koperasi_recovery_key": {
+          "name": "pool_recoveries_koperasi_recovery_key",
+          "nullsNotDistinct": false,
+          "columns": ["koperasi_id", "recovery_id"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "pool_recoveries_status_check": {
+          "name": "pool_recoveries_status_check",
+          "value": "\"status\" in ('proposed', 'pending', 'executing', 'executed', 'cancelling', 'cancelled', 'rejected', 'discarded')"
+        },
+        "pool_recoveries_status_before_cancel_check": {
+          "name": "pool_recoveries_status_before_cancel_check",
+          "value": "\"pool_recoveries\".\"status_before_cancel\" is null or \"pool_recoveries\".\"status_before_cancel\" = 'pending'"
+        },
+        "pool_recoveries_execute_reverts_check": {
+          "name": "pool_recoveries_execute_reverts_check",
+          "value": "\"pool_recoveries\".\"execute_reverts\" >= 0"
+        },
+        "pool_recoveries_recorded_check": {
+          "name": "pool_recoveries_recorded_check",
+          "value": "\"pool_recoveries\".\"status\" in ('proposed', 'discarded') or (\"pool_recoveries\".\"recovery_id\" is not null and \"pool_recoveries\".\"tx_hash\" is not null and \"pool_recoveries\".\"executable_at\" is not null and \"pool_recoveries\".\"old_signers\" is not null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.pool_signed_approvals": {
+      "name": "pool_signed_approvals",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "koperasi_id": {
+          "name": "koperasi_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "subject_kind": {
+          "name": "subject_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "subject_id": {
+          "name": "subject_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "action": {
+          "name": "action",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "signer_user_id": {
+          "name": "signer_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "signer_address": {
+          "name": "signer_address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "signer_role": {
+          "name": "signer_role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "subject_hex": {
+          "name": "subject_hex",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "params_hash": {
+          "name": "params_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "nonce": {
+          "name": "nonce",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "deadline": {
+          "name": "deadline",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "signature": {
+          "name": "signature",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "consumed_by_job_id": {
+          "name": "consumed_by_job_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "voided_at": {
+          "name": "voided_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "pool_signed_approvals_subject_idx": {
+          "name": "pool_signed_approvals_subject_idx",
+          "columns": [
+            {
+              "expression": "subject_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "action",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "pool_signed_approvals_koperasi_id_koperasi_id_fk": {
+          "name": "pool_signed_approvals_koperasi_id_koperasi_id_fk",
+          "tableFrom": "pool_signed_approvals",
+          "tableTo": "koperasi",
+          "columnsFrom": ["koperasi_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "pool_signed_approvals_signer_user_id_users_id_fk": {
+          "name": "pool_signed_approvals_signer_user_id_users_id_fk",
+          "tableFrom": "pool_signed_approvals",
+          "tableTo": "users",
+          "columnsFrom": ["signer_user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "pool_signed_approvals_consumed_by_job_id_relayer_jobs_id_fk": {
+          "name": "pool_signed_approvals_consumed_by_job_id_relayer_jobs_id_fk",
+          "tableFrom": "pool_signed_approvals",
+          "tableTo": "relayer_jobs",
+          "columnsFrom": ["consumed_by_job_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "pool_signed_approvals_signer_nonce_key": {
+          "name": "pool_signed_approvals_signer_nonce_key",
+          "nullsNotDistinct": false,
+          "columns": ["signer_address", "nonce"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "pool_signed_approvals_action_check": {
+          "name": "pool_signed_approvals_action_check",
+          "value": "\"action\" in ('Withdraw', 'CancelWithdrawal', 'ProposeChange', 'CancelChange', 'CancelRecovery')"
+        },
+        "pool_signed_approvals_subject_kind_check": {
+          "name": "pool_signed_approvals_subject_kind_check",
+          "value": "\"subject_kind\" in ('withdrawal', 'change', 'recovery')"
+        },
+        "pool_signed_approvals_signer_role_check": {
+          "name": "pool_signed_approvals_signer_role_check",
+          "value": "\"signer_role\" in ('officer', 'manager', 'supervisor')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.prepared_approvals": {
+      "name": "prepared_approvals",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "application_id": {
+          "name": "application_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "action": {
+          "name": "action",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "nonce": {
+          "name": "nonce",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "params_hash": {
+          "name": "params_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "commitment": {
+          "name": "commitment",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reason_hash": {
+          "name": "reason_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reason_enc": {
+          "name": "reason_enc",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "action_params": {
+          "name": "action_params",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "signer_role": {
+          "name": "signer_role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'officer'"
+        },
+        "decision_id": {
+          "name": "decision_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deadline": {
+          "name": "deadline",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "used_at": {
+          "name": "used_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "prepared_approvals_application_id_applications_id_fk": {
+          "name": "prepared_approvals_application_id_applications_id_fk",
+          "tableFrom": "prepared_approvals",
+          "tableTo": "applications",
+          "columnsFrom": ["application_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "prepared_approvals_user_id_users_id_fk": {
+          "name": "prepared_approvals_user_id_users_id_fk",
+          "tableFrom": "prepared_approvals",
+          "tableTo": "users",
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "prepared_approvals_decision_id_decisions_id_fk": {
+          "name": "prepared_approvals_decision_id_decisions_id_fk",
+          "tableFrom": "prepared_approvals",
+          "tableTo": "decisions",
+          "columnsFrom": ["decision_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "prepared_approvals_user_nonce_key": {
+          "name": "prepared_approvals_user_nonce_key",
+          "nullsNotDistinct": false,
+          "columns": ["user_id", "nonce"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "prepared_approvals_action_check": {
+          "name": "prepared_approvals_action_check",
+          "value": "\"action\" in ('StartReview', 'Approve', 'Reject', 'Reverify', 'Cancel', 'Restructure', 'MarkDefault', 'WriteDown')"
+        },
+        "prepared_approvals_signer_role_check": {
+          "name": "prepared_approvals_signer_role_check",
+          "value": "\"signer_role\" in ('officer', 'manager')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.qris_sales": {
+      "name": "qris_sales",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "application_id": {
+          "name": "application_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sim_day": {
+          "name": "sim_day",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "gross": {
+          "name": "gross",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "split": {
+          "name": "split",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "income": {
+          "name": "income",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "qris_sales_application_id_applications_id_fk": {
+          "name": "qris_sales_application_id_applications_id_fk",
+          "tableFrom": "qris_sales",
+          "tableTo": "applications",
+          "columnsFrom": ["application_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "qris_sales_application_day_key": {
+          "name": "qris_sales_application_day_key",
+          "nullsNotDistinct": false,
+          "columns": ["application_id", "sim_day"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "qris_sales_amounts_check": {
+          "name": "qris_sales_amounts_check",
+          "value": "\"qris_sales\".\"split\" >= 0 and \"qris_sales\".\"income\" >= 0 and \"qris_sales\".\"gross\" = \"qris_sales\".\"split\" + \"qris_sales\".\"income\""
+        },
+        "qris_sales_gross_check": {
+          "name": "qris_sales_gross_check",
+          "value": "\"qris_sales\".\"gross\" between 0 and 100000000"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.reconciliation_alarms": {
+      "name": "reconciliation_alarms",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "koperasi_id": {
+          "name": "koperasi_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "dedupe_key": {
+          "name": "dedupe_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount": {
+          "name": "amount",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "details": {
+          "name": "details",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "opened_at": {
+          "name": "opened_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "resolved_at": {
+          "name": "resolved_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "resolved_by": {
+          "name": "resolved_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "note": {
+          "name": "note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "reconciliation_alarms_open_key": {
+          "name": "reconciliation_alarms_open_key",
+          "columns": [
+            {
+              "expression": "koperasi_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "dedupe_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"reconciliation_alarms\".\"resolved_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "reconciliation_alarms_koperasi_idx": {
+          "name": "reconciliation_alarms_koperasi_idx",
+          "columns": [
+            {
+              "expression": "koperasi_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "opened_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "reconciliation_alarms_koperasi_id_koperasi_id_fk": {
+          "name": "reconciliation_alarms_koperasi_id_koperasi_id_fk",
+          "tableFrom": "reconciliation_alarms",
+          "tableTo": "koperasi",
+          "columnsFrom": ["koperasi_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "reconciliation_alarms_run_id_reconciliation_runs_id_fk": {
+          "name": "reconciliation_alarms_run_id_reconciliation_runs_id_fk",
+          "tableFrom": "reconciliation_alarms",
+          "tableTo": "reconciliation_runs",
+          "columnsFrom": ["run_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "reconciliation_alarms_resolved_by_users_id_fk": {
+          "name": "reconciliation_alarms_resolved_by_users_id_fk",
+          "tableFrom": "reconciliation_alarms",
+          "tableTo": "users",
+          "columnsFrom": ["resolved_by"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "reconciliation_alarms_kind_check": {
+          "name": "reconciliation_alarms_kind_check",
+          "value": "\"kind\" in ('escrow_mismatch', 'deposit_held', 'qris_gap')"
+        },
+        "reconciliation_alarms_amount_check": {
+          "name": "reconciliation_alarms_amount_check",
+          "value": "\"reconciliation_alarms\".\"amount\" >= 0"
+        },
+        "reconciliation_alarms_resolved_check": {
+          "name": "reconciliation_alarms_resolved_check",
+          "value": "(\"reconciliation_alarms\".\"resolved_at\" is null) = (\"reconciliation_alarms\".\"note\" is null) and (\"reconciliation_alarms\".\"resolved_at\" is not null or \"reconciliation_alarms\".\"resolved_by\" is null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.reconciliation_runs": {
+      "name": "reconciliation_runs",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "koperasi_id": {
+          "name": "koperasi_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sim_day": {
+          "name": "sim_day",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "pool_units": {
+          "name": "pool_units",
+          "type": "numeric(40, 0)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "in_flight_units": {
+          "name": "in_flight_units",
+          "type": "numeric(40, 0)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "escrow_units": {
+          "name": "escrow_units",
+          "type": "numeric(40, 0)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "difference_units": {
+          "name": "difference_units",
+          "type": "numeric(40, 0)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "held_deposits": {
+          "name": "held_deposits",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "qris_gap_units": {
+          "name": "qris_gap_units",
+          "type": "numeric(40, 0)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "details": {
+          "name": "details",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "reconciliation_runs_koperasi_id_koperasi_id_fk": {
+          "name": "reconciliation_runs_koperasi_id_koperasi_id_fk",
+          "tableFrom": "reconciliation_runs",
+          "tableTo": "koperasi",
+          "columnsFrom": ["koperasi_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "reconciliation_runs_koperasi_day_key": {
+          "name": "reconciliation_runs_koperasi_day_key",
+          "nullsNotDistinct": false,
+          "columns": ["koperasi_id", "sim_day"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "reconciliation_runs_status_check": {
+          "name": "reconciliation_runs_status_check",
+          "value": "\"status\" in ('ok', 'mismatch')"
+        },
+        "reconciliation_runs_amounts_check": {
+          "name": "reconciliation_runs_amounts_check",
+          "value": "\"reconciliation_runs\".\"pool_units\" >= 0 and \"reconciliation_runs\".\"in_flight_units\" >= 0 and \"reconciliation_runs\".\"escrow_units\" >= 0 and \"reconciliation_runs\".\"held_deposits\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.relayer_jobs": {
+      "name": "relayer_jobs",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "idempotency_key": {
+          "name": "idempotency_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sender": {
+          "name": "sender",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "to_address": {
+          "name": "to_address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "function_name": {
+          "name": "function_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "abi_ref": {
+          "name": "abi_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "args": {
+          "name": "args",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "application_id": {
+          "name": "application_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "koperasi_id": {
+          "name": "koperasi_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'queued'"
+        },
+        "raw_tx": {
+          "name": "raw_tx",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "tx_hash": {
+          "name": "tx_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "superseded_tx_hashes": {
+          "name": "superseded_tx_hashes",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "nonce": {
+          "name": "nonce",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "attempts": {
+          "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "next_attempt_at": {
+          "name": "next_attempt_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_error": {
+          "name": "last_error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "receipt": {
+          "name": "receipt",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "relayer_jobs_status_idx": {
+          "name": "relayer_jobs_status_idx",
+          "columns": [
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "relayer_jobs_application_id_applications_id_fk": {
+          "name": "relayer_jobs_application_id_applications_id_fk",
+          "tableFrom": "relayer_jobs",
+          "tableTo": "applications",
+          "columnsFrom": ["application_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "relayer_jobs_koperasi_id_koperasi_id_fk": {
+          "name": "relayer_jobs_koperasi_id_koperasi_id_fk",
+          "tableFrom": "relayer_jobs",
+          "tableTo": "koperasi",
+          "columnsFrom": ["koperasi_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "relayer_jobs_idempotency_key_unique": {
+          "name": "relayer_jobs_idempotency_key_unique",
+          "nullsNotDistinct": false,
+          "columns": ["idempotency_key"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "relayer_jobs_sender_check": {
+          "name": "relayer_jobs_sender_check",
+          "value": "\"sender\" in ('relayer', 'attestor', 'scorer', 'bridge')"
+        },
+        "relayer_jobs_status_check": {
+          "name": "relayer_jobs_status_check",
+          "value": "\"status\" in ('queued', 'sending', 'sent', 'confirmed', 'reverted', 'failed', 'handler_failed', 'needs_reconcile')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.repayments": {
+      "name": "repayments",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "application_id": {
+          "name": "application_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount": {
+          "name": "amount",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "payment_ref": {
+          "name": "payment_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'minting'"
+        },
+        "relayer_job_id": {
+          "name": "relayer_job_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sim_day": {
+          "name": "sim_day",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "repayments_qris_day_key": {
+          "name": "repayments_qris_day_key",
+          "columns": [
+            {
+              "expression": "application_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "source",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "sim_day",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"repayments\".\"source\" = 'qris_split' and \"repayments\".\"status\" <> 'rejected'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "repayments_application_idx": {
+          "name": "repayments_application_idx",
+          "columns": [
+            {
+              "expression": "application_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "repayments_application_id_applications_id_fk": {
+          "name": "repayments_application_id_applications_id_fk",
+          "tableFrom": "repayments",
+          "tableTo": "applications",
+          "columnsFrom": ["application_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "repayments_relayer_job_id_relayer_jobs_id_fk": {
+          "name": "repayments_relayer_job_id_relayer_jobs_id_fk",
+          "tableFrom": "repayments",
+          "tableTo": "relayer_jobs",
+          "columnsFrom": ["relayer_job_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "repayments_payment_ref_unique": {
+          "name": "repayments_payment_ref_unique",
+          "nullsNotDistinct": false,
+          "columns": ["payment_ref"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "repayments_source_check": {
+          "name": "repayments_source_check",
+          "value": "\"source\" in ('va_manual', 'qris_split')"
+        },
+        "repayments_status_check": {
+          "name": "repayments_status_check",
+          "value": "\"status\" in ('minting', 'settled', 'rejected')"
+        },
+        "repayments_amount_check": {
+          "name": "repayments_amount_check",
+          "value": "\"repayments\".\"amount\" > 0"
+        },
+        "repayments_sim_day_check": {
+          "name": "repayments_sim_day_check",
+          "value": "(\"repayments\".\"source\" = 'qris_split') = (\"repayments\".\"sim_day\" is not null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.signed_approvals": {
+      "name": "signed_approvals",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "application_id": {
+          "name": "application_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "action": {
+          "name": "action",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "signer_user_id": {
+          "name": "signer_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "signer_address": {
+          "name": "signer_address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "params_hash": {
+          "name": "params_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "nonce": {
+          "name": "nonce",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "deadline": {
+          "name": "deadline",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "signature": {
+          "name": "signature",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "consumed_by_job_id": {
+          "name": "consumed_by_job_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "signer_role": {
+          "name": "signer_role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'officer'"
+        },
+        "decision_id": {
+          "name": "decision_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "superseded_at": {
+          "name": "superseded_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "signed_approvals_decision_role_key": {
+          "name": "signed_approvals_decision_role_key",
+          "columns": [
+            {
+              "expression": "decision_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "signer_role",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"signed_approvals\".\"decision_id\" is not null and \"signed_approvals\".\"superseded_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "signed_approvals_application_id_applications_id_fk": {
+          "name": "signed_approvals_application_id_applications_id_fk",
+          "tableFrom": "signed_approvals",
+          "tableTo": "applications",
+          "columnsFrom": ["application_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "signed_approvals_signer_user_id_users_id_fk": {
+          "name": "signed_approvals_signer_user_id_users_id_fk",
+          "tableFrom": "signed_approvals",
+          "tableTo": "users",
+          "columnsFrom": ["signer_user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "signed_approvals_consumed_by_job_id_relayer_jobs_id_fk": {
+          "name": "signed_approvals_consumed_by_job_id_relayer_jobs_id_fk",
+          "tableFrom": "signed_approvals",
+          "tableTo": "relayer_jobs",
+          "columnsFrom": ["consumed_by_job_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "signed_approvals_decision_id_decisions_id_fk": {
+          "name": "signed_approvals_decision_id_decisions_id_fk",
+          "tableFrom": "signed_approvals",
+          "tableTo": "decisions",
+          "columnsFrom": ["decision_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "signed_approvals_signer_nonce_key": {
+          "name": "signed_approvals_signer_nonce_key",
+          "nullsNotDistinct": false,
+          "columns": ["signer_address", "nonce"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "signed_approvals_action_check": {
+          "name": "signed_approvals_action_check",
+          "value": "\"action\" in ('StartReview', 'Approve', 'Reject', 'Reverify', 'Cancel', 'Restructure', 'MarkDefault', 'WriteDown')"
+        },
+        "signed_approvals_signer_role_check": {
+          "name": "signed_approvals_signer_role_check",
+          "value": "\"signer_role\" in ('officer', 'manager')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.signed_scores": {
+      "name": "signed_scores",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "application_id": {
+          "name": "application_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "score": {
+          "name": "score",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "attestation_ids": {
+          "name": "attestation_ids",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "signature": {
+          "name": "signature",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "digest": {
+          "name": "digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "nonce": {
+          "name": "nonce",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "deadline": {
+          "name": "deadline",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "superseded_at": {
+          "name": "superseded_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "signed_scores_application_idx": {
+          "name": "signed_scores_application_idx",
+          "columns": [
+            {
+              "expression": "application_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "signed_scores_application_id_applications_id_fk": {
+          "name": "signed_scores_application_id_applications_id_fk",
+          "tableFrom": "signed_scores",
+          "tableTo": "applications",
+          "columnsFrom": ["application_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.sim_clock": {
+      "name": "sim_clock",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "default": 1
+        },
+        "offset_ms": {
+          "name": "offset_ms",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "sim_clock_single_row_check": {
+          "name": "sim_clock_single_row_check",
+          "value": "\"sim_clock\".\"id\" = 1"
+        },
+        "sim_clock_offset_check": {
+          "name": "sim_clock_offset_check",
+          "value": "\"sim_clock\".\"offset_ms\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.source_data": {
+      "name": "source_data",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "source_proof_id": {
+          "name": "source_proof_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "payload_enc": {
+          "name": "payload_enc",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "source_data_source_proof_id_source_proofs_id_fk": {
+          "name": "source_data_source_proof_id_source_proofs_id_fk",
+          "tableFrom": "source_data",
+          "tableTo": "source_proofs",
+          "columnsFrom": ["source_proof_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.source_proofs": {
+      "name": "source_proofs",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "application_id": {
+          "name": "application_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "month": {
+          "name": "month",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "claim_identifier": {
+          "name": "claim_identifier",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "nullifier": {
+          "name": "nullifier",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "witness": {
+          "name": "witness",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "proof_timestamp": {
+          "name": "proof_timestamp",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "source_proofs_application_id_applications_id_fk": {
+          "name": "source_proofs_application_id_applications_id_fk",
+          "tableFrom": "source_proofs",
+          "tableTo": "applications",
+          "columnsFrom": ["application_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "source_proofs_claim_identifier_unique": {
+          "name": "source_proofs_claim_identifier_unique",
+          "nullsNotDistinct": false,
+          "columns": ["claim_identifier"]
+        },
+        "source_proofs_nullifier_unique": {
+          "name": "source_proofs_nullifier_unique",
+          "nullsNotDistinct": false,
+          "columns": ["nullifier"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "source_proofs_kind_check": {
+          "name": "source_proofs_kind_check",
+          "value": "\"kind\" in ('bank', 'qris', 'payroll', 'ideb')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.users": {
+      "name": "users",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "privy_did": {
+          "name": "privy_did",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "is_admin": {
+          "name": "is_admin",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "wallet_address": {
+          "name": "wallet_address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "wallet_bound_at": {
+          "name": "wallet_bound_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "users_wallet_address_lower_key": {
+          "name": "users_wallet_address_lower_key",
+          "columns": [
+            {
+              "expression": "lower(\"wallet_address\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "users_privy_did_unique": {
+          "name": "users_privy_did_unique",
+          "nullsNotDistinct": false,
+          "columns": ["privy_did"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.wallet_challenges": {
+      "name": "wallet_challenges",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "nonce": {
+          "name": "nonce",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "used_at": {
+          "name": "used_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "wallet_challenges_user_idx": {
+          "name": "wallet_challenges_user_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "wallet_challenges_user_id_users_id_fk": {
+          "name": "wallet_challenges_user_id_users_id_fk",
+          "tableFrom": "wallet_challenges",
+          "tableTo": "users",
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "wallet_challenges_nonce_unique": {
+          "name": "wallet_challenges_nonce_unique",
+          "nullsNotDistinct": false,
+          "columns": ["nonce"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.withdrawals": {
+      "name": "withdrawals",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "koperasi_id": {
+          "name": "koperasi_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount": {
+          "name": "amount",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "payout_ref": {
+          "name": "payout_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_ref": {
+          "name": "account_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'signing'"
+        },
+        "executable_at": {
+          "name": "executable_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "requested_by": {
+          "name": "requested_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "request_job_id": {
+          "name": "request_job_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "execute_job_id": {
+          "name": "execute_job_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "burn_job_id": {
+          "name": "burn_job_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cancel_job_id": {
+          "name": "cancel_job_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_error": {
+          "name": "last_error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "execute_reverts": {
+          "name": "execute_reverts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "status_before_cancel": {
+          "name": "status_before_cancel",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "withdrawals_koperasi_idx": {
+          "name": "withdrawals_koperasi_idx",
+          "columns": [
+            {
+              "expression": "koperasi_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "withdrawals_status_idx": {
+          "name": "withdrawals_status_idx",
+          "columns": [
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "withdrawals_koperasi_id_koperasi_id_fk": {
+          "name": "withdrawals_koperasi_id_koperasi_id_fk",
+          "tableFrom": "withdrawals",
+          "tableTo": "koperasi",
+          "columnsFrom": ["koperasi_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "withdrawals_requested_by_users_id_fk": {
+          "name": "withdrawals_requested_by_users_id_fk",
+          "tableFrom": "withdrawals",
+          "tableTo": "users",
+          "columnsFrom": ["requested_by"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "withdrawals_request_job_id_relayer_jobs_id_fk": {
+          "name": "withdrawals_request_job_id_relayer_jobs_id_fk",
+          "tableFrom": "withdrawals",
+          "tableTo": "relayer_jobs",
+          "columnsFrom": ["request_job_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "withdrawals_execute_job_id_relayer_jobs_id_fk": {
+          "name": "withdrawals_execute_job_id_relayer_jobs_id_fk",
+          "tableFrom": "withdrawals",
+          "tableTo": "relayer_jobs",
+          "columnsFrom": ["execute_job_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "withdrawals_burn_job_id_relayer_jobs_id_fk": {
+          "name": "withdrawals_burn_job_id_relayer_jobs_id_fk",
+          "tableFrom": "withdrawals",
+          "tableTo": "relayer_jobs",
+          "columnsFrom": ["burn_job_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "withdrawals_cancel_job_id_relayer_jobs_id_fk": {
+          "name": "withdrawals_cancel_job_id_relayer_jobs_id_fk",
+          "tableFrom": "withdrawals",
+          "tableTo": "relayer_jobs",
+          "columnsFrom": ["cancel_job_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "withdrawals_payout_ref_unique": {
+          "name": "withdrawals_payout_ref_unique",
+          "nullsNotDistinct": false,
+          "columns": ["payout_ref"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "withdrawals_status_check": {
+          "name": "withdrawals_status_check",
+          "value": "\"status\" in ('signing', 'requesting', 'pending', 'executing', 'paying_out', 'paid', 'cancelling', 'cancelled', 'blocked', 'rejected')"
+        },
+        "withdrawals_status_before_cancel_check": {
+          "name": "withdrawals_status_before_cancel_check",
+          "value": "\"withdrawals\".\"status_before_cancel\" is null or \"withdrawals\".\"status_before_cancel\" in ('pending', 'blocked')"
+        },
+        "withdrawals_execute_reverts_check": {
+          "name": "withdrawals_execute_reverts_check",
+          "value": "\"withdrawals\".\"execute_reverts\" >= 0"
+        },
+        "withdrawals_amount_check": {
+          "name": "withdrawals_amount_check",
+          "value": "\"withdrawals\".\"amount\" > 0"
+        }
+      },
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {},
+  "schemas": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "views": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}

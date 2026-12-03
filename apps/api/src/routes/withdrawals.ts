@@ -6,6 +6,7 @@ import {
   Uuid,
   WithdrawalCreated,
   WithdrawalDetail,
+  WithdrawalDiscarded,
   WithdrawalList,
   WithdrawalRequestBody,
   type WithdrawalSummary,
@@ -23,6 +24,7 @@ import { limitBody, parseBody, rateLimit } from "../http";
 import type { PoolApprovalContext } from "../services/pool-approvals";
 import {
   createWithdrawal,
+  discardWithdrawal,
   listWithdrawals,
   prepareCancel,
   prepareWithdrawal,
@@ -49,7 +51,8 @@ const summaryOf = (row: WithdrawalRow): WithdrawalSummary => ({
  * A koperasi's cash withdrawals. The manager asks; the manager and the
  * supervisor each prepare and sign; the relayer sends the request, then the
  * execution once the delay is over, and the bridge pays out. A pending or
- * blocked withdrawal is cancelled by one signer of any role. Everything is
+ * blocked withdrawal is cancelled by one signer of any role, and one still
+ * being signed is dropped by one, with no call on chain. Everything is
  * read from, and checked against, the stored withdrawal: the body only ever
  * carries the amount of a new one and a signature.
  */
@@ -97,7 +100,7 @@ export function withdrawalRoutes(deps: {
     return membership.role === "koperasi_manager" ? "manager" : "supervisor";
   }
 
-  /** Any signer of the koperasi may cancel. */
+  /** Any signer of the koperasi may cancel or discard. */
   const requireSigner = (c: Context<AppEnv>): Promise<unknown> =>
     requireKoperasiRole(c, c.req.param("id") ?? "", STAFF_ROLES);
 
@@ -168,6 +171,23 @@ export function withdrawalRoutes(deps: {
             }),
           ),
           202,
+        );
+      },
+    )
+    .post(
+      "/koperasi/:id/withdrawals/:wid/discard",
+      limitBody(),
+      limiter,
+      async (c) => {
+        await requireSigner(c);
+        const withdrawal = await withdrawalOf(c);
+        return c.json(
+          WithdrawalDiscarded.parse(
+            await discardWithdrawal(contextOf(c), {
+              withdrawal,
+              userId: c.var.user.id,
+            }),
+          ),
         );
       },
     )

@@ -44,7 +44,7 @@ export interface TestChain {
 const HexKey = z.custom<Hex>(
   (value) => typeof value === "string" && /^0x[0-9a-f]{64}$/i.test(value),
 );
-const KeysFile = z.object({
+export const KeysFile = z.object({
   admin: HexKey,
   relayer: HexKey,
   attestor: HexKey,

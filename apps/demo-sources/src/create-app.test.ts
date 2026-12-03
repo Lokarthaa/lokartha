@@ -8,8 +8,8 @@ import {
 } from "@lokartha/shared";
 import { generatePrivateKey } from "viem/accounts";
 import { describe, expect, it } from "vitest";
-import { createApp } from "./app";
 import { loadConfig } from "./config";
+import { createApp } from "./create-app";
 import { payloadFor } from "./services";
 import {
   get,

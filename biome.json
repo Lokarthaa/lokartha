@@ -13,7 +13,10 @@
       "!contracts/out",
       "!contracts/cache",
       "!docs",
-      "!apps/api"
+      "!apps/api",
+      "!apps/indexer/.envio",
+      "!apps/indexer/generated",
+      "!apps/indexer/abis"
     ]
   },
   "formatter": {

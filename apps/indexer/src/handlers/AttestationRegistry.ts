@@ -1,23 +1,18 @@
-import { type Attestation, indexer } from "envio";
+import { indexer } from "envio";
 
-/** On-chain attestation of verified cash-flow evidence (no personal data on chain). */
 indexer.onEvent(
-  {
-    contract: "AttestationRegistry",
-    event: "AttestationRecorded",
-    fields: { transaction: ["hash"] },
-  },
+  { contract: "AttestationRegistry", event: "AttestationRecorded" },
   async ({ event, context }) => {
-    const attestation: Attestation = {
-      id: `${event.transaction.hash}_${event.logIndex}`,
-      applicationRef: event.params.applicationRef,
-      commitment: event.params.commitment,
-      periodEnd: event.params.periodEnd,
-      verifierKind: Number(event.params.verifierKind),
-      registry: event.srcAddress,
-      blockNumber: BigInt(event.block.number),
-      txHash: event.transaction.hash,
-    };
-    context.Attestation.set(attestation);
+    const { chainId, params, block } = event;
+    context.Attestation.set({
+      id: `${chainId}-${params.id}`,
+      chainId,
+      attestationId: params.id,
+      applicationRef: params.applicationRef,
+      commitment: params.commitment,
+      periodEnd: params.periodEnd,
+      verifierKind: Number(params.verifierKind),
+      timestamp: BigInt(block.timestamp),
+    });
   },
 );
