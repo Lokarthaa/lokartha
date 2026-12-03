@@ -19,8 +19,33 @@ contract TestUsdc is ERC20 {
         return 6;
     }
 
+    mapping(address from => mapping(bytes32 nonce => bool)) public authorizationUsed;
+
+    error CallerMustBePayee();
+    error AuthorizationUsed();
+    error AuthorizationExpired();
+
     function give(address to, uint256 amount) external {
         _mint(to, amount);
+    }
+
+    /// @dev Circle's rules without the signature check: only the payee may call, once per nonce, before expiry.
+    function receiveWithAuthorization(
+        address from,
+        address to,
+        uint256 value,
+        uint256 validAfter,
+        uint256 validBefore,
+        bytes32 nonce,
+        uint8,
+        bytes32,
+        bytes32
+    ) external {
+        if (to != msg.sender) revert CallerMustBePayee();
+        if (block.timestamp <= validAfter || block.timestamp >= validBefore) revert AuthorizationExpired();
+        if (authorizationUsed[from][nonce]) revert AuthorizationUsed();
+        authorizationUsed[from][nonce] = true;
+        _transfer(from, to, value);
     }
 }
 
@@ -34,12 +59,16 @@ contract MockUsdcSwapTest is Test {
     address internal owner = makeAddr("owner");
     address internal alice = makeAddr("alice");
     address internal bob = makeAddr("bob");
+    address internal custody = makeAddr("custody");
 
     // Rp16,000 per USDC, in MockIDRX units (2 decimals).
     uint256 internal constant RATE = 1_600_000;
     uint256 internal constant ONE_USDC = 1e6;
 
-    event Swapped(address indexed account, uint256 usdcIn, uint256 idrxOut, uint256 rate, bytes32 indexed ref);
+    event Swapped(
+        address indexed account, address indexed receiver, uint256 usdcIn, uint256 idrxOut, uint256 rate, bytes32 ref
+    );
+    event CustodySet(address indexed previousCustody, address indexed newCustody);
     event RateSet(uint256 previousRate, uint256 newRate);
     event Withdrawn(address indexed to, uint256 amount);
 
@@ -50,7 +79,7 @@ contract MockUsdcSwapTest is Test {
         vm.prank(deployer);
         idrx.setRegistry(IPoolRegistry(address(registry)));
 
-        swapper = new MockUsdcSwap(IERC20(address(usdc)), IWalletMinter(address(idrx)), owner, RATE);
+        swapper = new MockUsdcSwap(IERC20(address(usdc)), IWalletMinter(address(idrx)), owner, custody, RATE);
         registry.setRole(Roles.BRIDGE, address(swapper), true);
 
         usdc.give(alice, 1_000 * ONE_USDC);
@@ -61,7 +90,13 @@ contract MockUsdcSwapTest is Test {
         usdc.approve(address(swapper), type(uint256).max);
     }
 
+    function test_constructor_rejectsZeroCustody() public {
+        vm.expectRevert(MockUsdcSwap.ZeroAddress.selector);
+        new MockUsdcSwap(IERC20(address(usdc)), IWalletMinter(address(idrx)), owner, address(0), RATE);
+    }
+
     function test_constructor() public view {
+        assertEq(swapper.custody(), custody);
         assertEq(address(swapper.usdc()), address(usdc));
         assertEq(address(swapper.idrx()), address(idrx));
         assertEq(swapper.owner(), owner);
@@ -70,11 +105,11 @@ contract MockUsdcSwapTest is Test {
 
     function test_constructor_rejectsZeroAddressesAndBadRate() public {
         vm.expectRevert(MockUsdcSwap.ZeroAddress.selector);
-        new MockUsdcSwap(IERC20(address(0)), IWalletMinter(address(idrx)), owner, RATE);
+        new MockUsdcSwap(IERC20(address(0)), IWalletMinter(address(idrx)), owner, custody, RATE);
         vm.expectRevert(MockUsdcSwap.ZeroAddress.selector);
-        new MockUsdcSwap(IERC20(address(usdc)), IWalletMinter(address(0)), owner, RATE);
+        new MockUsdcSwap(IERC20(address(usdc)), IWalletMinter(address(0)), owner, custody, RATE);
         vm.expectRevert(MockUsdcSwap.RateOutOfBounds.selector);
-        new MockUsdcSwap(IERC20(address(usdc)), IWalletMinter(address(idrx)), owner, 0);
+        new MockUsdcSwap(IERC20(address(usdc)), IWalletMinter(address(idrx)), owner, custody, 0);
     }
 
     function test_quote_roundsDown() public view {
@@ -98,8 +133,8 @@ contract MockUsdcSwapTest is Test {
 
     function test_swap_emitsEventWithTheReference() public {
         bytes32 ref = keccak256(abi.encode(address(swapper), uint256(0)));
-        vm.expectEmit(true, true, true, true, address(swapper));
-        emit Swapped(alice, ONE_USDC, RATE, RATE, ref);
+        vm.expectEmit(true, true, false, true, address(swapper));
+        emit Swapped(alice, alice, ONE_USDC, RATE, RATE, ref);
         vm.prank(alice);
         swapper.swap(ONE_USDC, RATE);
     }
@@ -225,5 +260,95 @@ contract MockUsdcSwapTest is Test {
         assertEq(out, expected);
         assertEq(idrx.balanceOf(alice), expected);
         assertEq(usdc.balanceOf(address(swapper)), usdcIn);
+    }
+
+    // --- gasless: swapWithAuthorization ---
+
+    bytes32 internal constant NONCE = keccak256("nonce-1");
+    uint256 internal constant VALID_BEFORE = 1_000_000;
+
+    function _signedSwap(address sender, address from, uint256 usdcIn, uint256 minOut, bytes32 nonce)
+        internal
+        returns (uint256)
+    {
+        vm.warp(1_000);
+        vm.prank(sender);
+        return swapper.swapWithAuthorization(from, usdcIn, minOut, VALID_BEFORE, nonce, 27, bytes32(0), bytes32(0));
+    }
+
+    function test_swapWithAuthorization_paysCustodyNotTheSender() public {
+        address relayer = makeAddr("relayer");
+        uint256 out = _signedSwap(relayer, alice, 10 * ONE_USDC, 10 * RATE, NONCE);
+
+        assertEq(out, 10 * RATE);
+        assertEq(usdc.balanceOf(alice), 990 * ONE_USDC);
+        assertEq(usdc.balanceOf(address(swapper)), 10 * ONE_USDC);
+        assertEq(idrx.balanceOf(custody), 10 * RATE);
+        assertEq(idrx.balanceOf(alice), 0);
+        assertEq(idrx.balanceOf(relayer), 0);
+    }
+
+    function test_swapWithAuthorization_emitsPayerAndReceiver() public {
+        bytes32 ref = keccak256(abi.encode(address(swapper), uint256(0)));
+        vm.expectEmit(true, true, false, true, address(swapper));
+        emit Swapped(alice, custody, ONE_USDC, RATE, RATE, ref);
+        _signedSwap(bob, alice, ONE_USDC, RATE, NONCE);
+    }
+
+    function test_swapWithAuthorization_nonceWorksOnce() public {
+        _signedSwap(bob, alice, ONE_USDC, 0, NONCE);
+        vm.expectRevert(TestUsdc.AuthorizationUsed.selector);
+        _signedSwap(bob, alice, ONE_USDC, 0, NONCE);
+    }
+
+    function test_swapWithAuthorization_expiredSignatureReverts() public {
+        vm.warp(VALID_BEFORE);
+        vm.prank(bob);
+        vm.expectRevert(TestUsdc.AuthorizationExpired.selector);
+        swapper.swapWithAuthorization(alice, ONE_USDC, 0, VALID_BEFORE, NONCE, 27, bytes32(0), bytes32(0));
+    }
+
+    function test_swapWithAuthorization_belowMinimumRevertsAndKeepsTheSignature() public {
+        vm.prank(owner);
+        swapper.setRate(RATE / 2);
+        vm.warp(1_000);
+        vm.prank(bob);
+        vm.expectRevert(abi.encodeWithSelector(MockUsdcSwap.BelowMinimum.selector, RATE / 2, RATE));
+        swapper.swapWithAuthorization(alice, ONE_USDC, RATE, VALID_BEFORE, NONCE, 27, bytes32(0), bytes32(0));
+
+        // The nonce was not burned, so the same signature still works once the minimum is met.
+        assertFalse(usdc.authorizationUsed(alice, NONCE));
+        _signedSwap(bob, alice, ONE_USDC, RATE / 2, NONCE);
+        assertTrue(usdc.authorizationUsed(alice, NONCE));
+    }
+
+    function test_swapWithAuthorization_zeroAmountReverts() public {
+        vm.prank(bob);
+        vm.expectRevert(MockUsdcSwap.InvalidAmount.selector);
+        swapper.swapWithAuthorization(alice, 0, 0, VALID_BEFORE, NONCE, 27, bytes32(0), bytes32(0));
+    }
+
+    function test_swapWithAuthorization_revertsWhenSwapLacksTheBridgeRole() public {
+        registry.setRole(Roles.BRIDGE, address(swapper), false);
+        vm.expectRevert(MockIDRX.NotBridge.selector);
+        _signedSwap(bob, alice, ONE_USDC, 0, NONCE);
+        assertEq(usdc.balanceOf(alice), 1_000 * ONE_USDC);
+    }
+
+    function test_setCustody_ownerOnly() public {
+        address next = makeAddr("next");
+        vm.expectEmit(address(swapper));
+        emit CustodySet(custody, next);
+        vm.prank(owner);
+        swapper.setCustody(next);
+        assertEq(swapper.custody(), next);
+
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, alice));
+        swapper.setCustody(alice);
+
+        vm.prank(owner);
+        vm.expectRevert(MockUsdcSwap.ZeroAddress.selector);
+        swapper.setCustody(address(0));
     }
 }
