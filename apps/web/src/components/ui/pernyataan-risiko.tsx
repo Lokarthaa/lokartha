@@ -6,7 +6,7 @@ export function PernyataanRisiko({ children }: { children?: ReactNode }) {
     <aside className="risiko" aria-label="Risiko">
       <p>
         {children ??
-          "Tidak ada jaminan dan tidak ada dana cadangan untuk menutup rugi. Kalau peminjam telat atau tidak membayar, uangmu bisa kembali sebagian atau tidak sama sekali."}
+          "Uangmu bisa berkurang. Tidak ada agunan dan belum ada dana cadangan. Kalau peminjam gagal membayar, kerugian dibagi sesuai porsi."}
       </p>
     </aside>
   );

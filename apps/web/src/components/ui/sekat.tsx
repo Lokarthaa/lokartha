@@ -121,3 +121,47 @@ export function SekatIsian({ persen }: { persen: number }) {
     </ul>
   );
 }
+
+/**
+ * The days left to fill a request, as seven small circles: each day gone is
+ * filled. `sisaHari` comes from the system's own end date.
+ */
+export function HitungMundur({ sisaHari }: { sisaHari: number }) {
+  const sisa = Math.min(7, Math.max(0, Math.ceil(sisaHari)));
+  return (
+    <ul
+      className="hitung-mundur"
+      role="img"
+      aria-label={sisa === 1 ? "Sisa 1 hari" : `Sisa ${sisa} hari`}
+    >
+      {CELLS.slice(0, 7).map((cell, i) => (
+        <li key={cell} data-lewat={i < 7 - sisa ? "" : undefined} />
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * A question as a sekat: one line closed, the answer when opened. Questions
+ * that share `grup` open one at a time.
+ */
+export function SekatTanya({
+  tanya,
+  grup,
+  children,
+}: {
+  tanya: string;
+  grup: string;
+  children: ReactNode;
+}) {
+  return (
+    <li className="sekat sekat-tanya">
+      <details name={grup}>
+        <summary>
+          <span className="sekat-tanggal">{tanya}</span>
+        </summary>
+        <div className="sekat-detail">{children}</div>
+      </details>
+    </li>
+  );
+}

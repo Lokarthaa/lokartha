@@ -14,7 +14,20 @@ html {
 body {
   margin: 0;
   min-height: 100vh;
-  background: var(--meja);
+  /* Taplak: gingham from two translucent stripes, no image. Fixed to the page,
+     it does not move with scroll (docs/DESIGN.md 16.2). */
+  background-color: var(--meja);
+  background-image:
+    linear-gradient(
+      rgb(201 207 184 / var(--taplak-opasitas)) 50%,
+      transparent 50%
+    ),
+    linear-gradient(
+      90deg,
+      rgb(201 207 184 / var(--taplak-opasitas)) 50%,
+      transparent 50%
+    );
+  background-size: var(--taplak-kotak) var(--taplak-kotak);
   color: var(--tinta);
   font-family: var(--font-teks);
   font-size: 17px;
@@ -23,39 +36,71 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* Money screens: the taplak goes quiet, or off (docs/DESIGN.md 16.2). */
+body:has([data-zona="uang"]) {
+  --taplak-opasitas: 0.12;
+}
+
+body:has([data-zona="polos"]),
+:root[data-dekor="kurang"] body {
+  background-image: none;
+}
+
+/* Text never sits straight on the gingham: the page content is a flat sheet of
+   --meja, the taplak shows around it (docs/DESIGN.md 16.7). */
 main {
-  max-width: var(--lebar-halaman);
-  margin: 0 auto;
-  padding: 0 var(--s2) var(--s6);
+  max-width: var(--lebar-aplikasi);
+  margin: var(--s2) auto var(--s5);
+  padding: 0 var(--s2) var(--s5);
+  background: var(--meja);
+  border: var(--garis-tebal) solid var(--garis);
+  border-radius: var(--radius-tab);
+}
+
+@media (max-width: 991px) {
+  main {
+    margin-inline: var(--s1);
+  }
+}
+
+main.polos {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
 }
 
 ::selection {
-  background: var(--kunyit);
+  background: var(--rumput);
   color: var(--tinta);
 }
 
 :focus-visible {
-  outline: 2px solid var(--tinta);
+  outline: 3px solid var(--tinta);
   outline-offset: 2px;
 }
 
 /* ------------------------------------------------------------------ type */
 
+/* Bagel Fat One has one weight: the hierarchy is made by size. */
 h1,
-h2,
-h3 {
+h2 {
   font-family: var(--font-judul);
-  font-weight: 800;
-  font-variation-settings: "wdth" 75;
-  font-stretch: 75%;
+  font-weight: 400;
+  text-wrap: balance;
+}
+
+h3 {
+  font-family: var(--font-teks);
+  font-weight: 700;
   text-wrap: balance;
 }
 
 h1 {
   margin: var(--s3) 0 var(--s1);
   font-size: 36px;
-  line-height: 40px;
-  letter-spacing: -0.01em;
+  line-height: 42px;
 }
 
 h2 {
@@ -73,7 +118,7 @@ h3 {
 @media (min-width: 768px) {
   h1 {
     font-size: 56px;
-    line-height: 60px;
+    line-height: 62px;
   }
 
   h2 {
@@ -111,7 +156,10 @@ a {
 }
 
 .error {
-  color: var(--telat);
+  padding-left: var(--s1);
+  border-left: 4px solid var(--telat);
+  color: var(--tinta);
+  font-weight: 700;
 }
 
 /* ------------------------------------------------------------------ header */
@@ -159,10 +207,7 @@ a {
 .site-header .brand {
   font-family: var(--font-judul);
   font-size: 26px;
-  font-weight: 800;
-  font-variation-settings: "wdth" 75;
-  font-stretch: 75%;
-  letter-spacing: -0.01em;
+  font-weight: 400;
 }
 
 /* ------------------------------------------------------------------ buttons */
@@ -175,7 +220,7 @@ a {
   min-height: var(--tinggi-kontrol);
   padding: 0 var(--s3);
   border: var(--garis-tebal) solid var(--tinta);
-  border-radius: var(--radius-kontrol);
+  border-radius: var(--radius-pil);
   background: var(--kertas);
   color: var(--tinta);
   font: inherit;
@@ -191,6 +236,7 @@ a {
 
 .button.primary {
   background: var(--tinta);
+  box-shadow: var(--bayangan-tombol);
   color: var(--kertas);
 }
 
@@ -477,7 +523,7 @@ label.check {
   font-family: var(--font-judul);
   font-size: 26px;
   line-height: 32px;
-  font-weight: 800;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
 
@@ -544,7 +590,7 @@ fieldset:disabled {
 }
 
 .notice.success {
-  border-color: var(--lunas);
+  border-color: var(--rumput);
   border-left-width: 6px;
 }
 
@@ -799,7 +845,8 @@ tr.struck td {
 }
 
 .stepper li.done {
-  border-color: var(--lunas);
+  border-color: var(--rumput);
+  background: var(--rumput);
   color: var(--tinta);
 }
 
@@ -887,15 +934,15 @@ footer {
 
 /* Map: a tab on top, a body in the color of the scheme, paper inside. */
 .map {
-  --skema: var(--kunyit);
-  --di-atas-skema: var(--di-atas-kunyit);
+  --skema: var(--langit);
+  --di-atas-skema: var(--di-atas-langit);
   position: relative;
   margin-top: var(--s2);
 }
 
-.map[data-skema="teal"] {
-  --skema: var(--teal);
-  --di-atas-skema: var(--di-atas-teal);
+.map[data-skema="daisy"] {
+  --skema: var(--daisy);
+  --di-atas-skema: var(--di-atas-daisy);
 }
 
 .map-tab {
@@ -909,11 +956,9 @@ footer {
   background: var(--skema);
   color: var(--di-atas-skema);
   font-family: var(--font-judul);
-  font-size: 20px;
-  line-height: 26px;
-  font-weight: 800;
-  font-variation-settings: "wdth" 75;
-  font-stretch: 75%;
+  font-size: 24px;
+  line-height: 30px;
+  font-weight: 400;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -923,7 +968,7 @@ footer {
   position: relative;
   padding: 8px;
   border: var(--garis-tebal) solid var(--garis);
-  border-radius: 0 var(--radius-sekat) var(--radius-sekat) var(--radius-sekat);
+  border-radius: 0 var(--radius-tab) var(--radius-tab) var(--radius-tab);
   background: var(--skema);
   box-shadow: var(--bayangan-map);
   color: var(--tinta);
@@ -1028,17 +1073,26 @@ footer {
   height: 18px;
 }
 
+.sekat[data-status="paid"] {
+  background: var(--rumput);
+  color: var(--tinta);
+}
+
 .sekat[data-status="paid"] .sekat-status {
-  color: var(--lunas);
+  color: var(--tinta);
 }
 
 .sekat[data-status="late"] {
-  background: var(--telat);
-  color: #fff;
+  box-shadow: inset 0 0 0 3px var(--telat);
 }
 
 .sekat[data-status="late"] .sekat-status {
-  color: #fff;
+  color: var(--tinta);
+  font-weight: 700;
+}
+
+.sekat[data-status="late"] .sekat-ikon {
+  color: var(--telat);
 }
 
 .sekat[data-status="next"] {
@@ -1055,10 +1109,6 @@ footer {
 
 .sekat-detail .facts dd {
   text-align: right;
-}
-
-.sekat[data-status="late"] .facts dt {
-  color: #fff;
 }
 
 .sekat-sisa {
@@ -1091,7 +1141,12 @@ footer {
 
 .isian li[data-terisi] {
   border-color: var(--tinta);
-  background: var(--tinta);
+  background-color: var(--rumput);
+  background-image: repeating-linear-gradient(
+    135deg,
+    transparent 0 4px,
+    rgb(29 27 26 / 0.22) 4px 5px
+  );
 }
 
 /* Angka utama: one number per screen. */
@@ -1106,18 +1161,16 @@ footer {
 .angka-utama .angka {
   font-family: var(--font-judul);
   font-size: 48px;
-  line-height: 52px;
-  font-weight: 800;
-  font-variation-settings: "wdth" 100;
+  line-height: 54px;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.01em;
   overflow-wrap: anywhere;
 }
 
 @media (min-width: 768px) {
   .angka-utama .angka {
     font-size: 64px;
-    line-height: 68px;
+    line-height: 70px;
   }
 }
 
@@ -1147,7 +1200,7 @@ footer {
   padding-top: var(--s1);
   border-top: var(--garis-tebal) solid var(--tinta);
   color: var(--tinta);
-  font-weight: 800;
+  font-weight: 700;
 }
 
 /* Banner telat: top of the screen, only for late. Never blinks. */
@@ -1157,15 +1210,19 @@ footer {
   gap: var(--s1) var(--s2);
   margin: var(--s2) 0 0;
   padding: var(--s2);
+  border: 3px solid var(--telat);
   border-radius: var(--radius-sekat);
-  background: var(--telat);
-  color: #fff;
+  background: var(--kertas);
+  color: var(--tinta);
+  font-family: var(--font-teks);
+  font-weight: 700;
 }
 
 .banner-telat svg {
   width: 28px;
   height: 28px;
   margin-top: 2px;
+  color: var(--telat);
 }
 
 .banner-telat p {
@@ -1187,6 +1244,7 @@ footer {
   border: var(--garis-tebal) solid var(--tinta);
   border-radius: var(--radius-sekat);
   background: var(--kertas);
+  font-family: var(--font-teks);
   font-weight: 700;
 }
 
@@ -1207,6 +1265,16 @@ footer {
   margin: 0 0 var(--s1);
   font-size: 26px;
   line-height: 32px;
+}
+
+/* Lateness and fees are serious: Atkinson 700, never Bagel (docs/DESIGN.md 4). */
+.serius,
+.serius :is(h1, h2, h3),
+.sim-late,
+.sim-rows,
+.sim-akibat {
+  font-family: var(--font-teks);
+  font-weight: 700;
 }
 
 .sim > * + * {
@@ -1269,11 +1337,10 @@ footer {
 }
 
 .sim-rows .big dd {
-  font-family: var(--font-judul);
+  font-family: var(--font-teks);
   font-size: 26px;
   line-height: 32px;
-  font-weight: 800;
-  font-variation-settings: "wdth" 100;
+  font-weight: 700;
 }
 
 .sim-weeks {
@@ -1299,7 +1366,7 @@ footer {
 .sim-late input {
   width: 100%;
   min-height: 48px;
-  accent-color: var(--telat);
+  accent-color: var(--tinta);
 }
 
 .sim-akibat {
@@ -1328,7 +1395,8 @@ footer {
 }
 
 .journey li.done {
-  border-color: var(--lunas);
+  border-color: var(--tinta);
+  background: var(--rumput);
   color: var(--tinta);
 }
 
@@ -1340,13 +1408,32 @@ footer {
 }
 
 /* Stamp: a status word with a frame. */
+/* Stiker status: a pill with an ink line, tilted a little (docs/DESIGN.md 16.4). */
 .stamp {
   display: inline-block;
   margin: 0;
-  padding: 0 var(--s1);
-  border: var(--garis-tebal) solid currentcolor;
-  border-radius: var(--radius-sekat);
+  padding: 0 var(--s2);
+  border: var(--garis-tinta) solid var(--tinta);
+  border-radius: var(--radius-pil);
+  background: var(--kertas);
+  color: var(--tinta);
   font-weight: 700;
+  transform: rotate(-2deg);
+}
+
+@media (hover: hover) {
+  .stamp {
+    transition: transform 150ms var(--ease-keluar);
+  }
+
+  .stamp:hover {
+    transform: rotate(-4deg);
+  }
+}
+
+table .stamp,
+.sekat-scroll .stamp {
+  transform: none;
 }
 
 .stamp.small {
@@ -1356,11 +1443,12 @@ footer {
 
 .stamp-ok,
 .stamp-done {
-  color: var(--lunas);
+  background: var(--rumput);
 }
 
 .stamp-bad {
-  color: var(--telat);
+  border-color: var(--telat);
+  border-width: 3px;
 }
 
 .scoring {
@@ -1381,7 +1469,7 @@ footer {
 }
 
 .scoring li.done {
-  color: var(--lunas);
+  color: var(--tinta);
 }
 
 .scoring li.done::before {
@@ -1413,8 +1501,7 @@ footer {
   font-family: var(--font-judul);
   font-size: 26px;
   line-height: 32px;
-  font-weight: 800;
-  font-variation-settings: "wdth" 100;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1446,14 +1533,14 @@ footer {
 }
 
 .baris {
-  --skema: var(--kunyit);
+  --skema: var(--langit);
   position: relative;
   margin-top: var(--s2);
   padding-top: 8px;
 }
 
-.baris[data-skema="teal"] {
-  --skema: var(--teal);
+.baris[data-skema="daisy"] {
+  --skema: var(--daisy);
 }
 
 .baris-tab {
@@ -1493,8 +1580,7 @@ footer {
   font-family: var(--font-judul);
   font-size: 26px;
   line-height: 32px;
-  font-weight: 800;
-  font-variation-settings: "wdth" 100;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1518,8 +1604,7 @@ footer {
   font-family: var(--font-judul);
   font-size: 48px;
   line-height: 52px;
-  font-weight: 800;
-  font-variation-settings: "wdth" 100;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1559,7 +1644,6 @@ footer {
   margin: 0;
   font-size: 20px;
   line-height: 26px;
-  font-variation-settings: "wdth" 100;
 }
 
 .angka-saldo {
@@ -1567,8 +1651,7 @@ footer {
   font-family: var(--font-judul);
   font-size: 48px;
   line-height: 52px;
-  font-weight: 800;
-  font-variation-settings: "wdth" 100;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1578,22 +1661,93 @@ footer {
 
 /* ------------------------------------------------------------------ public home */
 
+/* Flat bands of --meja (or a palette color) with the taplak showing in the
+   strips between them. Text is always on a band, never on the gingham. */
 .home {
+  max-width: none;
+}
+
+.band {
+  position: relative;
+  background: var(--meja);
+  border-block: var(--garis-tebal) solid var(--garis);
+}
+
+.band-rumput {
+  background: var(--rumput);
+  border-color: var(--tinta);
+}
+
+.band-daisy {
+  background: var(--daisy);
+  border-color: var(--tinta);
+}
+
+.wadah {
+  position: relative;
   max-width: var(--lebar-halaman);
+  margin: 0 auto;
+  padding: var(--s5) var(--s2);
+}
+
+@media (min-width: 768px) {
+  .wadah {
+    padding-inline: var(--s4);
+  }
+}
+
+@media (min-width: 1024px) {
+  .wadah {
+    padding-inline: var(--s5);
+  }
+}
+
+.wadah > h2 {
+  margin-top: 0;
+}
+
+.wadah > * + * {
+  margin-top: var(--s3);
+}
+
+.wadah > h2 + * {
+  margin-top: var(--s3);
+}
+
+.wadah > p,
+.wadah .tanya-jawab,
+.wadah .sekat-tanya-daftar,
+.wadah .cara-kerja {
+  max-width: 44rem;
+}
+
+.taplak-jeda {
+  position: relative;
+  height: var(--s5);
+}
+
+.jeda-kupu {
+  position: absolute;
+  top: 0;
+  right: var(--s4);
+}
+
+.hero-band .bunting {
+  border-bottom: 0;
 }
 
 .home .hero {
   display: grid;
   gap: var(--s4);
-  padding: var(--s4) 0 var(--s3);
+  padding-top: var(--s3);
+  padding-bottom: var(--s5);
 }
 
 @media (min-width: 1024px) {
   .home .hero {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: 5fr 7fr;
     gap: var(--s6);
     align-items: start;
-    padding-top: var(--s5);
   }
 }
 
@@ -1605,99 +1759,382 @@ footer {
   min-width: 0;
 }
 
+.hero-kiri {
+  gap: var(--s2);
+}
+
 .hero-kiri h1 {
-  margin: 0;
+  margin: 0 0 var(--s1);
 }
 
 .hero-kanan {
+  position: relative;
   min-height: 0;
 }
 
+/* The map on the right is taller than the left column on purpose. */
+@media (min-width: 1024px) {
+  .hero-kanan {
+    margin-bottom: calc(var(--s5) * -1);
+  }
+}
+
+.hero-matahari {
+  position: absolute;
+  top: calc(var(--s3) * -1);
+  right: 0;
+}
+
 .hero-label {
-  margin: var(--s1) 0 0;
+  margin: 0;
   color: var(--tinta-redup);
   font-size: 15px;
   line-height: 22px;
 }
 
-.home h2 {
-  margin-top: var(--s6);
-}
-
-.home section {
-  max-width: 44rem;
-}
-
-.home .term-grid,
-.home .process {
-  max-width: none;
-}
-
-.term-grid {
-  display: grid;
-  gap: var(--s3);
-  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
-  margin: 0;
-}
-
-.term-grid dt {
-  color: var(--tinta-redup);
-}
-
-.term-grid dd {
-  margin: 0;
-  font-weight: 700;
-}
-
-.process {
-  display: grid;
-  gap: var(--s3);
-  counter-reset: langkah;
-}
-
-.process li {
-  display: grid;
-  grid-template-columns: 40px 1fr;
-  gap: 0 var(--s2);
-  counter-increment: langkah;
-}
-
-.process li::before {
-  content: counter(langkah);
-  grid-row: span 2;
-  display: grid;
-  width: 40px;
-  height: 40px;
-  place-items: center;
-  border: var(--garis-tebal) solid var(--tinta);
+.hero-hitung {
+  padding: var(--s2);
+  border: var(--garis-tebal) solid var(--garis);
   border-radius: var(--radius-sekat);
-  font-family: var(--font-judul);
-  font-weight: 800;
+  background: var(--kertas);
 }
 
-.process h3,
-.process p {
-  grid-column: 2;
-  margin: 0;
-}
-
-.risiko-daftar {
-  display: grid;
-  gap: var(--s2);
-  margin: 0;
-  padding-left: 1.25em;
-}
-
-.faq details {
-  border-bottom: var(--garis-tebal) solid var(--garis);
-}
-
-.faq details p {
-  padding-bottom: var(--s2);
+.hero-hitung p + p {
+  margin-top: var(--s1);
 }
 
 .pendana-tautan {
-  margin-top: var(--s3);
+  margin: 0;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.pilih-minggu {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.pilih-minggu legend {
+  padding: 0;
+  font-weight: 700;
+}
+
+.segmented label {
+  min-width: 56px;
+  justify-content: center;
+  border-radius: var(--radius-pil);
+  font-weight: 700;
+}
+
+.segmented label:has(:focus-visible) {
+  outline: 3px solid var(--tinta);
+  outline-offset: 2px;
+}
+
+.segmented .tab {
+  min-height: 48px;
+  padding: 0 var(--s2);
+  border: var(--garis-tebal) solid var(--tinta-redup);
+  border-radius: var(--radius-pil);
+  background: var(--kertas);
+  color: var(--tinta);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.segmented .tab.selected {
+  border-color: var(--tinta);
+  background: var(--tinta);
+  color: var(--kertas);
+}
+
+.dua-map {
+  display: grid;
+  gap: var(--s3);
+  align-items: start;
+}
+
+@media (min-width: 768px) {
+  .dua-map {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  /* Different heights, as maps of different fill sit on a table. */
+  .dua-map > .map:last-child {
+    margin-top: var(--s4);
+  }
+}
+
+.dua-map h3 {
+  margin: 0 0 var(--s1);
+  font-size: 20px;
+  line-height: 26px;
+}
+
+.syarat {
+  display: grid;
+  gap: 0;
+  max-width: 44rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: var(--garis-tinta) solid var(--tinta);
+  border-radius: var(--radius-sekat);
+  background: var(--kertas);
+}
+
+.syarat li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  padding: var(--s2);
+}
+
+.syarat li + li {
+  border-top: var(--garis-tebal) solid var(--garis);
+}
+
+.syarat svg {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-top: 1px;
+}
+
+.band-cara {
+  overflow: hidden;
+}
+
+.awan {
+  position: absolute;
+}
+
+.awan-a {
+  top: var(--s3);
+  right: 6%;
+}
+
+.awan-b {
+  top: 40%;
+  right: 22%;
+}
+
+@media (max-width: 767px) {
+  .awan {
+    display: none;
+  }
+}
+
+.langkah {
+  display: grid;
+  gap: var(--s2);
+  margin: var(--s3) 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: langkah;
+}
+
+.langkah li {
+  display: grid;
+  grid-template-columns: 48px 1fr;
+  align-items: center;
+  gap: var(--s2);
+  counter-increment: langkah;
+}
+
+.langkah li::before {
+  content: counter(langkah);
+  font-family: var(--font-judul);
+  font-size: 40px;
+  line-height: 44px;
+}
+
+.tenda-pendana {
+  position: absolute;
+  top: 0;
+  left: var(--s2);
+  width: 240px;
+}
+
+.band-rumput .wadah {
+  padding-top: calc(var(--s5) + var(--s3));
+}
+
+.band-rumput .risiko {
+  max-width: 44rem;
+}
+
+.payung {
+  position: absolute;
+  top: var(--s3);
+  right: var(--s3);
+  transform: rotate(10deg);
+}
+
+@media (max-width: 767px) {
+  .payung {
+    display: none;
+  }
+}
+
+.tanya-jawab {
+  display: grid;
+  gap: var(--s2);
+  margin: 0;
+}
+
+.tanya-jawab > div {
+  padding: var(--s2);
+  border: var(--garis-tebal) solid var(--garis);
+  border-radius: var(--radius-sekat);
+  background: var(--kertas);
+}
+
+.tanya-jawab dt {
+  color: var(--tinta-redup);
+}
+
+.tanya-jawab dd {
+  margin: 4px 0 0;
+  font-weight: 700;
+}
+
+@media (min-width: 768px) {
+  .tanya-jawab > div {
+    display: grid;
+    grid-template-columns: minmax(12rem, 1fr) 2fr;
+    gap: var(--s3);
+  }
+
+  .tanya-jawab dd {
+    margin: 0;
+  }
+}
+
+.sekat-tanya-daftar {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: var(--garis-tebal) solid var(--garis);
+  border-radius: var(--radius-sekat);
+  overflow: hidden;
+}
+
+.sekat-tanya summary {
+  grid-template-columns: 1fr;
+}
+
+.sekat-tanya[open],
+.sekat-tanya details[open] summary {
+  background: var(--meja);
+}
+
+.sekat-tanya .sekat-detail p {
+  max-width: 62ch;
+}
+
+.band-daisy .wadah {
+  display: grid;
+  gap: var(--s3);
+  justify-items: start;
+}
+
+.band-daisy h2 {
+  margin: 0;
+}
+
+.footer-landing {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--tinta);
+  color: var(--meja);
+}
+
+.footer-landing ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.footer-landing a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 48px;
+  color: var(--meja);
+}
+
+.footer-landing .wadah {
+  padding-block: var(--s3);
+}
+
+.footer-landing .wadah > * + * {
+  margin-top: var(--s1);
+}
+
+.landing-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: var(--meja);
+  border-bottom: var(--garis-tebal) solid var(--garis);
+}
+
+.landing-header .wadah {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-height: 64px;
+  padding-block: 0;
+}
+
+.landing-header .wadah > * + * {
+  margin-top: 0;
+}
+
+.landing-header .brand {
+  margin-right: auto;
+}
+
+.landing-header .nav-landing {
+  display: none;
+}
+
+@media (min-width: 768px) {
+  .landing-header .nav-landing {
+    display: block;
+  }
+}
+
+.nav-landing ul {
+  display: flex;
+  gap: 0 var(--s3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.landing-header .tenda-header {
+  position: absolute;
+  top: 100%;
+  left: var(--s2);
+  width: 200px;
+  height: auto;
+  pointer-events: none;
 }
 
 /* ------------------------------------------------------------------ motion (docs/DESIGN.md section 9) */
@@ -1818,5 +2255,329 @@ footer {
 
   .bars li {
     grid-template-columns: 1fr;
+  }
+}
+
+/* ================================================================== dekorasi piknik */
+
+/* Decoration is still, hidden from screen readers and never over text. */
+.dekor {
+  display: block;
+  flex: none;
+  max-width: 100%;
+}
+
+:root[data-dekor="kurang"] .dekor,
+:root[data-dekor="kurang"] .bunting,
+:root[data-dekor="kurang"] .pembatas-bunga,
+:root[data-dekor="kurang"] .dekor-pojok,
+:root[data-dekor="kurang"] .dekor-ilustrasi {
+  display: none;
+}
+
+.bunting {
+  overflow: hidden;
+  height: 40px;
+  line-height: 0;
+}
+
+.bunting .dekor {
+  width: 100%;
+  height: 40px;
+}
+
+/* Lowers once, 300ms, on the first page opened. */
+.bunting.turun .dekor {
+  animation: bunting-turun 300ms var(--ease-keluar) both;
+}
+
+@keyframes bunting-turun {
+  from {
+    opacity: 0;
+    transform: translateY(-100%);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.pembatas-bunga {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  max-width: 44rem;
+  margin: var(--s5) 0 0;
+}
+
+.pembatas-bunga span {
+  flex: 1;
+  border-top: var(--garis-tinta) solid var(--tinta);
+}
+
+/* A sticker in the corner of a shelf; tilts 2 degrees more on hover. */
+.dekor-pojok {
+  position: absolute;
+  top: var(--s1);
+  right: var(--s2);
+  transform: rotate(-6deg);
+}
+
+@media (hover: hover) {
+  .dekor-pojok {
+    transition: transform 150ms var(--ease-keluar);
+  }
+
+  .dekor-pojok:hover {
+    transform: rotate(-8deg);
+  }
+}
+
+/* One illustration in an empty or finished state. */
+.dekor-ilustrasi {
+  margin: 0 0 var(--s2);
+}
+
+/* Label gantung: a small tab on a string in the corner of a map. */
+.map-label {
+  position: absolute;
+  top: 0;
+  right: var(--s3);
+  z-index: 1;
+  margin: 0;
+  padding: 2px var(--s1);
+  border: var(--garis-tinta) solid var(--tinta);
+  border-radius: 0 0 var(--radius-sekat) var(--radius-sekat);
+  border-top: 0;
+  background: var(--kertas);
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 700;
+  transform: translateY(calc(var(--s2) + 8px));
+}
+
+.map-label::before {
+  content: "";
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  height: 14px;
+  border-left: var(--garis-tinta) solid var(--tinta);
+}
+
+/* Kartu catatan piknik: paper with a folded corner. */
+.kertas.catatan {
+  position: relative;
+  border-top-right-radius: 0;
+}
+
+.kertas.catatan::after {
+  content: "";
+  position: absolute;
+  top: calc(var(--garis-tebal) * -1);
+  right: calc(var(--garis-tebal) * -1);
+  border-style: solid;
+  border-width: 0 24px 24px 0;
+  border-color: transparent var(--meja) var(--garis) transparent;
+}
+
+/* Hitung mundur: seven small circles, a day gone fills one. */
+.hitung-mundur {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hitung-mundur li {
+  width: 16px;
+  height: 16px;
+  border: var(--garis-tinta) solid var(--tinta);
+  border-radius: 50%;
+  background: var(--kertas);
+}
+
+.hitung-mundur li[data-lewat] {
+  background: var(--tinta);
+}
+
+/* Landing: gingham strip between two flat bands of --meja. */
+.taplak-jeda {
+  height: var(--s5);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bunting.turun .dekor {
+    animation: none;
+  }
+
+  .stamp,
+  .dekor-pojok {
+    transition: none;
+  }
+}
+
+/* ------------------------------------------------------------------ sign-in and role (docs/DESIGN.md 18) */
+
+.masuk {
+  max-width: var(--lebar-masuk);
+  margin: 0;
+  padding: var(--s2) 0 var(--s5);
+}
+
+.masuk > * + *,
+.masuk-isi > * + * {
+  margin-top: var(--s2);
+}
+
+.masuk .brand {
+  margin: var(--s3) 0 0;
+  font-family: var(--font-judul);
+  font-size: 26px;
+}
+
+.masuk h1 {
+  margin: 0;
+  font-size: 32px;
+  line-height: 38px;
+}
+
+.peran {
+  display: grid;
+  gap: var(--s2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.petak {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  min-height: 112px;
+  padding: var(--s3) var(--s2) var(--s2);
+  border: var(--garis-tinta) solid var(--tinta);
+  border-radius: var(--radius-sekat);
+  background: var(--kertas);
+  cursor: pointer;
+}
+
+.petak::before {
+  content: "";
+  position: absolute;
+  top: calc(var(--garis-tinta) * -1);
+  left: var(--s2);
+  width: 56px;
+  height: 12px;
+  border: var(--garis-tinta) solid var(--tinta);
+  border-bottom: 0;
+  border-radius: var(--radius-tab) var(--radius-tab) 0 0;
+  transform: translateY(-100%);
+}
+
+.petak[data-tab="langit"]::before {
+  background: var(--langit);
+}
+
+.petak[data-tab="rumput"]::before {
+  background: var(--rumput);
+}
+
+.petak-judul {
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 700;
+}
+
+.petak[data-dipilih] {
+  box-shadow: inset 0 0 0 3px var(--tinta);
+}
+
+.petak:has(:focus-visible) {
+  outline: 3px solid var(--tinta);
+  outline-offset: 2px;
+}
+
+.brand {
+  font-family: var(--font-judul);
+  font-size: 26px;
+  font-weight: 400;
+  color: var(--tinta);
+  text-decoration: none;
+}
+
+@media (max-width: 767px) {
+  .landing-header .tenda-header {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------------ page frame (docs/DESIGN.md 22) */
+
+.lompat {
+  position: absolute;
+  left: var(--s2);
+  top: -80px;
+  z-index: 30;
+  padding: var(--s1) var(--s2);
+  background: var(--tinta);
+  color: var(--kertas);
+}
+
+.lompat:focus {
+  top: var(--s1);
+}
+
+@media (max-width: 767px) {
+  /* The menu becomes a bar at the bottom: 64px, fixed, a small scalloped edge. */
+  .site-header nav {
+    min-height: 64px;
+  }
+
+  .site-header ul {
+    position: fixed;
+    inset: auto 0 0 0;
+    z-index: 20;
+    flex-wrap: nowrap;
+    justify-content: space-around;
+    gap: 0;
+    height: 64px;
+    background: var(--kertas);
+    border-top: var(--garis-tinta) solid var(--tinta);
+  }
+
+  .site-header ul::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 100%;
+    height: 8px;
+    background:
+      radial-gradient(
+        circle at 8px 8px,
+        transparent 7px,
+        var(--tinta) 7px 9px,
+        var(--kertas) 9px
+      )
+      0 0 / 16px 8px repeat-x;
+    clip-path: inset(0 0 0 0);
+  }
+
+  .site-header li {
+    flex: 1;
+  }
+
+  .site-header li a {
+    justify-content: center;
+    width: 100%;
+    min-height: 64px;
+    text-underline-offset: 6px;
+  }
+
+  body {
+    padding-bottom: 72px;
   }
 }
