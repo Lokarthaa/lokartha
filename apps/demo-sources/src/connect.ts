@@ -30,12 +30,12 @@ export const BANK_PROFILES = [
   },
   {
     id: "warung_transfer_berputar",
-    label: "Banyak transfer berputar",
+    label: "Uang sering bolak-balik antar rekening",
     expected: { passes: true, grade: "C" },
   },
   {
     id: "warung_pinjol_tersembunyi",
-    label: "Banyak cicilan pinjol",
+    label: "Sedang punya banyak cicilan",
     expected: { passes: false, grade: "C" },
   },
   {
@@ -45,7 +45,7 @@ export const BANK_PROFILES = [
   },
   {
     id: "warung_celah_10_hari",
-    label: "Data bolong 10 hari",
+    label: "Ada 10 hari tanpa catatan",
     expected: { passes: false, grade: "D" },
   },
 ] as const;
