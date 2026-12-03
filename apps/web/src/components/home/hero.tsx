@@ -14,7 +14,6 @@ import {
   WEEKS_START,
 } from "@/lib/landing";
 import { formatBps, formatRupiah } from "@/lib/loan";
-import { Dekor } from "../ui/dekor";
 import { JadwalSekat } from "../ui/jadwal";
 import { MapSekat } from "../ui/map";
 import { RupiahInput } from "../ui/rupiah-input";
@@ -42,7 +41,14 @@ export function HeroPinjam() {
   return (
     <>
       <div className="hero-kiri">
+        <p className="catatan-kecil">
+          Pinjaman usaha kecil · cicilan mingguan · tanpa agunan
+        </p>
         <h1 id="judul">Pinjam untuk usahamu, cicil tiap minggu.</h1>
+        <p className="lead">
+          Ketik berapa yang kamu butuh. Cicilan, total, dan dendanya langsung
+          kelihatan sebelum kamu mendaftar.
+        </p>
         <div className="form">
           <RupiahInput
             label="Kamu butuh berapa?"
@@ -99,7 +105,15 @@ export function HeroPinjam() {
           </Link>
         </p>
       </div>
-      <div className="hero-kanan">
+      <div className="hero-kanan kisi-titik">
+        <div className="hero-kanan-kepala">
+          <p className="catatan-kecil">Jadwal cicilanmu</p>
+          <p className="judul">
+            {quote
+              ? `Pinjaman ${formatRupiah(amount)} selama ${weeks} minggu`
+              : "Dari jumlah yang kamu ketik ke jadwal tiap minggu"}
+          </p>
+        </div>
         {quote ? (
           <>
             <MapSekat
@@ -120,8 +134,12 @@ export function HeroPinjam() {
               {formatBps(LATE_FEE.perDayBps)} per hari dari cicilan yang telat.
             </p>
           </>
-        ) : null}
-        <Dekor name="matahari" size={56} className="hero-matahari" />
+        ) : (
+          <p className="hero-kosong">
+            Belum ada angka. Ketik jumlah pinjaman, lalu jadwal tiap cicilan
+            muncul di sini.
+          </p>
+        )}
       </div>
     </>
   );

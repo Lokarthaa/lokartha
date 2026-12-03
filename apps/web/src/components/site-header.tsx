@@ -8,7 +8,6 @@ import type { Me } from "@/lib/api";
 import { navLinks } from "@/lib/borrower";
 import { useApi } from "@/lib/use-api";
 import { LOGIN_METHODS } from "./direct/sign-in";
-import { Dekor } from "./ui/dekor";
 
 export function SiteHeader() {
   const { ready, authenticated, login, logout } = usePrivy();
@@ -81,7 +80,6 @@ export function SiteHeader() {
             {ready ? (authenticated ? "Keluar" : "Masuk") : "Masuk"}
           </button>
         </div>
-        <Dekor name="tenda" size={200} className="tenda-header" />
       </header>
     );
   }

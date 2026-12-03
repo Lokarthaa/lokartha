@@ -3,7 +3,6 @@ import Link from "next/link";
 import { BiayaContoh } from "@/components/home/biaya-contoh";
 import { CaraKerja } from "@/components/home/cara-kerja";
 import { HeroPinjam } from "@/components/home/hero";
-import { Bunting, Dekor, PembatasBunga } from "@/components/ui/dekor";
 import { MapSekat } from "@/components/ui/map";
 import { PernyataanRisiko } from "@/components/ui/pernyataan-risiko";
 import { SekatTanya } from "@/components/ui/sekat";
@@ -74,14 +73,34 @@ const pertanyaan: Array<[string, string]> = [
 export default function Home() {
   return (
     <main id="isi" className="home polos">
-      <section className="band hero-band" aria-labelledby="judul">
-        <Bunting />
+      <section className="band" aria-labelledby="judul">
         <div className="wadah hero">
           <HeroPinjam />
         </div>
+        <div className="wadah bukti-wadah">
+          <dl className="bukti">
+            <div>
+              <dt className="nilai">
+                {formatRupiah(AMOUNT.min)}–{formatRupiah(AMOUNT.max)}
+              </dt>
+              <dd className="ket">Pinjaman yang bisa diajukan</dd>
+            </div>
+            <div>
+              <dt className="nilai">
+                {WEEKS.min}–{WEEKS.max} minggu
+              </dt>
+              <dd className="ket">Lama cicilan, dibayar tiap minggu</dd>
+            </div>
+            <div>
+              <dt className="nilai">{formatBps(LATE_FEE.perDayBps)} / hari</dt>
+              <dd className="ket">
+                Denda kalau telat, maksimal {percent(LATE_FEE.capBps)} dari
+                pinjaman
+              </dd>
+            </div>
+          </dl>
+        </div>
       </section>
-
-      <div className="taplak-jeda" aria-hidden="true" />
 
       <section className="band" aria-labelledby="jenis">
         <div className="wadah">
@@ -116,11 +135,7 @@ export default function Home() {
         </div>
       </section>
 
-      <div className="taplak-jeda" aria-hidden="true">
-        <Dekor name="kupu" size={48} className="jeda-kupu" />
-      </div>
-
-      <section className="band" aria-labelledby="syarat">
+      <section className="band band-putih" aria-labelledby="syarat">
         <div className="wadah">
           <h2 id="syarat">Siapa yang bisa mengajukan</h2>
           <ul className="syarat">
@@ -145,11 +160,7 @@ export default function Home() {
         </div>
       </section>
 
-      <div className="taplak-jeda" aria-hidden="true" />
-
-      <section className="band band-cara" aria-labelledby="how" id="cara-kerja">
-        <Dekor name="awan" size={96} className="awan awan-a" />
-        <Dekor name="awan" size={72} className="awan awan-b" />
+      <section className="band" aria-labelledby="how" id="cara-kerja">
         <div className="wadah">
           <h2 id="how">Cara kerja</h2>
           <CaraKerja />
@@ -157,11 +168,10 @@ export default function Home() {
       </section>
 
       <section
-        className="band band-rumput"
+        className="band band-navy"
         aria-labelledby="judul-pendana"
         id="pendana"
       >
-        <Dekor name="tenda" size={240} className="tenda-pendana" />
         <div className="wadah">
           <h2 id="judul-pendana">Danai usaha kecil, sebagian-sebagian.</h2>
           <p>
@@ -179,7 +189,6 @@ export default function Home() {
       </section>
 
       <section className="band" aria-labelledby="risk" id="risiko">
-        <Dekor name="payung" size={64} className="payung" />
         <div className="wadah">
           <h2 id="risk">Risiko dan biaya</h2>
           <dl className="tanya-jawab">
@@ -223,8 +232,6 @@ export default function Home() {
         </div>
       </section>
 
-      <div className="taplak-jeda" aria-hidden="true" />
-
       <section className="band" aria-labelledby="faq" id="faq">
         <div className="wadah">
           <h2 id="faq">Pertanyaan umum</h2>
@@ -235,11 +242,13 @@ export default function Home() {
               </SekatTanya>
             ))}
           </ul>
-          <PembatasBunga />
         </div>
       </section>
 
-      <section className="band band-daisy" aria-labelledby="penutup">
+      <section
+        className="band band-penutup band-putih"
+        aria-labelledby="penutup"
+      >
         <div className="wadah">
           <h2 id="penutup">Hitung dulu cicilanmu, baru putuskan.</h2>
           <Link className="button primary" href="/apply">

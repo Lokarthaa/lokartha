@@ -2,7 +2,6 @@
 
 import { usePrivy } from "@privy-io/react-auth";
 import { Loading } from "../loading";
-import { KurangiDekorasi } from "../ui/dekor-pref";
 import { SignIn } from "./sign-in";
 import { TelegramPanel } from "./telegram-panel";
 
@@ -18,10 +17,6 @@ export function Account() {
         <p className="muted">Atur pengingat supaya cicilan tidak terlewat.</p>
       </section>
       <TelegramPanel explainMissing />
-      <section className="task" aria-labelledby="tampilan">
-        <h2 id="tampilan">Tampilan</h2>
-        <KurangiDekorasi />
-      </section>
       <section className="task">
         <button type="button" className="button" onClick={() => logout()}>
           Keluar

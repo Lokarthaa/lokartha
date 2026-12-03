@@ -4,7 +4,6 @@ import { useLogin } from "@privy-io/react-auth";
 import { useEffect, useState } from "react";
 import { readCarried } from "@/lib/landing";
 import { formatRupiah } from "@/lib/loan";
-import { Bunting } from "../ui/dekor";
 
 /** Everyone signs in with Google only, nothing else to choose (docs/DESIGN.md 18.1). */
 export const LOGIN_METHODS = {
@@ -50,7 +49,6 @@ export function SignIn({ side }: { side: keyof typeof LOGIN_METHODS }) {
 
   return (
     <section className="masuk">
-      <Bunting />
       <div className="masuk-isi">
         <h1>Masuk</h1>
         <p className="muted">Pakai akun Google-mu.</p>

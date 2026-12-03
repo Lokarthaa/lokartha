@@ -18,7 +18,6 @@ import { FUNDING_DAYS } from "@/lib/landing";
 import { formatBps, formatDay, formatRupiah } from "@/lib/loan";
 import { AngkaUtama } from "../ui/angka-utama";
 import { BarisPengajuan } from "../ui/baris-pengajuan";
-import { Dekor } from "../ui/dekor";
 import { MapSekat, skemaOf } from "../ui/map";
 import { PernyataanRisiko } from "../ui/pernyataan-risiko";
 import { RupiahInput } from "../ui/rupiah-input";
@@ -322,7 +321,6 @@ export function LenderHome({
         <h2 id="open-requests">Butuh pendana</h2>
         {!selected ? (
           <p className="empty">
-            <Dekor name="semangka" size={64} className="dekor-ilustrasi" />
             Belum ada pengajuan yang bisa didanai. Halaman ini memeriksa sendiri
             tiap beberapa detik.
           </p>

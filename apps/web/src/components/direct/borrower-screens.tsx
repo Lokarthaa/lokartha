@@ -29,7 +29,6 @@ import { useApi } from "@/lib/use-api";
 import type { Run } from "../borrower/run";
 import { AngkaUtama } from "../ui/angka-utama";
 import { BannerTelat } from "../ui/banner-telat";
-import { Dekor } from "../ui/dekor";
 import { JadwalSekat } from "../ui/jadwal";
 import { Kertas } from "../ui/kertas";
 import { MapSekat, skemaOf } from "../ui/map";
@@ -514,7 +513,6 @@ export function ChooseProduct({
 }) {
   return (
     <section className="task">
-      <Dekor name="keranjang" size={72} className="dekor-ilustrasi" />
       <h1>Belum ada pinjaman</h1>
       <p className="muted">
         Keranjangmu masih kosong. Cek berapa yang bisa kamu pinjam. Syaratnya:

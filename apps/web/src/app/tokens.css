@@ -1,41 +1,45 @@
-/* Design tokens (docs/DESIGN.md section 4). The only place values are set. */
+/*
+ * Design tokens, taken from the Protokol Lokartha prototype: warm paper, navy
+ * ink, one sky blue accent. The only place values are set.
+ */
 :root {
-  /* Warna */
-  --meja: #ebefe0;
-  --kertas: #ffffff;
-  --garis: #c9cfb8;
-  --tinta: #1d1b1a;
-  --tinta-redup: #565b52;
-  --langit: #407add;
-  --langit-tua: #2f66c8;
-  --daisy: #dd88c1;
-  --rumput: #89bc62;
-  --telat: #d90429;
-  /* Only decoration: the center of a daisy, the sun, a lime slice. */
-  --mentari: #f6c945;
+  /* Surface and ink */
+  --meja: #faf8f4; /* page */
+  --kertas: #ffffff; /* cards, inputs, every important number */
+  --sorot: #f6efe2; /* quiet fill: hover, table heads, bars */
+  --garis: #e6e1d6; /* hairlines and borders */
+  --tinta: #0b1f3a; /* navy: text, primary button, strong lines */
+  --tinta-hover: #132e54;
+  --tinta-isi: #1e293b; /* body text */
+  --tinta-redup: #57606f; /* secondary text */
 
-  /* Tulisan di atas warna skema: tinta di atas daisy dan rumput, putih hanya
-     untuk teks besar tebal di atas langit. */
-  --di-atas-langit: #ffffff;
-  --di-atas-daisy: var(--tinta);
+  /* Meaning. Sky = loan for business needs, amber = loan from a buyer's
+     invoice, emerald = paid and money back, crimson = late. */
+  --sky: #2b7fff;
+  --sky-tint: #e8f1ff;
+  --amber: #c27803;
+  --amber-tint: #fef3c7;
+  --emerald: #1b8a5a;
+  --emerald-tint: #e6f4ee;
+  --telat: #c81e1e;
+  --telat-tint: #fde8e8;
 
   /* Huruf. Variabel dari next/font diisi di layout. */
   --font-judul:
-    var(--font-bagel), "Bagel Fat One", "Arial Rounded MT Bold", ui-rounded,
-    system-ui, sans-serif;
+    var(--font-serif), "Instrument Serif", Georgia, "Times New Roman", serif;
   --font-teks:
-    var(--font-atkinson), "Atkinson Hyperlegible Next", "Atkinson Hyperlegible",
-    ui-sans-serif, system-ui, sans-serif;
+    var(--font-sans), "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-angka:
+    var(--font-mono), "JetBrains Mono", ui-monospace, "SFMono-Regular",
+    monospace;
 
   /* Bentuk, jarak, garis */
-  --radius-tab: 16px;
+  --radius-tab: 8px;
   --radius-sekat: 8px;
-  --radius-kontrol: 10px;
-  --radius-pil: 999px;
-  --garis-tebal: 1.5px;
-  --garis-tinta: 2px;
-  --bayangan-map: 0 3px 0 rgba(29, 33, 36, 0.18);
-  --bayangan-tombol: 0 3px 0 rgba(29, 27, 26, 0.3);
+  --radius-kontrol: 6px;
+  --radius-panel: 12px;
+  --garis-tebal: 1px;
+  --garis-tinta: 1px;
   --s1: 8px;
   --s2: 16px;
   --s3: 24px;
@@ -45,15 +49,11 @@
   --lebar-masuk: 440px;
   --lebar-umkm: 640px;
   --lebar-aplikasi: 960px;
-  --lebar-halaman: 1200px;
-  --tinggi-kontrol: 56px;
-
-  /* Taplak: kotak 32px, opasitas garis. Turun di zona uang. */
-  --taplak-kotak: 32px;
-  --taplak-opasitas: 0.35;
+  --lebar-halaman: 1360px;
+  --tinggi-kontrol: 52px;
 
   /* Gerak */
-  --ease-keluar: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-keluar: cubic-bezier(0.16, 1, 0.3, 1);
 
   color-scheme: light;
 }

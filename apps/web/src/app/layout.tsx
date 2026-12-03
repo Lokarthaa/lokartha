@@ -1,26 +1,37 @@
 import type { Metadata } from "next";
-import { Atkinson_Hyperlegible_Next, Bagel_Fat_One } from "next/font/google";
+import {
+  Instrument_Serif,
+  JetBrains_Mono,
+  Plus_Jakarta_Sans,
+} from "next/font/google";
 import type { ReactNode } from "react";
 import { Providers } from "@/components/providers";
 import { SiteHeader } from "@/components/site-header";
-import { DekorSprite } from "@/components/ui/dekor";
-import { DekorPrefInit } from "@/components/ui/dekor-pref";
 import "./tokens.css";
 import "./globals.css";
 
-// Titles and big numbers. One weight only: hierarchy comes from size.
-const bagel = Bagel_Fat_One({
+// Titles: a serif with one weight, regular and italic.
+const serif = Instrument_Serif({
   subsets: ["latin"],
   weight: "400",
-  variable: "--font-bagel",
+  style: ["normal", "italic"],
+  variable: "--font-serif",
   display: "swap",
 });
 
-// Body text, buttons, labels, forms. Fallback: Atkinson Hyperlegible (in tokens.css).
-const atkinson = Atkinson_Hyperlegible_Next({
+// Body text, buttons, labels, forms.
+const sans = Plus_Jakarta_Sans({
   subsets: ["latin"],
-  weight: "variable",
-  variable: "--font-atkinson",
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-sans",
+  display: "swap",
+});
+
+// Money, dates and other figures that must line up.
+const mono = JetBrains_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+  variable: "--font-mono",
   display: "swap",
 });
 
@@ -32,10 +43,11 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="id" className={`${bagel.variable} ${atkinson.variable}`}>
+    <html
+      lang="id"
+      className={`${serif.variable} ${sans.variable} ${mono.variable}`}
+    >
       <body>
-        <DekorSprite />
-        <DekorPrefInit />
         <Providers>
           <SiteHeader />
           {children}

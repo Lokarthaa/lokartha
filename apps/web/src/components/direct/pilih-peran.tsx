@@ -6,7 +6,6 @@ import { useState } from "react";
 import { MIN_CONTRIBUTION } from "@/lib/landing";
 import { formatRupiah } from "@/lib/loan";
 import { Loading } from "../loading";
-import { Dekor } from "../ui/dekor";
 import { SignIn } from "./sign-in";
 
 const PERAN = [
@@ -35,7 +34,6 @@ export function PilihPeran() {
   if (!authenticated) return <SignIn side="borrower" />;
   return (
     <section className="masuk">
-      <Dekor name="topi" size={64} className="dekor-ilustrasi" />
       <h1>Kamu mau apa?</h1>
       <fieldset className="peran">
         <legend className="visually-hidden">Pilih satu</legend>
