@@ -1,33 +1,25 @@
 import type { Metadata } from "next";
-import {
-  Instrument_Serif,
-  JetBrains_Mono,
-  Plus_Jakarta_Sans,
-} from "next/font/google";
+import { Archivo, Atkinson_Hyperlegible_Next } from "next/font/google";
 import type { ReactNode } from "react";
 import { Providers } from "@/components/providers";
 import { SiteHeader } from "@/components/site-header";
+import "./tokens.css";
 import "./globals.css";
 
-const serif = Instrument_Serif({
+// Titles and big numbers: Archivo, narrow for titles, normal width for numbers.
+const archivo = Archivo({
   subsets: ["latin"],
-  weight: "400",
-  style: ["normal", "italic"],
-  variable: "--font-instrument-serif",
+  weight: "variable",
+  axes: ["wdth"],
+  variable: "--font-archivo",
   display: "swap",
 });
 
-const sans = Plus_Jakarta_Sans({
+// Body text, buttons, labels, forms.
+const atkinson = Atkinson_Hyperlegible_Next({
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-plus-jakarta",
-  display: "swap",
-});
-
-const mono = JetBrains_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
-  variable: "--font-jetbrains-mono",
+  weight: "variable",
+  variable: "--font-atkinson",
   display: "swap",
 });
 
@@ -39,10 +31,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html
-      lang="id"
-      className={`${serif.variable} ${sans.variable} ${mono.variable}`}
-    >
+    <html lang="id" className={`${archivo.variable} ${atkinson.variable}`}>
       <body>
         <Providers>
           <SiteHeader />

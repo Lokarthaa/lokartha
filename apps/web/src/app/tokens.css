@@ -1,0 +1,45 @@
+/* Design tokens for "map sekat" (docs/DESIGN.md section 4). The only place values are set. */
+:root {
+  /* Warna */
+  --meja: #e9eae5;
+  --kertas: #fafaf7;
+  --garis: #cfd1ca;
+  --tinta: #1d2124;
+  --tinta-redup: #555b60;
+  --kunyit: #e0a100;
+  --teal: #0e7c86;
+  --lunas: #2e7d4f;
+  --telat: #c1121f;
+
+  /* Tulisan di atas warna skema */
+  --di-atas-kunyit: var(--tinta);
+  --di-atas-teal: #ffffff;
+
+  /* Huruf. Variabel dari next/font diisi di layout. */
+  --font-judul:
+    var(--font-archivo), "Archivo", "Arial Narrow", ui-sans-serif, sans-serif;
+  --font-teks:
+    var(--font-atkinson), "Atkinson Hyperlegible Next", "Atkinson Hyperlegible",
+    ui-sans-serif, system-ui, sans-serif;
+
+  /* Bentuk, jarak, garis */
+  --radius-tab: 10px;
+  --radius-sekat: 4px;
+  --radius-kontrol: 4px;
+  --garis-tebal: 1.5px;
+  --bayangan-map: 0 3px 0 rgba(29, 33, 36, 0.18);
+  --s1: 8px;
+  --s2: 16px;
+  --s3: 24px;
+  --s4: 32px;
+  --s5: 48px;
+  --s6: 64px;
+  --lebar-umkm: 640px;
+  --lebar-halaman: 1120px;
+  --tinggi-kontrol: 56px;
+
+  /* Gerak */
+  --ease-keluar: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  color-scheme: light;
+}
