@@ -29,9 +29,12 @@ interface IUsdcReceive {
 }
 
 /// @title MockUsdcSwap
-/// @notice Testnet-only swap of USDC for MockIDRX at a rate the owner sets (PRD: "kontrak swap mock"). The caller
+/// @notice Testnet-only swap of USDC for MockIDRX at a rate that follows the market (PRD: "kontrak swap mock"). The caller
 ///         sends USDC and receives newly minted MockIDRX, and states the least it will accept so a rate change
-///         cannot catch it out. It is not a market: there is no pool and no price feed. Do not use it on mainnet,
+///         cannot catch it out. A contract cannot fetch a price, so a hot `rateUpdater` account (the server's
+///         relayer) pushes the market rate in; it may move it by at most {MAX_UPDATE_BPS} per update, and a rate
+///         older than {MAX_RATE_AGE} stops swaps until it is refreshed. The owner can set any rate within bounds.
+///         It is not a market: there is no pool. Do not use it on mainnet,
 ///         where IDRX is real; swap on a real venue there.
 ///         There are two ways in. {swap} is for a holder who sends the transaction: the USDC and the MockIDRX
 ///         both belong to the caller. {swapWithAuthorization} is for the gasless flow: the holder signs an
@@ -53,6 +56,15 @@ contract MockUsdcSwap is Ownable2Step, ReentrancyGuard {
     IERC20 public immutable usdc;
     /// @notice MockIDRX paid out.
     IWalletMinter public immutable idrx;
+    /// @notice Highest change, in basis points of the current rate, one {updateRate} may make.
+    uint256 public constant MAX_UPDATE_BPS = 1_000;
+    /// @notice A rate older than this (seconds) stops swaps until it is refreshed.
+    uint256 public constant MAX_RATE_AGE = 1 hours;
+
+    /// @notice Account that pushes the market rate in. Set by the owner.
+    address public rateUpdater;
+    /// @notice When the rate was last set.
+    uint256 public rateUpdatedAt;
     /// @notice Where the MockIDRX of a gasless swap goes. Set by the owner.
     address public custody;
     /// @notice MockIDRX units paid for one USDC.
@@ -66,6 +78,12 @@ contract MockUsdcSwap is Ownable2Step, ReentrancyGuard {
     error RateOutOfBounds();
     /// @notice A zero address was given.
     error ZeroAddress();
+    /// @notice The caller is not the rate updater.
+    error NotRateUpdater();
+    /// @notice The new rate moves too far from the current one for the rate updater.
+    error RateStepTooLarge();
+    /// @notice The rate is older than {MAX_RATE_AGE}.
+    error StaleRate();
     /// @notice The swap would pay less than the caller's minimum.
     error BelowMinimum(uint256 out, uint256 minOut);
 
@@ -77,6 +95,8 @@ contract MockUsdcSwap is Ownable2Step, ReentrancyGuard {
     event CustodySet(address indexed previousCustody, address indexed newCustody);
     /// @notice The owner changed the rate.
     event RateSet(uint256 previousRate, uint256 newRate);
+    /// @notice The owner changed who pushes the rate in.
+    event RateUpdaterSet(address indexed previousUpdater, address indexed newUpdater);
     /// @notice The owner took USDC out.
     event Withdrawn(address indexed to, uint256 amount);
 
@@ -84,10 +104,19 @@ contract MockUsdcSwap is Ownable2Step, ReentrancyGuard {
     /// @param idrx_ MockIDRX.
     /// @param owner_ Sets the rate and withdraws the USDC.
     /// @param custody_ Where the MockIDRX of a gasless swap goes.
+    /// @param rateUpdater_ Account that pushes the market rate in.
     /// @param rate_ First rate, in MockIDRX units per USDC.
-    constructor(IERC20 usdc_, IWalletMinter idrx_, address owner_, address custody_, uint256 rate_) Ownable(owner_) {
+    constructor(
+        IERC20 usdc_,
+        IWalletMinter idrx_,
+        address owner_,
+        address custody_,
+        address rateUpdater_,
+        uint256 rate_
+    ) Ownable(owner_) {
         if (address(usdc_) == address(0) || address(idrx_) == address(0)) revert ZeroAddress();
         _setCustody(custody_);
+        _setRateUpdater(rateUpdater_);
         _setRate(rate_);
         usdc = usdc_;
         idrx = idrx_;
@@ -142,10 +171,26 @@ contract MockUsdcSwap is Ownable2Step, ReentrancyGuard {
         idrx.mintToWallet(receiver, idrxOut, ref);
     }
 
-    /// @notice Sets the rate. Owner only.
+    /// @notice Sets the rate to any value within bounds. Owner only.
     /// @param newRate MockIDRX units per USDC.
     function setRate(uint256 newRate) external onlyOwner {
         _setRate(newRate);
+    }
+
+    /// @notice Pushes the market rate in. Rate updater only, and by at most {MAX_UPDATE_BPS} from the current rate.
+    /// @param newRate MockIDRX units per USDC.
+    function updateRate(uint256 newRate) external {
+        if (msg.sender != rateUpdater) revert NotRateUpdater();
+        uint256 current = rate;
+        uint256 step = newRate > current ? newRate - current : current - newRate;
+        if (step * 10_000 > current * MAX_UPDATE_BPS) revert RateStepTooLarge();
+        _setRate(newRate);
+    }
+
+    /// @notice Sets who pushes the market rate in. Owner only.
+    /// @param newUpdater The account.
+    function setRateUpdater(address newUpdater) external onlyOwner {
+        _setRateUpdater(newUpdater);
     }
 
     /// @notice Sets where gasless swaps pay out. Owner only.
@@ -168,12 +213,22 @@ contract MockUsdcSwap is Ownable2Step, ReentrancyGuard {
         private
         returns (uint256 idrxOut, bytes32 ref)
     {
+        // An hour-long window is not worth a validator's while to shift by seconds.
+        // forge-lint: disable-next-line(block-timestamp)
+        if (block.timestamp > rateUpdatedAt + MAX_RATE_AGE) revert StaleRate();
         idrxOut = quote(usdcIn);
         if (idrxOut == 0) revert InvalidAmount();
         if (idrxOut < minIdrxOut) revert BelowMinimum(idrxOut, minIdrxOut);
         // The caller cannot choose the reference, so nobody can use up one the bridge is about to use.
         ref = keccak256(abi.encode(address(this), swaps++));
         emit Swapped(account, receiver, usdcIn, idrxOut, rate, ref);
+    }
+
+    function _setRateUpdater(address newUpdater) private {
+        if (newUpdater == address(0)) revert ZeroAddress();
+        address previous = rateUpdater;
+        rateUpdater = newUpdater;
+        emit RateUpdaterSet(previous, newUpdater);
     }
 
     function _setCustody(address newCustody) private {
@@ -187,6 +242,7 @@ contract MockUsdcSwap is Ownable2Step, ReentrancyGuard {
         if (newRate < MIN_RATE || newRate > MAX_RATE) revert RateOutOfBounds();
         uint256 previous = rate;
         rate = newRate;
+        rateUpdatedAt = block.timestamp;
         emit RateSet(previous, newRate);
     }
 }

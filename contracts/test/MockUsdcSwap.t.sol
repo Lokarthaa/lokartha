@@ -42,7 +42,9 @@ contract TestUsdc is ERC20 {
         bytes32
     ) external {
         if (to != msg.sender) revert CallerMustBePayee();
-        if (block.timestamp <= validAfter || block.timestamp >= validBefore) revert AuthorizationExpired();
+        if (block.timestamp <= validAfter || block.timestamp >= validBefore) {
+            revert AuthorizationExpired();
+        }
         if (authorizationUsed[from][nonce]) revert AuthorizationUsed();
         authorizationUsed[from][nonce] = true;
         _transfer(from, to, value);
@@ -60,6 +62,7 @@ contract MockUsdcSwapTest is Test {
     address internal alice = makeAddr("alice");
     address internal bob = makeAddr("bob");
     address internal custody = makeAddr("custody");
+    address internal updater = makeAddr("updater");
 
     // Rp16,000 per USDC, in MockIDRX units (2 decimals).
     uint256 internal constant RATE = 1_600_000;
@@ -69,6 +72,7 @@ contract MockUsdcSwapTest is Test {
         address indexed account, address indexed receiver, uint256 usdcIn, uint256 idrxOut, uint256 rate, bytes32 ref
     );
     event CustodySet(address indexed previousCustody, address indexed newCustody);
+    event RateUpdaterSet(address indexed previousUpdater, address indexed newUpdater);
     event RateSet(uint256 previousRate, uint256 newRate);
     event Withdrawn(address indexed to, uint256 amount);
 
@@ -79,7 +83,7 @@ contract MockUsdcSwapTest is Test {
         vm.prank(deployer);
         idrx.setRegistry(IPoolRegistry(address(registry)));
 
-        swapper = new MockUsdcSwap(IERC20(address(usdc)), IWalletMinter(address(idrx)), owner, custody, RATE);
+        swapper = new MockUsdcSwap(IERC20(address(usdc)), IWalletMinter(address(idrx)), owner, custody, updater, RATE);
         registry.setRole(Roles.BRIDGE, address(swapper), true);
 
         usdc.give(alice, 1_000 * ONE_USDC);
@@ -92,10 +96,17 @@ contract MockUsdcSwapTest is Test {
 
     function test_constructor_rejectsZeroCustody() public {
         vm.expectRevert(MockUsdcSwap.ZeroAddress.selector);
-        new MockUsdcSwap(IERC20(address(usdc)), IWalletMinter(address(idrx)), owner, address(0), RATE);
+        new MockUsdcSwap(IERC20(address(usdc)), IWalletMinter(address(idrx)), owner, address(0), updater, RATE);
+    }
+
+    function test_constructor_rejectsZeroUpdater() public {
+        vm.expectRevert(MockUsdcSwap.ZeroAddress.selector);
+        new MockUsdcSwap(IERC20(address(usdc)), IWalletMinter(address(idrx)), owner, custody, address(0), RATE);
     }
 
     function test_constructor() public view {
+        assertEq(swapper.rateUpdater(), updater);
+        assertEq(swapper.rateUpdatedAt(), vm.getBlockTimestamp());
         assertEq(swapper.custody(), custody);
         assertEq(address(swapper.usdc()), address(usdc));
         assertEq(address(swapper.idrx()), address(idrx));
@@ -105,11 +116,11 @@ contract MockUsdcSwapTest is Test {
 
     function test_constructor_rejectsZeroAddressesAndBadRate() public {
         vm.expectRevert(MockUsdcSwap.ZeroAddress.selector);
-        new MockUsdcSwap(IERC20(address(0)), IWalletMinter(address(idrx)), owner, custody, RATE);
+        new MockUsdcSwap(IERC20(address(0)), IWalletMinter(address(idrx)), owner, custody, updater, RATE);
         vm.expectRevert(MockUsdcSwap.ZeroAddress.selector);
-        new MockUsdcSwap(IERC20(address(usdc)), IWalletMinter(address(0)), owner, custody, RATE);
+        new MockUsdcSwap(IERC20(address(usdc)), IWalletMinter(address(0)), owner, custody, updater, RATE);
         vm.expectRevert(MockUsdcSwap.RateOutOfBounds.selector);
-        new MockUsdcSwap(IERC20(address(usdc)), IWalletMinter(address(idrx)), owner, custody, 0);
+        new MockUsdcSwap(IERC20(address(usdc)), IWalletMinter(address(idrx)), owner, custody, updater, 0);
     }
 
     function test_quote_roundsDown() public view {
@@ -302,10 +313,10 @@ contract MockUsdcSwapTest is Test {
     }
 
     function test_swapWithAuthorization_expiredSignatureReverts() public {
-        vm.warp(VALID_BEFORE);
+        vm.warp(1_000);
         vm.prank(bob);
         vm.expectRevert(TestUsdc.AuthorizationExpired.selector);
-        swapper.swapWithAuthorization(alice, ONE_USDC, 0, VALID_BEFORE, NONCE, 27, bytes32(0), bytes32(0));
+        swapper.swapWithAuthorization(alice, ONE_USDC, 0, 1_000, NONCE, 27, bytes32(0), bytes32(0));
     }
 
     function test_swapWithAuthorization_belowMinimumRevertsAndKeepsTheSignature() public {
@@ -350,5 +361,101 @@ contract MockUsdcSwapTest is Test {
         vm.prank(owner);
         vm.expectRevert(MockUsdcSwap.ZeroAddress.selector);
         swapper.setCustody(address(0));
+    }
+
+    // --- market rate ---
+
+    function test_updateRate_updaterMovesItWithinTheStep() public {
+        uint256 next = RATE + (RATE * 1_000) / 10_000; // exactly +10%
+        vm.warp(vm.getBlockTimestamp() + 100);
+        vm.expectEmit(address(swapper));
+        emit RateSet(RATE, next);
+        vm.prank(updater);
+        swapper.updateRate(next);
+        assertEq(swapper.rate(), next);
+        assertEq(swapper.rateUpdatedAt(), vm.getBlockTimestamp());
+    }
+
+    function test_updateRate_stepTooLargeReverts() public {
+        uint256 up = RATE + (RATE * 1_000) / 10_000 + 1;
+        uint256 down = RATE - (RATE * 1_000) / 10_000 - 1;
+        vm.startPrank(updater);
+        vm.expectRevert(MockUsdcSwap.RateStepTooLarge.selector);
+        swapper.updateRate(up);
+        vm.expectRevert(MockUsdcSwap.RateStepTooLarge.selector);
+        swapper.updateRate(down);
+        vm.stopPrank();
+    }
+
+    function test_updateRate_onlyTheUpdater() public {
+        vm.prank(owner);
+        vm.expectRevert(MockUsdcSwap.NotRateUpdater.selector);
+        swapper.updateRate(RATE);
+        vm.prank(alice);
+        vm.expectRevert(MockUsdcSwap.NotRateUpdater.selector);
+        swapper.updateRate(RATE);
+    }
+
+    function test_updateRate_stillBoundedByMinAndMax() public {
+        uint256 minRate = swapper.MIN_RATE();
+        vm.prank(owner);
+        swapper.setRate(minRate);
+        vm.prank(updater);
+        vm.expectRevert(MockUsdcSwap.RateOutOfBounds.selector);
+        swapper.updateRate(minRate - 1);
+    }
+
+    function test_swap_staleRateReverts() public {
+        vm.warp(vm.getBlockTimestamp() + swapper.MAX_RATE_AGE() + 1);
+        vm.prank(alice);
+        vm.expectRevert(MockUsdcSwap.StaleRate.selector);
+        swapper.swap(ONE_USDC, 0);
+        vm.prank(bob);
+        vm.expectRevert(MockUsdcSwap.StaleRate.selector);
+        swapper.swapWithAuthorization(
+            alice, ONE_USDC, 0, vm.getBlockTimestamp() + 100, NONCE, 27, bytes32(0), bytes32(0)
+        );
+    }
+
+    function test_swap_worksAgainOnceTheRateIsRefreshed() public {
+        vm.warp(vm.getBlockTimestamp() + swapper.MAX_RATE_AGE() + 1);
+        vm.prank(updater);
+        swapper.updateRate(RATE);
+        vm.prank(alice);
+        assertEq(swapper.swap(ONE_USDC, RATE), RATE);
+    }
+
+    function test_swap_atTheAgeLimitStillWorks() public {
+        vm.warp(vm.getBlockTimestamp() + swapper.MAX_RATE_AGE());
+        vm.prank(alice);
+        swapper.swap(ONE_USDC, 0);
+    }
+
+    function test_setRateUpdater_ownerOnly() public {
+        address next = makeAddr("next");
+        vm.expectEmit(address(swapper));
+        emit RateUpdaterSet(updater, next);
+        vm.prank(owner);
+        swapper.setRateUpdater(next);
+        assertEq(swapper.rateUpdater(), next);
+
+        vm.prank(updater);
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, updater));
+        swapper.setRateUpdater(updater);
+
+        vm.prank(owner);
+        vm.expectRevert(MockUsdcSwap.ZeroAddress.selector);
+        swapper.setRateUpdater(address(0));
+    }
+
+    function testFuzz_updateRate_neverMovesMoreThanTheStep(uint256 next) public {
+        next = bound(next, swapper.MIN_RATE(), swapper.MAX_RATE());
+        uint256 diff = next > RATE ? next - RATE : RATE - next;
+        uint256 maxBps = swapper.MAX_UPDATE_BPS();
+        vm.prank(updater);
+        if (diff * 10_000 > RATE * maxBps) {
+            vm.expectRevert(MockUsdcSwap.RateStepTooLarge.selector);
+        }
+        swapper.updateRate(next);
     }
 }

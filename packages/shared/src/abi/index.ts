@@ -4328,6 +4328,7 @@ export const mockUsdcSwapAbi = [
       },
       { name: "owner_", type: "address", internalType: "address" },
       { name: "custody_", type: "address", internalType: "address" },
+      { name: "rateUpdater_", type: "address", internalType: "address" },
       { name: "rate_", type: "uint256", internalType: "uint256" },
     ],
     stateMutability: "nonpayable",
@@ -4335,6 +4336,20 @@ export const mockUsdcSwapAbi = [
   {
     type: "function",
     name: "MAX_RATE",
+    inputs: [],
+    outputs: [{ name: "", type: "uint256", internalType: "uint256" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    name: "MAX_RATE_AGE",
+    inputs: [],
+    outputs: [{ name: "", type: "uint256", internalType: "uint256" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    name: "MAX_UPDATE_BPS",
     inputs: [],
     outputs: [{ name: "", type: "uint256", internalType: "uint256" }],
     stateMutability: "view",
@@ -4406,6 +4421,20 @@ export const mockUsdcSwapAbi = [
   },
   {
     type: "function",
+    name: "rateUpdatedAt",
+    inputs: [],
+    outputs: [{ name: "", type: "uint256", internalType: "uint256" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    name: "rateUpdater",
+    inputs: [],
+    outputs: [{ name: "", type: "address", internalType: "address" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
     name: "renounceOwnership",
     inputs: [],
     outputs: [],
@@ -4422,6 +4451,13 @@ export const mockUsdcSwapAbi = [
     type: "function",
     name: "setRate",
     inputs: [{ name: "newRate", type: "uint256", internalType: "uint256" }],
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    name: "setRateUpdater",
+    inputs: [{ name: "newUpdater", type: "address", internalType: "address" }],
     outputs: [],
     stateMutability: "nonpayable",
   },
@@ -4462,6 +4498,13 @@ export const mockUsdcSwapAbi = [
     type: "function",
     name: "transferOwnership",
     inputs: [{ name: "newOwner", type: "address", internalType: "address" }],
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    name: "updateRate",
+    inputs: [{ name: "newRate", type: "uint256", internalType: "uint256" }],
     outputs: [],
     stateMutability: "nonpayable",
   },
@@ -4560,6 +4603,25 @@ export const mockUsdcSwapAbi = [
   },
   {
     type: "event",
+    name: "RateUpdaterSet",
+    inputs: [
+      {
+        name: "previousUpdater",
+        type: "address",
+        indexed: true,
+        internalType: "address",
+      },
+      {
+        name: "newUpdater",
+        type: "address",
+        indexed: true,
+        internalType: "address",
+      },
+    ],
+    anonymous: false,
+  },
+  {
+    type: "event",
     name: "Swapped",
     inputs: [
       {
@@ -4619,6 +4681,7 @@ export const mockUsdcSwapAbi = [
     ],
   },
   { type: "error", name: "InvalidAmount", inputs: [] },
+  { type: "error", name: "NotRateUpdater", inputs: [] },
   {
     type: "error",
     name: "OwnableInvalidOwner",
@@ -4630,11 +4693,13 @@ export const mockUsdcSwapAbi = [
     inputs: [{ name: "account", type: "address", internalType: "address" }],
   },
   { type: "error", name: "RateOutOfBounds", inputs: [] },
+  { type: "error", name: "RateStepTooLarge", inputs: [] },
   { type: "error", name: "ReentrancyGuardReentrantCall", inputs: [] },
   {
     type: "error",
     name: "SafeERC20FailedOperation",
     inputs: [{ name: "token", type: "address", internalType: "address" }],
   },
+  { type: "error", name: "StaleRate", inputs: [] },
   { type: "error", name: "ZeroAddress", inputs: [] },
 ] as const;
