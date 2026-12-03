@@ -14,6 +14,7 @@ const CONTRACTS = [
   { name: "DirectLoanBook", exportName: "directLoanBookAbi" },
   { name: "InvoiceBook", exportName: "invoiceBookAbi" },
   { name: "LokarthaCreditSFT", exportName: "lokarthaCreditSftAbi" },
+  { name: "MockUsdcSwap", exportName: "mockUsdcSwapAbi" },
 ] as const;
 
 const OUTPUT = resolve(root, "packages/shared/src/abi/index.ts");
