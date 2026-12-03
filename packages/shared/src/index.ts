@@ -1,7 +1,10 @@
 export {
   attestationRegistryAbi,
+  directLoanBookAbi,
+  invoiceBookAbi,
   koperasiPoolAbi,
   koperasiPoolFactoryAbi,
+  lokarthaCreditSftAbi,
   mockIdrxAbi,
   poolGovernanceAbi,
 } from "./abi";
