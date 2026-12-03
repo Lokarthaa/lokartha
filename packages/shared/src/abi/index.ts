@@ -4327,6 +4327,7 @@ export const mockUsdcSwapAbi = [
         internalType: "contract IWalletMinter",
       },
       { name: "owner_", type: "address", internalType: "address" },
+      { name: "custody_", type: "address", internalType: "address" },
       { name: "rate_", type: "uint256", internalType: "uint256" },
     ],
     stateMutability: "nonpayable",
@@ -4358,6 +4359,13 @@ export const mockUsdcSwapAbi = [
     inputs: [],
     outputs: [],
     stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    name: "custody",
+    inputs: [],
+    outputs: [{ name: "", type: "address", internalType: "address" }],
+    stateMutability: "view",
   },
   {
     type: "function",
@@ -4405,6 +4413,13 @@ export const mockUsdcSwapAbi = [
   },
   {
     type: "function",
+    name: "setCustody",
+    inputs: [{ name: "newCustody", type: "address", internalType: "address" }],
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
     name: "setRate",
     inputs: [{ name: "newRate", type: "uint256", internalType: "uint256" }],
     outputs: [],
@@ -4416,6 +4431,22 @@ export const mockUsdcSwapAbi = [
     inputs: [
       { name: "usdcIn", type: "uint256", internalType: "uint256" },
       { name: "minIdrxOut", type: "uint256", internalType: "uint256" },
+    ],
+    outputs: [{ name: "idrxOut", type: "uint256", internalType: "uint256" }],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    name: "swapWithAuthorization",
+    inputs: [
+      { name: "from", type: "address", internalType: "address" },
+      { name: "usdcIn", type: "uint256", internalType: "uint256" },
+      { name: "minIdrxOut", type: "uint256", internalType: "uint256" },
+      { name: "validBefore", type: "uint256", internalType: "uint256" },
+      { name: "nonce", type: "bytes32", internalType: "bytes32" },
+      { name: "v", type: "uint8", internalType: "uint8" },
+      { name: "r", type: "bytes32", internalType: "bytes32" },
+      { name: "s", type: "bytes32", internalType: "bytes32" },
     ],
     outputs: [{ name: "idrxOut", type: "uint256", internalType: "uint256" }],
     stateMutability: "nonpayable",
@@ -4450,6 +4481,25 @@ export const mockUsdcSwapAbi = [
     ],
     outputs: [],
     stateMutability: "nonpayable",
+  },
+  {
+    type: "event",
+    name: "CustodySet",
+    inputs: [
+      {
+        name: "previousCustody",
+        type: "address",
+        indexed: true,
+        internalType: "address",
+      },
+      {
+        name: "newCustody",
+        type: "address",
+        indexed: true,
+        internalType: "address",
+      },
+    ],
+    anonymous: false,
   },
   {
     type: "event",
@@ -4519,6 +4569,12 @@ export const mockUsdcSwapAbi = [
         internalType: "address",
       },
       {
+        name: "receiver",
+        type: "address",
+        indexed: true,
+        internalType: "address",
+      },
+      {
         name: "usdcIn",
         type: "uint256",
         indexed: false,
@@ -4536,7 +4592,7 @@ export const mockUsdcSwapAbi = [
         indexed: false,
         internalType: "uint256",
       },
-      { name: "ref", type: "bytes32", indexed: true, internalType: "bytes32" },
+      { name: "ref", type: "bytes32", indexed: false, internalType: "bytes32" },
     ],
     anonymous: false,
   },
