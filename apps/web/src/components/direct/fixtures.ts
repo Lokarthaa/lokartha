@@ -19,9 +19,9 @@ import {
   WaitingCard,
 } from "./borrower-screens";
 import { InvoiceConfirmView } from "./confirm-screens";
+import { JourneyBar } from "./journey";
 import { FundConfirm, LenderHome } from "./lender-screens";
 import { MetricsView } from "./metrics-view";
-import { PayCode } from "./pay-code";
 import { SendForm } from "./send-form";
 import { SignIn } from "./sign-in";
 import { UsdcTopupView } from "./usdc-topup";
@@ -525,6 +525,14 @@ export const borrowerFixtures: Fixture[] = [
     primary: 1,
   },
   {
+    name: "journey",
+    element: createElement(JourneyBar, {
+      product: "invoice",
+      stage: "waiting",
+    }),
+    primary: 0,
+  },
+  {
     name: "defaulted",
     element: createElement(DefaultedCard, {
       loan: loan({
@@ -644,19 +652,6 @@ export const borrowerFixtures: Fixture[] = [
       run,
     }),
     primary: 1,
-  },
-  {
-    name: "pay-account",
-    element: createElement(PayCode, {
-      code: { id: "t1", bank: "BNI", accountNumber: "8808999998766541" },
-      wallet: null,
-      busy: null,
-      run,
-      demoTools: false,
-      label: "Pembayaran",
-      paidText: "Diterima.",
-    }),
-    primary: 0,
   },
   {
     name: "identity-lender",

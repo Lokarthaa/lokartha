@@ -2,6 +2,7 @@
 import {
   buildSchedule,
   GRADE_APR_BPS,
+  lateFee,
   PLATFORM_FEE_BPS,
 } from "@lokartha/shared";
 import type { WalletView } from "./wallet";
@@ -162,6 +163,78 @@ export function directQuote(
   };
 }
 
+/** The grades a request can get, with the yearly rate each pays (PRD §4.2). */
+export const SIM_GRADES = ["A", "B", "C"] as const;
+export type SimGrade = (typeof SIM_GRADES)[number];
+
+/** The most days late the simulator shows: the days reminders are sent. */
+export const SIM_LATE_DAYS = 7;
+
+export interface Simulation {
+  aprBps: number;
+  /** What the borrower gets. */
+  received: number;
+  weekly: number;
+  total: number;
+  /** What the loan costs on top of what was received. */
+  cost: number;
+  weeks: Array<{ week: number; amount: number }>;
+  /** Late fee if the first installment is paid `lateDays` after it was due and nothing before. */
+  lateFee: number;
+  /** What the first installment plus its fee comes to. */
+  firstWithFee: number;
+}
+
+/**
+ * "What if": the schedule of a loan at a grade's rate, and what paying the first
+ * installment late would add. Uses the same schedule and fee rules the server charges.
+ */
+export function simulateLoan(input: {
+  amount: number;
+  weeks: number;
+  grade: SimGrade;
+  lateDays: number;
+  startDate?: string;
+}): Simulation {
+  const aprBps = GRADE_APR_BPS[input.grade];
+  const schedule = buildSchedule({
+    principal: input.amount,
+    aprBps,
+    tenorDays: input.weeks * 7,
+    repayment: "weekly",
+    startDate: input.startDate ?? new Date().toISOString().slice(0, 10),
+  });
+  const total = schedule.reduce((sum, row) => sum + row.amount, 0);
+  const first = schedule[0];
+  const days = Math.min(Math.max(0, Math.floor(input.lateDays)), SIM_LATE_DAYS);
+  const fee =
+    first && days > 0
+      ? lateFee({
+          principal: input.amount,
+          installments: schedule.map((row) => ({
+            dueDate: row.dueDate,
+            amount: row.amount,
+          })),
+          payments: [],
+          today: new Date(
+            Date.parse(`${first.dueDate}T00:00:00Z`) + days * 86_400_000,
+          )
+            .toISOString()
+            .slice(0, 10),
+        }).owed
+      : 0;
+  return {
+    aprBps,
+    received: input.amount,
+    weekly: first?.amount ?? 0,
+    total,
+    cost: total - input.amount,
+    weeks: schedule.map((row, i) => ({ week: i + 1, amount: row.amount })),
+    lateFee: fee,
+    firstWithFee: (first?.amount ?? 0) + fee,
+  };
+}
+
 /** The platform's part of the rate; lenders earn the rest. */
 export const lenderRateBps = (loan: Pick<DirectLoan, "aprBps">): number =>
   loan.aprBps - PLATFORM_FEE_BPS;
@@ -226,7 +299,24 @@ export function lendingTotals(loans: DirectLoan[]): {
   };
 }
 
-export function fundedStatus(status: DirectLoan["status"]): string {
+/** How a funded loan's state is marked: a stamp once money has moved. */
+export function fundedBadge(
+  status: DirectLoan["status"],
+  daysLate: number,
+): string {
+  if (status === "repaid") return "stamp stamp-done small";
+  if (status === "defaulted") return "stamp stamp-bad small";
+  if (status !== "active") return "tag";
+  return daysLate > 0 ? "stamp stamp-bad small" : "stamp stamp-ok small";
+}
+
+export function fundedStatus(
+  status: DirectLoan["status"],
+  daysLate = 0,
+): string {
+  if (status === "active") {
+    return daysLate > 0 ? `Telat ${daysLate} hari` : "Lancar";
+  }
   switch (status) {
     case "repaid":
       return "Lunas";
@@ -234,8 +324,6 @@ export function fundedStatus(status: DirectLoan["status"]): string {
       return "Gagal bayar";
     case "cancelled":
       return "Batal, uang kembali";
-    case "active":
-      return "Berjalan";
     default:
       return "Menunggu terkumpul";
   }
@@ -255,8 +343,37 @@ export function showWallet(
   );
 }
 
-/** Whether the QR of top-up `id` still needs paying. */
-export function pendingTopup(wallet: WalletView | null, id: string): boolean {
-  const transfer = wallet?.transfers.find((row) => row.id === id);
-  return !transfer || transfer.status === "pending";
+export interface JourneyStep {
+  label: string;
+  state: "done" | "now" | "next";
+}
+
+/** The steps of a loan with the current one marked; null when none is on the way. */
+export function journeySteps(
+  product: DirectLoan["product"],
+  stage: BorrowerStage["stage"],
+): JourneyStep[] | null {
+  const labels = [
+    "Ajukan",
+    "Setuju",
+    ...(product === "invoice" ? ["Pembeli"] : []),
+    "Terkumpul",
+    "Cair",
+    "Lunas",
+  ];
+  const current: Partial<Record<BorrowerStage["stage"], string>> = {
+    verify: "Ajukan",
+    offer: "Setuju",
+    confirm: "Pembeli",
+    waiting: "Terkumpul",
+    repaying: "Lunas",
+    defaulted: "Lunas",
+  };
+  const now = current[stage];
+  if (!now && stage !== "repaid") return null;
+  const at = now ? labels.indexOf(now) : labels.length;
+  return labels.map((label, index) => ({
+    label,
+    state: index < at ? "done" : index === at ? "now" : "next",
+  }));
 }

@@ -1,9 +1,8 @@
 "use client";
 
-import { VIRTUAL_ACCOUNT_BANKS } from "@lokartha/shared";
+import { PAYOUT_DESTINATIONS, VIRTUAL_ACCOUNT_BANKS } from "@lokartha/shared";
 import { useState } from "react";
 import { formatDay, formatRupiah } from "@/lib/loan";
-import { bankName } from "./pay-code";
 
 /** What `GET /buyer-invoices/:id` answers. */
 export interface BuyerInvoice {
@@ -47,6 +46,9 @@ function Facts({ invoice }: { invoice: BuyerInvoice }) {
     </dl>
   );
 }
+
+const bankName = (code: string): string =>
+  PAYOUT_DESTINATIONS[code as keyof typeof PAYOUT_DESTINATIONS]?.name ?? code;
 
 /** The buyer's page: confirm the invoice is real, later pay it. */
 export function InvoiceConfirmView({

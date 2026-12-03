@@ -73,6 +73,13 @@ describe("the next thing to do is on screen", () => {
     expect(textOf("repaying-spent")).toMatch(/sudah cair ke saldo/);
   });
 
+  it("says where a loan stands along its journey", () => {
+    const text = textOf("journey");
+    for (const word of ["Ajukan", "Setuju", "Pembeli", "Terkumpul", "Lunas"]) {
+      expect(text).toContain(word);
+    }
+  });
+
   it("calls what is left to pay what it is: interest included", () => {
     expect(textOf("repaying")).toMatch(/Sisa yang harus dibayar/);
     expect(textOf("repaying")).toMatch(/termasuk bunga/);
@@ -143,7 +150,7 @@ describe("the next thing to do is on screen", () => {
     const text = textOf("repaying-late");
     expect(text).toMatch(/lewat 3 hari/);
     expect(text).toContain("3.775");
-    expect(text).toMatch(/Bayar pakai QRIS/);
+    expect(text).toMatch(/Bayar dari bank atau dompet digital/);
     expect(textOf("repaying")).not.toMatch(/denda berjalan/i);
   });
 
@@ -182,12 +189,10 @@ describe("the next thing to do is on screen", () => {
 
   it("offers the way back to an unfinished payment", () => {
     expect(textOf("saldo-pending")).toMatch(/Lanjutkan bayar/);
+    // The same page can be a top-up or a loan payment.
+    expect(textOf("saldo-pending")).toMatch(/belum diselesaikan/);
     expect(textOf("saldo-pending")).toContain("250.000");
     expect(textOf("saldo")).not.toMatch(/Lanjutkan bayar/);
-  });
-
-  it("shows the account to transfer a repayment to", () => {
-    expect(textOf("pay-account")).toContain("8808999998766541");
   });
 
   it("asks the buyer to confirm, then to pay to an account", () => {
@@ -213,6 +218,33 @@ describe("the next thing to do is on screen", () => {
     const text = textOf("metrics", lenderFixtures);
     expect(text).toContain("7 dari 10");
     expect(text).toContain("50%");
+  });
+
+  it("marks each turn of a loan with a stamp", () => {
+    expect(textOf("waiting")).toMatch(/Disetujui/);
+    expect(textOf("repaying-just-paid-out")).toMatch(/Cair/);
+    expect(textOf("repaid")).toMatch(/Lunas/);
+    expect(textOf("defaulted")).toMatch(/Gagal bayar/);
+    expect(textOf("repaid")).not.toMatch(/🎉/);
+  });
+
+  it("shows the request filling up and what happens next", () => {
+    const text = textOf("waiting");
+    expect(text).toMatch(/Berikutnya/);
+    expect(text).toMatch(/Cicilan pertama/);
+    expect(textOf("invoice-waiting")).toMatch(/Berikutnya/);
+  });
+
+  it("lays the offer out as a receipt with the total to return", () => {
+    expect(textOf("offer")).toMatch(/Total kamu kembalikan/);
+    expect(textOf("invoice-offer")).toMatch(/Total kamu kembalikan/);
+    expect(textOf("invoice-offer")).toMatch(/Sekali bayar, jatuh tempo/);
+  });
+
+  it("tells a lender whether each shop is on time", () => {
+    const text = textOf("home", lenderFixtures);
+    expect(text).toMatch(/Lancar/);
+    expect(text).toMatch(/Warung yang kamu danai/);
   });
 
   it("sends a lender without money to top up first", () => {

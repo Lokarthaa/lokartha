@@ -27,7 +27,9 @@ import {
   VerifyCard,
   WaitingCard,
 } from "./borrower-screens";
+import { JourneyBar } from "./journey";
 import { SignIn } from "./sign-in";
+import { TelegramPanel } from "./telegram-panel";
 import { useOverview } from "./use-overview";
 import { WalletPanel } from "./wallet-panel";
 
@@ -347,8 +349,6 @@ function Borrowing() {
           run={run}
           balance={wallet?.balance ?? null}
           onTopUp={topUp}
-          wallet={wallet}
-          demoTools={demoTools}
         />
       );
       break;
@@ -360,8 +360,6 @@ function Borrowing() {
           run={run}
           balance={wallet?.balance ?? null}
           onTopUp={topUp}
-          wallet={wallet}
-          demoTools={demoTools}
         />
       );
       break;
@@ -390,11 +388,17 @@ function Borrowing() {
           {error}
         </p>
       ) : null}
+      {"loan" in current ? (
+        <JourneyBar product={current.loan.product} stage={current.stage} />
+      ) : null}
       {bankStep === "reading" && current.stage !== "verify" ? (
         <ScoringCard invoice={chosen === "invoice"} />
       ) : (
         screen
       )}
+      {"loan" in current && current.loan.status === "active" ? (
+        <TelegramPanel />
+      ) : null}
       {showWallet(wallet, current.stage) ? (
         <WalletPanel
           wallet={wallet}

@@ -48,9 +48,8 @@ export function WalletPanel({
               onChange={(e) => setAmount(e.target.value)}
             />
             <span className="muted">
-              {formatRupiah(TOPUP.min)} sampai{" "}
-              {formatRupiah(TOPUP.maxPerPayment)}. Di halaman berikutnya kamu
-              pilih sendiri cara bayarnya.
+              {formatRupiah(TOPUP.min)} sampai {formatRupiah(TOPUP.max)}. Di
+              halaman berikutnya kamu pilih sendiri cara bayarnya.
             </span>
           </label>
         </div>
@@ -62,9 +61,7 @@ export function WalletPanel({
         <button
           type="button"
           className="button primary block"
-          disabled={
-            busy !== null || topup < TOPUP.min || topup > TOPUP.maxPerPayment
-          }
+          disabled={busy !== null || topup < TOPUP.min || topup > TOPUP.max}
           onClick={() =>
             run("topup", async () => {
               const { origin, pathname } = window.location;
@@ -86,7 +83,7 @@ export function WalletPanel({
       ) : null}
       {unpaid ? (
         <p className="notice">
-          Isi saldo {formatRupiah(unpaid.amount)} belum dibayar.{" "}
+          Pembayaran {formatRupiah(unpaid.amount)} belum diselesaikan.{" "}
           <a href={unpaid.paymentUrl as string}>Lanjutkan bayar</a>. Kalau sudah
           bayar, saldo masuk sendiri.
         </p>

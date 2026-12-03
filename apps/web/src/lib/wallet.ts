@@ -41,10 +41,10 @@ export interface WalletView {
 
 export const TOPUP = {
   min: 10_000,
-  /** One QRIS code. */
-  max: 25_000_000,
   /** One payment on the payment page. */
-  maxPerPayment: 200_000_000,
+  max: 200_000_000,
+  /** One USDC swap. */
+  swapMax: 25_000_000,
 };
 /** What is wrong with a transfer, in words for the sender; null when it can go. */
 export function transferProblem(input: {
@@ -127,8 +127,8 @@ export function swapProblem(input: {
   if (idr < TOPUP.min) {
     return `Paling sedikit senilai ${formatRupiah(TOPUP.min)}.`;
   }
-  if (idr > TOPUP.max) {
-    return `Paling banyak senilai ${formatRupiah(TOPUP.max)} sekali tukar.`;
+  if (idr > TOPUP.swapMax) {
+    return `Paling banyak senilai ${formatRupiah(TOPUP.swapMax)} sekali tukar.`;
   }
   return input.balance !== null && input.units > Number(input.balance)
     ? "USDC di dompet ini tidak cukup."

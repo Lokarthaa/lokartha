@@ -8,6 +8,7 @@ import {
   type DirectOverview,
   defaultContribution,
   expectedBack,
+  fundedBadge,
   fundedStatus,
   lenderRateBps,
   lendingTotals,
@@ -177,8 +178,8 @@ function FundedRow({ loan }: { loan: DirectLoan }) {
     <li className="funded">
       <div className="funded-head">
         <strong>{loan.businessName}</strong>
-        <span className={loan.status === "repaid" ? "tag done" : "tag"}>
-          {fundedStatus(loan.status)}
+        <span className={fundedBadge(loan.status, loan.daysLate)}>
+          {fundedStatus(loan.status, loan.daysLate)}
         </span>
       </div>
       <div className="meter" aria-hidden="true">
@@ -329,7 +330,7 @@ export function LenderHome({
 
       {overview.lending.length > 0 ? (
         <section aria-labelledby="my-funding">
-          <h2 id="my-funding">Yang kamu danai</h2>
+          <h2 id="my-funding">Warung yang kamu danai</h2>
           <ul className="funded-list">
             {overview.lending.map((loan) => (
               <FundedRow key={loan.id} loan={loan} />

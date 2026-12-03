@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  type BorrowerStage,
   bankConnectPath,
   borrowerStage,
   contributionProblem,
@@ -7,13 +8,15 @@ import {
   defaultContribution,
   directQuote,
   expectedBack,
+  fundedBadge,
   fundedStatus,
+  journeySteps,
   lenderRateBps,
   lendingTotals,
-  pendingTopup,
   RATES,
   received,
   showWallet,
+  simulateLoan,
   WEEKS,
 } from "./direct";
 
@@ -234,12 +237,27 @@ describe("what a lender sees", () => {
 
   it.each([
     ["open", "Menunggu terkumpul"],
-    ["active", "Berjalan"],
+    ["active", "Lancar"],
     ["repaid", "Lunas"],
     ["defaulted", "Gagal bayar"],
     ["cancelled", "Batal, uang kembali"],
   ] as const)("calls a %s loan %s", (status, label) => {
     expect(fundedStatus(status)).toBe(label);
+  });
+
+  it.each([
+    ["active", 0, "stamp stamp-ok small"],
+    ["active", 3, "stamp stamp-bad small"],
+    ["defaulted", 95, "stamp stamp-bad small"],
+    ["repaid", 0, "stamp stamp-done small"],
+    ["open", 0, "tag"],
+    ["cancelled", 0, "tag"],
+  ] as const)("marks a %s loan %s days late with %s", (status, days, mark) => {
+    expect(fundedBadge(status, days)).toBe(mark);
+  });
+
+  it("says how late a running loan is", () => {
+    expect(fundedStatus("active", 3)).toBe("Telat 3 hari");
   });
 });
 
@@ -279,15 +297,6 @@ describe("saldo", () => {
     expect(showWallet(wallet(0, []), "repaying")).toBe(true);
     expect(showWallet(wallet(0, []), "defaulted")).toBe(true);
   });
-
-  it("keeps a QR code only until that top-up is paid", () => {
-    expect(pendingTopup(wallet(0, [transfer("a", "pending")]), "a")).toBe(true);
-    expect(pendingTopup(wallet(9, [transfer("a", "succeeded")]), "a")).toBe(
-      false,
-    );
-    // Just created: the list may not have it yet.
-    expect(pendingTopup(wallet(0, []), "a")).toBe(true);
-  });
 });
 
 describe("connecting a bank", () => {
@@ -300,6 +309,81 @@ describe("connecting a bank", () => {
       }),
     ).toBe(
       "/api/demo-proof?bank=CIMB+Niaga&product=invoice&return=http%3A%2F%2Flocalhost%3A3001%2Fapply",
+    );
+  });
+});
+
+describe("the journey bar", () => {
+  const labels = (
+    product: "cashflow" | "invoice",
+    stage: BorrowerStage["stage"],
+  ) =>
+    journeySteps(product, stage)?.map((step) => `${step.label}:${step.state}`);
+
+  it("shows where a loan stands", () => {
+    expect(labels("cashflow", "waiting")).toEqual([
+      "Ajukan:done",
+      "Setuju:done",
+      "Terkumpul:now",
+      "Cair:next",
+      "Lunas:next",
+    ]);
+    expect(labels("cashflow", "verify")?.[0]).toBe("Ajukan:now");
+    expect(labels("cashflow", "repaying")?.slice(-2)).toEqual([
+      "Cair:done",
+      "Lunas:now",
+    ]);
+    expect(labels("cashflow", "repaid")?.at(-1)).toBe("Lunas:done");
+  });
+
+  it("has the buyer's step for an invoice", () => {
+    expect(labels("invoice", "confirm")).toContain("Pembeli:now");
+    expect(labels("cashflow", "waiting")).not.toContain("Pembeli:done");
+  });
+
+  it("is left out when there is no loan on the way", () => {
+    for (const stage of ["apply", "rejected", "expired"] as const) {
+      expect(journeySteps("cashflow", stage)).toBeNull();
+    }
+  });
+});
+
+describe("simulateLoan", () => {
+  const base = { amount: 5_000_000, weeks: 4, startDate: "2026-12-01" };
+
+  it("lists every installment and adds up to the total", () => {
+    const sim = simulateLoan({ ...base, grade: "C", lateDays: 0 });
+    expect(sim.weeks).toHaveLength(4);
+    expect(sim.weeks.reduce((sum, row) => sum + row.amount, 0)).toBe(sim.total);
+    expect(sim.cost).toBe(sim.total - 5_000_000);
+    expect(sim.weekly).toBe(sim.weeks[0]?.amount);
+    expect(sim.lateFee).toBe(0);
+  });
+
+  it("agrees with directQuote for the same rate", () => {
+    const sim = simulateLoan({ ...base, grade: "A", lateDays: 0 });
+    expect(sim.total).toBe(directQuote(5_000_000, 4, 900).total);
+  });
+
+  it("costs less at a better grade", () => {
+    const [a, b, c] = (["A", "B", "C"] as const).map(
+      (grade) => simulateLoan({ ...base, grade, lateDays: 0 }).total,
+    );
+    expect(a).toBeLessThan(b as number);
+    expect(b).toBeLessThan(c as number);
+  });
+
+  it("charges 0,1% of the installment for each day late, and nothing on time", () => {
+    const sim = simulateLoan({ ...base, grade: "C", lateDays: 3 });
+    expect(sim.lateFee).toBe(Math.floor((sim.weekly * 3) / 1000));
+    expect(sim.firstWithFee).toBe(sim.weekly + sim.lateFee);
+    expect(simulateLoan({ ...base, grade: "C", lateDays: 0 }).lateFee).toBe(0);
+  });
+
+  it("stops at seven days, where the reminders stop", () => {
+    const seven = simulateLoan({ ...base, grade: "C", lateDays: 7 });
+    expect(simulateLoan({ ...base, grade: "C", lateDays: 40 }).lateFee).toBe(
+      seven.lateFee,
     );
   });
 });
