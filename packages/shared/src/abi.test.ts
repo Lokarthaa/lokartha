@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   attestationRegistryAbi,
+  directLoanBookAbi,
+  invoiceBookAbi,
   koperasiPoolAbi,
   koperasiPoolFactoryAbi,
+  lokarthaCreditSftAbi,
   mockIdrxAbi,
   poolGovernanceAbi,
 } from "./index";
@@ -15,6 +18,10 @@ const cases: [string, readonly AbiItem[], string][] = [
   ["poolGovernanceAbi", poolGovernanceAbi, "verifyApprovals"],
   ["koperasiPoolAbi", koperasiPoolAbi, "disburse"],
   ["koperasiPoolFactoryAbi", koperasiPoolFactoryAbi, "createPool"],
+  ["directLoanBookAbi", directLoanBookAbi, "create"],
+  ["invoiceBookAbi", invoiceBookAbi, "fund"],
+  ["lokarthaCreditSftAbi", lokarthaCreditSftAbi, "slotOf"],
+  ["mockIdrxAbi", mockIdrxAbi, "settleRedemption"],
 ];
 
 describe("contract abis", () => {

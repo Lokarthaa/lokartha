@@ -11,6 +11,9 @@ const CONTRACTS = [
   { name: "PoolGovernance", exportName: "poolGovernanceAbi" },
   { name: "KoperasiPool", exportName: "koperasiPoolAbi" },
   { name: "KoperasiPoolFactory", exportName: "koperasiPoolFactoryAbi" },
+  { name: "DirectLoanBook", exportName: "directLoanBookAbi" },
+  { name: "InvoiceBook", exportName: "invoiceBookAbi" },
+  { name: "LokarthaCreditSFT", exportName: "lokarthaCreditSftAbi" },
 ] as const;
 
 const OUTPUT = resolve(root, "packages/shared/src/abi/index.ts");
