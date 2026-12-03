@@ -8,12 +8,35 @@ import {IPoolRegistry} from "../src/interfaces/IPoolRegistry.sol";
 import {IRoleRegistry} from "../src/interfaces/IRoleRegistry.sol";
 import {LoanMath} from "../src/libraries/LoanMath.sol";
 import {Limits, Roles} from "../src/types/LokarthaTypes.sol";
+import {AttestationInput, IAttestationRegistry} from "../src/interfaces/IAttestationRegistry.sol";
 import {MockPoolRegistry} from "./utils/MockPoolRegistry.sol";
+
+/// @dev Attestation registry double: an attestation is valid for the application it was set for.
+contract StubAttestations is IAttestationRegistry {
+    mapping(bytes32 id => bytes32 applicationRef) public forApplication;
+
+    function set(bytes32 id, bytes32 applicationRef) external {
+        forApplication[id] = applicationRef;
+    }
+
+    function record(AttestationInput calldata, bytes calldata) external pure returns (bytes32) {
+        return bytes32(0);
+    }
+
+    function isValidFor(bytes32 id, bytes32 applicationRef) external view returns (bool) {
+        return forApplication[id] == applicationRef && applicationRef != bytes32(0);
+    }
+
+    function digest(AttestationInput calldata) external pure returns (bytes32) {
+        return bytes32(0);
+    }
+}
 
 contract DirectLoanBookTest is Test {
     MockIDRX internal token;
     MockPoolRegistry internal registry;
     DirectLoanBook internal book;
+    StubAttestations internal attestations;
 
     address internal deployer = makeAddr("deployer");
     address internal bridge = makeAddr("bridge");
@@ -25,6 +48,7 @@ contract DirectLoanBookTest is Test {
     address internal stranger = makeAddr("stranger");
 
     bytes32 internal constant ID = keccak256("loan-1");
+    bytes32 internal constant ATT = keccak256("attestation-1");
     uint256 internal refs;
 
     uint16 internal constant APR = 900;
@@ -47,7 +71,9 @@ contract DirectLoanBookTest is Test {
         registry.setRole(Roles.OPERATOR, operator, true);
         vm.prank(deployer);
         token.setRegistry(IPoolRegistry(address(registry)));
-        book = new DirectLoanBook(token, IRoleRegistry(address(registry)), platform);
+        attestations = new StubAttestations();
+        attestations.set(ATT, ID);
+        book = new DirectLoanBook(token, IRoleRegistry(address(registry)), platform, attestations);
     }
 
     // ------------------------------------------------------------------ helpers
@@ -72,7 +98,7 @@ contract DirectLoanBookTest is Test {
     function open(uint256 principal) internal returns (uint256 due) {
         due = ceilingDue(principal);
         vm.prank(operator);
-        book.create(ID, borrower, principal, APR, WEEKS, due);
+        book.create(ID, borrower, principal, APR, WEEKS, due, ATT);
     }
 
     function fund(address lender, uint256 amount) internal {
@@ -112,30 +138,30 @@ contract DirectLoanBookTest is Test {
     function test_create_onlyOperator() public {
         vm.prank(stranger);
         vm.expectRevert(DirectLoanBook.NotOperator.selector);
-        book.create(ID, borrower, rp(5_000_000), APR, WEEKS, rp(5_100_000));
+        book.create(ID, borrower, rp(5_000_000), APR, WEEKS, rp(5_100_000), ATT);
     }
 
     function test_create_idIsUnique() public {
         open(rp(5_000_000));
         vm.prank(operator);
         vm.expectRevert(DirectLoanBook.LoanExists.selector);
-        book.create(ID, borrower, rp(5_000_000), APR, WEEKS, rp(5_100_000));
+        book.create(ID, borrower, rp(5_000_000), APR, WEEKS, rp(5_100_000), ATT);
     }
 
     function test_create_rejectsZeroBorrower() public {
         vm.prank(operator);
         vm.expectRevert(DirectLoanBook.ZeroAddress.selector);
-        book.create(ID, address(0), rp(5_000_000), APR, WEEKS, rp(5_100_000));
+        book.create(ID, address(0), rp(5_000_000), APR, WEEKS, rp(5_100_000), ATT);
     }
 
     function test_create_principalMustBeInRangeAndWholeRupiah() public {
         vm.startPrank(operator);
         vm.expectRevert(DirectLoanBook.InvalidAmount.selector);
-        book.create(ID, borrower, rp(1_999_999), APR, WEEKS, rp(2_100_000));
+        book.create(ID, borrower, rp(1_999_999), APR, WEEKS, rp(2_100_000), ATT);
         vm.expectRevert(DirectLoanBook.InvalidAmount.selector);
-        book.create(ID, borrower, rp(25_000_001), APR, WEEKS, rp(26_000_000));
+        book.create(ID, borrower, rp(25_000_001), APR, WEEKS, rp(26_000_000), ATT);
         vm.expectRevert(DirectLoanBook.InvalidAmount.selector);
-        book.create(ID, borrower, rp(5_000_000) + 1, APR, WEEKS, rp(5_100_000));
+        book.create(ID, borrower, rp(5_000_000) + 1, APR, WEEKS, rp(5_100_000), ATT);
         vm.stopPrank();
     }
 
@@ -144,25 +170,44 @@ contract DirectLoanBookTest is Test {
         uint256 ceiling = ceilingDue(principal);
         vm.startPrank(operator);
         vm.expectRevert(DirectLoanBook.InvalidAmount.selector);
-        book.create(ID, borrower, principal, APR, WEEKS, principal - Limits.RUPIAH);
+        book.create(ID, borrower, principal, APR, WEEKS, principal - Limits.RUPIAH, ATT);
         vm.expectRevert(DirectLoanBook.InvalidAmount.selector);
-        book.create(ID, borrower, principal, APR, WEEKS, ceiling + Limits.RUPIAH);
+        book.create(ID, borrower, principal, APR, WEEKS, ceiling + Limits.RUPIAH, ATT);
         vm.expectRevert(DirectLoanBook.InvalidAmount.selector);
-        book.create(ID, borrower, principal, APR, WEEKS, ceiling - 1);
+        book.create(ID, borrower, principal, APR, WEEKS, ceiling - 1, ATT);
         // The off-chain schedule rounds each installment to the Rupiah, so it may be a bit under the ceiling.
-        book.create(ID, borrower, principal, APR, WEEKS, ceiling - 300);
+        book.create(ID, borrower, principal, APR, WEEKS, ceiling - 300, ATT);
         vm.stopPrank();
     }
 
     function test_create_termAndRateAreChecked() public {
         vm.startPrank(operator);
         vm.expectRevert(LoanMath.InvalidTerm.selector);
-        book.create(ID, borrower, rp(5_000_000), APR, 1, rp(5_100_000));
+        book.create(ID, borrower, rp(5_000_000), APR, 1, rp(5_100_000), ATT);
         vm.expectRevert(LoanMath.InvalidTerm.selector);
-        book.create(ID, borrower, rp(5_000_000), APR, 13, rp(5_100_000));
+        book.create(ID, borrower, rp(5_000_000), APR, 13, rp(5_100_000), ATT);
         vm.expectRevert(LoanMath.InvalidApr.selector);
-        book.create(ID, borrower, rp(5_000_000), 3601, WEEKS, rp(5_100_000));
+        book.create(ID, borrower, rp(5_000_000), 3601, WEEKS, rp(5_100_000), ATT);
         vm.stopPrank();
+    }
+
+    function test_create_needsAFreshAttestationForThisRequest() public {
+        uint256 due = ceilingDue(rp(5_000_000));
+        vm.startPrank(operator);
+        vm.expectRevert(DirectLoanBook.NoAttestation.selector);
+        book.create(ID, borrower, rp(5_000_000), APR, WEEKS, due, keccak256("other"));
+        vm.stopPrank();
+
+        // An attestation recorded for another request does not count.
+        attestations.set(keccak256("elsewhere"), keccak256("loan-2"));
+        vm.prank(operator);
+        vm.expectRevert(DirectLoanBook.NoAttestation.selector);
+        book.create(ID, borrower, rp(5_000_000), APR, WEEKS, due, keccak256("elsewhere"));
+    }
+
+    function test_create_remembersTheAttestation() public {
+        open(rp(5_000_000));
+        assertEq(book.loanOf(ID).attestationId, ATT);
     }
 
     // ------------------------------------------------------------------ funding

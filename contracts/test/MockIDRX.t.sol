@@ -47,6 +47,8 @@ contract MockIDRXTest is Test {
     event OffRampBurn(address indexed pool, address indexed holder, uint256 amount, bytes32 indexed ref);
     event WalletMint(address indexed to, uint256 amount, bytes32 indexed ref);
     event Redeemed(address indexed holder, uint256 amount, bytes32 indexed redemptionId);
+    event RedemptionSettled(bytes32 indexed redemptionId);
+    event RedemptionReversed(bytes32 indexed redemptionId, address indexed holder, uint256 amount);
 
     function setUp() public {
         token = new MockIDRX(deployer);
@@ -410,5 +412,76 @@ contract MockIDRXTest is Test {
         vm.prank(address(pool));
         vm.expectRevert(MockIDRX.PoolNotAWallet.selector);
         token.redeem(1);
+    }
+
+    function test_redemption_isPendingUntilSettled() public {
+        vm.prank(bridge);
+        token.mintToWallet(alice, 1000, REF_1);
+        vm.prank(alice);
+        bytes32 id = token.redeem(400);
+
+        (address holder, uint256 amount, MockIDRX.RedemptionStatus status) = token.redemptionOf(id);
+        assertEq(holder, alice);
+        assertEq(amount, 400);
+        assertEq(uint8(status), uint8(MockIDRX.RedemptionStatus.Pending));
+
+        vm.expectEmit(true, false, false, false, address(token));
+        emit RedemptionSettled(id);
+        vm.prank(bridge);
+        token.settleRedemption(id);
+        (,, status) = token.redemptionOf(id);
+        assertEq(uint8(status), uint8(MockIDRX.RedemptionStatus.Settled));
+    }
+
+    function test_redemption_aFailedPayoutReturnsExactlyWhatWasBurned() public {
+        vm.prank(bridge);
+        token.mintToWallet(alice, 1000, REF_1);
+        vm.prank(alice);
+        bytes32 id = token.redeem(400);
+
+        vm.expectEmit(true, true, false, true, address(token));
+        emit RedemptionReversed(id, alice, 400);
+        vm.prank(bridge);
+        token.reverseRedemption(id);
+        assertEq(token.balanceOf(alice), 1000);
+        assertEq(token.totalSupply(), 1000);
+    }
+
+    function test_redemption_settledOrReversedCannotBeUndoneOrRepeated() public {
+        vm.prank(bridge);
+        token.mintToWallet(alice, 1000, REF_1);
+        vm.startPrank(alice);
+        bytes32 paid = token.redeem(100);
+        bytes32 failed = token.redeem(100);
+        vm.stopPrank();
+
+        vm.startPrank(bridge);
+        token.settleRedemption(paid);
+        vm.expectRevert(MockIDRX.RedemptionNotPending.selector);
+        token.reverseRedemption(paid);
+        vm.expectRevert(MockIDRX.RedemptionNotPending.selector);
+        token.settleRedemption(paid);
+
+        token.reverseRedemption(failed);
+        vm.expectRevert(MockIDRX.RedemptionNotPending.selector);
+        token.reverseRedemption(failed);
+        vm.expectRevert(MockIDRX.RedemptionNotPending.selector);
+        token.settleRedemption(failed);
+        vm.expectRevert(MockIDRX.RedemptionNotPending.selector);
+        token.settleRedemption(keccak256("never redeemed"));
+        vm.stopPrank();
+    }
+
+    function test_redemption_onlyTheBridgeSettlesOrReverses() public {
+        vm.prank(bridge);
+        token.mintToWallet(alice, 1000, REF_1);
+        vm.prank(alice);
+        bytes32 id = token.redeem(100);
+        vm.startPrank(alice);
+        vm.expectRevert(MockIDRX.NotBridge.selector);
+        token.reverseRedemption(id);
+        vm.expectRevert(MockIDRX.NotBridge.selector);
+        token.settleRedemption(id);
+        vm.stopPrank();
     }
 }

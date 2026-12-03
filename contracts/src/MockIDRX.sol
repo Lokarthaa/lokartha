@@ -45,6 +45,8 @@ contract MockIDRX is ERC20, ReentrancyGuard {
     error TransferToPoolNotAllowed();
     /// @notice A pool cannot be the target or the source of a wallet mint or redemption.
     error PoolNotAWallet();
+    /// @notice The redemption is not waiting for a payout.
+    error RedemptionNotPending();
 
     /// @notice The registry was set.
     /// @param registry The registry address.
@@ -73,9 +75,30 @@ contract MockIDRX is ERC20, ReentrancyGuard {
     /// @param amount Amount burned.
     /// @param redemptionId Id the off-ramp pays against: a hash of the holder and their redemption count.
     event Redeemed(address indexed holder, uint256 amount, bytes32 indexed redemptionId);
+    /// @notice The Rupiah payout of a redemption went through.
+    event RedemptionSettled(bytes32 indexed redemptionId);
+    /// @notice The payout failed and the tokens were returned to the holder.
+    event RedemptionReversed(bytes32 indexed redemptionId, address indexed holder, uint256 amount);
+
+    /// @notice Where a redemption stands.
+    enum RedemptionStatus {
+        None,
+        Pending,
+        Settled,
+        Reversed
+    }
+
+    /// @notice A redemption: tokens burned, waiting for the Rupiah payout.
+    struct Redemption {
+        address holder;
+        uint256 amount;
+        RedemptionStatus status;
+    }
 
     /// @notice How many times each holder redeemed; part of the next redemption id.
     mapping(address holder => uint256) public redemptions;
+    /// @notice Redemptions by id.
+    mapping(bytes32 redemptionId => Redemption) public redemptionOf;
 
     /// @param deployer_ Address allowed to call {setRegistry} once.
     constructor(address deployer_) ERC20("Mock IDRX", "mIDRX") {
@@ -153,8 +176,32 @@ contract MockIDRX is ERC20, ReentrancyGuard {
         if (reg.isPool(msg.sender)) revert PoolNotAWallet();
 
         redemptionId = keccak256(abi.encode(msg.sender, redemptions[msg.sender]++));
+        redemptionOf[redemptionId] = Redemption(msg.sender, amount, RedemptionStatus.Pending);
         _burn(msg.sender, amount);
         emit Redeemed(msg.sender, amount, redemptionId);
+    }
+
+    /// @notice Records that the Rupiah payout of a redemption went through. BRIDGE only. After this the
+    ///         redemption can no longer be reversed.
+    /// @param redemptionId Id from {redeem}.
+    function settleRedemption(bytes32 redemptionId) external {
+        _requireBridge();
+        Redemption storage r = redemptionOf[redemptionId];
+        if (r.status != RedemptionStatus.Pending) revert RedemptionNotPending();
+        r.status = RedemptionStatus.Settled;
+        emit RedemptionSettled(redemptionId);
+    }
+
+    /// @notice Returns the tokens of a redemption whose payout failed. BRIDGE only, once, and only for what
+    ///         was burned: the bridge cannot mint more than a holder gave up this way.
+    /// @param redemptionId Id from {redeem}.
+    function reverseRedemption(bytes32 redemptionId) external nonReentrant {
+        _requireBridge();
+        Redemption storage r = redemptionOf[redemptionId];
+        if (r.status != RedemptionStatus.Pending) revert RedemptionNotPending();
+        r.status = RedemptionStatus.Reversed;
+        _mint(r.holder, r.amount);
+        emit RedemptionReversed(redemptionId, r.holder, r.amount);
     }
 
     /// @inheritdoc ERC20

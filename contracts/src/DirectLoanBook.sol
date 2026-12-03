@@ -5,6 +5,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+import {IAttestationRegistry} from "./interfaces/IAttestationRegistry.sol";
 import {IRoleRegistry} from "./interfaces/IRoleRegistry.sol";
 import {LoanMath} from "./libraries/LoanMath.sol";
 import {Limits, Roles} from "./types/LokarthaTypes.sol";
@@ -47,6 +48,8 @@ contract DirectLoanBook is ReentrancyGuard {
         /// @dev Principal plus interest, as scheduled off-chain.
         uint256 totalDue;
         uint256 repaid;
+        /// @dev The score attestation this request was opened on, see {create}.
+        bytes32 attestationId;
     }
 
     /// @notice A request waits this long for lenders (PRD 6.3).
@@ -62,6 +65,8 @@ contract DirectLoanBook is ReentrancyGuard {
     IRoleRegistry public immutable roles;
     /// @notice Receives the platform's part of the interest.
     address public immutable feeRecipient;
+    /// @notice Holds the signed score commitments a request must be opened on.
+    IAttestationRegistry public immutable attestations;
 
     mapping(bytes32 id => Loan) private _loans;
     /// @notice What a lender put into a loan.
@@ -99,6 +104,8 @@ contract DirectLoanBook is ReentrancyGuard {
     error NothingToClaim();
     /// @notice The loan is not more than 90 days late.
     error NotInDefault();
+    /// @notice The score attestation is missing, expired, or belongs to another request.
+    error NoAttestation();
 
     /// @notice A request was opened to lenders.
     event LoanCreated(
@@ -132,13 +139,18 @@ contract DirectLoanBook is ReentrancyGuard {
     /// @param asset_ Token loans are paid in.
     /// @param roles_ Registry that says who is an operator.
     /// @param feeRecipient_ Receives the platform's part of the interest.
-    constructor(IERC20 asset_, IRoleRegistry roles_, address feeRecipient_) {
-        if (address(asset_) == address(0) || address(roles_) == address(0) || feeRecipient_ == address(0)) {
+    /// @param attestations_ Registry of the signed score commitments.
+    constructor(IERC20 asset_, IRoleRegistry roles_, address feeRecipient_, IAttestationRegistry attestations_) {
+        if (
+            address(asset_) == address(0) || address(roles_) == address(0) || feeRecipient_ == address(0)
+                || address(attestations_) == address(0)
+        ) {
             revert ZeroAddress();
         }
         asset = asset_;
         roles = roles_;
         feeRecipient = feeRecipient_;
+        attestations = attestations_;
     }
 
     // ------------------------------------------------------------------ opening
@@ -153,12 +165,21 @@ contract DirectLoanBook is ReentrancyGuard {
     /// @param aprBps Yearly rate in basis points.
     /// @param termWeeks Number of weekly installments, 2 to 12.
     /// @param totalDue Principal plus interest.
-    function create(bytes32 id, address borrower, uint256 principal, uint16 aprBps, uint8 termWeeks, uint256 totalDue)
-        external
-    {
+    /// @param attestationId A fresh attestation, recorded for this `id` as its application reference, whose
+    ///        commitment covers the score, grade, rules version and proof claim id (no personal data).
+    function create(
+        bytes32 id,
+        address borrower,
+        uint256 principal,
+        uint16 aprBps,
+        uint8 termWeeks,
+        uint256 totalDue,
+        bytes32 attestationId
+    ) external {
         if (!roles.hasRole(Roles.OPERATOR, msg.sender)) revert NotOperator();
         if (borrower == address(0)) revert ZeroAddress();
         if (_loans[id].status != Status.None) revert LoanExists();
+        if (!attestations.isValidFor(attestationId, id)) revert NoAttestation();
         if (
             principal < Limits.MIN_PRINCIPAL || principal > Limits.MAX_PRINCIPAL || principal % Limits.RUPIAH != 0
                 || totalDue < principal || totalDue % Limits.RUPIAH != 0
@@ -177,7 +198,8 @@ contract DirectLoanBook is ReentrancyGuard {
             principal: principal,
             funded: 0,
             totalDue: totalDue,
-            repaid: 0
+            repaid: 0,
+            attestationId: attestationId
         });
         // The only external call before this is a view on the role registry.
         // forge-lint: disable-next-line(reentrancy-events)
