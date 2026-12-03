@@ -6,6 +6,9 @@ import {VmSafe} from "forge-std/Vm.sol";
 import {AttestationRegistry} from "../src/AttestationRegistry.sol";
 import {KoperasiPool} from "../src/KoperasiPool.sol";
 import {KoperasiPoolFactory} from "../src/KoperasiPoolFactory.sol";
+import {DirectLoanBook} from "../src/DirectLoanBook.sol";
+import {InvoiceBook} from "../src/InvoiceBook.sol";
+import {LokarthaCreditSFT} from "../src/LokarthaCreditSFT.sol";
 import {MockIDRX} from "../src/MockIDRX.sol";
 import {PoolGovernance} from "../src/PoolGovernance.sol";
 import {IAttestationRegistry} from "../src/interfaces/IAttestationRegistry.sol";
@@ -17,6 +20,8 @@ import {InitialRoles} from "../src/types/LokarthaTypes.sol";
 /// @param attestor ATTESTOR on the attestation registry.
 /// @param scorer Scorer address accepted by the factory.
 /// @param bridge BRIDGE on the factory.
+/// @param feeRecipient Receives the platform's part of the interest of level 1 and level 2 loans. May equal
+///        any other address.
 /// @param roleAdmin DEFAULT_ADMIN_ROLE on the factory: grants and revokes roles and sets the scorer. A cold key's
 ///        address; the key itself never sits on the deploy host.
 struct DeployConfig {
@@ -26,6 +31,7 @@ struct DeployConfig {
     address scorer;
     address bridge;
     address roleAdmin;
+    address feeRecipient;
 }
 
 /// @notice Contracts created by {Deploy.deploy}.
@@ -35,6 +41,9 @@ struct Deployment {
     KoperasiPool poolImplementation;
     PoolGovernance governanceImplementation;
     KoperasiPoolFactory factory;
+    DirectLoanBook directLoans;
+    LokarthaCreditSFT shares;
+    InvoiceBook invoices;
 }
 
 /// @title Deploy
@@ -63,7 +72,8 @@ contract Deploy is Script {
             attestor: vm.addr(vm.envUint("ATTESTOR_PRIVATE_KEY")),
             scorer: vm.addr(vm.envUint("SCORER_PRIVATE_KEY")),
             bridge: vm.addr(vm.envUint("BRIDGE_PRIVATE_KEY")),
-            roleAdmin: vm.envAddress("ROLE_ADMIN_ADDRESS")
+            roleAdmin: vm.envAddress("ROLE_ADMIN_ADDRESS"),
+            feeRecipient: vm.envAddress("FEE_RECIPIENT_ADDRESS")
         });
 
         vm.startBroadcast(deployerKey);
@@ -98,6 +108,16 @@ contract Deploy is Script {
             cfg.scorer
         );
         d.token.setRegistry(d.factory);
+
+        // Level 1 and level 2 books use the factory as their role registry (OPERATOR) and the same attestations.
+        if (cfg.feeRecipient == address(0)) revert ZeroRoleAddress();
+        d.directLoans =
+            new DirectLoanBook(d.token, d.factory, cfg.feeRecipient, IAttestationRegistry(address(d.attestations)));
+        d.shares = new LokarthaCreditSFT(cfg.deployer);
+        d.invoices = new InvoiceBook(
+            d.token, d.factory, cfg.feeRecipient, IAttestationRegistry(address(d.attestations)), d.shares
+        );
+        d.shares.initialize(address(d.invoices));
     }
 
     function _checkDistinct(DeployConfig memory c) private pure {
@@ -118,6 +138,10 @@ contract Deploy is Script {
         vm.serializeAddress(key, "koperasiPoolImplementation", address(d.poolImplementation));
         vm.serializeAddress(key, "poolGovernanceImplementation", address(d.governanceImplementation));
         vm.serializeAddress(key, "koperasiPoolFactory", address(d.factory));
+        vm.serializeAddress(key, "directLoanBook", address(d.directLoans));
+        vm.serializeAddress(key, "lokarthaCreditSft", address(d.shares));
+        vm.serializeAddress(key, "invoiceBook", address(d.invoices));
+        vm.serializeAddress(key, "feeRecipient", cfg.feeRecipient);
         vm.serializeAddress(key, "deployer", cfg.deployer);
         vm.serializeAddress(key, "relayer", cfg.relayer);
         vm.serializeAddress(key, "attestor", cfg.attestor);

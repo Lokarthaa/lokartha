@@ -18,7 +18,8 @@ contract DeployTest is Test {
             attestor: makeAddr("attestor"),
             scorer: makeAddr("scorer"),
             bridge: makeAddr("bridge"),
-            roleAdmin: makeAddr("roleAdmin")
+            roleAdmin: makeAddr("roleAdmin"),
+            feeRecipient: makeAddr("feeRecipient")
         });
     }
 
@@ -110,6 +111,7 @@ contract DeployTest is Test {
         vm.setEnv("SCORER_PRIVATE_KEY", "3");
         vm.setEnv("BRIDGE_PRIVATE_KEY", "5");
         vm.setEnv("ROLE_ADMIN_ADDRESS", vm.toString(makeAddr("roleAdmin")));
+        vm.setEnv("FEE_RECIPIENT_ADDRESS", vm.toString(makeAddr("feeRecipient")));
         vm.expectRevert(Deploy.DuplicateRoleAddress.selector);
         script.run();
     }
@@ -121,7 +123,20 @@ contract DeployTest is Test {
         vm.setEnv("SCORER_PRIVATE_KEY", "4");
         vm.setEnv("BRIDGE_PRIVATE_KEY", "5");
         vm.setEnv("ROLE_ADMIN_ADDRESS", vm.toString(vm.addr(2)));
+        vm.setEnv("FEE_RECIPIENT_ADDRESS", vm.toString(makeAddr("feeRecipient")));
         vm.expectRevert(Deploy.DuplicateRoleAddress.selector);
         script.run();
+    }
+
+    function test_deploy_wiresTheLevelBooks() public {
+        Deployment memory d = _deploy();
+        assertEq(address(d.directLoans.asset()), address(d.token));
+        assertEq(address(d.invoices.asset()), address(d.token));
+        assertEq(address(d.invoices.shares()), address(d.shares));
+        assertEq(d.shares.book(), address(d.invoices));
+        assertEq(d.directLoans.feeRecipient(), cfg.feeRecipient);
+        assertEq(d.invoices.feeRecipient(), cfg.feeRecipient);
+        // The relayer is OPERATOR on the factory, so it can open loans and invoices.
+        assertTrue(d.factory.hasRole(Roles.OPERATOR, cfg.relayer));
     }
 }
