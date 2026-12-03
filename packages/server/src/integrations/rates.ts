@@ -1,5 +1,6 @@
 import type { Clock } from "../clock";
 import { ApiError } from "../errors";
+import type { UsdcSwap } from "./usdc";
 
 /** CoinGecko's public price endpoint, usable without a key. */
 const URL_USDC_IDR =
@@ -58,20 +59,68 @@ export function usdcRateSource(clock: Clock): RateSource {
 
 /** MockIDRX has 2 decimals, so the swap's rate counts hundredths of a Rupiah per USDC. */
 const IDRX_UNITS_PER_RUPIAH = 100;
+/** The swap's own bounds (MIN_RATE and MAX_RATE in the contract). */
+const SWAP_RATE_BOUNDS = { min: 100_000n, max: 10_000_000n };
+/** The swap refuses a bigger move than 10% per update; stay a little inside it. */
+const MAX_STEP_BPS = 950n;
+/** Not worth a transaction for a smaller drift than this (0.5%). */
+const REFRESH_DRIFT_BPS = 50n;
+/** Refresh at least this often (seconds); the contract stops swaps after an hour. */
+const REFRESH_AFTER_S = 600;
 
-/** The swap contract's own rate, so the Rupiah a holder is credited is what the swap pays. */
+/**
+ * The swap contract's rate, kept in step with the market. A contract cannot fetch a price, so the first quote
+ * after the rate drifts or ages pushes the market rate in (the relayer pays), and every quote reads back what
+ * the contract holds, so the Rupiah a holder is credited is what the swap pays. When the market feed is down the
+ * contract's own rate is used for as long as the contract itself would accept it.
+ */
 export function swapRateSource(
-  swap: { rate(): Promise<bigint> },
+  swap: UsdcSwap,
+  market: RateSource,
   clock: Clock,
 ): RateSource {
+  let refreshing: Promise<void> | null = null;
+
+  const refresh = async (): Promise<void> => {
+    const nowS = Math.floor(clock.nowMs() / 1000);
+    const held = await swap.read();
+    const age = nowS - held.updatedAt;
+    let target: bigint | null = null;
+    try {
+      const { idrPerUsdc } = await market();
+      target = BigInt(Math.round(idrPerUsdc * IDRX_UNITS_PER_RUPIAH));
+    } catch (error) {
+      // No market price: keep what the contract holds if it will still accept it.
+      if (age < MAX_AGE_S) return;
+      throw error;
+    }
+    if (target < SWAP_RATE_BOUNDS.min) target = SWAP_RATE_BOUNDS.min;
+    if (target > SWAP_RATE_BOUNDS.max) target = SWAP_RATE_BOUNDS.max;
+    const step = (held.rate * MAX_STEP_BPS) / 10_000n;
+    if (target > held.rate + step) target = held.rate + step;
+    if (target < held.rate - step) target = held.rate - step;
+    const drift = target > held.rate ? target - held.rate : held.rate - target;
+    const drifted = drift * 10_000n > held.rate * REFRESH_DRIFT_BPS;
+    if (!drifted && age < REFRESH_AFTER_S) return;
+    await swap.update(target);
+  };
+
   return async () => {
-    const units = await swap.rate().catch((error) => {
-      console.error("swap rate could not be read", error);
+    try {
+      // One refresh at a time; quotes that arrive meanwhile wait for it.
+      refreshing ??= refresh().finally(() => {
+        refreshing = null;
+      });
+      await refreshing;
+      const { rate, updatedAt } = await swap.read();
+      return {
+        idrPerUsdc: Number(rate) / IDRX_UNITS_PER_RUPIAH,
+        updatedAt: new Date(updatedAt * 1000).toISOString(),
+      };
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      console.error("swap rate could not be read or refreshed", error);
       throw new ApiError(503, "RATE_UNAVAILABLE");
-    });
-    return {
-      idrPerUsdc: Number(units) / IDRX_UNITS_PER_RUPIAH,
-      updatedAt: new Date(clock.nowMs()).toISOString(),
-    };
+    }
   };
 }

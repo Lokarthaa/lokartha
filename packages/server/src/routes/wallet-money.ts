@@ -72,9 +72,8 @@ export const walletMoneyRoutes = ({
   config: ApiConfig;
   usdc: UsdcGateway | null;
 }): Router => {
-  const rate = usdc?.swap
-    ? swapRateSource(usdc.swap, clock)
-    : usdcRateSource(clock);
+  const market = usdcRateSource(clock);
+  const rate = usdc?.swap ? swapRateSource(usdc.swap, market, clock) : market;
   const swapDeps = (db: Db) => ({
     db,
     gateway: usdc,

@@ -26,6 +26,8 @@ const ABI = parseAbi([
 
 const SWAP_ABI = parseAbi([
   "function rate() view returns (uint256)",
+  "function rateUpdatedAt() view returns (uint256)",
+  "function updateRate(uint256 newRate)",
   "function swapWithAuthorization(address from, uint256 usdcIn, uint256 minIdrxOut, uint256 validBefore, bytes32 nonce, uint8 v, bytes32 r, bytes32 s) returns (uint256)",
 ]);
 
@@ -88,6 +90,15 @@ export function authorizationTypedData(
   };
 }
 
+/** The swap contract's rate, which the server keeps in step with the market. */
+export interface UsdcSwap {
+  address: Address;
+  /** The rate (MockIDRX units per USDC) and when it was last set, in Unix seconds. */
+  read(): Promise<{ rate: bigint; updatedAt: number }>;
+  /** Pushes a new rate in and resolves once it is mined; throws if it reverts. */
+  update(rate: bigint): Promise<void>;
+}
+
 /** What the swap needs from the chain. */
 export interface UsdcGateway {
   chainId: number;
@@ -95,7 +106,7 @@ export interface UsdcGateway {
   /** Where swapped USDC goes. */
   treasury: Address;
   /** The USDC to MockIDRX swap, when there is one: USDC goes into it, and its rate sets the Rupiah. */
-  swap?: { address: Address; rate(): Promise<bigint> };
+  swap?: UsdcSwap;
   balanceOf(owner: Address): Promise<bigint>;
   /**
    * Submits a signed transfer to the treasury. `record` gets the transaction
@@ -190,13 +201,41 @@ export function chainUsdc(chain: ChainConfig): UsdcGateway | null {
       ? {
           swap: {
             address: swapAddress,
-            rate: () =>
-              clients.public.readContract({
-                address: swapAddress,
-                abi: SWAP_ABI,
-                functionName: "rate",
-              }),
-          },
+            read: async () => {
+              const [rate, updatedAt] = await Promise.all([
+                clients.public.readContract({
+                  address: swapAddress,
+                  abi: SWAP_ABI,
+                  functionName: "rate",
+                }),
+                clients.public.readContract({
+                  address: swapAddress,
+                  abi: SWAP_ABI,
+                  functionName: "rateUpdatedAt",
+                }),
+              ]);
+              return { rate, updatedAt: Number(updatedAt) };
+            },
+            update: (rate: bigint) => {
+              const next = queue.then(async () => {
+                const hash = await relayer.writeContract({
+                  address: swapAddress,
+                  abi: SWAP_ABI,
+                  functionName: "updateRate",
+                  args: [rate],
+                });
+                const receipt = await clients.public.waitForTransactionReceipt({
+                  hash,
+                  timeout: RECEIPT_WAIT_MS,
+                });
+                if (receipt.status !== "success") {
+                  throw new Error("the swap rate update reverted");
+                }
+              });
+              queue = next.catch(() => {});
+              return next;
+            },
+          } satisfies UsdcSwap,
         }
       : {}),
     balanceOf: (owner) =>
