@@ -1,4 +1,5 @@
 import type { BankStatement, PersonaId } from "@lokartha/shared";
+import { BANK_CSS, bankTop } from "./bank-look";
 import type { ServiceDef } from "./services";
 
 export const SYNTHETIC_LABEL = "TIRUAN — data sintetis";
@@ -55,6 +56,9 @@ export function loginPage(
   const hint = anyLogin
     ? "Demo: masukkan username dan password apa saja."
     : "Masuk dengan id persona sebagai username dan password demo.";
+  if (service.prefix === "bank") {
+    return bankLoginPage(service, { notice, hint, next });
+  }
   return layout(
     service,
     `<p>${escapeHtml(service.description)} ${hint}</p>
@@ -68,6 +72,71 @@ ${next ? `<input type="hidden" name="next" value="${escapeHtml(next)}">` : ""}
 <button type="submit">Masuk</button>
 </form>`,
   );
+}
+
+/** The bank a connection asked for, read from where the login continues. */
+function bankFromNext(next?: string): string | null {
+  if (!next) return null;
+  const bank = new URLSearchParams(next.split("?")[1] ?? "").get("bank");
+  return bank && /^[A-Za-z][A-Za-z ]{1,19}$/.test(bank) ? bank : null;
+}
+
+const LOGIN_CSS = `
+.masuk{display:grid;gap:24px;align-items:start}
+@media(min-width:860px){.masuk{grid-template-columns:1.1fr 1fr;gap:40px;padding-top:24px}}
+.sambut h1{font-size:clamp(24px,4vw,34px)}
+.sambut p{max-width:30rem}
+.kiat{margin:20px 0 0;padding:0;list-style:none;display:grid;gap:10px}
+.kiat li{display:flex;gap:10px;align-items:flex-start;font-size:14px;color:var(--mu)}
+.kiat li::before{content:"";flex:none;width:18px;height:18px;margin-top:2px;border-radius:50%;background:var(--ok);box-shadow:inset 0 0 0 5px #d9f2e5}
+.form-masuk h2{font-size:18px;margin-bottom:4px}
+.form-masuk .demo{margin-top:12px;padding:10px 12px;border-radius:10px;background:#f3f6fa;font-size:12px;color:var(--mu)}
+`;
+
+function bankLoginPage(
+  service: ServiceDef,
+  parts: { notice: string; hint: string; next?: string },
+): string {
+  const asked = bankFromNext(parts.next);
+  const bank = asked ? `Bank ${asked}` : service.name;
+  return `<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(service.name)} · ${SYNTHETIC_LABEL}</title>
+<style>${BANK_CSS}${LOGIN_CSS}</style>
+</head>
+<body>
+${bankTop(bank, "Internet Banking")}
+<main class="masuk">
+<section class="sambut">
+<h1>Selamat datang di Internet Banking ${escapeHtml(bank)}</h1>
+<p class="mu">${escapeHtml(service.description)} Masuk untuk melihat rekening dan memberi izin kepada aplikasi yang meminta.</p>
+<ul class="kiat">
+<li>Pastikan alamat halaman benar sebelum memasukkan kata sandi.</li>
+<li>Bank tidak pernah meminta kode rahasia lewat telepon atau chat.</li>
+<li>Aplikasi lain hanya mendapat data yang kamu izinkan, tanpa kata sandimu.</li>
+</ul>
+</section>
+<section class="kartu form-masuk">
+<h2>Masuk</h2>
+<p class="mu kecil">${escapeHtml(SYNTHETIC_LABEL)}</p>
+${parts.notice}
+<form method="post" action="/${service.prefix}/login">
+${parts.next ? `<input type="hidden" name="next" value="${escapeHtml(parts.next)}">` : ""}
+<label for="username">User ID</label>
+<input id="username" name="username" type="text" autocomplete="username" required>
+<label for="password">Kata sandi</label>
+<input id="password" name="password" type="password" autocomplete="current-password" required>
+<button type="submit" class="utama">Masuk</button>
+</form>
+<p class="demo">${escapeHtml(parts.hint)}</p>
+</section>
+</main>
+</body>
+</html>
+`;
 }
 
 export function homePage(service: ServiceDef, persona: PersonaId): string {

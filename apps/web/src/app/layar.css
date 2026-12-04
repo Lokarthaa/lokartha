@@ -2715,3 +2715,56 @@ a.button.mati {
     max-width: 420px;
   }
 }
+
+/* Loan estimate: the weekly amount first, then the parts on their own rows. */
+.gelap-kartu.perkiraan {
+  padding: 22px 22px 20px;
+}
+.perkiraan-angka {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin: 10px 0 0;
+  font-size: clamp(32px, 9vw, 40px);
+  line-height: 1.05;
+}
+.perkiraan-per {
+  font-size: 15px;
+  font-weight: 600;
+  opacity: 0.7;
+}
+.perkiraan-rinci {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 18px 0 0;
+  padding: 16px 0 0;
+  border-top: 1px solid rgb(255 255 255 / 0.16);
+}
+.perkiraan-rinci div {
+  min-width: 0;
+}
+.perkiraan-rinci dt {
+  font-size: 12px;
+  opacity: 0.7;
+}
+.perkiraan-rinci dd {
+  margin: 4px 0 0;
+  font-weight: 700;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.gelap-kartu .perkiraan-catatan {
+  margin-top: 14px;
+  line-height: 1.5;
+}
+@media (max-width: 360px) {
+  .perkiraan-rinci {
+    grid-template-columns: 1fr 1fr;
+  }
+  .perkiraan-rinci div:last-child {
+    grid-column: 1 / -1;
+  }
+}

@@ -17,6 +17,7 @@ import {
   sixMonthHistory,
 } from "@lokartha/shared";
 import { z } from "zod";
+import { BANK_CSS, bankTop, escapeHtml } from "./bank-look";
 import type { DemoSourcesConfig } from "./config";
 import { signServiceProof } from "./proofs";
 import { SERVICES } from "./services";
@@ -261,36 +262,83 @@ export async function connectedProofs(input: {
   };
 }
 
-const ESCAPES: Record<string, string> = {
-  "&": "&amp;",
-  "<": "&lt;",
-  ">": "&gt;",
-  '"': "&quot;",
-  "'": "&#39;",
-};
-const escapeHtml = (value: string): string =>
-  value.replace(/[&<>"']/g, (char) => ESCAPES[char] ?? char);
 const rupiah = (value: number): string => `Rp${value.toLocaleString("id-ID")}`;
+const tanggal = (iso: string, year = false): string =>
+  new Date(`${iso}T00:00:00Z`).toLocaleDateString("id-ID", {
+    day: "2-digit",
+    month: "short",
+    ...(year ? { year: "numeric" } : {}),
+    timeZone: "UTC",
+  });
+
+/** A steady account number from the account's fingerprint, mostly hidden. */
+function nomorRekening(fingerprint: string): string {
+  let state = 7;
+  for (const char of fingerprint)
+    state = (state * 31 + char.charCodeAt(0)) % 10_000;
+  return `•••• •••• ${String(state).padStart(4, "0")}`;
+}
 
 const STYLE = `
-*{box-sizing:border-box}
-body{font-family:system-ui,sans-serif;max-width:34rem;margin:0 auto;padding:1rem;color:#14211c;background:#f4f2ec}
-header{padding:1rem 1.25rem;border-radius:.75rem;background:#0b3d2e;color:#fff}
-header strong{display:block;font-size:1.15rem}
-header span{font-size:.8rem;opacity:.85}
-section{margin-top:1rem;padding:1rem 1.25rem;border:1px solid #dcd8cd;border-radius:.75rem;background:#fff}
-h2{margin:0 0 .5rem;font-size:1rem}
-label{display:block;margin:.75rem 0 .25rem;font-weight:600;font-size:.9rem}
-input,select{width:100%;padding:.6rem;border:1px solid #c6c1b3;border-radius:.5rem;font:inherit}
-small{color:#5a665f}
-dl{display:grid;grid-template-columns:auto 1fr;gap:.35rem 1rem;margin:0}
-dt{color:#5a665f}dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
-table{width:100%;border-collapse:collapse;font-size:.82rem}
-td{padding:.35rem 0;border-bottom:1px solid #eee9de;vertical-align:top}
-td:last-child{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-button{width:100%;margin-top:.75rem;padding:.75rem;border-radius:.5rem;border:1px solid #0b3d2e;background:#fff;color:#0b3d2e;font:inherit;font-weight:600;cursor:pointer}
-button.primary{background:#0b3d2e;color:#fff}
-.back{display:block;margin:1rem 0;text-align:center;color:#0b3d2e}
+.langkah{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 20px;padding:0;list-style:none;font-size:13px;font-weight:600;color:var(--mu)}
+.langkah li{display:flex;align-items:center;gap:8px}
+.langkah li+li::before{content:"";width:22px;height:1px;background:#c9d2df}
+.langkah .no{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#dfe5ee;color:var(--tx);font-size:12px}
+.langkah .sudah .no{background:var(--ok);color:#fff}
+.langkah .kini{color:var(--tx)}
+.langkah .kini .no{background:var(--b2);color:#fff}
+.tata{display:grid;gap:16px;align-items:start}
+@media(min-width:900px){.tata{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:24px}.kanan{position:sticky;top:16px}}
+.tata>*{min-width:0}
+.kanan{display:flex;flex-direction:column;gap:16px}
+.kanan .izin{order:-1}
+.kanan .kartu+.kartu{margin-top:0}
+.rek{position:relative;overflow:hidden;padding:22px;border-radius:18px;background:linear-gradient(135deg,var(--b) 0%,var(--b2) 70%,#3a7bd5 100%);color:#fff;box-shadow:0 10px 30px -12px rgb(12 45 85 / .6)}
+.rek::after{content:"";position:absolute;right:-60px;top:-60px;width:200px;height:200px;border-radius:50%;background:rgb(255 255 255 / .08)}
+.rek-atas{display:flex;justify-content:space-between;gap:12px;font-size:13px;opacity:.9}
+.rek-nama{margin-top:14px;font-size:17px;font-weight:700}
+.rek-no{font-variant-numeric:tabular-nums;letter-spacing:.08em;opacity:.85;font-size:14px}
+.rek-saldo{margin-top:18px;font-size:12px;opacity:.8}
+.rek-saldo b{display:block;font-size:clamp(26px,5vw,32px);line-height:1.15;opacity:1;font-variant-numeric:tabular-nums}
+.ringkas{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:16px}
+.ringkas div{padding:12px 14px;border:1px solid var(--ln);border-radius:12px;background:#fff;min-width:0}
+.ringkas span{display:block;font-size:12px;color:var(--mu)}
+.ringkas b{display:block;margin-top:2px;font-size:15px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.ringkas .masuk b{color:var(--ok)}.ringkas .keluar b{color:var(--no)}
+.mutasi-kepala{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:8px}
+.mutasi-kepala h2{margin:0}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{padding:10px 8px;border-bottom:1px solid var(--ln);color:var(--mu);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;text-align:left;background:#f6f8fb}
+td{padding:12px 8px;border-bottom:1px solid #edf1f6;vertical-align:top}
+tr:last-child td{border-bottom:0}
+.tgl{white-space:nowrap;color:var(--mu);font-size:13px}
+.ket b{display:block;font-weight:600;overflow-wrap:break-word}
+.ket span{display:block;font-size:12px;color:var(--mu)}
+.uang{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.uang .cr{color:var(--ok);font-weight:700}.uang .db{color:var(--tx)}
+.jenis{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:6px;font-size:10px;font-weight:800}
+.jenis.cr{background:#dcf3e6;color:var(--ok)}.jenis.db{background:#fde4e1;color:var(--no)}
+td.saldo-kol{color:var(--mu);font-size:13px}
+@media(max-width:560px){main{padding:18px 14px 40px}.kartu{padding:16px}.saldo-kol{display:none}tbody tr:nth-child(n+7){display:none}td,th{padding-left:6px;padding-right:6px}.tgl{font-size:12px}.ringkas{grid-template-columns:1fr 1fr}.ringkas div:last-child{grid-column:1/-1}}
+.izin{border-top:4px solid var(--b2)}
+.peminta{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.peminta .app{flex:none;width:44px;height:44px;border-radius:12px;background:#e7f4ec;color:var(--ok);display:grid;place-items:center;font-weight:800}
+.peminta b{display:block;font-size:16px;color:var(--tx)}
+.peminta span{font-size:13px;color:var(--mu)}
+.akses{margin:0;padding:0;list-style:none;display:grid;gap:10px}
+.akses li{display:flex;gap:10px;font-size:14px}
+.akses li::before{content:"✓";flex:none;width:20px;height:20px;border-radius:50%;background:#dcf3e6;color:var(--ok);display:grid;place-items:center;font-size:12px;font-weight:800}
+.akses li.tidak::before{content:"✕";background:#fde4e1;color:var(--no)}
+.catatan-izin{margin:14px 0 0;padding:10px 12px;border-radius:10px;background:#f3f6fa;font-size:12px;color:var(--mu)}
+.batal{display:block;margin-top:12px;text-align:center;font-weight:600;font-size:14px}
+details.simulasi{border:1px dashed #d9b84a;background:#fffbea;border-radius:16px;padding:0}
+details.simulasi summary{cursor:pointer;padding:14px 18px;font-weight:700;font-size:14px;color:#5b4300;list-style:none}
+details.simulasi summary::-webkit-details-marker{display:none}
+details.simulasi summary::after{content:"Atur";float:right;font-size:12px;padding:2px 10px;border-radius:999px;background:#f5e3a1}
+details.simulasi[open] summary::after{content:"Tutup"}
+details.simulasi .isi{padding:0 18px 18px}
+details.simulasi .isi>p{margin:0;font-size:12px;color:#6b5a1f}
+details.simulasi h3{margin:18px 0 0;font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:#6b5a1f}
 `;
 
 const number = (name: string, label: string, value: string, hint = "") =>
@@ -315,6 +363,8 @@ export function connectPage(input: {
   personaData: (id: PersonaId) => PersonaData;
 }): string {
   const { choice, returnTo } = input;
+  const invoice = choice.product === "invoice";
+  const bank = `Bank ${choice.bank}`;
   const { statement } = accountOf(choice, input.personaData);
   const monthly = (direction: "in" | "out") =>
     rupiah(Math.round(total(statement, direction) / monthsOf(statement)));
@@ -323,14 +373,13 @@ export function connectPage(input: {
   const rows = statement.transactions
     .slice(-SHOWN_ROWS)
     .reverse()
-    .map(
-      (tx) =>
-        `<tr><td>${tx.date}<br><small>${escapeHtml(tx.description)}</small></td><td>${tx.direction === "in" ? "+" : "−"}${rupiah(tx.amount)}</td></tr>`,
-    )
+    .map((tx) => {
+      const cr = tx.direction === "in";
+      return `<tr><td class="tgl">${escapeHtml(tanggal(tx.date))}</td><td class="ket"><b>${escapeHtml(tx.description)}</b><span>${escapeHtml(tx.counterpartyName)}</span></td><td class="uang"><span class="${cr ? "cr" : "db"}">${cr ? "+" : "−"}${rupiah(tx.amount)}</span><span class="jenis ${cr ? "cr" : "db"}">${cr ? "CR" : "DB"}</span></td><td class="uang saldo-kol">${rupiah(tx.balanceAfter)}</td></tr>`;
+    })
     .join("");
-  const invoice =
-    choice.product === "invoice"
-      ? `<section><h2>Faktur yang dibagikan</h2>
+  const fakturFields = invoice
+    ? `<h3>Faktur yang dibagikan</h3>
 ${number("nilai", "Nilai faktur (Rp)", String(choice.nilai))}
 ${number("tempo", "Jatuh tempo berapa hari lagi", String(choice.tempo))}
 ${select("status", "Status faktur", choice.status, [
@@ -348,24 +397,53 @@ ${select(
     ["2", "2 kali"],
     ["3", "3 kali"],
   ],
-)}
-</section>`
-      : "";
+)}`
+    : "";
   return `<!doctype html>
 <html lang="id">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bank ${escapeHtml(choice.bank)} (tiruan)</title>
-<style>${STYLE}</style>
+<title>${escapeHtml(bank)} (tiruan) · Izin akses data</title>
+<style>${BANK_CSS}${STYLE}</style>
 </head>
 <body>
-<header><strong>Bank ${escapeHtml(choice.bank)} (tiruan)</strong><span>Data contoh. Bukan bank sungguhan.</span></header>
-<form method="post" action="/bank/connect">
+${bankTop(bank, "Internet Banking", `<b>${escapeHtml(statement.accountHolderName)}</b><span class="gembok">Sesi aman</span>`)}
+<main>
+<ol class="langkah" aria-label="Langkah">
+<li class="sudah"><span class="no">✓</span>Masuk</li>
+<li class="kini" aria-current="step"><span class="no">2</span>Tinjau rekening</li>
+<li><span class="no">3</span>Beri izin</li>
+</ol>
+<form method="post" action="/bank/connect" class="tata">
 <input type="hidden" name="return" value="${escapeHtml(returnTo.toString())}">
 <input type="hidden" name="product" value="${choice.product}">
 <input type="hidden" name="bank" value="${escapeHtml(choice.bank)}">
-<section><h2>Isi rekening</h2>
+<div class="kiri">
+<section class="rek" aria-label="Rekening">
+<div class="rek-atas"><span>Tabungan Usaha</span><span>${escapeHtml(bank)}</span></div>
+<div class="rek-nama">${escapeHtml(statement.accountHolderName)}</div>
+<div class="rek-no">${nomorRekening(statement.accountFingerprint)}</div>
+<div class="rek-saldo">Saldo akhir<b>${rupiah(balance)}</b></div>
+</section>
+<div class="ringkas">
+<div class="masuk"><span>Uang masuk per bulan</span><b>${monthly("in")}</b></div>
+<div class="keluar"><span>Uang keluar per bulan</span><b>${monthly("out")}</b></div>
+<div><span>Periode</span><b>${escapeHtml(tanggal(statement.periodStart))} – ${escapeHtml(tanggal(statement.periodEnd, true))}</b></div>
+</div>
+<section class="kartu" style="margin-top:16px">
+<div class="mutasi-kepala"><h2>Mutasi rekening</h2><span class="mu kecil">Terbaru · ${statement.transactions.length} transaksi dalam 6 bulan</span></div>
+<table>
+<thead><tr><th>Tanggal</th><th>Keterangan</th><th class="uang">Mutasi</th><th class="uang saldo-kol">Saldo</th></tr></thead>
+<tbody>${rows}</tbody>
+</table>
+</section>
+</div>
+<div class="kanan">
+<details class="simulasi">
+<summary>Panel simulasi: atur isi rekening</summary>
+<div class="isi">
+<p>Hanya ada di bank tiruan ini, untuk mencoba hasil yang berbeda.</p>
 ${select(
   "kondisi",
   "Kondisi rekening",
@@ -378,25 +456,28 @@ ${select("qris", "Sudah berapa lama menerima pembayaran QRIS", choice.qris, [
   ["3", "Baru 3 bulan"],
   ["0", "Tidak pakai QRIS"],
 ])}
+${fakturFields}
 <button type="submit" formmethod="get">Muat ulang data</button>
+</div>
+</details>
+<section class="kartu izin" aria-labelledby="izin-judul">
+<div class="peminta"><span class="app" aria-hidden="true">L</span><span><b id="izin-judul">Lokartha meminta izin</b><span>untuk membaca data rekening ini</span></span></div>
+<ul class="akses">
+<li>Mutasi rekening 6 bulan terakhir</li>
+<li>Penjualan QRIS, bila ada</li>
+<li>Riwayat pinjaman</li>
+${invoice ? "<li>Faktur yang dipilih di panel simulasi</li>" : ""}
+<li class="tidak">Kata sandi dan PIN-mu tidak ikut dibagikan</li>
+<li class="tidak">Lokartha tidak bisa memindahkan uang</li>
+</ul>
+<p class="catatan-izin">Izin ini hanya untuk satu pengajuan dan berakhir dalam 10 menit bila tidak dipakai.</p>
+<button type="submit" class="utama">Izinkan Lokartha mengambil data</button>
+<a class="batal" href="${escapeHtml(returnTo.toString())}">Tolak dan kembali ke Lokartha</a>
 </section>
-<section><h2>${escapeHtml(statement.accountHolderName)}</h2>
-<dl>
-<dt>Saldo akhir</dt><dd>${rupiah(balance)}</dd>
-<dt>Uang masuk per bulan</dt><dd>${monthly("in")}</dd>
-<dt>Uang keluar per bulan</dt><dd>${monthly("out")}</dd>
-<dt>Periode</dt><dd>${statement.periodStart} sampai ${statement.periodEnd}</dd>
-<dt>Transaksi</dt><dd>${statement.transactions.length}</dd>
-</dl>
-</section>
-<section><h2>Transaksi terbaru</h2><table>${rows}</table></section>
-${invoice}
-<section><h2>Lokartha meminta izin</h2>
-<small>Yang dibagikan: mutasi rekening 6 bulan, penjualan QRIS bila ada, riwayat pinjaman${choice.product === "invoice" ? ", dan faktur di atas" : ""}. Kata sandimu tidak ikut.</small>
-<button type="submit" class="primary">Izinkan Lokartha mengambil data</button>
-</section>
+</div>
 </form>
-<a class="back" href="${escapeHtml(returnTo.toString())}">Batal, kembali ke Lokartha</a>
+<p class="kaki">${escapeHtml(bank)} di halaman ini adalah tiruan. Semua nama dan angka dibuat untuk demo.</p>
+</main>
 </body>
 </html>`;
 }
