@@ -10,6 +10,11 @@ import { IdentityCard } from "./borrower-screens";
 import { DompetRingkas } from "./dompet-ringkas";
 import { LenderHome } from "./lender-screens";
 import { Gerbang } from "./pilih-peran";
+import {
+  pastikanTerhubung,
+  setorDariWallet,
+  useWalletSendiri,
+} from "./saldo-wallet";
 import { useOverview } from "./use-overview";
 
 /** Level 1, the lender side: fill a saldo, pick a request, fund it, watch it come back. */
@@ -50,6 +55,23 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
   const { user } = usePrivy();
   const nama = user?.google?.name?.split(" ")[0] ?? null;
   const { overview, wallet, error, busy, run, call } = useOverview();
+  const walletSendiri = useWalletSendiri();
+  const alamat = walletSendiri?.address ?? null;
+  const [diWallet, setDiWallet] = useState(0);
+  const saldoLokartha = wallet?.balance;
+  useEffect(() => {
+    // Read again whenever the saldo moves, e.g. after funding pulled IDRX out of the wallet.
+    void saldoLokartha;
+    if (!alamat) {
+      setDiWallet(0);
+      return;
+    }
+    call<{ balance: string | null }>(`/wallet/idrx?address=${alamat}`)
+      .then((r) =>
+        setDiWallet(r.balance === null ? 0 : Number(BigInt(r.balance) / 100n)),
+      )
+      .catch(() => {});
+  }, [call, alamat, saldoLokartha]);
   const [demoTools, setDemoTools] = useState(false);
   const [identity, setIdentity] = useState<
     "pending" | "verified" | "failed" | null
@@ -88,6 +110,7 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
       nama={nama}
       overview={overview}
       saldo={wallet?.balance ?? 0}
+      daya={(wallet?.balance ?? 0) + diWallet}
       busy={busy}
       verified={identity === "verified"}
       identity={
@@ -130,6 +153,26 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
       onFund={(id, amount) =>
         run(`fund:${id}`, async () => {
           // "Ya, danai" is only pressable after agreeing to the risk.
+          // Short on saldo but holding IDRX in the connected wallet: bring the difference over first.
+          const kurang = amount - (wallet?.balance ?? 0);
+          if (kurang > 0 && walletSendiri) {
+            await pastikanTerhubung(call, walletSendiri);
+            const info = await call<{
+              chainId: number;
+              token: `0x${string}`;
+              custody: `0x${string}`;
+            }>(`/wallet/idrx?address=${walletSendiri.address}`);
+            const masuk = await setorDariWallet(
+              call,
+              walletSendiri,
+              info,
+              kurang,
+            );
+            if (!masuk)
+              throw new Error(
+                "Setoran dari wallet belum terbaca. Coba lagi sebentar.",
+              );
+          }
           await call(`/direct-loans/${id}/fund`, {
             body: { amount, riskAccepted: true },
           });

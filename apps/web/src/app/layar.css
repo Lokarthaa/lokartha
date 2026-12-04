@@ -2829,3 +2829,54 @@ a.button.mati {
   display: grid;
   gap: 6px;
 }
+
+.dompet-kartu {
+  position: relative;
+  display: grid;
+  gap: 16px;
+  padding: 20px;
+  border-radius: 22px;
+  color: #fff;
+  background: linear-gradient(135deg, #3d2a6b 0%, #a64d8e 100%);
+  box-shadow: 0 14px 30px -14px rgba(61, 42, 107, 0.55);
+  overflow: hidden;
+}
+.dompet-kartu::after {
+  content: "";
+  position: absolute;
+  right: -60px;
+  top: -60px;
+  width: 200px;
+  height: 200px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.1);
+}
+.dompet-kartu-atas {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.dompet-chip {
+  width: 38px;
+  height: 28px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #f5d98b, #d9a94a);
+}
+.dompet-jaringan {
+  font-size: 12px;
+  opacity: 0.8;
+}
+.dompet-alamat {
+  font-family: ui-monospace, monospace;
+  letter-spacing: 0.08em;
+  opacity: 0.9;
+}
+.dompet-kartu .redup {
+  color: rgba(255, 255, 255, 0.75);
+}
+.dompet-kartu .n {
+  color: #fff;
+}
+.dompet-kartu .dompet-ringkas-baris {
+  gap: 32px;
+}

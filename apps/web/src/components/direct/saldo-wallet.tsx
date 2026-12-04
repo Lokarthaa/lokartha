@@ -6,7 +6,7 @@ import { type Address, encodeFunctionData, type Hex, parseAbi } from "viem";
 import { Ikon } from "@/components/d/ikon";
 import { errorMessage } from "@/lib/api";
 import { formatDay, formatRupiah } from "@/lib/loan";
-import { useApi } from "@/lib/use-api";
+import { type ApiCall, useApi } from "@/lib/use-api";
 import { transferTitle, type WalletTransfer } from "@/lib/wallet";
 import { digitsOf } from "../ui/rupiah-input";
 import { UsdcTopup } from "./usdc-topup";
@@ -56,6 +56,59 @@ const pesanDari = (cause: unknown): string => {
     return "Kamu membatalkan permintaan di wallet.";
   return errorMessage(cause);
 };
+
+/**
+ * Sends IDRX from the lender's wallet to custody and has the server count it.
+ * Returns false when the network is still processing it, so the saldo arrives a little later.
+ */
+export async function setorDariWallet(
+  call: ApiCall,
+  wallet: ConnectedWallet,
+  info: { chainId: number; token: Address; custody: Address },
+  rupiah: number,
+): Promise<boolean> {
+  await wallet.switchChain(info.chainId);
+  const provider = await wallet.getEthereumProvider();
+  const data = encodeFunctionData({
+    abi: TRANSFER,
+    functionName: "transfer",
+    args: [info.custody, BigInt(rupiah) * 100n],
+  });
+  const hash = (await provider.request({
+    method: "eth_sendTransaction",
+    params: [{ from: wallet.address, to: info.token, data }],
+  })) as Hex;
+  // The network may need a few seconds before it knows the transfer.
+  for (let percobaan = 0; percobaan < 15; percobaan++) {
+    try {
+      await call("/wallet/deposits", { body: { txHash: hash } });
+      return true;
+    } catch (cause) {
+      if ((cause as { code?: string }).code !== "DEPOSIT_NOT_FOUND")
+        throw cause;
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+    }
+  }
+  return false;
+}
+
+/** Signs the challenge so the account owns this wallet; does nothing if it already does. */
+export async function pastikanTerhubung(
+  call: ApiCall,
+  wallet: ConnectedWallet,
+): Promise<void> {
+  const me = await call<{ walletAddress: string | null }>("/me");
+  if (me.walletAddress?.toLowerCase() === wallet.address.toLowerCase()) return;
+  const { message } = await call<{ message: string }>("/me/wallet/challenge", {
+    body: {},
+  });
+  const provider = await wallet.getEthereumProvider();
+  const signature = await provider.request({
+    method: "personal_sign",
+    params: [message, wallet.address],
+  });
+  await call("/me/wallet", { body: { address: wallet.address, signature } });
+}
 
 /** The wallet the lender signed in with: Privy's own embedded wallet is not one of theirs. */
 export function useWalletSendiri(): ConnectedWallet | null {
@@ -138,30 +191,11 @@ export function SaldoWallet({
   const setor = () =>
     attempt(async () => {
       if (!info) return null;
-      await wallet.switchChain(info.chainId);
-      const provider = await wallet.getEthereumProvider();
-      const data = encodeFunctionData({
-        abi: TRANSFER,
-        functionName: "transfer",
-        args: [info.custody, BigInt(nominal) * 100n],
-      });
-      const hash = (await provider.request({
-        method: "eth_sendTransaction",
-        params: [{ from: wallet.address, to: info.token, data }],
-      })) as Hex;
-      // The network may need a few seconds before it knows the transfer.
-      for (let percobaan = 0; percobaan < 15; percobaan++) {
-        try {
-          await call("/wallet/deposits", { body: { txHash: hash } });
-          setAmount("");
-          return `${formatRupiah(nominal)} masuk ke saldo Lokartha.`;
-        } catch (cause) {
-          const code = (cause as { code?: string }).code;
-          if (code !== "DEPOSIT_NOT_FOUND") throw cause;
-          await new Promise((resolve) => setTimeout(resolve, 2_000));
-        }
-      }
-      return "Transaksi terkirim. Saldo masuk sendiri begitu jaringan selesai memprosesnya.";
+      const done = await setorDariWallet(call, wallet, info, nominal);
+      if (done) setAmount("");
+      return done
+        ? `${formatRupiah(nominal)} masuk ke saldo Lokartha.`
+        : "Transaksi terkirim. Saldo masuk sendiri begitu jaringan selesai memprosesnya.";
     });
 
   const tarik = () =>

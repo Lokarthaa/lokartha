@@ -667,10 +667,13 @@ export function LenderHome({
   identity,
   bagian = "semua",
   nama = null,
+  daya,
   children,
 }: {
   overview: DirectOverview;
   saldo: number;
+  /** What the lender can put in right now: the saldo plus IDRX in their own wallet. */
+  daya?: number;
   busy: string | null;
   onFund: (id: string, amount: number) => void;
   onTopUp: () => void;
@@ -738,7 +741,7 @@ export function LenderHome({
       >
         <RequestDetail
           loan={dibuka}
-          saldo={saldo}
+          saldo={daya ?? saldo}
           busy={busy}
           onFund={onFund}
           onTopUp={onTopUp}
@@ -1110,7 +1113,7 @@ export function LenderHome({
             <RequestDetail
               key={pertama.id}
               loan={pertama}
-              saldo={saldo}
+              saldo={daya ?? saldo}
               busy={busy}
               onFund={onFund}
               onTopUp={onTopUp}
