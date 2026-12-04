@@ -7,6 +7,7 @@ import { Layar } from "@/components/d/layar";
 import type { LendingParams } from "@/lib/api";
 import { Loading } from "../loading";
 import { IdentityCard } from "./borrower-screens";
+import { DompetRingkas } from "./dompet-ringkas";
 import { LenderHome } from "./lender-screens";
 import { Gerbang } from "./pilih-peran";
 import { useOverview } from "./use-overview";
@@ -135,6 +136,7 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
         })
       }
     >
+      <DompetRingkas />
       {error ? (
         <p className="notice error lender-error" role="alert">
           {error}

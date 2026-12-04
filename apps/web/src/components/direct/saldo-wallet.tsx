@@ -9,6 +9,7 @@ import { formatDay, formatRupiah } from "@/lib/loan";
 import { useApi } from "@/lib/use-api";
 import { transferTitle, type WalletTransfer } from "@/lib/wallet";
 import { digitsOf } from "../ui/rupiah-input";
+import { UsdcTopup } from "./usdc-topup";
 
 const TRANSFER = parseAbi([
   "function transfer(address to, uint256 value) returns (bool)",
@@ -283,6 +284,8 @@ export function SaldoWallet({
           {message}
         </p>
       ) : null}
+
+      <UsdcTopup dari={wallet.address} onDone={onDone} />
 
       {transfers.length > 0 ? (
         <>

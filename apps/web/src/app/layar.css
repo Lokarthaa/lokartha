@@ -2806,3 +2806,17 @@ a.button.mati {
     grid-column: 1 / -1;
   }
 }
+
+.dompet-ringkas {
+  display: grid;
+  gap: 10px;
+}
+.dompet-ringkas-baris {
+  display: flex;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+.dompet-ringkas-baris > div {
+  display: grid;
+  gap: 2px;
+}
