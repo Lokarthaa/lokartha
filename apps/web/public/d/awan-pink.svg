@@ -1,0 +1,11 @@
+<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 360">
+<defs>
+<linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="28" x2="0" y2="289"><stop offset="0" stop-color="#fff"/><stop offset=".55" stop-color="#FBF1F7"/><stop offset="1" stop-color="#F2D4E7"/></linearGradient>
+<filter id="f" x="-25%" y="-35%" width="150%" height="170%"><feTurbulence type="fractalNoise" baseFrequency=".016" numOctaves="4" seed="7" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="46" xChannelSelector="R" yChannelSelector="G" result="d"/><feGaussianBlur in="d" stdDeviation="2.2"/></filter>
+<filter id="b" x="-40%" y="-150%" width="180%" height="400%"><feGaussianBlur stdDeviation="16"/></filter>
+<filter id="h" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="14"/></filter>
+</defs>
+<ellipse cx="390" cy="255" rx="357" ry="61.6" fill="#F2D4E7" opacity=".55" filter="url(#b)"/>
+<g filter="url(#f)" fill="url(#g)"><circle cx="110" cy="215" r="60"/><circle cx="200" cy="175" r="84"/><circle cx="300" cy="150" r="100"/><circle cx="410" cy="140" r="112"/><circle cx="520" cy="170" r="94"/><circle cx="620" cy="205" r="66"/><circle cx="680" cy="235" r="40"/><circle cx="360" cy="220" r="80"/><circle cx="470" cy="225" r="74"/><ellipse cx="390" cy="245" rx="340" ry="44"/></g>
+<g filter="url(#h)"><circle cx="410" cy="110" r="58" fill="#fff" opacity=".9"/><circle cx="300" cy="130" r="44" fill="#fff" opacity=".9"/><circle cx="530" cy="140" r="40" fill="#fff" opacity=".9"/></g>
+</svg>

@@ -1,45 +1,32 @@
 /*
- * Design tokens, taken from the Protokol Lokartha prototype: warm paper, navy
- * ink, one sky blue accent. The only place values are set.
+ * Older names used by the app's screens, pointed at the design system's
+ * colors (design.css), so light and dark both follow the same palette. New
+ * screens use the design names directly.
  */
 :root {
-  /* Surface and ink */
-  --meja: #faf8f4; /* page */
-  --kertas: #ffffff; /* cards, inputs, every important number */
-  --sorot: #f6efe2; /* quiet fill: hover, table heads, bars */
-  --garis: #e6e1d6; /* hairlines and borders */
-  --tinta: #0b1f3a; /* navy: text, primary button, strong lines */
-  --tinta-hover: #132e54;
-  --tinta-isi: #1e293b; /* body text */
-  --tinta-redup: #57606f; /* secondary text */
+  --kertas: var(--kartu);
+  --sorot: var(--krem);
+  --tinta-hover: var(--aksi-hover);
+  --tinta-isi: var(--tinta);
+  --tinta-redup: var(--redup);
+  --sky: var(--langit);
+  --sky-tint: var(--langit-muda);
+  --amber: var(--daisy-teks);
+  --amber-tint: var(--daisy-muda);
+  --emerald: var(--rumput-tua);
+  --emerald-tint: var(--rumput-muda);
+  --telat-tint: var(--telat-muda);
 
-  /* Meaning. Sky = loan for business needs, amber = loan from a buyer's
-     invoice, emerald = paid and money back, crimson = late. */
-  --sky: #2b7fff;
-  --sky-tint: #e8f1ff;
-  --amber: #c27803;
-  --amber-tint: #fef3c7;
-  --emerald: #1b8a5a;
-  --emerald-tint: #e6f4ee;
-  --telat: #c81e1e;
-  --telat-tint: #fde8e8;
+  --font-teks: var(--font-sans), "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-judul: var(--font-teks);
+  --font-angka: var(--font-teks);
 
-  /* Huruf. Variabel dari next/font diisi di layout. */
-  --font-judul:
-    var(--font-serif), "Instrument Serif", Georgia, "Times New Roman", serif;
-  --font-teks:
-    var(--font-sans), "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
-  --font-angka:
-    var(--font-mono), "JetBrains Mono", ui-monospace, "SFMono-Regular",
-    monospace;
-
-  /* Bentuk, jarak, garis */
-  --radius-tab: 8px;
-  --radius-sekat: 8px;
-  --radius-kontrol: 6px;
-  --radius-panel: 12px;
-  --garis-tebal: 1px;
-  --garis-tinta: 1px;
+  --radius-tab: 11px;
+  --radius-sekat: 16px;
+  --radius-kontrol: 16px;
+  --radius-panel: 24px;
+  --garis-tebal: 1.5px;
+  --garis-tinta: 1.5px;
   --s1: 8px;
   --s2: 16px;
   --s3: 24px;
@@ -52,8 +39,5 @@
   --lebar-halaman: 1360px;
   --tinggi-kontrol: 52px;
 
-  /* Gerak */
   --ease-keluar: cubic-bezier(0.16, 1, 0.3, 1);
-
-  color-scheme: light;
 }

@@ -24,7 +24,7 @@ export function Providers({ children }: { children: ReactNode }) {
       appId={appId}
       config={{
         loginMethods: ["google", "email", "sms"],
-        appearance: { theme: "light", accentColor: "#0f6b4a" },
+        appearance: { theme: "light", accentColor: "#407ADD" },
         defaultChain: baseSepolia,
         supportedChains: [baseSepolia],
         embeddedWallets: {

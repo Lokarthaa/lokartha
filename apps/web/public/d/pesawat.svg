@@ -1,0 +1,8 @@
+<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 190">
+<path d="M8 178 C 90 170 120 120 190 132 S 280 150 300 100" fill="none" stroke="#fff" stroke-width="2.4" stroke-dasharray="7 9" stroke-linecap="round" opacity=".75"/>
+<g transform="translate(300 18)">
+<path d="M2 70 L112 6 L46 82 Z" fill="#FFFFFF"/>
+<path d="M46 82 L112 6 L60 104 Z" fill="#DCE6F7"/>
+<path d="M46 82 L60 104 L40 92 Z" fill="#BFD1EE"/>
+<path d="M2 70 L46 82 L112 6" fill="none" stroke="#C6D6F0" stroke-width="1.2" stroke-linejoin="round"/>
+</g></svg>
