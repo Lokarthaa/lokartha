@@ -50,6 +50,7 @@ export const testConfig: ApiConfig = {
   },
   allowUnsafeDbLogin: false,
   demoTools: true,
+  demoIncome: true,
   integrations: NO_INTEGRATIONS,
   // Inert: route tests that touch the chain override this with `testChain()`.
   chain: {

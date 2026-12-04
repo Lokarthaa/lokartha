@@ -258,6 +258,7 @@ export function lendingRoutes(deps: {
           qrisInstallmentBps: QRIS_INSTALLMENT_BPS,
           guarantors: { min: GUARANTORS_MIN, max: GUARANTORS_MAX },
           demoTools,
+          demoIncome: config.demoIncome,
           integrations: {
             didit: integrations.didit !== null,
             xendit: integrations.xendit !== null,

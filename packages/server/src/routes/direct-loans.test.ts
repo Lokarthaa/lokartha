@@ -361,7 +361,12 @@ describe("funding by one or more lenders", () => {
       409,
       "INSUFFICIENT_BALANCE",
     );
-    await expectError(await fund(loan.id, 1_000_000, WARUNG), 409, "OWN_LOAN");
+    // The borrower's account is a borrower, so it cannot fund at all (own loan included).
+    await expectError(
+      await fund(loan.id, 1_000_000, WARUNG),
+      403,
+      "WRONG_ROLE",
+    );
   });
 
   it("takes a small last share that completes the loan", async () => {

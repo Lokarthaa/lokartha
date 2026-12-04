@@ -31,7 +31,11 @@ describe("demo identity", () => {
   });
 
   it("is absent when demo tools are off", async () => {
-    const off = await testApp({ ...DIRECT_OVERRIDES, demoTools: false });
+    const off = await testApp({
+      ...DIRECT_OVERRIDES,
+      demoTools: false,
+      demoIncome: false,
+    });
     try {
       const response = await off.call(
         "did:privy:demo-off",

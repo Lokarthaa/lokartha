@@ -367,7 +367,12 @@ describe("the buyer confirming an invoice", () => {
       simulateInvoicePayment(
         {
           db: t.db,
-          config: { ...testConfig, ...DIRECT_OVERRIDES, demoTools: false },
+          config: {
+            ...testConfig,
+            ...DIRECT_OVERRIDES,
+            demoTools: false,
+            demoIncome: false,
+          },
           nowMs: TEST_NOW_MS,
         },
         { loanId: id, token, userId: await t.userId(BUYER) },

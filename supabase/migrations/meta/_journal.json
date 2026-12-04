@@ -162,6 +162,13 @@
       "when": 1796276402126,
       "tag": "20261203054002_telegram_reminders",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796385276683,
+      "tag": "20261204115436_account_role",
+      "breakpoints": true
     }
   ]
 }

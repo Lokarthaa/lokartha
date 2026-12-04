@@ -17,6 +17,7 @@ import {
   startReclaim,
 } from "../integrations/reclaim";
 import { Router } from "../router";
+import { requireRole } from "../services/account-role";
 import {
   answerInvoice,
   buyerInvoice,
@@ -195,9 +196,9 @@ export const directLoanRoutes = ({
         });
         return c.json({ status: "verified" }, 201);
       })
-      /** Demo-only: a signed sample bank proof, so the flow can be tried without a provider. */
+      /** Sample sources only: a signed sample bank proof, so the flow can be tried without a provider. */
       .get("/direct-loans/:id/demo/binding", async (c) => {
-        if (!config.demoTools) throw new NotFound();
+        if (!config.demoIncome) throw new NotFound();
         return c.json(
           await directBinding(c.var.db, {
             loanId: loanId(c.req.param("id")),
@@ -211,7 +212,7 @@ export const directLoanRoutes = ({
         limitBody(PROOF_BODY_LIMIT * 4),
         limiter,
         async (c) => {
-          if (!config.demoTools) throw new NotFound();
+          if (!config.demoIncome) throw new NotFound();
           const id = loanId(c.req.param("id"));
           const { proof, creditProof, invoiceProof, qrisProof, dataConsent } =
             await parseBody(c, Proof);
@@ -251,8 +252,13 @@ export const directLoanRoutes = ({
       )
       .post("/direct-loans", limitBody(), limiter, async (c) => {
         const body = await parseBody(c, NewLoan);
-        // Only demo mode can check an invoice so far.
-        if (body.product === "invoice" && !config.demoTools) {
+        await requireRole(c.var.db, {
+          userId: c.var.user.id,
+          role: "borrower",
+          nowMs: clock.nowMs(),
+        });
+        // Only the sample sources can check an invoice so far.
+        if (body.product === "invoice" && !config.demoIncome) {
           throw new ApiError(409, "PROOF_PROVIDER_DISABLED");
         }
         const loan = await requestDirectLoan(c.var.db, {
@@ -295,6 +301,11 @@ export const directLoanRoutes = ({
       .post("/direct-loans/:id/fund", limitBody(), limiter, async (c) => {
         const id = loanId(c.req.param("id"));
         const { amount, riskAccepted } = await parseBody(c, Contribution);
+        await requireRole(c.var.db, {
+          userId: c.var.user.id,
+          role: "lender",
+          nowMs: clock.nowMs(),
+        });
         return c.json(
           await fundDirectLoan(c.var.db, {
             loanId: id,

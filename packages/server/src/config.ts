@@ -31,6 +31,11 @@ export interface ApiConfig {
   allowUnsafeDbLogin: boolean;
   /** Demo-only endpoints (moving a loan schedule back in time). Never in production. */
   demoTools: boolean;
+  /**
+   * Borrowers prove income with the sample sources (apps/demo-sources) because no real bank or
+   * QRIS provider is set up yet. On when demoTools is on; can be on alone for real users.
+   */
+  demoIncome: boolean;
   integrations: IntegrationsConfig;
   chain: ChainConfig;
   /** How often the relayer looks for queued jobs, in milliseconds. */
@@ -117,6 +122,7 @@ const EnvSchema = z.object({
   DEV_WITNESS_IDEB_ADDRESS: WitnessAddress.optional(),
   ALLOW_UNSAFE_DB_LOGIN: z.string().optional(),
   LENDING_DEMO_TOOLS: z.string().optional(),
+  DEMO_INCOME_SOURCES: z.string().optional(),
   CHAIN_RPC_URL: z.url({ message: "must be a URL" }),
   CHAIN_ID: z.coerce
     .number({ message: "must be a positive integer" })
@@ -173,6 +179,7 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
     DEV_WITNESS_IDEB_ADDRESS: present(env.DEV_WITNESS_IDEB_ADDRESS),
     ALLOW_UNSAFE_DB_LOGIN: present(env.ALLOW_UNSAFE_DB_LOGIN),
     LENDING_DEMO_TOOLS: present(env.LENDING_DEMO_TOOLS),
+    DEMO_INCOME_SOURCES: present(env.DEMO_INCOME_SOURCES),
     CHAIN_RPC_URL: present(env.CHAIN_RPC_URL),
     CHAIN_ID: present(env.CHAIN_ID),
     DEPLOYMENTS_FILE: present(env.DEPLOYMENTS_FILE),
@@ -273,6 +280,9 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
     },
     allowUnsafeDbLogin: values.ALLOW_UNSAFE_DB_LOGIN === "true",
     demoTools: values.LENDING_DEMO_TOOLS === "true",
+    demoIncome:
+      values.LENDING_DEMO_TOOLS === "true" ||
+      values.DEMO_INCOME_SOURCES === "true",
     chain: {
       rpcUrl: values.CHAIN_RPC_URL,
       chainId: values.CHAIN_ID,

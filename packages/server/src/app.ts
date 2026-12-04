@@ -66,7 +66,7 @@ export function createApp(deps: AppDeps): App {
   app.route("/", telegramWebhooks({ config: deps.config, clock: deps.clock }));
   app.use(requireAuth(deps));
 
-  app.route("/", meRoutes);
+  app.route("/", meRoutes({ clock: deps.clock }));
   app.route("/", telegramRoutes({ config: deps.config, clock: deps.clock }));
   app.route("/", walletRoutes(deps));
   app.route(

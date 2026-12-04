@@ -73,6 +73,9 @@ export const KOPERASI_ROLES = [
   "member",
 ] as const;
 export const MEMBERSHIP_STATUSES = ["pending", "active"] as const;
+/** The one side an account uses on the direct market; chosen once, never changed by the user. */
+export const ACCOUNT_ROLES = ["borrower", "lender"] as const;
+export type AccountRole = (typeof ACCOUNT_ROLES)[number];
 export const CONSENT_KINDS = [
   "cashflow_scoring",
   "credit_history_review",
@@ -128,9 +131,16 @@ export const users = pgTable(
     // EIP-55 checksummed, set once by a signed challenge (never replaced by the user).
     walletAddress: text("wallet_address"),
     walletBoundAt: timestamp("wallet_bound_at", { withTimezone: true }),
+    // Borrower or lender, set once on the first sign-in; null until chosen.
+    role: text("role"),
+    roleSetAt: timestamp("role_set_at", { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [
+    check(
+      "users_role_check",
+      sql`${t.role} IS NULL OR ${t.role} IN ('borrower', 'lender')`,
+    ),
     // One user per address, whatever the casing it was written in.
     uniqueIndex("users_wallet_address_lower_key").on(
       sql`lower(${t.walletAddress})`,
