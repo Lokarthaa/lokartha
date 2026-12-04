@@ -32,7 +32,7 @@ export function MetricsView({ metrics }: { metrics: Metrics }) {
   ];
   return (
     <section className="task">
-      <h1>Ukuran kinerja</h1>
+      <h2>Ukuran kinerja</h2>
       <dl className="facts">
         {rows.map(([label, value]) => (
           <div key={label}>

@@ -39,7 +39,7 @@ export function KoperasiDashboard() {
     return (
       <>
         <header className="hero compact">
-          <h1>Masuk dulu</h1>
+          <h2>Masuk dulu</h2>
           <p className="lead">Halaman ini khusus staf koperasi.</p>
         </header>
         <AuthPanel />
@@ -97,7 +97,7 @@ function StaffHome() {
   return (
     <>
       <header className="hero compact">
-        <h1>{seat ? seat.koperasiSlug : "Akses ditolak"}</h1>
+        <h2>{seat ? seat.koperasiSlug : "Akses ditolak"}</h2>
         {seat ? (
           <p className="lead">
             Masuk sebagai {ROLE_LABEL[seat.role]}. Data di sini dibaca langsung

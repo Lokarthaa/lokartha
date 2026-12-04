@@ -22,6 +22,7 @@ import {
   ExpiredCard,
   IdentityCard,
   InvoiceApplyForm,
+  MulaiLangkah,
   OfferCard,
   RakSelesai,
   RejectedCard,
@@ -33,6 +34,7 @@ import {
 } from "./borrower-screens";
 import { JourneyBar } from "./journey";
 import { SignIn } from "./sign-in";
+import { TelegramPanel, type Status as TelegramStatus } from "./telegram-panel";
 import { useOverview } from "./use-overview";
 import { WalletPanel } from "./wallet-panel";
 
@@ -87,6 +89,9 @@ const JUDUL: Record<BorrowerStage["stage"], { judul: string; sub: string }> = {
 
 type IdentityStatus = "pending" | "verified" | "failed";
 
+/** Skipping the reminder step lasts for this browser tab. */
+const LEWATI_TG = "lokartha.lewati-pengingat";
+
 function Borrowing() {
   const { getAccessToken } = usePrivy();
   const { overview, wallet, error, busy, run, call } = useOverview();
@@ -98,6 +103,14 @@ function Borrowing() {
   const [bankStep, setBankStep] = useState<"pick" | "reading" | null>(null);
   /** What the mock bank sent the browser back with, until it is used. */
   const [bankCode, setBankCode] = useState<string | null>(null);
+  /** Telegram reminders: undefined while loading, null when not offered. */
+  const [telegram, setTelegram] = useState<TelegramStatus | null | undefined>(
+    undefined,
+  );
+  const [lewatiTg, setLewatiTg] = useState(false);
+  useEffect(() => {
+    setLewatiTg(window.sessionStorage.getItem(LEWATI_TG) === "1");
+  }, []);
 
   const loadIdentity = useCallback(
     () =>
@@ -109,6 +122,9 @@ function Borrowing() {
 
   useEffect(() => {
     loadIdentity();
+    call<TelegramStatus>("/me/telegram")
+      .then(setTelegram)
+      .catch(() => setTelegram(null));
     call<LendingParams>("/lending/params")
       .then((params) => {
         setConnect(params.integrations.reclaim.bank);
@@ -203,6 +219,13 @@ function Borrowing() {
     setDismissed(loanId);
     setChosen(null);
   };
+  // Nothing asked yet: show what is left to get ready (design Peminjam-Baru).
+  const pertama = overview.borrowing.length === 0;
+  const pengingat = telegram?.available ? telegram.linked : null;
+  const mulai =
+    pertama && identity !== null ? (
+      <MulaiLangkah identitas={identity} pengingat={pengingat} />
+    ) : null;
   let screen: React.ReactNode;
   switch (current.stage) {
     case "apply":
@@ -238,6 +261,22 @@ function Borrowing() {
                     }),
                 }
               : {})}
+          />
+        );
+      } else if (
+        chosen === null &&
+        pertama &&
+        telegram?.available &&
+        !telegram.linked &&
+        !lewatiTg
+      ) {
+        screen = (
+          <TelegramPanel
+            onStatus={setTelegram}
+            onLewati={() => {
+              window.sessionStorage.setItem(LEWATI_TG, "1");
+              setLewatiTg(true);
+            }}
           />
         );
       } else if (chosen === null) {
@@ -429,7 +468,13 @@ function Borrowing() {
       break;
   }
 
-  const kepala = JUDUL[current.stage];
+  const kepala =
+    current.stage === "apply" && pertama && identity !== "verified"
+      ? {
+          judul: "Selamat datang",
+          sub: "Beberapa langkah lagi sebelum pinjaman pertama.",
+        }
+      : JUDUL[current.stage];
   return (
     <Layar peran="peminjam" judul={kepala.judul} sub={kepala.sub}>
       <div className="borrower">
@@ -441,6 +486,7 @@ function Borrowing() {
         {"loan" in current ? (
           <JourneyBar product={current.loan.product} stage={current.stage} />
         ) : null}
+        {current.stage === "apply" && chosen === null ? mulai : null}
         {bankStep === "reading" && current.stage !== "verify" ? (
           <ScoringCard invoice={chosen === "invoice"} />
         ) : (

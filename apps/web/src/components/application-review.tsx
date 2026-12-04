@@ -76,7 +76,7 @@ function Review({ id }: { id: string }) {
     <>
       <header className="hero compact">
         <BackLink />
-        <h1>{formatRupiah(application.amount)}</h1>
+        <h2>{formatRupiah(application.amount)}</h2>
         <p className="lead">
           {application.purpose} ·{" "}
           {application.segment === "small"

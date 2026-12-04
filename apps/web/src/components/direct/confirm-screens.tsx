@@ -70,7 +70,7 @@ export function InvoiceConfirmView({
   if (invoice.status === "waiting") {
     return (
       <section className="task">
-        <h1>Konfirmasi faktur</h1>
+        <h2>Konfirmasi faktur</h2>
         <p className="muted">
           {invoice.sellerName} menyatakan {invoice.buyerName} belum membayar
           faktur ini, dan ingin mencairkan sebagian nilainya lebih dulu.
@@ -113,7 +113,7 @@ export function InvoiceConfirmView({
   if (invoice.status !== "confirmed" || !invoice.mine) {
     return (
       <section className="task">
-        <h1>Faktur tidak bisa diproses</h1>
+        <h2>Faktur tidak bisa diproses</h2>
         <p className="muted">
           {invoice.status === "denied"
             ? "Faktur ini sudah ditandai tidak benar."
@@ -127,7 +127,7 @@ export function InvoiceConfirmView({
 
   return (
     <section className="task">
-      <h1>{invoice.paid ? "Faktur sudah dibayar" : "Bayar faktur"}</h1>
+      <h2>{invoice.paid ? "Faktur sudah dibayar" : "Bayar faktur"}</h2>
       <Facts invoice={invoice} />
       {invoice.paid ? (
         <p className="notice success">

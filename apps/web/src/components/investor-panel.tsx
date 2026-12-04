@@ -11,7 +11,7 @@ import { Loading } from "./loading";
 function Intro() {
   return (
     <header className="hero compact">
-      <h1>Senior Pool</h1>
+      <h2>Senior Pool</h2>
       <p className="lead">
         Setor USDC ke Senior Pool untuk mendanai 80–85% setiap pinjaman UMKM.
         Imbal hasil tetap dan dibayar lebih dulu; koperasi menyerap kerugian

@@ -362,7 +362,7 @@ export function LenderHome({
       ) : null}
       {bagian === "semua" ? (
         <section className="task">
-          <h1>Danai usaha</h1>
+          <h2>Danai usaha</h2>
           <p className="muted">
             Pilih pengajuan, isi nominal yang mau kamu danai, lalu terima
             pembayarannya kembali beserta bunga. Beberapa pendana bisa berbagi

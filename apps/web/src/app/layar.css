@@ -822,3 +822,357 @@
   width: 100%;
   filter: var(--awan-f);
 }
+
+/* ------------------------------------------------------------ borrower screens (round 2) */
+.onb-langkah {
+  display: grid;
+  gap: 10px;
+}
+.onb-langkah .chip {
+  justify-self: start;
+}
+.seg3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.seg3 i {
+  height: 6px;
+  border-radius: 99px;
+  background: var(--garis);
+}
+.seg3 i.on {
+  background: var(--langit);
+}
+
+.ktp-wadah {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  perspective: 900px;
+  padding: 8px 0;
+}
+.ktp {
+  position: relative;
+  width: min(300px, 100%);
+  aspect-ratio: 1.586;
+  border-radius: 18px;
+  background:
+    linear-gradient(
+      115deg,
+      transparent 20%,
+      rgba(255, 255, 255, 0.35) var(--kilau, 50%),
+      transparent 80%
+    ),
+    linear-gradient(140deg, var(--l1), var(--l3));
+  box-shadow: var(--b2);
+  color: #fff;
+  transition: transform 0.25s ease-out;
+  transform-style: preserve-3d;
+}
+.ktp-judul {
+  position: absolute;
+  left: 18px;
+  top: 14px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+.ktp-foto {
+  position: absolute;
+  right: 18px;
+  top: 40px;
+  width: 64px;
+  height: 78px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.22);
+  display: grid;
+  place-items: center;
+}
+.ktp-garis {
+  position: absolute;
+  left: 18px;
+  height: 8px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.45);
+}
+.ktp-garis.g1 {
+  top: 48px;
+  width: 46%;
+}
+.ktp-garis.g2 {
+  top: 66px;
+  width: 36%;
+}
+.ktp-garis.g3 {
+  top: 84px;
+  width: 40%;
+}
+
+.mulai .prog {
+  margin: 12px 0;
+}
+.mulai-daftar {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.dibaca > div {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  padding: 14px;
+  border-radius: 18px;
+  background: var(--kartu);
+  box-shadow: inset 0 0 0 1.5px var(--garis);
+}
+.dibaca-ya {
+  background: var(--rumput-muda) !important;
+}
+.bank-off {
+  opacity: 0.6;
+}
+.bank-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+.rincian {
+  margin: 12px 0 0;
+  display: grid;
+  gap: 10px;
+}
+.rincian > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+.rincian dt {
+  color: var(--redup);
+}
+.rincian dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.rincian .total {
+  padding-top: 10px;
+  border-top: 1.5px dashed var(--garis);
+}
+.rincian .total dt {
+  color: inherit;
+  font-weight: 800;
+}
+.rincian .total dd {
+  font-size: 18px;
+  font-weight: 800;
+}
+.rincian-catatan {
+  display: block;
+  font-weight: 500;
+}
+.inv .rincian dt,
+.inv .redup {
+  color: inherit;
+  opacity: 0.75;
+}
+.inv .rincian .total {
+  border-color: rgba(255, 255, 255, 0.3);
+}
+.tanya-kecil {
+  width: 24px;
+  height: 24px;
+  vertical-align: middle;
+}
+.tanya-isi {
+  display: block;
+  margin-top: 4px;
+  font-weight: 500;
+}
+.struk-angka,
+.tagihan-angka,
+.perkiraan-angka {
+  margin: 4px 0;
+  font-size: clamp(30px, 8vw, 40px);
+  font-weight: 800;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.jadwal-pendek {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
+
+.pilih-jenis {
+  display: grid;
+  gap: 18px;
+}
+@media (min-width: 720px) {
+  .pilih-jenis {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+.berkas .jenis-isi {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  height: 100%;
+}
+.berkas .jenis-isi > * {
+  margin: 0;
+}
+.jenis-ilus {
+  width: 88px;
+  height: auto;
+}
+.chip-baris {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.perkiraan p {
+  margin: 0;
+}
+.perkiraan-catatan {
+  opacity: 0.8;
+}
+
+.kumpul-angka {
+  margin: 6px 0 10px;
+}
+.kumpul-angka .n {
+  font-size: 26px;
+  font-weight: 800;
+}
+.hari-kumpul {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+}
+.hari-kumpul li {
+  text-align: center;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 6px 0;
+  border-radius: 10px;
+  background: var(--krem);
+  color: var(--redup);
+}
+.hari-kumpul li.on {
+  background: var(--langit-muda);
+  color: var(--langit-teks);
+}
+.linimasa {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.upnext .linimasa {
+  margin-top: 8px;
+}
+.tautan-pembeli {
+  display: grid;
+  gap: 10px;
+}
+.tautan-pembeli .address {
+  margin: 0;
+  word-break: break-all;
+  font-weight: 700;
+}
+
+.tagihan.telat {
+  background: var(--telat-muda);
+  box-shadow: inset 0 0 0 2px var(--telat);
+}
+.tagihan p {
+  margin: 0;
+}
+.tumpuk-wadah .tumpuk {
+  margin-top: 12px;
+}
+.tumpuk-kartu {
+  display: grid;
+  align-content: space-between;
+  color: #fff;
+  background: linear-gradient(140deg, var(--l1), var(--l3));
+  box-shadow: var(--b1);
+}
+.tumpuk-kartu.warna-1 {
+  background: linear-gradient(140deg, var(--daisy-tua), var(--daisy));
+}
+.tumpuk-kartu.warna-2 {
+  background: linear-gradient(140deg, #2d5713, var(--rumput));
+}
+.tumpuk-kartu:disabled {
+  cursor: default;
+}
+.tumpuk-kartu .n {
+  font-size: 26px;
+  font-weight: 800;
+}
+.rak-map {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  overflow: hidden;
+}
+.rak-map > h3,
+.rak-map > p {
+  justify-self: stretch;
+}
+.akibat {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 6px;
+}
+.bukti .bag {
+  margin-bottom: 4px;
+}
+
+.tg-pratinjau {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+}
+.tg-gelembung {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 18px 18px 18px 4px;
+  background: var(--langit-muda);
+  color: var(--langit-teks);
+  font-size: 14px;
+  font-weight: 600;
+}
+.tg-aturan {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.tg-aturan li {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ktp,
+  .tumpuk-kartu {
+    transition: none;
+  }
+}
+[data-gerak="kurang"] .ktp,
+[data-gerak="kurang"] .tumpuk-kartu {
+  transition: none;
+}
