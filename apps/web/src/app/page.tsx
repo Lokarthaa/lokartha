@@ -1,11 +1,11 @@
 import Link from "next/link";
 import { Ikon } from "@/components/d/ikon";
-import { BouncyAccordion } from "@/components/hantui/bouncy-accordion";
+import { LogoTanda } from "@/components/d/logo";
 import { Amplop } from "@/components/home/amplop";
 import { CaraKerja } from "@/components/home/cara-kerja";
+import { HeroHp } from "@/components/home/hero-hp";
 import { Hitung } from "@/components/home/hitung";
 import { LandingAtas } from "@/components/home/landing-atas";
-import { JENIS } from "@/components/ui/map";
 import {
   AMOUNT,
   DEFAULT_DAYS,
@@ -17,7 +17,7 @@ import {
   WEEKS,
 } from "@/lib/landing";
 import { formatBps, formatHari, formatRupiah } from "@/lib/loan";
-import { PERTANYAAN, persen } from "@/lib/tanya";
+import { persen } from "@/lib/tanya";
 
 export const metadata = {
   title: "Lokartha: pinjaman usaha kecil, cicilan mingguan",
@@ -29,26 +29,69 @@ export const metadata = {
 const CONTOH = heroQuote(3_000_000, 8, new Date().toISOString().slice(0, 10));
 
 const SYARAT = [
-  `Usahamu sudah memakai QRIS minimal ${QRIS_MONTHS} bulan.`,
-  "Punya rekening usaha yang terpisah dari rekening pribadi.",
-  "Lolos cek identitas.",
+  `QRIS dipakai minimal ${QRIS_MONTHS} bulan`,
+  "Rekening usaha terpisah",
+  "Lolos cek identitas",
 ];
 
 const RISIKO: Array<[string, string]> = [
+  ["Biaya pinjam", "Tampil di hitungan, sesuai jumlah dan lama"],
   [
     "Denda telat",
-    `${formatBps(LATE_FEE.perDayBps)} per hari dari cicilan yang telat, paling banyak ${persen(LATE_FEE.capBps)} dari pinjaman.`,
+    `${formatBps(LATE_FEE.perDayBps)} per hari, maks ${persen(LATE_FEE.capBps)} pinjaman`,
   ],
-  ["Akibat telat", "Pengajuan berikutnya ditunda sampai lunas."],
-  [`Lewat ${DEFAULT_DAYS} hari`, "Pinjaman ditandai macet."],
+  ["Kalau telat", "Pengajuan berikutnya ditunda"],
+  [`Lewat ${DEFAULT_DAYS} hari`, "Pinjaman ditandai macet"],
+  ["Bagi pendana", "Uang bisa berkurang"],
+];
+
+const TANYA: Array<[string, string]> = [
   [
-    "Untuk pendana",
-    "Uang bisa berkurang. Tidak ada agunan dan belum ada dana cadangan.",
+    "Lokartha itu apa?",
+    "Tempat usaha kecil meminjam dengan cicilan mingguan, dan pendana ikut mendanai sebagian pinjamannya.",
   ],
   [
-    "Tidak terisi penuh",
-    `Kalau belum penuh dalam ${FUNDING_DAYS} hari, dana dikembalikan tanpa biaya.`,
+    "Kenapa rekening usaha dihubungkan?",
+    "Mutasi dipakai untuk menghitung berapa yang bisa kamu pinjam. Kata sandimu tidak dibaca dan kamu bisa memutus kapan saja.",
   ],
+  [
+    "Bagaimana cara bayar cicilan?",
+    "Lewat halaman bayar, tiap minggu. Pengingat Telegram tersedia kalau kamu mau.",
+  ],
+  [
+    "Apakah pendana bisa rugi?",
+    "Bisa. Tidak ada agunan dan belum ada dana cadangan.",
+  ],
+];
+
+const FITUR = [
+  {
+    href: "#hitung",
+    latar: "var(--langit-muda)",
+    awan: { right: -40, top: 10 },
+    gambar: "/d/ilus-warung.svg",
+    judul: "Pinjaman kebutuhan usaha",
+    isi: "Beli stok atau tambah modal. Batasnya dihitung dari mutasi rekening usaha dan QRIS.",
+    aksi: "Hitung cicilannya",
+  },
+  {
+    href: "/mulai",
+    latar: "var(--daisy-muda)",
+    awan: { left: -40, top: 14 },
+    gambar: "/d/ilus-faktur.svg",
+    judul: "Dari tagihan pembeli",
+    isi: "Fakturmu belum dibayar? Dapat dananya dulu, pembeli yang melunasi saat jatuh tempo.",
+    aksi: "Ajukan dari faktur",
+  },
+  {
+    href: "#pendana",
+    latar: "linear-gradient(160deg,#EEE8FC,#FCE6F2)",
+    awan: { right: -30, top: 6 },
+    gambar: "/d/ilus-patungan.svg",
+    judul: "Danai bersama-sama",
+    isi: `Pendana ikut mendanai sebagian, mulai ${formatRupiah(MIN_CONTRIBUTION)}. Uang kembali tiap cicilan masuk.`,
+    aksi: "Lihat cara mendanai",
+  },
 ];
 
 const panah = (
@@ -57,377 +100,407 @@ const panah = (
   </span>
 );
 
+const logo = (
+  <span className="logo">
+    <span className="logo-kotak">
+      <LogoTanda />
+    </span>
+    Lokartha
+  </span>
+);
+
 export default function Home() {
+  const berikut = CONTOH?.rows[3] ?? CONTOH?.rows[0];
+  const sisa = CONTOH
+    ? CONTOH.rows.slice(3).reduce((n, r) => n + r.principal + r.interest, 0)
+    : 0;
   return (
-    <main id="isi" className="landing halaman">
-      <section className="langit landing-langit" aria-labelledby="judul">
-        <span className="deko-matahari" aria-hidden="true" />
-        <img
-          className="awan"
-          src="/d/awan-1.svg"
-          alt=""
-          style={{ width: 420, left: -180, top: 560 }}
-        />
-        <img
-          className="awan pelan"
-          src="/d/awan-2.svg"
-          alt=""
-          style={{ width: 360, right: -120, top: 120, opacity: 0.95 }}
-        />
-        <img
-          className="awan"
-          src="/d/awan-pink.svg"
-          alt=""
-          style={{ width: 300, left: "38%", bottom: 260, opacity: 0.9 }}
-        />
-        <div className="pesawat" style={{ left: "8%", top: 120, width: 170 }}>
+    <main id="isi" className="landing halaman lp">
+      <section id="atas" className="langit lp-langit" aria-labelledby="judul">
+        <img className="awan lp-awan-1" src="/d/awan-1.svg" alt="" />
+        <img className="awan pelan lp-awan-2" src="/d/awan-2.svg" alt="" />
+        <img className="awan lp-awan-3" src="/d/awan-3.svg" alt="" />
+        <div className="pesawat lp-pesawat-1">
           <img src="/d/pesawat.svg" alt="" />
         </div>
+        <div className="pesawat lp-pesawat-2">
+          <img src="/d/pesawat.svg" alt="" />
+        </div>
+        <img className="ilus lp-bukit" src="/d/bukit.svg" alt="" />
+        <img className="ilus lp-warung" src="/d/ilus-warung.svg" alt="" />
 
-        <div className="wrap landing-wrap">
+        <div className="wrap lp-kepala">
           <LandingAtas />
-          <div className="landing-hero">
-            <div className="landing-hero-teks">
-              <span className="chip c-kaca">
-                <span className="dot" aria-hidden="true" />
-                Pinjaman usaha kecil · cicilan mingguan
-              </span>
-              <h1 id="judul" className="j j1">
-                Modal usaha, dicicil tiap minggu.
-              </h1>
-              <p className="landing-lead">
-                Dihitung dari penjualanmu sendiri. Semua dalam Rupiah, semua
-                kelihatan sebelum kamu setuju.
-              </p>
-              <div className="landing-tombol">
-                <a className="btn btn-krem" href="#hitung">
-                  Hitung pinjamanku
-                  {panah}
-                </a>
-                <Link className="btn btn-kaca" href="/lend">
-                  Aku mau mendanai
-                </Link>
-              </div>
-            </div>
+        </div>
 
-            {CONTOH ? (
-              <div className="hp-contoh" aria-hidden="true">
-                <div className="hp melayang">
-                  <div className="hp-layar">
-                    <div className="hp-langit langit">
-                      <span className="hp-kecil">Cicilan berikutnya</span>
-                      <b className="n">{formatRupiah(CONTOH.weekly)}</b>
-                      <span className="hp-kecil">
-                        {formatHari(
-                          CONTOH.rows[3]?.dueDate ??
-                            CONTOH.rows[0]?.dueDate ??
-                            "",
-                        )}
-                      </span>
-                    </div>
-                    <div className="hp-isi">
-                      <div className="seg8">
-                        {CONTOH.rows.map((row) => (
-                          <i
-                            key={row.seq}
-                            className={
-                              row.seq <= 3 ? "l" : row.seq === 4 ? "n" : ""
-                            }
-                          />
-                        ))}
-                      </div>
-                      {CONTOH.rows.slice(2, 6).map((row) => (
-                        <div
-                          key={row.seq}
-                          className={
-                            row.seq <= 3
-                              ? "slot lunas"
-                              : row.seq === 4
-                                ? "slot ini"
-                                : "slot"
-                          }
-                        >
-                          <span className="bul">
-                            {row.seq <= 3 ? <Ikon nama="centang" /> : row.seq}
-                          </span>
-                          <span className="t">
-                            <b>Cicilan {row.seq}</b>
-                            <span>{formatHari(row.dueDate)}</span>
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-                <div className="apung apung-1 kartu melayang">
-                  <span className="ico r">
-                    <Ikon nama="centang" />
-                  </span>
-                  <b>Cicilan 3 lunas</b>
-                </div>
-                <div className="apung apung-2 kartu melayang">
-                  <span className="ico d">
-                    <Ikon nama="dokumen" />
-                  </span>
-                  <b>Faktur dibenarkan pembeli</b>
-                </div>
-                <div className="apung apung-3 kartu melayang">
-                  <span className="kk redup">Kalau telat 1 hari</span>
-                  <b>+{formatRupiah(CONTOH.feePerDay)}</b>
-                </div>
-                <div className="apung apung-4 kartu melayang">
-                  <span className="kk redup">Danai mulai</span>
-                  <b>{formatRupiah(MIN_CONTRIBUTION)}</b>
-                </div>
-              </div>
-            ) : null}
+        <div className="wrap lp-hero">
+          <span className="chip c-kaca lp-chip">
+            <span className="dot" aria-hidden="true" />
+            <span className="lp-chip-panjang">
+              Pinjaman usaha kecil · cicilan mingguan
+            </span>
+            <span className="lp-chip-pendek">Pinjaman usaha kecil</span>
+          </span>
+          <h1 id="judul" className="j j1">
+            Modal usaha, dicicil tiap minggu.
+          </h1>
+          <p className="lp-lead">
+            Dihitung dari penjualanmu sendiri. Semua dalam Rupiah, semua
+            kelihatan sebelum kamu setuju.
+          </p>
+          <div className="lp-tombol">
+            <a className="btn btn-krem lp-tombol-utama" href="#hitung">
+              Hitung pinjamanku
+              {panah}
+            </a>
+            <a className="btn btn-kaca" href="#pendana">
+              Aku mau mendanai
+            </a>
           </div>
         </div>
-        <img className="bukit ilus" src="/d/bukit.svg" alt="" />
-      </section>
 
-      <p className="wrap landing-catatan kk redup">
+        {CONTOH && berikut ? (
+          <HeroHp
+            cicilan={formatRupiah(CONTOH.weekly)}
+            tanggal={formatHari(berikut.dueDate)}
+            sisa={formatRupiah(sisa)}
+          >
+            <div className="melayang kartu lp-apung lp-apung-1">
+              <span className="lp-apung-centang">
+                <Ikon nama="centang" />
+              </span>
+              <div>
+                <b className="lp-k">Cicilan 3 lunas</b>
+                <p className="kk redup lp-lebar">Dibayar tepat waktu</p>
+              </div>
+            </div>
+            <div className="melayang lp-apung lp-apung-2 lp-lebar">
+              <p className="kk">Kalau telat 3 hari</p>
+              <p className="n">+{formatRupiah(CONTOH.feePerDay * 3)}</p>
+              <p className="kk">denda, maks {persen(LATE_FEE.capBps)}</p>
+            </div>
+            <div className="melayang kartu lp-apung lp-apung-3 lp-lebar">
+              <p className="kk redup">Porsimu</p>
+              <p className="n">{formatRupiah(500_000)}</p>
+              <div className="prog">
+                <i style={{ width: "60%" }} />
+              </div>
+              <p className="kk redup">Terkumpul 60% · sisa 3 hari</p>
+            </div>
+            <div className="melayang lp-apung lp-apung-4">
+              <p className="b">Faktur dikonfirmasi pembeli</p>
+              <p className="kk lp-lebar">
+                INV-0412 · {formatRupiah(5_000_000)}
+              </p>
+            </div>
+          </HeroHp>
+        ) : null}
+        <img className="awan lp-awan-pink" src="/d/awan-pink.svg" alt="" />
+        <img className="awan pelan lp-awan-bawah" src="/d/awan-1.svg" alt="" />
+      </section>
+      <p className="kk redup lp-catatan">
         Tampilan di atas contoh. Angka sebenarnya dihitung dari data usahamu.
       </p>
 
       <section
-        className="wrap bagian"
-        id="pinjaman"
+        id="fitur"
+        className="wrap lp-fitur"
         aria-labelledby="judul-fitur"
       >
-        <span className="chip c-l">Yang bisa kamu lakukan</span>
-        <h2 id="judul-fitur" className="j j2">
-          Satu tempat untuk usaha kecil dan pendananya.
-        </h2>
-        <ul className="fitur">
-          <li className="kartu fitur-kartu fitur-langit">
-            <img className="ilus" src="/d/ilus-warung.svg" alt="" />
-            <span className="chip c-p">{JENIS.langit}</span>
-            <h3 className="j j3">Pinjaman kebutuhan usaha</h3>
-            <p className="redup">
-              Pinjam {formatRupiah(AMOUNT.min)} sampai{" "}
-              {formatRupiah(AMOUNT.max)}, sesuai penjualan usahamu. Dicicil{" "}
-              {WEEKS.min} sampai {WEEKS.max} minggu.
-            </p>
-            <a className="btn btn-putih btn-k" href="#hitung">
-              Hitung cicilannya
-            </a>
-          </li>
-          <li className="kartu fitur-kartu fitur-daisy">
-            <img className="ilus" src="/d/ilus-faktur.svg" alt="" />
-            <span className="chip c-p">{JENIS.daisy}</span>
-            <h3 className="j j3">Dari tagihan pembeli</h3>
-            <p className="redup">
-              Tagihanmu ke pembeli belum dibayar? Dapat dananya dulu, pembeli
-              yang melunasi saat jatuh tempo.
-            </p>
-            <Link className="btn btn-putih btn-k" href="/mulai">
-              Ajukan dari faktur
-            </Link>
-          </li>
-          <li className="kartu fitur-kartu fitur-lila">
-            <img className="ilus" src="/d/ilus-patungan.svg" alt="" />
-            <span className="chip c-p">Patungan</span>
-            <h3 className="j j3">Danai bersama-sama</h3>
-            <p className="redup">
-              Satu pinjaman didanai beberapa orang. Mulai{" "}
-              {formatRupiah(MIN_CONTRIBUTION)}.
-            </p>
-            <a className="btn btn-putih btn-k" href="#pendana">
-              Lihat cara mendanai
-            </a>
-          </li>
-        </ul>
-      </section>
-
-      <section className="wrap bagian bagian-dua" aria-labelledby="judul-map">
-        <div>
-          <span className="chip c-d">Cara Lokartha menyimpan cicilanmu</span>
-          <h2 id="judul-map" className="j j2">
-            Satu pinjaman, satu map. Satu cicilan, satu sekat.
+        <div className="lp-fitur-judul">
+          <span className="chip c-l">Yang bisa kamu lakukan</span>
+          <h2 id="judul-fitur" className="j j2">
+            Satu tempat untuk usaha kecil dan pendananya.
           </h2>
-          <p className="redup">
-            Sekat hijau sudah lunas, yang bergaris biru berikutnya, merah
-            berarti telat. Coba bayar atau lewatkan satu cicilan.
-          </p>
         </div>
-        <Amplop />
+        <div className="lp-fitur-daftar">
+          {FITUR.map((f) => (
+            <a key={f.judul} href={f.href} className="kartu fitur">
+              <span className="fitur-gambar" style={{ background: f.latar }}>
+                <img
+                  src="/d/awan-3.svg"
+                  alt=""
+                  className="fitur-awan"
+                  style={f.awan}
+                />
+                <img className="ilus fitur-ilus" src={f.gambar} alt="" />
+              </span>
+              <span className="fitur-teks">
+                <b className="j j4">{f.judul}</b>
+                <span className="redup">{f.isi}</span>
+                <span className="b fitur-aksi">
+                  {f.aksi} <Ikon nama="kanan" />
+                </span>
+              </span>
+            </a>
+          ))}
+        </div>
       </section>
 
       <section
-        className="meja-bagian"
+        id="map"
+        className="wrap lp-map-bagian"
+        aria-labelledby="judul-map"
+      >
+        <div className="berbutir lp-map-panel">
+          <img className="awan pelan lp-map-awan" src="/d/awan-2.svg" alt="" />
+          <Amplop>
+            <span className="chip c-p">Cara Lokartha menyimpan cicilanmu</span>
+            <h2 id="judul-map" className="j j2">
+              Satu pinjaman, satu map. Satu cicilan, satu sekat.
+            </h2>
+            <p className="redup lp-map-lead">
+              Seperti map amplop di meja kasir. Tiap kali kamu bayar, slip masuk
+              ke sekatnya dan tabnya jadi hijau. Coba sendiri.
+            </p>
+          </Amplop>
+        </div>
+      </section>
+
+      <section
         id="hitung"
+        className="lp-hitung-bagian"
         aria-labelledby="judul-hitung"
       >
-        <div className="wrap bagian">
-          <span className="chip c-r">Tanpa daftar dulu</span>
-          <h2 id="judul-hitung" className="j j2">
-            Hitung dulu, baru putuskan.
-          </h2>
+        <div className="wrap lp-hitung-wrap">
+          <div className="lp-hitung-kiri">
+            <span className="chip c-p">Tanpa daftar dulu</span>
+            <h2 id="judul-hitung" className="j j2">
+              Hitung dulu, baru putuskan.
+            </h2>
+            <p className="redup lp-hitung-lead">
+              Ketik jumlahnya dan pilih lama cicilan. Tanggal bayar, total, dan
+              denda langsung tampil.
+            </p>
+            <div className="kartu p lp-hitung-fakta">
+              <div className="bar">
+                <span>Pinjaman</span>
+                <span>
+                  {formatRupiah(AMOUNT.min)} – {formatRupiah(AMOUNT.max)}
+                </span>
+              </div>
+              <div className="bar">
+                <span>Cicilan</span>
+                <span>
+                  {WEEKS.min}–{WEEKS.max} minggu
+                </span>
+              </div>
+              <div className="bar">
+                <span>Bayar lewat</span>
+                <span>QRIS atau virtual account</span>
+              </div>
+            </div>
+          </div>
           <Hitung />
         </div>
       </section>
 
-      <section className="wrap bagian" aria-labelledby="judul-aturan">
-        <h2 id="judul-aturan" className="j j2">
-          Aturannya jelas dari awal.
-        </h2>
-        <dl className="aturan">
-          <div className="kartu p">
-            <dt className="kk redup">Lama cicilan</dt>
-            <dd className="n j3">
-              {WEEKS.min}–{WEEKS.max} minggu
-            </dd>
+      <section className="wrap lp-aturan" aria-labelledby="judul-aturan">
+        <div className="lp-aturan-atas">
+          <h2 id="judul-aturan" className="j j2">
+            Aturannya jelas dari awal.
+          </h2>
+          <p className="redup">
+            Angka-angka ini berlaku untuk semua pinjaman, tertulis sebelum kamu
+            setuju.
+          </p>
+        </div>
+        <div className="lp-tile-daftar">
+          <div className="tile lp-tile-biru">
+            <img className="awan lp-tile-awan-a" src="/d/awan-2.svg" alt="" />
+            <p className="b lp-tile-label">Lama cicilan</p>
+            <div className="lp-tile-isi">
+              <p className="n">
+                {WEEKS.min}–{WEEKS.max}
+              </p>
+              <p>minggu, bayar tiap minggu.</p>
+            </div>
           </div>
-          <div className="kartu p">
-            <dt className="kk redup">Mulai mendanai</dt>
-            <dd className="n j3">{formatRupiah(MIN_CONTRIBUTION)}</dd>
+          <div className="tile lp-tile-krem">
+            <p className="b redup">Mulai mendanai dari</p>
+            <div>
+              <p className="n">Rp{MIN_CONTRIBUTION / 1000}rb</p>
+              <p className="redup">
+                Satu pinjaman didanai beberapa pendana bersama.
+              </p>
+            </div>
           </div>
-          <div className="kartu p">
-            <dt className="kk redup">Kumpulkan dana</dt>
-            <dd className="n j3">{FUNDING_DAYS} hari</dd>
+          <div className="tile senja langit lp-tile-senja">
+            <img className="awan lp-tile-awan-b" src="/d/awan-3.svg" alt="" />
+            <p className="b lp-tile-label">Waktu mengumpulkan dana</p>
+            <div className="lp-tile-isi">
+              <p className="n">{FUNDING_DAYS} hari</p>
+              <p>Tidak penuh? Uang pendana kembali otomatis.</p>
+            </div>
           </div>
-          <div className="kartu p">
-            <dt className="kk redup">Denda telat per hari</dt>
-            <dd className="n j3">{formatBps(LATE_FEE.perDayBps)}</dd>
-            <dd className="kk redup">
-              paling banyak {persen(LATE_FEE.capBps)}
-            </dd>
+          <div className="tile lp-tile-gelap">
+            <p className="b lp-tile-label">Denda telat</p>
+            <div>
+              <p className="n">{formatBps(LATE_FEE.perDayBps)}</p>
+              <p>per hari, maksimal {persen(LATE_FEE.capBps)} dari pinjaman.</p>
+            </div>
           </div>
-        </dl>
-        <div className="siapa">
-          <h3 className="j j3">Siapa yang bisa mengajukan?</h3>
-          <ul>
-            {SYARAT.map((item) => (
-              <li key={item}>
+        </div>
+        <div className="lp-siapa">
+          <div className="lp-siapa-teks">
+            <h3 className="j j3">Siapa yang bisa mengajukan?</h3>
+            <p>Kalau belum memenuhi, kami beri tahu apa yang kurang.</p>
+          </div>
+          <ol className="lp-siapa-daftar">
+            {SYARAT.map((item, i) => (
+              <li key={item} className="kartu">
                 <span className="bul" aria-hidden="true">
-                  <Ikon nama="centang" />
+                  {i + 1}
                 </span>
                 {item}
               </li>
             ))}
-          </ul>
+          </ol>
         </div>
       </section>
 
-      <section className="wrap bagian" aria-labelledby="judul-cara">
-        <span className="chip c-l">Cara kerjanya</span>
-        <h2 id="judul-cara" className="j j2">
-          Dari masuk sampai lunas.
-        </h2>
+      <section id="cara" className="wrap lp-cara" aria-labelledby="judul-cara">
         <CaraKerja />
       </section>
 
       <section
-        className="langit senja pendana-bagian"
         id="pendana"
+        className="wrap lp-pendana"
         aria-labelledby="judul-pendana"
       >
-        <img
-          className="awan"
-          src="/d/awan-pink.svg"
-          alt=""
-          style={{ width: 340, right: -120, top: 40 }}
-        />
-        <div className="wrap pendana-isi">
-          <div className="kartu p pendana-kartu">
-            <span className="chip c-d">Untuk pendana</span>
-            <h2 id="judul-pendana" className="j j2">
-              Danai usaha kecil, sebagian-sebagian.
-            </h2>
-            <p className="redup">
-              Kamu danai bersama pendana lain. Uang kembali tiap cicilan masuk,
-              dalam Rupiah.
-            </p>
-            <p className="catatan-risiko">
+        <div className="langit senja lp-pendana-panel">
+          <img className="awan lp-pendana-awan-1" src="/d/awan-1.svg" alt="" />
+          <img
+            className="awan pelan lp-pendana-awan-2"
+            src="/d/awan-3.svg"
+            alt=""
+          />
+          <div className="lp-pendana-kiri">
+            <div className="kartu lp-pendana-kartu">
+              <span className="chip c-d">Untuk pendana</span>
+              <h2 id="judul-pendana" className="j j2">
+                Danai usaha kecil, sebagian-sebagian.
+              </h2>
+              <p className="lp-pendana-lead">
+                Kamu mendanai bersama pendana lain. Uang kembali ke saldo setiap
+                cicilan masuk.
+              </p>
+              <div>
+                <Link className="btn btn-pink lp-tombol-utama" href="/lend">
+                  Daftar sebagai pendana
+                  <span className="panah p" aria-hidden="true">
+                    <Ikon nama="serong" />
+                  </span>
+                </Link>
+              </div>
+            </div>
+            <p className="catatan-risiko lp-risiko">
               <Ikon nama="awas" />
               <span>
                 Uangmu bisa berkurang. Tidak ada agunan dan belum ada dana
                 cadangan. Kalau pinjaman macet, kerugian dibagi sesuai porsimu.
               </span>
             </p>
-            <Link className="btn btn-pink" href="/lend">
-              Daftar sebagai pendana
-              {panah}
-            </Link>
           </div>
-          <div className="koin-wadah" aria-hidden="true">
-            <div className="koin-tumpuk">
-              {[0, 1, 2, 3, 4].map((i) => (
-                <span
-                  key={i}
-                  className="koin"
-                  style={{ bottom: i * 22, animationDelay: `${i * 0.12}s` }}
-                />
-              ))}
+          <div className="lp-pendana-kanan" aria-hidden="true">
+            <div className="lp-koin">
+              <div className="koin-tumpuk">
+                {[0, 1, 2, 3, 4, 5].map((i) => (
+                  <span
+                    key={i}
+                    className="koin"
+                    style={{
+                      bottom: i * 13,
+                      animation: `koinJatuh .8s cubic-bezier(.3,1.35,.5,1) ${(i * 0.12).toFixed(2)}s both`,
+                    }}
+                  />
+                ))}
+              </div>
+              <img className="ilus" src="/d/ilus-patungan.svg" alt="" />
             </div>
-            <span className="chip c-p koin-label koin-label-1">
+            <div className="melayang lp-gelembung lp-gelembung-1">
               Mulai {formatRupiah(MIN_CONTRIBUTION)}
-            </span>
-            <span className="chip c-p koin-label koin-label-2">
-              Kembali tiap cicilan
-            </span>
+            </div>
+            <div className="melayang lp-gelembung lp-gelembung-2">
+              <span className="lp-meja-saja">
+                Dana {FUNDING_DAYS} hari, semua atau tidak sama sekali
+              </span>
+              <span className="lp-hp-saja">Kumpul {FUNDING_DAYS} hari</span>
+            </div>
+            <div className="melayang lp-gelembung lp-gelembung-3">
+              Uang kembali tiap cicilan
+            </div>
           </div>
         </div>
       </section>
 
       <section
-        className="wrap bagian bagian-dua"
         id="risiko"
+        className="wrap lp-risiko-bagian"
         aria-labelledby="judul-risiko"
       >
         <div>
-          <span className="chip c-t">Risiko dan biaya</span>
           <h2 id="judul-risiko" className="j j2">
-            Yang perlu kamu tahu sebelum setuju.
+            Risiko dan biaya
           </h2>
-          <ul className="risiko-daftar">
+          <div className="kartu lp-risiko-kartu">
             {RISIKO.map(([judul, isi]) => (
-              <li key={judul} className="bar">
+              <div key={judul} className="bar">
                 <span>{judul}</span>
                 <span>{isi}</span>
-              </li>
+              </div>
             ))}
-          </ul>
-        </div>
-        <div>
-          <h3 className="j j3 faq-judul">Pertanyaan umum</h3>
-          <BouncyAccordion
-            items={PERTANYAAN.slice(0, 7).map((item) => ({
-              id: item.id,
-              title: item.tanya,
-              content: <p>{item.jawab}</p>,
-            }))}
-          />
-        </div>
-      </section>
-
-      <section className="wrap bagian">
-        <div className="langit penutup">
-          <img
-            className="awan"
-            src="/d/awan-1.svg"
-            alt=""
-            style={{ width: 300, right: -80, bottom: -60 }}
-          />
-          <h2 className="j j2">Hitung dulu cicilanmu, baru putuskan.</h2>
-          <div className="landing-tombol">
-            <Link className="btn btn-krem" href="/mulai">
-              Cek apakah usahamu bisa
-              {panah}
-            </Link>
           </div>
         </div>
+        <div>
+          <h2 className="j j2 lp-faq-judul">Pertanyaan umum</h2>
+          {TANYA.map(([tanya, jawab], i) => (
+            <details key={tanya} className="tanya-j" open={i === 0}>
+              <summary>{tanya}</summary>
+              <p>{jawab}</p>
+            </details>
+          ))}
+          <p className="lp-faq-lagi">
+            <Link className="fl" href="/bantuan">
+              Pertanyaan lain di Bantuan
+            </Link>
+          </p>
+        </div>
       </section>
 
-      <footer className="wrap landing-kaki">
-        <p className="b">Lokartha</p>
-        <p className="k redup">Pinjaman usaha kecil dengan cicilan mingguan.</p>
+      <section className="langit lp-penutup">
+        <img className="awan lp-penutup-pink" src="/d/awan-pink.svg" alt="" />
+        <img
+          className="awan pelan lp-penutup-awan"
+          src="/d/awan-1.svg"
+          alt=""
+        />
+        <div className="pesawat lp-penutup-pesawat">
+          <img src="/d/pesawat.svg" alt="" />
+        </div>
+        <div className="lp-penutup-isi">
+          <h2 className="j j2">Cek dulu berapa yang bisa kamu pinjam.</h2>
+          <Link className="btn btn-krem lp-tombol-utama" href="/mulai">
+            Cek apakah usahamu bisa
+            {panah}
+          </Link>
+        </div>
+      </section>
+      <footer className="wrap lp-kaki">
+        {logo}
         <nav aria-label="Tautan bawah">
-          <Link href="/bantuan">Bantuan</Link>
-          <a href="#risiko">Risiko</a>
-          <a href="#hitung">Hitung</a>
-          <Link href="/mulai">Masuk</Link>
+          <Link className="fl" href="/bantuan">
+            Bantuan
+          </Link>
+          <Link className="fl" href="/bantuan">
+            Syarat
+          </Link>
+          <Link className="fl" href="/bantuan">
+            Privasi
+          </Link>
+          <a className="fl" href="#risiko">
+            Risiko
+          </a>
         </nav>
       </footer>
     </main>

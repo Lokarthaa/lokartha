@@ -14,6 +14,6 @@ describe("landing page", () => {
 
   it("offers both ways to get funding", () => {
     expect(text).toMatch(/Pinjaman/);
-    expect(text).toMatch(/Tagihan/);
+    expect(text).toMatch(/tagihan/i);
   });
 });

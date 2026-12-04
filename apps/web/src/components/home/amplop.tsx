@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Ikon } from "@/components/d/ikon";
 import { LegendaMap, Map3D } from "@/components/d/map-3d";
 import { useToast } from "@/components/d/toast";
@@ -17,7 +17,7 @@ const awal = (n: number): Keadaan[] =>
  * The folder explainer on the landing page: pay or miss the next installment
  * to see what changes. An illustration: nothing is saved.
  */
-export function Amplop() {
+export function Amplop({ children }: { children?: ReactNode }) {
   const quote = heroQuote(
     CONTOH.jumlah,
     CONTOH.minggu,
@@ -52,53 +52,63 @@ export function Amplop() {
 
   if (rows.length === 0) return null;
   return (
-    <div className="amplop">
-      <Map3D
-        judul="Modal usaha"
-        pilih={pilih}
-        onPilih={setPilih}
-        jatuh={jatuh}
-        slip={{ jumlah: quote?.weekly ?? 0 }}
-        rows={rows.map((row, i) => {
-          const k = keadaan[i] ?? "belum";
-          return {
-            seq: row.seq,
-            tanggal: formatHari(row.dueDate),
-            jumlah: row.principal + row.interest,
-            keadaan: k === "belum" && i === berikut ? "ini" : k,
-          };
-        })}
-      />
-      <LegendaMap />
-      <div className="amp-tombol">
-        {berikut >= 0 ? (
-          <>
-            <button type="button" className="btn btn-k" onClick={bayar}>
-              <Ikon nama="centang" />
-              Bayar cicilan {berikut + 1}
-            </button>
-            {telat ? null : (
-              <button
-                type="button"
-                className="btn btn-garis btn-k"
-                onClick={lewat}
-              >
-                Kalau telat?
-              </button>
-            )}
-          </>
-        ) : (
-          <p className="chip c-r">Semua lunas</p>
-        )}
-        <button type="button" className="btn btn-garis btn-k" onClick={ulang}>
-          <Ikon nama="ulang" />
-          Ulang
-        </button>
+    <>
+      <div className="lp-map-teks">
+        {children}
+        <LegendaMap />
       </div>
-      <p className="kk redup amp-catatan">
-        Contoh pinjaman {formatRupiah(CONTOH.jumlah)}, {CONTOH.minggu} minggu.
-        Geser mapnya untuk memutar, ketuk nomor untuk melihat sekat.
-      </p>
-    </div>
+      <div className="lp-map-3d">
+        <Map3D
+          judul="Modal usaha"
+          pilih={pilih}
+          onPilih={setPilih}
+          jatuh={jatuh}
+          slip={{ jumlah: quote?.weekly ?? 0 }}
+          rows={rows.map((row, i) => {
+            const k = keadaan[i] ?? "belum";
+            return {
+              seq: row.seq,
+              tanggal: formatHari(row.dueDate),
+              jumlah: row.principal + row.interest,
+              keadaan: k === "belum" && i === berikut ? "ini" : k,
+            };
+          })}
+        />
+      </div>
+      <div className="lp-map-aksi">
+        <div className="amp-tombol">
+          {berikut >= 0 ? (
+            <button type="button" className="btn lp-bayar" onClick={bayar}>
+              Bayar sekat {berikut + 1}
+            </button>
+          ) : (
+            <span className="chip c-r lp-lunas">
+              <Ikon nama="centang" /> Semua lunas
+            </span>
+          )}
+          <button
+            type="button"
+            className="btn btn-garis"
+            onClick={lewat}
+            disabled={berikut < 0 || telat}
+          >
+            Kalau telat?
+          </button>
+          <button
+            type="button"
+            className="btn btn-garis"
+            onClick={ulang}
+            aria-label="Ulang dari awal"
+          >
+            <Ikon nama="ulang" />
+            <span className="lp-hp-saja">Ulangi</span>
+          </button>
+        </div>
+        <p className="kk redup">
+          Contoh pinjaman {formatRupiah(CONTOH.jumlah)}, {CONTOH.minggu} minggu.
+          Geser mapnya untuk memutar. Ketuk tab angka untuk membuka sekat.
+        </p>
+      </div>
+    </>
   );
 }

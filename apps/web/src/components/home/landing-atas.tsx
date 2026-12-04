@@ -8,7 +8,8 @@ import { TombolTema } from "@/components/d/tema";
 import { BottomSheet } from "@/components/hantui/bottom-sheet";
 
 const TAUTAN = [
-  { href: "#pinjaman", label: "Pinjaman" },
+  { href: "#atas", label: "Beranda" },
+  { href: "#fitur", label: "Pinjaman" },
   { href: "#hitung", label: "Hitung" },
   { href: "#pendana", label: "Pendana" },
   { href: "#risiko", label: "Risiko" },
@@ -18,11 +19,16 @@ const TAUTAN = [
 export function LandingAtas() {
   const [buka, setBuka] = useState(false);
   return (
-    <header className="landing-atas">
+    <header className="landing-atas lp-atas">
       <Logo besar />
       <nav className="landing-nav" aria-label="Bagian halaman">
-        {TAUTAN.map((tautan) => (
-          <a key={tautan.href} href={tautan.href}>
+        {TAUTAN.map((tautan, i) => (
+          <a
+            key={tautan.href}
+            className={i === 0 ? "navl on" : "navl"}
+            href={tautan.href}
+            aria-current={i === 0 ? "location" : undefined}
+          >
             {tautan.label}
           </a>
         ))}

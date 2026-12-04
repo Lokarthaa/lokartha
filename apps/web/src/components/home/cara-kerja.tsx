@@ -1,64 +1,66 @@
 "use client";
 
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useState } from "react";
-import { SegmentedControl } from "@/components/hantui/segmented-control";
 import { MIN_CONTRIBUTION } from "@/lib/landing";
 import { formatRupiah } from "@/lib/loan";
 
 const LANGKAH = {
   usaha: [
-    "Masuk dengan Google, email, atau nomor HP.",
-    "Cek identitas.",
-    "Hubungkan rekening usahamu.",
-    "Lihat tawaran. Setuju kalau cocok.",
-    "Dana cair ke rekeningmu dalam Rupiah.",
-    "Cicil tiap minggu lewat QRIS atau virtual account.",
+    "Masuk dengan Google, email, atau nomor HP",
+    "Cek identitas",
+    "Hubungkan rekening usaha",
+    "Lihat tawaran, setuju kalau cocok",
+    "Dana cair ke saldomu",
+    "Cicil tiap minggu",
   ],
   pendana: [
-    "Masuk dan cek identitas.",
-    "Isi saldo.",
-    `Pilih pengajuan, danai sebagian mulai ${formatRupiah(MIN_CONTRIBUTION)}.`,
-    "Terima uang kembali tiap cicilan masuk.",
+    "Masuk dan cek identitas",
+    "Isi saldo lewat halaman bayar",
+    `Pilih pengajuan, danai mulai ${formatRupiah(MIN_CONTRIBUTION)}`,
+    "Uang kembali tiap cicilan masuk",
   ],
 } as const;
 
 type Untuk = keyof typeof LANGKAH;
 
-/** Two numbered ways through the product, switched with the design's pill. */
+/** "Cara kerjanya": the title, a pill switch and numbered cards (design Main). */
 export function CaraKerja() {
   const [untuk, setUntuk] = useState<Untuk>("usaha");
-  const reduceMotion = useReducedMotion();
   return (
-    <div className="cara-kerja">
-      <SegmentedControl<Untuk>
-        label="Cara kerja untuk"
-        value={untuk}
-        onValueChange={setUntuk}
-        options={[
-          { value: "usaha", label: "Untuk usaha" },
-          { value: "pendana", label: "Untuk pendana" },
-        ]}
-      />
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.ol
-          key={untuk}
-          className="langkah"
-          initial={reduceMotion ? false : { opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
-          transition={{ duration: reduceMotion ? 0 : 0.22 }}
-        >
-          {LANGKAH[untuk].map((step, index) => (
-            <li key={step} className="kartu">
-              <span className="langkah-no" aria-hidden="true">
-                {index + 1}
-              </span>
-              {step}
-            </li>
+    <>
+      <div className="lp-cara-atas">
+        <h2 id="judul-cara" className="j j2">
+          Cara kerjanya
+        </h2>
+        <div className="pil lp-cara-pil">
+          {(
+            [
+              ["usaha", "Untuk usaha"],
+              ["pendana", "Untuk pendana"],
+            ] as const
+          ).map(([kunci, kata]) => (
+            <button
+              key={kunci}
+              type="button"
+              className={untuk === kunci ? "on" : undefined}
+              aria-pressed={untuk === kunci}
+              onClick={() => setUntuk(kunci)}
+            >
+              {kata}
+            </button>
           ))}
-        </motion.ol>
-      </AnimatePresence>
-    </div>
+        </div>
+      </div>
+      <ol className={`lp-langkah ${untuk}`} aria-live="polite">
+        {LANGKAH[untuk].map((step, index) => (
+          <li key={step} className="kartu">
+            <span className="bul" aria-hidden="true">
+              {index + 1}
+            </span>
+            <p className="b">{step}</p>
+          </li>
+        ))}
+      </ol>
+    </>
   );
 }

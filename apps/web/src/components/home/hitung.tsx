@@ -1,8 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { Ikon } from "@/components/d/ikon";
+import { type CSSProperties, useState } from "react";
 import { NumberTicker } from "@/components/hantui/number-ticker";
 import {
   AMOUNT,
@@ -18,7 +17,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 const titik = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 0 });
 const MULAI = 5_000_000;
 /** Rows shown before "and n more". */
-const BARIS = 4;
+const BARIS = 5;
 
 /**
  * "Hitung dulu, baru putuskan": the visitor sets an amount and a length and
@@ -32,22 +31,17 @@ export function Hitung() {
   const amount = Number(amountText) || 0;
   const inRange = amountInRange(amount);
   const quote = heroQuote(amount, weeks, today());
-  const persenGeser = `${Math.round(
-    ((Math.min(Math.max(amount, AMOUNT.min), AMOUNT.max) - AMOUNT.min) /
-      (AMOUNT.max - AMOUNT.min)) *
-      100,
-  )}%`;
 
   return (
-    <div className="hitung">
-      <div className="kartu p hitung-masuk">
-        <label className="lbl" htmlFor="hitung-jumlah">
-          Kamu butuh berapa?
-        </label>
-        <div className="inp hitung-rp">
-          <span aria-hidden="true">Rp</span>
+    <div className="lp-hitung">
+      <div className="kartu lp-hitung-kartu">
+        <div>
+          <label className="lbl" htmlFor="hitung-jumlah">
+            Kamu butuh berapa?
+          </label>
           <input
             id="hitung-jumlah"
+            className="inp"
             inputMode="numeric"
             autoComplete="off"
             aria-invalid={!inRange}
@@ -57,27 +51,30 @@ export function Hitung() {
               setAmountText(event.target.value.replace(/\D/g, "").slice(0, 9))
             }
           />
+          <input
+            type="range"
+            className="geser lp-hp-saja"
+            aria-label="Geser jumlah pinjaman"
+            min={AMOUNT.min}
+            max={AMOUNT.max}
+            step={AMOUNT.step}
+            value={Math.min(Math.max(amount, AMOUNT.min), AMOUNT.max)}
+            onChange={(event) => setAmountText(event.target.value)}
+            style={
+              {
+                "--p": `${Math.round(((Math.min(Math.max(amount, AMOUNT.min), AMOUNT.max) - AMOUNT.min) / (AMOUNT.max - AMOUNT.min)) * 100)}%`,
+              } as CSSProperties
+            }
+          />
+          <p
+            id="hitung-batas"
+            className={inRange ? "bantu" : "bantu hitung-salah"}
+          >
+            Mulai {formatRupiah(AMOUNT.min)} sampai {formatRupiah(AMOUNT.max)}.
+          </p>
         </div>
-        <input
-          type="range"
-          className="geser"
-          aria-label="Geser jumlah pinjaman"
-          min={AMOUNT.min}
-          max={AMOUNT.max}
-          step={AMOUNT.step}
-          value={Math.min(Math.max(amount, AMOUNT.min), AMOUNT.max)}
-          onChange={(event) => setAmountText(event.target.value)}
-          style={{ "--p": persenGeser } as React.CSSProperties}
-        />
-        <p
-          id="hitung-batas"
-          className={inRange ? "bantu" : "bantu hitung-salah"}
-        >
-          Mulai {formatRupiah(AMOUNT.min)} sampai {formatRupiah(AMOUNT.max)}.
-        </p>
-
         <fieldset className="hitung-minggu">
-          <legend className="lbl">Dicicil berapa minggu?</legend>
+          <legend className="lbl">Berapa minggu?</legend>
           <div className="pil pil-banyak">
             {WEEK_CHOICES.map((value) => (
               <label key={value} className={value === weeks ? "on" : undefined}>
@@ -93,70 +90,83 @@ export function Hitung() {
             ))}
           </div>
         </fieldset>
-      </div>
-
-      <div className="hitung-hasil">
-        <div className="kartu p inv hitung-inv" aria-live="polite">
-          <p className="k">Cicilan tiap minggu</p>
-          <p className="n hitung-angka">
-            {quote ? (
-              <NumberTicker value={quote.weekly} prefix="Rp" trigger="mount" />
-            ) : (
-              "–"
-            )}
-          </p>
-          <div className="hitung-baris">
-            <span>Total dibayar</span>
-            <b>{quote ? formatRupiah(quote.total) : "–"}</b>
-          </div>
-          <div className="hitung-baris">
-            <span>Biaya pinjam</span>
-            <b>{quote ? formatRupiah(quote.cost) : "–"}</b>
-          </div>
-          <p className="kk hitung-catatan">
-            Dihitung dengan bunga tertinggi. Angkamu bisa lebih kecil setelah
-            usahamu dicek.
-          </p>
-        </div>
-
         {quote ? (
-          <>
-            <ol className="hitung-jadwal" aria-label="Jadwal cicilan">
-              {quote.rows.slice(0, BARIS).map((row, index) => (
-                <li key={row.seq} className={index === 0 ? "slot ini" : "slot"}>
-                  <span className="bul">{row.seq}</span>
-                  <span className="t">
-                    <b>Cicilan {row.seq}</b>
-                    <span>{formatHari(row.dueDate)}</span>
-                  </span>
-                  <span className="v">
-                    {formatRupiah(row.principal + row.interest)}
-                  </span>
-                </li>
-              ))}
-            </ol>
-            {quote.rows.length > BARIS ? (
-              <p className="k redup">
-                dan {quote.rows.length - BARIS} cicilan lagi dengan jumlah yang
-                sama.
-              </p>
-            ) : null}
-            <p className="awas k">
-              <Ikon nama="awas" />
-              <span>
-                Telat sehari kena denda {formatRupiah(quote.feePerDay)}. Paling
-                banyak {formatRupiah(quote.feeMax)} untuk pinjaman ini.
-              </span>
+          <div className="lp-hitung-inv" aria-live="polite">
+            <img src="/d/awan-3.svg" alt="" className="lp-hitung-awan" />
+            <p className="k">Cicilan tiap minggu</p>
+            <p className="n">
+              <NumberTicker value={quote.weekly} prefix="Rp" trigger="mount" />
             </p>
-          </>
+            <p className="k">
+              Total {formatRupiah(quote.total)} · biaya{" "}
+              {formatRupiah(quote.cost)}
+            </p>
+          </div>
         ) : null}
-
+        {quote ? (
+          <div className="lp-hp-saja">
+            {quote.rows.slice(0, 3).map((row) => (
+              <div key={row.seq} className="slot lp-jadwal-hp">
+                <span className="bul">{row.seq}</span>
+                <span className="t">
+                  <b>{formatHari(row.dueDate)}</b>
+                </span>
+                <span className="v">
+                  {formatRupiah(row.principal + row.interest)}
+                </span>
+              </div>
+            ))}
+            <p className="kk redup lp-jadwal-catatan">
+              Telat sehari kena {formatRupiah(quote.feePerDay)}. Perkiraan,
+              belum persetujuan.
+            </p>
+          </div>
+        ) : null}
         <Link className="btn btn-lebar" href={applyHref(amount, weeks)}>
           Cek apakah usahamu bisa
-          <span className="panah p" aria-hidden="true">
-            <Ikon nama="serong" />
-          </span>
         </Link>
+      </div>
+
+      <div className="berkas lp-hitung-map">
+        <div className="isi">
+          <div className="bag">
+            <b>Jadwal cicilan</b>
+            <span className="chip c-l">Perkiraan</span>
+          </div>
+          {quote ? (
+            <>
+              <ol className="lp-jadwal" aria-label="Jadwal cicilan">
+                {quote.rows.slice(0, BARIS).map((row) => (
+                  <li key={row.seq} className="slot">
+                    <span className="bul">{row.seq}</span>
+                    <span className="t">
+                      <b>{formatHari(row.dueDate)}</b>
+                    </span>
+                    <span className="v">
+                      {formatRupiah(row.principal + row.interest)}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+              {quote.rows.length > BARIS ? (
+                <p className="kk redup">
+                  dan {quote.rows.length - BARIS} cicilan lagi dengan jumlah
+                  yang sama.
+                </p>
+              ) : null}
+              <p className="kk redup lp-jadwal-catatan">
+                Telat sehari kena {formatRupiah(quote.feePerDay)}, maksimal{" "}
+                {formatRupiah(quote.feeMax)}. Dihitung dengan bunga tertinggi:
+                perkiraan, belum persetujuan.
+              </p>
+            </>
+          ) : (
+            <p className="redup lp-jadwal-catatan">
+              Ketik jumlah antara {formatRupiah(AMOUNT.min)} dan{" "}
+              {formatRupiah(AMOUNT.max)} untuk melihat jadwalnya.
+            </p>
+          )}
+        </div>
       </div>
     </div>
   );
