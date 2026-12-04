@@ -1,7 +1,11 @@
 "use client";
 
 import { useLogin } from "@privy-io/react-auth";
+import Link from "next/link";
 import { useEffect, useState } from "react";
+import { Ikon } from "@/components/d/ikon";
+import { Logo } from "@/components/d/logo";
+import { TombolTema } from "@/components/d/tema";
 import { readCarried } from "@/lib/landing";
 import { formatRupiah } from "@/lib/loan";
 
@@ -54,15 +58,47 @@ export function SignIn({ side }: { side: keyof typeof LOGIN_METHODS }) {
   const context = side === "borrower" ? null : CONTEXT[side];
 
   return (
-    <section className="masuk">
-      <div className="masuk-isi">
-        <h1>Masuk</h1>
-        <p className="muted">{HINT[side]}</p>
+    <div className="masuk-layar langit">
+      <span className="deko-matahari" aria-hidden="true" />
+      <img
+        className="awan"
+        src="/d/awan-1.svg"
+        alt=""
+        style={{ width: 340, left: -120, top: 150 }}
+      />
+      <img
+        className="awan pelan"
+        src="/d/awan-pink.svg"
+        alt=""
+        style={{ width: 260, right: -90, top: 300, opacity: 0.95 }}
+      />
+      <div
+        className="pesawat"
+        aria-hidden="true"
+        style={{ right: 10, top: 90, width: 150 }}
+      >
+        <img src="/d/pesawat.svg" alt="" />
+      </div>
+      <div className="masuk-atas">
+        <Logo />
+        <TombolTema />
+      </div>
+      <p className="masuk-judul j" aria-hidden="true">
+        Modal usaha, dicicil tiap minggu.
+      </p>
+      <section className="masuk-kartu" aria-labelledby="judul-masuk">
+        <h1 id="judul-masuk" className="j3 j">
+          Masuk
+        </h1>
+        <p className="redup">{HINT[side]}</p>
         {context ? <p>{context}</p> : null}
         {carried ? (
-          <p>
-            Kamu mau cek pinjaman {formatRupiah(carried.amount)} untuk{" "}
-            {carried.weeks} minggu.
+          <p className="info">
+            <Ikon nama="info" />
+            <span>
+              Kamu mau cek pinjaman {formatRupiah(carried.amount)} untuk{" "}
+              {carried.weeks} minggu.
+            </span>
           </p>
         ) : null}
         {phase === "failed" ? (
@@ -75,14 +111,29 @@ export function SignIn({ side }: { side: keyof typeof LOGIN_METHODS }) {
           className="button primary block"
           onClick={start}
           disabled={phase === "opening"}
+          aria-busy={phase === "opening"}
         >
-          {phase === "opening"
-            ? "Membuka halaman masuk"
-            : phase === "failed"
-              ? "Coba lagi"
-              : "Masuk"}
+          {phase === "opening" ? (
+            <>
+              <span className="putar-muat" aria-hidden="true" />
+              Membuka halaman masuk
+            </>
+          ) : phase === "failed" ? (
+            "Coba lagi"
+          ) : (
+            "Masuk"
+          )}
         </button>
-      </div>
-    </section>
+        {phase === "opening" ? (
+          <p className="kk redup">
+            Kalau jendela masuk tidak muncul, tutup lalu tekan lagi.
+          </p>
+        ) : null}
+        <p className="kk redup">
+          Dengan masuk, kamu setuju dengan aturan pinjam dan cara kami menjaga
+          datamu. <Link href="/bantuan">Baca di Bantuan</Link>.
+        </p>
+      </section>
+    </div>
   );
 }

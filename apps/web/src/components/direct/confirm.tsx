@@ -2,6 +2,7 @@
 
 import { usePrivy } from "@privy-io/react-auth";
 import { useCallback, useEffect, useState } from "react";
+import { HalamanPolos } from "@/components/d/polos";
 import { borrowerErrorMessage } from "@/lib/borrower-copy";
 import { useApi } from "@/lib/use-api";
 import { Loading } from "../loading";
@@ -19,9 +20,19 @@ export function BuyerConfirm({
   token: string;
 }) {
   const { ready, authenticated } = usePrivy();
-  if (!ready) return <Loading label="Menyiapkan…" />;
-  if (!authenticated) return <SignIn side="buyer" />;
-  return <Confirming loanId={loanId} token={token} />;
+  if (ready && !authenticated) return <SignIn side="buyer" />;
+  return (
+    <HalamanPolos
+      judul="Konfirmasi faktur"
+      sub="Penjualmu meminta kamu membenarkan sebuah faktur."
+    >
+      {ready ? (
+        <Confirming loanId={loanId} token={token} />
+      ) : (
+        <Loading label="Menyiapkan…" />
+      )}
+    </HalamanPolos>
+  );
 }
 
 function Confirming({ loanId, token }: { loanId: string; token: string }) {

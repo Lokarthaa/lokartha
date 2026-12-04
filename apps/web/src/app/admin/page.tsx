@@ -1,18 +1,16 @@
 import { AdminPanel } from "@/components/admin-panel";
+import { HalamanPolos } from "@/components/d/polos";
 
 export const metadata = { title: "Admin · Lokartha" };
 
 export default function AdminPage() {
   return (
-    <main id="isi">
-      <header className="hero compact">
-        <h1>Kelola koperasi</h1>
-        <p className="lead">
-          Buat koperasi beserta penanda tangannya, lalu buat pool dan kontrak
-          governance-nya di chain.
-        </p>
-      </header>
+    <HalamanPolos
+      judul="Kelola koperasi"
+      sub="Buat koperasi beserta penanda tangannya."
+      lebar
+    >
       <AdminPanel />
-    </main>
+    </HalamanPolos>
   );
 }

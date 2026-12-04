@@ -1,24 +1,52 @@
 "use client";
 
 import { usePrivy } from "@privy-io/react-auth";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import { Layar } from "@/components/d/layar";
 import type { LendingParams } from "@/lib/api";
 import { Loading } from "../loading";
 import { IdentityCard } from "./borrower-screens";
 import { LenderHome } from "./lender-screens";
 import { SignIn } from "./sign-in";
 import { useOverview } from "./use-overview";
-import { WalletPanel } from "./wallet-panel";
 
 /** Level 1, the lender side: fill a saldo, pick a request, fund it, watch it come back. */
-export function DirectLender() {
+export function DirectLender({
+  bagian = "rak",
+}: {
+  bagian?: "rak" | "jelajah";
+}) {
   const { ready, authenticated } = usePrivy();
-  if (!ready) return <Loading label="Menyiapkan…" />;
+  const kepala = KEPALA[bagian];
+  if (!ready) {
+    return (
+      <Layar peran="pendana" {...kepala}>
+        <Loading label="Menyiapkan…" />
+      </Layar>
+    );
+  }
   if (!authenticated) return <SignIn side="lender" />;
-  return <Lending />;
+  return (
+    <Layar peran="pendana" lebar={bagian === "jelajah"} {...kepala}>
+      <Lending bagian={bagian} />
+    </Layar>
+  );
 }
 
-function Lending() {
+const KEPALA = {
+  rak: {
+    judul: "Rak pendana",
+    sub: "Usaha yang kamu danai dan uang yang sudah kembali.",
+  },
+  jelajah: {
+    judul: "Pengajuan",
+    sub: "Pilih usaha yang mau kamu danai.",
+  },
+} as const;
+
+function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
+  const router = useRouter();
   const { overview, wallet, error, busy, run, call } = useOverview();
   const [demoTools, setDemoTools] = useState(false);
   const [identity, setIdentity] = useState<
@@ -96,11 +124,8 @@ function Lending() {
             </div>
           ) : null
         }
-        onTopUp={() =>
-          document
-            .getElementById("saldo")
-            ?.scrollIntoView({ behavior: "smooth" })
-        }
+        bagian={bagian}
+        onTopUp={() => router.push("/saldo")}
         onFund={(id, amount) =>
           run(`fund:${id}`, async () => {
             // "Ya, danai" is only pressable after agreeing to the risk.
@@ -109,14 +134,7 @@ function Lending() {
             });
           })
         }
-      >
-        <WalletPanel
-          wallet={wallet}
-          busy={busy}
-          run={run}
-          demoTools={demoTools}
-        />
-      </LenderHome>
+      />
     </>
   );
 }

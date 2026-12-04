@@ -1,11 +1,12 @@
+import { HalamanPolos } from "@/components/d/polos";
 import { InvestorPanel } from "@/components/investor-panel";
 
 export const metadata = { title: "Senior Pool · Lokartha" };
 
 export default function InvestorPage() {
   return (
-    <main id="isi">
+    <HalamanPolos judul="Senior Pool" lebar>
       <InvestorPanel />
-    </main>
+    </HalamanPolos>
   );
 }

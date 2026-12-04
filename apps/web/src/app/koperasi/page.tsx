@@ -1,11 +1,12 @@
+import { HalamanPolos } from "@/components/d/polos";
 import { KoperasiDashboard } from "@/components/koperasi-dashboard";
 
 export const metadata = { title: "Dashboard koperasi · Lokartha" };
 
 export default function KoperasiPage() {
   return (
-    <main id="isi">
+    <HalamanPolos judul="Dashboard koperasi" lebar>
       <KoperasiDashboard />
-    </main>
+    </HalamanPolos>
   );
 }

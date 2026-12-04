@@ -257,8 +257,8 @@ export function ScoringCard({ invoice = false }: { invoice?: boolean }) {
           : "Kami membaca mutasi 6 bulan terakhir, menghitung pemasukan dan pengeluaran, mengecek riwayat pinjaman, lalu menentukan biaya pinjam."}{" "}
         Halaman ini berubah sendiri begitu selesai.
       </p>
-      <div className="skeleton skeleton-line" />
-      <div className="skeleton skeleton-line" />
+      <div className="skel skeleton-line" />
+      <div className="skel skeleton-line" />
     </section>
   );
 }

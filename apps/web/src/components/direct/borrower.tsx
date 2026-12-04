@@ -3,8 +3,10 @@
 import { usePrivy } from "@privy-io/react-auth";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { Layar } from "@/components/d/layar";
 import { ApiError, demoProof, type LendingParams } from "@/lib/api";
 import {
+  type BorrowerStage,
   bankConnectPath,
   borrowerStage,
   type DirectLoan,
@@ -37,10 +39,51 @@ import { WalletPanel } from "./wallet-panel";
 /** Level 1, the business side: identity, ask, wait for lenders, repay. */
 export function DirectBorrower() {
   const { ready, authenticated } = usePrivy();
-  if (!ready) return <Loading label="Menyiapkan…" />;
+  if (!ready) {
+    return (
+      <Layar peran="peminjam" judul="Rak">
+        <Loading label="Menyiapkan…" />
+      </Layar>
+    );
+  }
   if (!authenticated) return <SignIn side="borrower" />;
   return <Borrowing />;
 }
+
+/** The sky header's words for each step of a loan. */
+const JUDUL: Record<BorrowerStage["stage"], { judul: string; sub: string }> = {
+  apply: {
+    judul: "Ajukan pinjaman",
+    sub: "Pilih jenisnya, lalu lihat cicilannya sebelum setuju.",
+  },
+  verify: {
+    judul: "Cek usahamu",
+    sub: "Kami lihat penjualanmu untuk menghitung tawaran.",
+  },
+  offer: {
+    judul: "Tawaran untukmu",
+    sub: "Baca dulu. Setuju hanya kalau cocok.",
+  },
+  confirm: {
+    judul: "Menunggu pembeli",
+    sub: "Pembelimu perlu membenarkan fakturnya.",
+  },
+  expired: { judul: "Waktunya habis", sub: "Kamu bisa mengajukan lagi." },
+  waiting: {
+    judul: "Mencari pendana",
+    sub: "Dana dikumpulkan dari beberapa pendana.",
+  },
+  repaying: {
+    judul: "Rak cicilan",
+    sub: "Bayar tiap minggu, sekat demi sekat.",
+  },
+  defaulted: {
+    judul: "Cicilan telat",
+    sub: "Bayar secepatnya supaya dendanya berhenti bertambah.",
+  },
+  repaid: { judul: "Lunas", sub: "Semua cicilan sudah dibayar." },
+  rejected: { judul: "Belum bisa sekarang", sub: "Alasannya ada di bawah." },
+};
 
 type IdentityStatus = "pending" | "verified" | "failed";
 
@@ -140,12 +183,16 @@ function Borrowing() {
   }, [call]);
 
   if (!overview) {
-    return error ? (
-      <p className="notice error" role="alert">
-        {error}
-      </p>
-    ) : (
-      <Loading label="Memuat…" />
+    return (
+      <Layar peran="peminjam" judul="Rak">
+        {error ? (
+          <p className="notice error" role="alert">
+            {error}
+          </p>
+        ) : (
+          <Loading label="Memuat…" />
+        )}
+      </Layar>
     );
   }
 
@@ -382,37 +429,40 @@ function Borrowing() {
       break;
   }
 
+  const kepala = JUDUL[current.stage];
   return (
-    <div className="borrower">
-      {error ? (
-        <p className="notice error" role="alert">
-          {error}
-        </p>
-      ) : null}
-      {"loan" in current ? (
-        <JourneyBar product={current.loan.product} stage={current.stage} />
-      ) : null}
-      {bankStep === "reading" && current.stage !== "verify" ? (
-        <ScoringCard invoice={chosen === "invoice"} />
-      ) : (
-        screen
-      )}
-      {current.stage === "apply" ? (
-        <RakSelesai loans={overview.borrowing} />
-      ) : null}
-      {"loan" in current && current.loan.status === "active" ? (
-        <p>
-          <Link href="/akun">Atur pengingat Telegram</Link>
-        </p>
-      ) : null}
-      {showWallet(wallet, current.stage) ? (
-        <WalletPanel
-          wallet={wallet}
-          busy={busy}
-          run={run}
-          demoTools={demoTools}
-        />
-      ) : null}
-    </div>
+    <Layar peran="peminjam" judul={kepala.judul} sub={kepala.sub}>
+      <div className="borrower">
+        {error ? (
+          <p className="notice error" role="alert">
+            {error}
+          </p>
+        ) : null}
+        {"loan" in current ? (
+          <JourneyBar product={current.loan.product} stage={current.stage} />
+        ) : null}
+        {bankStep === "reading" && current.stage !== "verify" ? (
+          <ScoringCard invoice={chosen === "invoice"} />
+        ) : (
+          screen
+        )}
+        {current.stage === "apply" ? (
+          <RakSelesai loans={overview.borrowing} />
+        ) : null}
+        {"loan" in current && current.loan.status === "active" ? (
+          <p>
+            <Link href="/akun">Atur pengingat Telegram</Link>
+          </p>
+        ) : null}
+        {showWallet(wallet, current.stage) ? (
+          <WalletPanel
+            wallet={wallet}
+            busy={busy}
+            run={run}
+            demoTools={demoTools}
+          />
+        ) : null}
+      </div>
+    </Layar>
   );
 }

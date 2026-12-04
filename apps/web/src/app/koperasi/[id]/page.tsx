@@ -1,4 +1,5 @@
 import { ApplicationReview } from "@/components/application-review";
+import { HalamanPolos } from "@/components/d/polos";
 
 export const metadata = { title: "Review pengajuan · Lokartha" };
 
@@ -9,8 +10,8 @@ export default async function ApplicationPage({
 }) {
   const { id } = await params;
   return (
-    <main id="isi">
+    <HalamanPolos judul="Review pengajuan" lebar>
       <ApplicationReview id={id} />
-    </main>
+    </HalamanPolos>
   );
 }

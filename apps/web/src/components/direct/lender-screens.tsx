@@ -1,6 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { type ReactNode, useState } from "react";
+import { Ikon } from "@/components/d/ikon";
+import { NumberTicker } from "@/components/hantui/number-ticker";
 import { nextInstallment } from "@/lib/borrower";
 import {
   contributionProblem,
@@ -275,6 +278,7 @@ export function LenderHome({
   onTopUp,
   verified = true,
   identity,
+  bagian = "semua",
   children,
 }: {
   overview: DirectOverview;
@@ -288,6 +292,11 @@ export function LenderHome({
   identity?: ReactNode;
   /** The saldo box, after the requests it pays for. */
   children?: ReactNode;
+  /**
+   * Which part of the lender's side: "rak" is what they funded, "jelajah" the
+   * requests to fund; "semua" shows both on one page.
+   */
+  bagian?: "semua" | "rak" | "jelajah";
 }) {
   const { lent, back } = lendingTotals(overview.lending);
   const [pickedId, setPickedId] = useState<string | null>(null);
@@ -296,90 +305,147 @@ export function LenderHome({
   const selected =
     overview.open.find((loan) => loan.id === pickedId) ?? overview.open[0];
 
+  const rak = bagian !== "jelajah";
+  const jelajah = bagian !== "rak";
+
   return (
     <div className="lender">
-      <section className="task">
-        <h1>Danai usaha</h1>
-        <p className="muted">
-          Pilih pengajuan, isi nominal yang mau kamu danai, lalu terima
-          pembayarannya kembali beserta bunga. Beberapa pendana bisa berbagi
-          satu pengajuan. Dari bunga peminjam, platform mengambil 1,5% per
-          tahun.
-        </p>
-        {overview.lending.length > 0 ? (
-          <AngkaUtama
-            label="Porsi kamu yang sedang dipinjamkan"
-            angka={formatRupiah(lent)}
-            catatan={`Sudah kembali ${formatRupiah(back)}`}
-          />
-        ) : null}
-      </section>
-
-      {identity}
-
-      <section aria-labelledby="open-requests">
-        <h2 id="open-requests">Butuh pendana</h2>
-        {!selected ? (
-          <p className="empty">
-            Belum ada pengajuan yang bisa didanai. Halaman ini memeriksa sendiri
-            tiap beberapa detik.
-          </p>
-        ) : (
-          <div className="split" data-view={view}>
-            <div className="split-list">
-              <ul className="requests">
-                {overview.open.map((loan) => (
-                  <BarisPengajuan
-                    key={loan.id}
-                    skema={skemaOf(loan.product)}
-                    nama={loan.businessName}
-                    nominal={formatRupiah(loan.amount)}
-                    persen={
-                      loan.amount > 0
-                        ? Math.round((loan.funded / loan.amount) * 100)
-                        : 0
-                    }
-                    dipilih={loan.id === selected.id}
-                    keterangan={loan.purpose}
-                  >
-                    <button
-                      type="button"
-                      className="button small"
-                      aria-pressed={loan.id === selected.id}
-                      onClick={() => {
-                        setPickedId(loan.id);
-                        setView("detail");
-                      }}
-                    >
-                      Lihat
-                    </button>
-                  </BarisPengajuan>
-                ))}
-              </ul>
+      {bagian === "rak" ? (
+        <>
+          <section
+            className="kartu p inv plum saldo-pendana"
+            aria-label="Saldo"
+          >
+            <p className="k">Saldo tersedia</p>
+            <p className="n saldo-angka">
+              <NumberTicker value={saldo} prefix="Rp" trigger="mount" />
+            </p>
+            <div className="saldo-tombol">
+              <Link className="btn btn-putih btn-k" href="/saldo">
+                Isi saldo
+              </Link>
+              <Link className="btn btn-kaca btn-k" href="/saldo">
+                Tarik
+              </Link>
             </div>
-            <div className="split-detail">
-              <button
-                type="button"
-                className="link split-kembali"
-                onClick={() => setView("list")}
-              >
-                Kembali ke daftar
-              </button>
-              <RequestDetail
-                key={selected.id}
-                loan={selected}
-                saldo={saldo}
-                busy={busy}
-                onFund={onFund}
-                onTopUp={onTopUp}
-                verified={verified}
-              />
+          </section>
+          <div className="kisi2">
+            <div className="kartu p">
+              <p className="kk redup">Sedang dipinjamkan</p>
+              <p className="n j4">
+                <NumberTicker value={lent} prefix="Rp" trigger="mount" />
+              </p>
+            </div>
+            <div className="kartu p">
+              <p className="kk redup">Sudah kembali</p>
+              <p className="n j4">
+                <NumberTicker value={back} prefix="Rp" trigger="mount" />
+              </p>
             </div>
           </div>
-        )}
-      </section>
+          {identity}
+          <Link className="kartu p tautan-kartu" href="/lend/jelajah">
+            <span className="ico d" aria-hidden="true">
+              <Ikon nama="cari" />
+            </span>
+            <span className="t">
+              <b>Cari pengajuan</b>
+              <span className="k redup">
+                {overview.open.length > 0
+                  ? `${overview.open.length} usaha butuh pendana`
+                  : "Belum ada pengajuan baru"}
+              </span>
+            </span>
+            <Ikon nama="lanjut" />
+          </Link>
+        </>
+      ) : null}
+      {bagian === "semua" ? (
+        <section className="task">
+          <h1>Danai usaha</h1>
+          <p className="muted">
+            Pilih pengajuan, isi nominal yang mau kamu danai, lalu terima
+            pembayarannya kembali beserta bunga. Beberapa pendana bisa berbagi
+            satu pengajuan. Dari bunga peminjam, platform mengambil 1,5% per
+            tahun.
+          </p>
+          {overview.lending.length > 0 ? (
+            <AngkaUtama
+              label="Porsi kamu yang sedang dipinjamkan"
+              angka={formatRupiah(lent)}
+              catatan={`Sudah kembali ${formatRupiah(back)}`}
+            />
+          ) : null}
+        </section>
+      ) : null}
 
-      {overview.lending.length > 0 ? (
+      {bagian === "rak" ? null : identity}
+
+      {jelajah ? (
+        <section aria-labelledby="open-requests">
+          <h2 id="open-requests">Butuh pendana</h2>
+          {!selected ? (
+            <p className="empty">
+              Belum ada pengajuan yang bisa didanai. Halaman ini memeriksa
+              sendiri tiap beberapa detik.
+            </p>
+          ) : (
+            <div className="split" data-view={view}>
+              <div className="split-list">
+                <ul className="requests">
+                  {overview.open.map((loan) => (
+                    <BarisPengajuan
+                      key={loan.id}
+                      skema={skemaOf(loan.product)}
+                      nama={loan.businessName}
+                      nominal={formatRupiah(loan.amount)}
+                      persen={
+                        loan.amount > 0
+                          ? Math.round((loan.funded / loan.amount) * 100)
+                          : 0
+                      }
+                      dipilih={loan.id === selected.id}
+                      keterangan={loan.purpose}
+                    >
+                      <button
+                        type="button"
+                        className="button small"
+                        aria-pressed={loan.id === selected.id}
+                        onClick={() => {
+                          setPickedId(loan.id);
+                          setView("detail");
+                        }}
+                      >
+                        Lihat
+                      </button>
+                    </BarisPengajuan>
+                  ))}
+                </ul>
+              </div>
+              <div className="split-detail">
+                <button
+                  type="button"
+                  className="link split-kembali"
+                  onClick={() => setView("list")}
+                >
+                  Kembali ke daftar
+                </button>
+                <RequestDetail
+                  key={selected.id}
+                  loan={selected}
+                  saldo={saldo}
+                  busy={busy}
+                  onFund={onFund}
+                  onTopUp={onTopUp}
+                  verified={verified}
+                />
+              </div>
+            </div>
+          )}
+        </section>
+      ) : null}
+
+      {rak && overview.lending.length > 0 ? (
         <section aria-labelledby="my-funding">
           <h2 id="my-funding">Warung yang kamu danai</h2>
           <ul className="rak">
@@ -388,6 +454,13 @@ export function LenderHome({
             ))}
           </ul>
         </section>
+      ) : null}
+
+      {bagian === "rak" && overview.lending.length === 0 ? (
+        <p className="empty">
+          Belum ada usaha yang kamu danai. Mulai dari{" "}
+          {formatRupiah(MIN_CONTRIBUTION)} di halaman Jelajah.
+        </p>
       ) : null}
 
       {children}
