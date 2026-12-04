@@ -20,7 +20,18 @@ import {
   scoreInvoice,
   verifyInvoiceProof,
 } from "@lokartha/shared";
-import { and, asc, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  sql,
+} from "drizzle-orm";
 import { type Address, getAddress, type Hex, isAddressEqual } from "viem";
 import type { ApiConfig } from "../config";
 import { decryptJson, hmacHex } from "../crypto";
@@ -29,11 +40,13 @@ import { isUniqueViolation } from "../db/errors";
 import {
   blacklist,
   directBookEntries,
+  directBookTokens,
   directContributions,
   directIdentities,
   directInstallments,
   directInvoices,
   directLoans,
+  directWalletReservations,
   users,
   walletEntries,
 } from "../db/schema";
@@ -134,6 +147,8 @@ export interface DirectLoanView {
     status: string;
     loanId: string | null;
     bookAddress: string | null;
+    /** An invoice's share token contract (LokarthaCreditSFT); null for level 1. */
+    tokenAddress: string | null;
   } | null;
   createdAt: string;
   installments: Array<{
@@ -397,6 +412,7 @@ function view(
             status: loan.chainStatus,
             loanId: loan.chainLoanId,
             bookAddress: loan.chainBook,
+            tokenAddress: loan.chainToken,
           },
     createdAt: loan.createdAt.toISOString(),
     installments,
@@ -449,7 +465,12 @@ async function views(
   const contributions = await db
     .select()
     .from(directContributions)
-    .where(inArray(directContributions.loanId, ids));
+    .where(
+      and(
+        inArray(directContributions.loanId, ids),
+        isNull(directContributions.reversedAt),
+      ),
+    );
   const invoices = await db
     .select()
     .from(directInvoices)
@@ -572,7 +593,12 @@ export async function directOverview(db: Db, userId: string, nowMs: number) {
   const funded = await db
     .select({ loanId: directContributions.loanId })
     .from(directContributions)
-    .where(eq(directContributions.lenderUserId, userId));
+    .where(
+      and(
+        eq(directContributions.lenderUserId, userId),
+        isNull(directContributions.reversedAt),
+      ),
+    );
   const lending = await list(
     inArray(
       directLoans.id,
@@ -681,11 +707,41 @@ async function contributionsOf(
   tx: Db,
   loanId: string,
 ): Promise<ContributionRow[]> {
+  // A share custody could not put into the book was given back: it no longer counts.
   return tx
     .select()
     .from(directContributions)
-    .where(eq(directContributions.loanId, loanId))
+    .where(
+      and(
+        eq(directContributions.loanId, loanId),
+        isNull(directContributions.reversedAt),
+      ),
+    )
     .orderBy(asc(directContributions.createdAt), asc(directContributions.id));
+}
+
+/** How long a wallet lender's room on a request is held while their wallet sends. */
+export const RESERVATION_MS = 10 * 60_000;
+
+/** Room wallet lenders other than `exceptUserId` hold on a request right now. */
+async function reservedByOthers(
+  tx: Db,
+  loanId: string,
+  nowMs: number,
+  exceptUserId: string,
+): Promise<number> {
+  const rows = await tx
+    .select({ amount: directWalletReservations.amount })
+    .from(directWalletReservations)
+    .where(
+      and(
+        eq(directWalletReservations.loanId, loanId),
+        ne(directWalletReservations.lenderUserId, exceptUserId),
+        isNull(directWalletReservations.consumedAt),
+        gt(directWalletReservations.expiresAt, new Date(nowMs)),
+      ),
+    );
+  return sum(rows.map((row) => row.amount));
 }
 
 /**
@@ -737,7 +793,12 @@ export async function fundDirectLoan(
     }
     const rows = await contributionsOf(tx, loan.id);
     const already = sum(rows.map((row) => row.amount));
-    const remaining = loan.principal - already;
+    // Room a wallet is about to fill on the book is not for sale here: custody
+    // would be refused by the contract after the saldo was taken.
+    const remaining =
+      loan.principal -
+      already -
+      (await reservedByOthers(tx, loan.id, input.nowMs, input.userId));
     if (remaining <= 0 || input.amount > remaining) {
       throw new ApiError(409, "FUNDING_EXCEEDED");
     }
@@ -778,20 +839,28 @@ async function addShare(
     userId: string;
     amount: number;
     /** The verified wallet transaction, or null for a share from saldo. */
-    wallet: { txHash: string } | null;
+    wallet: { txHash: string; tokenId?: string | null } | null;
     nowMs: number;
     chain?: DirectChain | undefined;
   },
 ): Promise<LoanRow> {
   const { loan, invoice, already } = input;
-  await tx.insert(directContributions).values({
-    loanId: loan.id,
-    lenderUserId: input.userId,
-    amount: input.amount,
-    ...(input.wallet
-      ? { source: "wallet", txHash: input.wallet.txHash }
-      : { source: "saldo" }),
-  });
+  const [share] = await tx
+    .insert(directContributions)
+    .values({
+      loanId: loan.id,
+      lenderUserId: input.userId,
+      amount: input.amount,
+      ...(input.wallet
+        ? {
+            source: "wallet",
+            txHash: input.wallet.txHash,
+            tokenId: input.wallet.tokenId ?? null,
+          }
+        : { source: "saldo" }),
+    })
+    .returning({ id: directContributions.id });
+  if (!share) throw new Error("contribution insert returned no row");
   if (!input.wallet) {
     await debit(tx, {
       userId: input.userId,
@@ -814,11 +883,18 @@ async function addShare(
   // On-chain mirror: custody funds a saldo share (queued only; it can never
   // fail this funding). A wallet share is already in the book.
   if (!input.wallet) {
-    await mirrorFunded(tx, input.chain, {
+    const jobKey = await mirrorFunded(tx, input.chain, {
       loanId: loan.id,
       amount: input.amount,
       fundedBefore: already,
     });
+    // Ties the share to custody's job, so a refused job gives it back.
+    if (jobKey) {
+      await tx
+        .update(directContributions)
+        .set({ chainJobKey: jobKey })
+        .where(eq(directContributions.id, share.id));
+    }
   }
   // Wallet shares the chain accepted may overshoot after drift: `>=`.
   if (loan.status !== "open" || already + input.amount < loan.principal) {
@@ -1191,6 +1267,11 @@ async function walletEvent(
     txHash: Hex;
     wallet: Address;
     eventName: "Funded" | "Claimed" | "Refunded";
+    /**
+     * An invoice's share tokens: InvoiceBook's `Claimed` names only the
+     * token, so it belongs to the loan when its token does.
+     */
+    tokens?: ReadonlySet<string>;
   },
 ): Promise<{ event: BookEvent; events: BookEvent[] }> {
   const bookAddress = loan.chainBook;
@@ -1207,7 +1288,10 @@ async function walletEvent(
   const events = receipt.events.filter(
     (event) =>
       isAddressEqual(event.address, bookAddress as Address) &&
-      event.id.toLowerCase() === chainLoanId.toLowerCase(),
+      (event.id !== null
+        ? event.id.toLowerCase() === chainLoanId.toLowerCase()
+        : event.tokenId !== null &&
+          (input.tokens?.has(event.tokenId.toString()) ?? false)),
   );
   const named = events.filter((event) => event.eventName === input.eventName);
   if (named.length === 0) throw new ApiError(409, "NO_MATCHING_ONCHAIN_EVENT");
@@ -1319,7 +1403,21 @@ export async function fundDirectLoanFromWallet(
       const already = sum(
         (await contributionsOf(tx, loan.id)).map((row) => row.amount),
       );
-      const remaining = loan.principal - already;
+      const remaining =
+        loan.principal -
+        already -
+        (await reservedByOthers(tx, loan.id, input.nowMs, input.userId));
+      // The caller's own room is used up by this share.
+      await tx
+        .update(directWalletReservations)
+        .set({ consumedAt: new Date(input.nowMs) })
+        .where(
+          and(
+            eq(directWalletReservations.loanId, loan.id),
+            eq(directWalletReservations.lenderUserId, input.userId),
+            isNull(directWalletReservations.consumedAt),
+          ),
+        );
       const drift: string[] = [];
       if (event.amount % UNITS !== 0n) drift.push("amount not whole Rupiah");
       if (loan.status !== "open") drift.push(`share on a ${loan.status} loan`);
@@ -1337,9 +1435,26 @@ export async function fundDirectLoanFromWallet(
         already,
         userId: input.userId,
         amount,
-        wallet: { txHash },
+        wallet: {
+          txHash,
+          tokenId: event.tokenId === null ? null : event.tokenId.toString(),
+        },
         nowMs: input.nowMs,
       });
+      // An invoice share is a token the wallet holds (stage 3).
+      if (event.tokenId !== null) {
+        await tx
+          .insert(directBookTokens)
+          .values({
+            loanId: loan.id,
+            tokenId: event.tokenId.toString(),
+            holder: "wallet",
+            lenderUserId: input.userId,
+            units: event.amount.toString(),
+            txHash,
+          })
+          .onConflictDoNothing({ target: directBookTokens.tokenId });
+      }
       if (filled || drift.length > 0) {
         await tx
           .update(directLoans)
@@ -1372,6 +1487,82 @@ export async function fundDirectLoanFromWallet(
     }
     throw error;
   }
+}
+
+/**
+ * Holds room on a request on the book for the caller's wallet for
+ * `RESERVATION_MS`, before it sends `fund`. While held, nobody else can take
+ * it: neither another wallet nor a saldo share (custody's `fund` would be
+ * refused by the contract after the saldo was taken). A new reservation
+ * replaces the caller's earlier one; `fund-wallet` uses it up.
+ */
+export async function reserveWalletFunding(
+  db: Db,
+  input: { loanId: string; userId: string; amount: number; nowMs: number },
+): Promise<{ id: string; amount: number; expiresAt: string }> {
+  const [identity] = await db
+    .select({ status: directIdentities.status })
+    .from(directIdentities)
+    .where(eq(directIdentities.userId, input.userId));
+  if (identity?.status !== "verified") {
+    throw new ApiError(409, "EKYC_REQUIRED");
+  }
+  const [candidate] = await db
+    .select()
+    .from(directLoans)
+    .where(eq(directLoans.id, input.loanId));
+  if (!candidate) throw new NotFound();
+  if (candidate.borrowerUserId === input.userId) {
+    throw new ApiError(409, "OWN_LOAN");
+  }
+  await boundWalletOf(db, input.userId);
+  await expireUnfilled(db, [candidate], input.nowMs);
+  return db.transaction(async (tx) => {
+    const loan = await lock(tx, input.loanId);
+    if (loan.status !== "open") throw new ApiError(409, "LOAN_NOT_OPEN");
+    if (!loan.chainLoanId || loan.chainStatus !== "open") {
+      throw new ApiError(409, "LOAN_NOT_ON_CHAIN");
+    }
+    const already = sum(
+      (await contributionsOf(tx, loan.id)).map((row) => row.amount),
+    );
+    const remaining =
+      loan.principal -
+      already -
+      (await reservedByOthers(tx, loan.id, input.nowMs, input.userId));
+    if (remaining <= 0 || input.amount > remaining) {
+      throw new ApiError(409, "FUNDING_EXCEEDED");
+    }
+    if (input.amount < MIN_CONTRIBUTION && input.amount !== remaining) {
+      throw new InvalidRequest();
+    }
+    // One reservation per lender and request: a new one replaces the old.
+    await tx
+      .update(directWalletReservations)
+      .set({ consumedAt: new Date(input.nowMs) })
+      .where(
+        and(
+          eq(directWalletReservations.loanId, loan.id),
+          eq(directWalletReservations.lenderUserId, input.userId),
+          isNull(directWalletReservations.consumedAt),
+        ),
+      );
+    const [row] = await tx
+      .insert(directWalletReservations)
+      .values({
+        loanId: loan.id,
+        lenderUserId: input.userId,
+        amount: input.amount,
+        expiresAt: new Date(input.nowMs + RESERVATION_MS),
+      })
+      .returning();
+    if (!row) throw new Error("reservation insert returned no row");
+    return {
+      id: row.id,
+      amount: row.amount,
+      expiresAt: row.expiresAt.toISOString(),
+    };
+  });
 }
 
 /**
@@ -1409,22 +1600,29 @@ export async function recordWalletTake(
     .from(directLoans)
     .where(eq(directLoans.id, input.loanId));
   if (!loan) throw new NotFound();
-  const [share] = await db
-    .select({ id: directContributions.id })
-    .from(directContributions)
-    .where(
-      and(
-        eq(directContributions.loanId, loan.id),
-        eq(directContributions.lenderUserId, input.userId),
-        eq(directContributions.source, "wallet"),
-      ),
-    )
-    .limit(1);
-  if (!share) throw new NotFound();
+  const invoice = loan.product === "invoice";
+  // An invoice token may have been bought from its funder: holding it is
+  // enough (checked against the event below). A cash-flow share is the
+  // funder's own.
+  if (!invoice) {
+    const [share] = await db
+      .select({ id: directContributions.id })
+      .from(directContributions)
+      .where(
+        and(
+          eq(directContributions.loanId, loan.id),
+          eq(directContributions.lenderUserId, input.userId),
+          eq(directContributions.source, "wallet"),
+        ),
+      )
+      .limit(1);
+    if (!share) throw new NotFound();
+  }
   const { event } = await walletEvent(book, loan, {
     txHash,
     wallet,
     eventName: input.kind === "claimed" ? "Claimed" : "Refunded",
+    tokens: invoice ? await loanTokens(db, loan.id) : undefined,
   });
   try {
     await db.insert(directBookEntries).values({
@@ -1434,6 +1632,7 @@ export async function recordWalletTake(
       amount: Number(event.amount / UNITS),
       units: event.amount.toString(),
       txHash,
+      tokenId: event.tokenId === null ? null : event.tokenId.toString(),
     });
   } catch (error) {
     if (!isUniqueViolation(error, ["direct_book_entries_tx_hash_unique"])) {
@@ -1452,11 +1651,7 @@ export async function walletClaimable(
   db: Db,
   book: DirectBookGateway,
   input: { loanId: string; userId: string },
-): Promise<{
-  units: string;
-  rupiah: number;
-  refundable: { units: string; rupiah: number };
-}> {
+): Promise<WalletClaimable> {
   const wallet = await boundWalletOf(db, input.userId);
   const [loan] = await db
     .select()
@@ -1465,7 +1660,7 @@ export async function walletClaimable(
   if (!loan) throw new NotFound();
   const zero = { units: "0", rupiah: 0 };
   if (!loan.chainBook || !loan.chainLoanId) {
-    return { ...zero, refundable: zero };
+    return { ...zero, refundable: zero, tokens: [] };
   }
   const bookAddress = loan.chainBook as Address;
   const id = loan.chainLoanId as Hex;
@@ -1473,12 +1668,60 @@ export async function walletClaimable(
     units: units.toString(),
     rupiah: Number(units / UNITS),
   });
+  if (loan.product === "invoice") {
+    // Whoever holds a token now is paid: ownership is read from the chain,
+    // never assumed from who funded it.
+    const sft = loan.chainToken as Address | null;
+    if (!sft) return { ...zero, refundable: zero, tokens: [] };
+    const tokens: WalletClaimable["tokens"] = [];
+    let claimable = 0n;
+    let refundable = 0n;
+    for (const tokenId of await loanTokens(db, loan.id)) {
+      const owner = await book.tokenOwner(sft, BigInt(tokenId));
+      if (!owner || !isAddressEqual(owner, wallet)) continue;
+      const canClaim = await book.tokenClaimable(bookAddress, BigInt(tokenId));
+      const canRefund =
+        loan.chainStatus === "cancelled"
+          ? await book.tokenValue(sft, BigInt(tokenId))
+          : 0n;
+      claimable += canClaim;
+      refundable += canRefund;
+      tokens.push({
+        tokenId,
+        claimable: amounts(canClaim),
+        refundable: amounts(canRefund),
+      });
+    }
+    return { ...amounts(claimable), refundable: amounts(refundable), tokens };
+  }
   const claimable = await book.claimable(bookAddress, id, wallet);
   const refundable =
     loan.chainStatus === "cancelled"
       ? await book.shareOf(bookAddress, id, wallet)
       : 0n;
-  return { ...amounts(claimable), refundable: amounts(refundable) };
+  return { ...amounts(claimable), refundable: amounts(refundable), tokens: [] };
+}
+
+/** What a wallet can take out of a book now (GET /direct-loans/:id/claimable). */
+export interface WalletClaimable {
+  units: string;
+  rupiah: number;
+  refundable: { units: string; rupiah: number };
+  /** An invoice: the share tokens the wallet holds now, each claimed on its own. */
+  tokens: Array<{
+    tokenId: string;
+    claimable: { units: string; rupiah: number };
+    refundable: { units: string; rupiah: number };
+  }>;
+}
+
+/** Every share token a mirrored invoice minted, custody's and wallets'. */
+async function loanTokens(db: Db, loanId: string): Promise<Set<string>> {
+  const rows = await db
+    .select({ tokenId: directBookTokens.tokenId })
+    .from(directBookTokens)
+    .where(eq(directBookTokens.loanId, loanId));
+  return new Set(rows.map((row) => row.tokenId));
 }
 
 // ---------------------------------------------------------------- income proof and score

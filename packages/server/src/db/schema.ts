@@ -973,6 +973,11 @@ export const directLoans = pgTable(
     chainAttestationId: text("chain_attestation_id"),
     /** The attestation's commitment salt, encrypted; it never goes on chain. */
     chainSaltEnc: text("chain_salt_enc"),
+    // What `create` put on the book as due, in MockIDRX units (stage 3: an
+    // invoice is repaid on chain with this one amount).
+    chainTotalDue: text("chain_total_due"),
+    // The share token contract of an invoice on InvoiceBook.
+    chainToken: text("chain_token"),
     createdAt: createdAt(),
   },
   (t) => [
@@ -1037,6 +1042,13 @@ export const directContributions = pgTable(
     // "wallet": the lender funded DirectLoanBook from their own wallet in `tx_hash`.
     source: text("source").notNull().default("saldo"),
     txHash: text("tx_hash").unique(),
+    // The relayer job that puts a saldo share into the book for custody.
+    chainJobKey: text("chain_job_key"),
+    // An invoice share funded from a wallet: the share token it got (stage 3).
+    tokenId: text("token_id"),
+    // Set when that job was refused on chain: the share was given back to the
+    // saldo and no longer counts.
+    reversedAt: at("reversed_at"),
     createdAt: createdAt(),
   },
   (t) => [
@@ -1051,6 +1063,67 @@ export const directContributions = pgTable(
     ),
     index("direct_contributions_loan_idx").on(t.loanId),
     index("direct_contributions_lender_idx").on(t.lenderUserId),
+  ],
+);
+
+/**
+ * Room a wallet lender holds on a request while their wallet sends `fund`, so
+ * nobody else (custody included) can take it in the meantime. It lapses at
+ * `expires_at` and is used up by the verified share (`consumed_at`).
+ */
+export const directWalletReservations = pgTable(
+  "direct_wallet_reservations",
+  {
+    id: id(),
+    loanId: uuid("loan_id")
+      .notNull()
+      .references(() => directLoans.id),
+    lenderUserId: uuid("lender_user_id")
+      .notNull()
+      .references(() => users.id),
+    amount: money("amount").notNull(),
+    expiresAt: at("expires_at").notNull(),
+    consumedAt: at("consumed_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check("direct_wallet_reservations_amount_check", sql`"amount" > 0`),
+    index("direct_wallet_reservations_loan_idx").on(t.loanId),
+  ],
+);
+
+export const DIRECT_BOOK_TOKEN_HOLDERS = ["custody", "wallet"] as const;
+
+/**
+ * The InvoiceBook share tokens (ERC-3525) a mirrored invoice minted, from
+ * verified receipts: custody's (saldo shares, held by the bridge) and those a
+ * lender's wallet got. A token can be sold on: who holds it now is read from
+ * the chain, never from here. `lender_user_id` is who funded it.
+ */
+export const directBookTokens = pgTable(
+  "direct_book_tokens",
+  {
+    id: id(),
+    loanId: uuid("loan_id")
+      .notNull()
+      .references(() => directLoans.id),
+    tokenId: text("token_id").notNull().unique(),
+    holder: text("holder").notNull(),
+    lenderUserId: uuid("lender_user_id").references(() => users.id),
+    units: text("units").notNull(),
+    txHash: text("tx_hash").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check(
+      "direct_book_tokens_holder_check",
+      inList("holder", DIRECT_BOOK_TOKEN_HOLDERS),
+    ),
+    check(
+      "direct_book_tokens_wallet_lender_check",
+      sql`"holder" = 'custody' OR "lender_user_id" IS NOT NULL`,
+    ),
+    index("direct_book_tokens_loan_idx").on(t.loanId),
   ],
 );
 
@@ -1077,6 +1150,8 @@ export const directBookEntries = pgTable(
     amount: money("amount").notNull(),
     units: text("units"),
     txHash: text("tx_hash").unique(),
+    // An invoice claim or refund is per share token (stage 3).
+    tokenId: text("token_id"),
     createdAt: createdAt(),
   },
   (t) => [

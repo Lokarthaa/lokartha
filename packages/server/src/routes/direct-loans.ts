@@ -47,6 +47,7 @@ import {
   recordDataConsent,
   recordWalletTake,
   requestDirectLoan,
+  reserveWalletFunding,
   startRepayment,
   walletClaimable,
 } from "../services/direct-loans";
@@ -112,6 +113,7 @@ const WalletFunding = z.strictObject({
   riskAccepted: z.boolean().optional(),
 });
 const WalletTake = z.strictObject({ txHash: TxHash });
+const Reservation = z.strictObject({ amount: z.number().int().positive() });
 
 /** A dev proof is small; a Reclaim callback carries attestations. */
 const PROOF_BODY_LIMIT = 256 * 1024;
@@ -338,6 +340,30 @@ export const directLoanRoutes = ({
           }),
         );
       })
+      // Stage 2: hold room for the wallet before it sends `fund`.
+      .post(
+        "/direct-loans/:id/fund-wallet/reserve",
+        limitBody(),
+        limiter,
+        async (c) => {
+          const id = loanId(c.req.param("id"));
+          const { amount } = await parseBody(c, Reservation);
+          await requireRole(c.var.db, {
+            userId: c.var.user.id,
+            role: "lender",
+            nowMs: clock.nowMs(),
+          });
+          return c.json(
+            await reserveWalletFunding(c.var.db, {
+              loanId: id,
+              userId: c.var.user.id,
+              amount,
+              nowMs: clock.nowMs(),
+            }),
+            201,
+          );
+        },
+      )
       // Stage 2: a share the lender's own wallet put into DirectLoanBook.
       .post(
         "/direct-loans/:id/fund-wallet",

@@ -14,7 +14,7 @@ export function registerJobHandlers(
   registry: HandlerRegistry,
   deployments: Pick<
     Deployments,
-    "attestationRegistry" | "directLoanBook" | "mockIdrx"
+    "attestationRegistry" | "directLoanBook" | "invoiceBook" | "mockIdrx"
   >,
   custody?: Address,
 ): void {
@@ -27,6 +27,7 @@ export function registerJobHandlers(
   if (custody) {
     const direct = directChainHandlers({
       book: deployments.directLoanBook,
+      invoiceBook: deployments.invoiceBook,
       idrx: deployments.mockIdrx,
       custody,
     });

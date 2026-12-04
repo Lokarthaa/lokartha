@@ -183,6 +183,20 @@
       "when": 1796399818080,
       "tag": "20261204155658_direct_wallet",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796400873236,
+      "tag": "20261204161433_direct_wallet_reservations",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796401087561,
+      "tag": "20261204161807_direct_invoice_chain",
+      "breakpoints": true
     }
   ]
 }

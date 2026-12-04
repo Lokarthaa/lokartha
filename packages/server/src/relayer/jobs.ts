@@ -1,6 +1,7 @@
 import {
   attestationRegistryAbi,
   directLoanBookAbi,
+  invoiceBookAbi,
   koperasiPoolAbi,
   koperasiPoolFactoryAbi,
   mockIdrxAbi,
@@ -48,6 +49,7 @@ export const ABI_REFS = {
   attestationRegistry: attestationRegistryAbi,
   mockIdrx: mockIdrxAbi,
   directLoanBook: directLoanBookAbi,
+  invoiceBook: invoiceBookAbi,
 } as const satisfies Record<string, Abi>;
 export type AbiRef = keyof typeof ABI_REFS;
 

@@ -4,14 +4,17 @@
  * about it only from verified receipts. The chain is faked.
  */
 import { GRADE_APR_BPS } from "@lokartha/shared";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { type Address, getAddress, type Hex } from "viem";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   directBookEntries,
+  directBookTokens,
   directContributions,
   directIdentities,
+  directInvoices,
   directLoans,
+  directWalletReservations,
   relayerJobs,
   users,
   walletEntries,
@@ -26,7 +29,11 @@ import {
   reconcileDirectChain,
   units,
 } from "../services/direct-chain";
-import { payDirectLoan } from "../services/direct-loans";
+import {
+  fundDirectLoan,
+  payDirectLoan,
+  RESERVATION_MS,
+} from "../services/direct-loans";
 import { credit } from "../services/wallet";
 import { type TestApp, testApp, testConfig } from "../test/app";
 import { TEST_NOW_MS } from "../test/auth";
@@ -49,6 +56,10 @@ const fake = {
   claimable: 0n,
   share: 0n,
   loan: null as ChainLoan | null,
+  /** Who holds each invoice share token now; sold tokens change hands. */
+  owners: new Map<string, Address>(),
+  tokenClaimable: new Map<string, bigint>(),
+  tokenValue: new Map<string, bigint>(),
 };
 const book: DirectBookGateway = {
   receipt: async (h) => fake.receipts.get(h.toLowerCase() as Hex) ?? null,
@@ -58,6 +69,13 @@ const book: DirectBookGateway = {
     if (!fake.loan) throw new Error("no loan");
     return fake.loan;
   },
+  invoiceOf: async () => {
+    throw new Error("no invoice");
+  },
+  tokenOwner: async (_sft, id) => fake.owners.get(id.toString()) ?? null,
+  tokenValue: async (_sft, id) => fake.tokenValue.get(id.toString()) ?? 0n,
+  tokenClaimable: async (_book, id) =>
+    fake.tokenClaimable.get(id.toString()) ?? 0n,
 };
 
 /** A successful call to the book with these events. */
@@ -76,6 +94,7 @@ function mined(
       id: CHAIN_ID,
       lender: WALLET,
       amount: 0n,
+      tokenId: null,
       ...event,
     })),
     ...overrides,
@@ -119,6 +138,9 @@ beforeEach(async () => {
   fake.claimable = 0n;
   fake.share = 0n;
   fake.loan = null;
+  fake.owners.clear();
+  fake.tokenClaimable.clear();
+  fake.tokenValue.clear();
   await account(LENDER, "lender", WALLET);
   await account(OTHER, "lender", OTHER_WALLET);
   borrowerId = await account(BORROWER, null, null);
@@ -375,6 +397,7 @@ describe("returns of a wallet share", () => {
       units: "40012345",
       rupiah: 400_123,
       refundable: { units: "0", rupiah: 0 },
+      tokens: [],
     });
   });
 
@@ -489,5 +512,282 @@ describe("drift between the book and the database", () => {
       .where(eq(directLoans.id, loanId));
     await reconcileDirectChain(t.db, chain, book, TEST_NOW_MS);
     expect((await loanRow()).chainError).toBeNull();
+  });
+});
+
+describe("holding room for a wallet before it sends (race 1 and 2)", () => {
+  const reserve = (amount: number, did = LENDER) =>
+    t.call(did, "POST", `/direct-loans/${loanId}/fund-wallet/reserve`, {
+      amount,
+    });
+  const saldoFund = async (amount: number, nowMs = TEST_NOW_MS) => {
+    const [row] = await t.db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.privyDid, SALDO_LENDER));
+    return fundDirectLoan(t.db, {
+      loanId,
+      userId: row?.id ?? "",
+      amount,
+      riskAccepted: true,
+      nowMs,
+    });
+  };
+
+  it("keeps reserved room away from saldo shares and other wallets", async () => {
+    const saldoLender = await account(SALDO_LENDER, "lender", null);
+    await credit(t.db, {
+      userId: saldoLender,
+      kind: "topup",
+      amount: 5_000_000,
+    });
+    const held = await reserve(4_000_000);
+    expect(held.status).toBe(201);
+    expect(await held.json()).toMatchObject({ amount: 4_000_000 });
+    await expect(saldoFund(2_000_000)).rejects.toMatchObject({
+      code: "FUNDING_EXCEEDED",
+    });
+    expect((await reserve(2_000_000, OTHER)).status).toBe(409);
+    // What is left beside the reservation is still open to anyone.
+    expect((await saldoFund(1_000_000)).funded).toBe(1_000_000);
+  });
+
+  it("lets the room go after ten minutes, and the wallet share uses it up", async () => {
+    const saldoLender = await account(SALDO_LENDER, "lender", null);
+    await credit(t.db, {
+      userId: saldoLender,
+      kind: "topup",
+      amount: 5_000_000,
+    });
+    await reserve(4_000_000);
+    const later = TEST_NOW_MS + RESERVATION_MS + 1;
+    expect((await saldoFund(2_000_000, later)).funded).toBe(2_000_000);
+
+    // The clock of the routes is fixed: let the first one lapse by hand.
+    await t.db
+      .update(directWalletReservations)
+      .set({ expiresAt: new Date(TEST_NOW_MS - 1) });
+    expect((await reserve(2_000_000, OTHER)).status).toBe(201);
+    const response = await fundWallet(
+      funded(60, 2_000_000, { lender: OTHER_WALLET }),
+      OTHER,
+    );
+    expect(response.status).toBe(200);
+    const [used] = await t.db
+      .select()
+      .from(directWalletReservations)
+      .where(isNull(directWalletReservations.consumedAt));
+    expect(used?.expiresAt.getTime()).toBe(TEST_NOW_MS - 1);
+    // Used up: the last Rp1m is free again.
+    expect((await saldoFund(1_000_000)).funded).toBe(5_000_000);
+  });
+
+  it("refuses a reservation on a request that is not on the book", async () => {
+    await t.db
+      .update(directLoans)
+      .set({ chainStatus: "opening" })
+      .where(eq(directLoans.id, loanId));
+    expect(await (await reserve(1_000_000)).json()).toEqual({
+      error: "LOAN_NOT_ON_CHAIN",
+    });
+  });
+});
+
+describe("an invoice share from the wallet (stage 3)", () => {
+  const INVOICE_BOOK = getAddress("0x7777777777777777777777777777777777777777");
+  const SFT = getAddress("0x8888888888888888888888888888888888888888");
+  const ADVANCE = 56_000_000;
+  const today = new Date(TEST_NOW_MS).toISOString().slice(0, 10);
+  const dueDate = new Date(Date.parse(`${today}T00:00:00Z`) + 45 * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+
+  /** Turns the loan into a listed invoice mirrored on InvoiceBook. */
+  beforeEach(async () => {
+    await t.db
+      .update(directLoans)
+      .set({
+        product: "invoice",
+        requested: ADVANCE,
+        principal: ADVANCE,
+        tenorDays: 45,
+        chainBook: INVOICE_BOOK,
+        chainToken: SFT,
+        chainTotalDue: String(units(ADVANCE + 2_000_000)),
+      })
+      .where(eq(directLoans.id, loanId));
+    await t.db.insert(directInvoices).values({
+      loanId,
+      invoiceHmac: "hmac-wallet",
+      buyerName: "PT Pembeli",
+      amount: 80_000_000,
+      issueDate: today,
+      dueDate,
+      buyerPayments: 6,
+      claimId: "inv-claim-wallet",
+    });
+  });
+  const onBook = (
+    n: number,
+    events: Array<Partial<BookEvent> & Pick<BookEvent, "eventName">>,
+    from: Address = WALLET,
+  ) =>
+    mined(
+      n,
+      events.map((event) => ({ address: INVOICE_BOOK, ...event })),
+      { to: INVOICE_BOOK, from },
+    );
+  const claimable = async (did: string) =>
+    (await (
+      await t.call(did, "GET", `/direct-loans/${loanId}/claimable`)
+    ).json()) as {
+      rupiah: number;
+      refundable: { rupiah: number };
+      tokens: Array<{ tokenId: string; claimable: { rupiah: number } }>;
+    };
+
+  it("holds room for an invoice too", async () => {
+    const held = await t.call(
+      LENDER,
+      "POST",
+      `/direct-loans/${loanId}/fund-wallet/reserve`,
+      { amount: 20_000_000 },
+    );
+    expect(held.status).toBe(201);
+  });
+
+  it("records the share with the token the wallet got", async () => {
+    const tx = onBook(60, [
+      { eventName: "Funded", amount: units(20_000_000), tokenId: 42n },
+    ]);
+    const response = await fundWallet(tx);
+    expect(response.status).toBe(200);
+    const [share] = await t.db
+      .select()
+      .from(directContributions)
+      .where(eq(directContributions.loanId, loanId));
+    expect(share).toMatchObject({ source: "wallet", tokenId: "42" });
+    const tokens = await t.db.select().from(directBookTokens);
+    expect(tokens).toEqual([
+      expect.objectContaining({
+        tokenId: "42",
+        holder: "wallet",
+        units: String(units(20_000_000)),
+      }),
+    ]);
+    // Recorded once.
+    expect((await fundWallet(tx)).status).toBe(200);
+    expect(await t.db.select().from(directBookTokens)).toHaveLength(1);
+  });
+
+  it("lets whoever holds the token now claim it, read from the chain", async () => {
+    await fundWallet(
+      onBook(61, [
+        { eventName: "Funded", amount: units(20_000_000), tokenId: 42n },
+      ]),
+    );
+    fake.owners.set("42", WALLET);
+    fake.tokenClaimable.set("42", units(20_700_000));
+    expect(await claimable(LENDER)).toMatchObject({
+      rupiah: 20_700_000,
+      tokens: [{ tokenId: "42", claimable: { rupiah: 20_700_000 } }],
+    });
+    expect((await claimable(OTHER)).tokens).toEqual([]);
+
+    // The lender sold the token to another wallet.
+    fake.owners.set("42", OTHER_WALLET);
+    expect(await claimable(LENDER)).toMatchObject({ rupiah: 0, tokens: [] });
+    expect(await claimable(OTHER)).toMatchObject({
+      rupiah: 20_700_000,
+      tokens: [{ tokenId: "42" }],
+    });
+
+    // InvoiceBook's Claimed names the token and its holder, not the loan.
+    const claim = onBook(
+      62,
+      [
+        {
+          eventName: "Claimed",
+          id: null,
+          tokenId: 42n,
+          lender: OTHER_WALLET,
+          amount: units(20_700_000),
+        },
+      ],
+      OTHER_WALLET,
+    );
+    expect(
+      (
+        await t.call(LENDER, "POST", `/direct-loans/${loanId}/claim-wallet`, {
+          txHash: claim,
+        })
+      ).status,
+    ).toBe(403);
+    const bought = await t.call(
+      OTHER,
+      "POST",
+      `/direct-loans/${loanId}/claim-wallet`,
+      { txHash: claim },
+    );
+    expect(bought.status).toBe(200);
+    const [entry] = await t.db
+      .select()
+      .from(directBookEntries)
+      .where(eq(directBookEntries.txHash, claim));
+    expect(entry).toMatchObject({ kind: "claimed", tokenId: "42" });
+
+    // A claim of a token from another invoice is not this loan's.
+    const stranger = onBook(
+      63,
+      [
+        {
+          eventName: "Claimed",
+          id: null,
+          tokenId: 999n,
+          lender: OTHER_WALLET,
+          amount: 1n,
+        },
+      ],
+      OTHER_WALLET,
+    );
+    expect(
+      await (
+        await t.call(OTHER, "POST", `/direct-loans/${loanId}/claim-wallet`, {
+          txHash: stranger,
+        })
+      ).json(),
+    ).toEqual({ error: "NO_MATCHING_ONCHAIN_EVENT" });
+  });
+
+  it("refunds a cancelled invoice's token to its holder", async () => {
+    await fundWallet(
+      onBook(64, [
+        { eventName: "Funded", amount: units(20_000_000), tokenId: 43n },
+      ]),
+    );
+    await t.db
+      .update(directLoans)
+      .set({ chainStatus: "cancelled" })
+      .where(eq(directLoans.id, loanId));
+    fake.owners.set("43", WALLET);
+    fake.tokenValue.set("43", units(20_000_000));
+    expect(await claimable(LENDER)).toMatchObject({
+      refundable: { rupiah: 20_000_000 },
+    });
+    const refund = onBook(65, [
+      { eventName: "Refunded", tokenId: 43n, amount: units(20_000_000) },
+    ]);
+    const response = await t.call(
+      LENDER,
+      "POST",
+      `/direct-loans/${loanId}/refund-wallet`,
+      { txHash: refund },
+    );
+    expect(response.status).toBe(200);
+    const [entry] = await t.db
+      .select()
+      .from(directBookEntries)
+      .where(eq(directBookEntries.txHash, refund));
+    expect(entry).toMatchObject({ kind: "refunded", tokenId: "43" });
   });
 });
