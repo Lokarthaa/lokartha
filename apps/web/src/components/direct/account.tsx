@@ -4,12 +4,12 @@ import { usePrivy } from "@privy-io/react-auth";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Ikon } from "@/components/d/ikon";
-import { Layar, usePeran } from "@/components/d/layar";
+import { Layar } from "@/components/d/layar";
 import { Sakelar, useGerakKurang, useTema } from "@/components/d/tema";
 import type { PayoutAccountView } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
 import { Loading } from "../loading";
-import { SignIn } from "./sign-in";
+import { Gerbang } from "./pilih-peran";
 import type { Status as TelegramStatus } from "./telegram-panel";
 
 const IDENTITAS = {
@@ -20,16 +20,30 @@ const IDENTITAS = {
 
 /** Account (design Peminjam-Akun and Pendana-Akun). */
 export function Account() {
-  const { ready, authenticated, user } = usePrivy();
-  const peran = usePeran("otomatis");
-  if (ready && !authenticated) return <SignIn side="borrower" />;
-  const pendana = peran === "pendana";
+  const { ready } = usePrivy();
+  if (!ready) {
+    return (
+      <Layar judul="Akun" hias="kilau">
+        <Loading label="Menyiapkan…" />
+      </Layar>
+    );
+  }
+  return (
+    <Gerbang peran="semua">
+      {(peran) => <IsiAkun pendana={peran === "lender"} />}
+    </Gerbang>
+  );
+}
+
+function IsiAkun({ pendana }: { pendana: boolean }) {
+  const { ready, user } = usePrivy();
   const nama = user?.google?.name ?? null;
   const surel =
     user?.email?.address ?? user?.google?.email ?? user?.phone?.number ?? null;
   const huruf = (nama ?? surel ?? "?").trim().charAt(0).toUpperCase();
   return (
     <Layar
+      peran={pendana ? "pendana" : "peminjam"}
       judul="Akun"
       hias={pendana ? "pesawat" : "kilau"}
       atas={
@@ -42,11 +56,7 @@ export function Account() {
               <p className="b akun-nama">{nama ?? surel ?? "Akunmu"}</p>
               <p className="k akun-surel">
                 {nama && surel ? `${samarkan(surel)} · ` : ""}
-                {pendana
-                  ? "Pendana"
-                  : peran === "peminjam"
-                    ? "Peminjam"
-                    : "Pengguna"}
+                {pendana ? "Pendana" : "Peminjam"}
               </p>
             </div>
           </div>

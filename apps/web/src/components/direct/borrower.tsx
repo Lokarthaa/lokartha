@@ -33,14 +33,14 @@ import {
   VerifyCard,
   WaitingCard,
 } from "./borrower-screens";
-import { SignIn } from "./sign-in";
+import { Gerbang } from "./pilih-peran";
 import type { Status as TelegramStatus } from "./telegram-panel";
 import { useOverview } from "./use-overview";
 import { WalletPanel } from "./wallet-panel";
 
 /** Level 1, the business side: identity, ask, wait for lenders, repay. */
 export function DirectBorrower({ ajukan = false }: { ajukan?: boolean }) {
-  const { ready, authenticated } = usePrivy();
+  const { ready } = usePrivy();
   if (!ready) {
     return (
       <Layar peran="peminjam" judul={ajukan ? "Ajukan" : "Rak"}>
@@ -48,8 +48,11 @@ export function DirectBorrower({ ajukan = false }: { ajukan?: boolean }) {
       </Layar>
     );
   }
-  if (!authenticated) return <SignIn side="borrower" />;
-  return <Borrowing ajukan={ajukan} />;
+  return (
+    <Gerbang peran="borrower">
+      <Borrowing ajukan={ajukan} />
+    </Gerbang>
+  );
 }
 
 type IdentityStatus = "pending" | "verified" | "failed";
@@ -69,6 +72,7 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
   const [connect, setConnect] = useState(false);
   const [identity, setIdentity] = useState<IdentityStatus | null>(null);
   const [demoTools, setDemoTools] = useState(false);
+  const [demoIncome, setDemoIncome] = useState(false);
   const [chosen, setChosen] = useState<DirectLoan["product"] | null>(null);
   const [bankStep, setBankStep] = useState<"pick" | "reading" | null>(null);
   /** What the mock bank sent the browser back with, until it is used. */
@@ -103,6 +107,7 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
       .then((params) => {
         setConnect(params.integrations.reclaim.bank);
         setDemoTools(params.demoTools);
+        setDemoIncome(params.demoIncome);
       })
       .catch(() => {});
   }, [call, loadIdentity]);
@@ -314,7 +319,7 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
           <ChooseProduct
             onLoan={() => setChosen("cashflow")}
             // Only demo mode can check an invoice so far.
-            {...(demoTools ? { onInvoice: () => setChosen("invoice") } : {})}
+            {...(demoIncome ? { onInvoice: () => setChosen("invoice") } : {})}
           />
         );
       } else {
@@ -339,7 +344,7 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
         ) : bankStep === "pick" ? (
           <BankPicker
             product={current.loan.product}
-            demo={demoTools}
+            demo={demoIncome}
             connect={connect && !invoice}
             busy={busy}
             onSimulate={(bank) =>
@@ -365,7 +370,7 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
         ) : (
           <VerifyCard
             loan={current.loan}
-            available={demoTools || (connect && !invoice)}
+            available={demoIncome || (connect && !invoice)}
             connect={connect && !invoice}
             busy={busy}
             onPickBank={() => setBankStep("pick")}

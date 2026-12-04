@@ -7,7 +7,7 @@ import { Layar } from "@/components/d/layar";
 import type { DirectLoan } from "@/lib/direct";
 import { formatDay, formatRupiah } from "@/lib/loan";
 import { Loading } from "../loading";
-import { SignIn } from "./sign-in";
+import { Gerbang } from "./pilih-peran";
 import { useOverview } from "./use-overview";
 
 type Saring = "semua" | "lunas" | "batal";
@@ -44,8 +44,15 @@ const selesai = (
 
 /** Loans that are over: paid off, cancelled, or not approved (design Peminjam-Riwayat). */
 export function Riwayat() {
-  const { ready, authenticated } = usePrivy();
-  if (ready && !authenticated) return <SignIn side="borrower" />;
+  return (
+    <Gerbang peran="borrower">
+      <IsiRiwayat />
+    </Gerbang>
+  );
+}
+
+function IsiRiwayat() {
+  const { ready } = usePrivy();
   return (
     <Layar
       peran="peminjam"

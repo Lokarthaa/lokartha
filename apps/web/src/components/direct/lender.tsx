@@ -8,7 +8,7 @@ import type { LendingParams } from "@/lib/api";
 import { Loading } from "../loading";
 import { IdentityCard } from "./borrower-screens";
 import { LenderHome } from "./lender-screens";
-import { SignIn } from "./sign-in";
+import { Gerbang } from "./pilih-peran";
 import { useOverview } from "./use-overview";
 
 /** Level 1, the lender side: fill a saldo, pick a request, fund it, watch it come back. */
@@ -17,7 +17,7 @@ export function DirectLender({
 }: {
   bagian?: "rak" | "jelajah";
 }) {
-  const { ready, authenticated } = usePrivy();
+  const { ready } = usePrivy();
   const kepala = KEPALA[bagian];
   if (!ready) {
     return (
@@ -26,8 +26,11 @@ export function DirectLender({
       </Layar>
     );
   }
-  if (!authenticated) return <SignIn side="lender" />;
-  return <Lending bagian={bagian} />;
+  return (
+    <Gerbang peran="lender">
+      <Lending bagian={bagian} />
+    </Gerbang>
+  );
 }
 
 const KEPALA = {

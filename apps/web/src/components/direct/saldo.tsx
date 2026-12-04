@@ -6,14 +6,13 @@ import { Layar } from "@/components/d/layar";
 import { NumberTicker } from "@/components/hantui/number-ticker";
 import type { LendingParams } from "@/lib/api";
 import { Loading } from "../loading";
-import { SignIn } from "./sign-in";
+import { Gerbang } from "./pilih-peran";
 import { useOverview } from "./use-overview";
 import { WalletPanel } from "./wallet-panel";
 
 /** The lender's saldo: top up, withdraw, and what moved (design Pendana-Saldo). */
 export function SaldoPendana() {
-  const { ready, authenticated } = usePrivy();
-  if (ready && !authenticated) return <SignIn side="lender" />;
+  const { ready } = usePrivy();
   if (!ready) {
     return (
       <Layar peran="pendana" judul="Saldo">
@@ -21,7 +20,11 @@ export function SaldoPendana() {
       </Layar>
     );
   }
-  return <Saldo />;
+  return (
+    <Gerbang peran="lender">
+      <Saldo />
+    </Gerbang>
+  );
 }
 
 function Saldo() {
