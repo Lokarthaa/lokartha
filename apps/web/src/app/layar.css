@@ -1,6 +1,6 @@
 /*
  * The app frame (components/d/layar.tsx) and the small shared pieces built on
- * the design system: phone first, desktop dashboard from 1024px.
+ * the design system: phone first, a plain website layout from 1024px.
  */
 
 .visually-hidden {
@@ -37,9 +37,6 @@
   min-height: 100vh;
   background: var(--meja);
   color: var(--tinta);
-}
-.layar-sisi {
-  display: none;
 }
 .layar-atas {
   position: relative;
@@ -135,63 +132,62 @@
   flex-direction: column;
   gap: 10px;
 }
+/* The bottom menu: as wide as its tabs, centred. Idle tabs are just an icon;
+   the open one grows into a pill with its name. */
 .nav {
   position: fixed;
   z-index: 50;
-  left: 16px;
-  right: 16px;
-  bottom: max(16px, env(safe-area-inset-bottom));
-  max-width: 440px;
+  left: 0;
+  right: 0;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  width: fit-content;
+  max-width: calc(100% - 24px);
   margin: 0 auto;
-  height: 66px;
+  height: 60px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--kartu) 94%, transparent);
   backdrop-filter: blur(14px);
   box-shadow: var(--b2);
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 0 9px;
+  gap: 2px;
+  padding: 0 8px;
 }
 .nav a {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  height: 48px;
-  min-width: 48px;
-  padding: 0 13px;
+  gap: 7px;
+  height: 44px;
+  min-width: 44px;
+  padding: 0 10px;
   border-radius: 999px;
   color: var(--redup);
   text-decoration: none;
   font-weight: 700;
   font-size: 13.5px;
-  transition:
-    background 0.3s,
-    color 0.3s,
-    transform 0.2s;
-}
-.nav a:active {
-  transform: scale(0.92);
-}
-.nav a .lb {
-  display: none;
+  white-space: nowrap;
+  transition: color 0.3s;
 }
 .nav a.on {
-  background: var(--aksi);
   color: var(--aksi-teks);
-  padding: 0 18px;
+  padding: 0 16px 0 13px;
 }
-.nav a.on .lb {
-  display: inline;
-  animation: pop 0.35s;
+.nav-ikon {
+  display: grid;
+  place-items: center;
 }
 .nav.dana a.on {
-  background: var(--daisy-tua);
   color: #fff;
 }
 [data-tema="gelap"] .nav.dana a.on {
   color: #1a0e22;
+}
+/* A pinned main button sits right above the menu, which never goes away. */
+@media (max-width: 1023.98px) {
+  .layar[data-aksi][data-menu] .layar-aksi {
+    padding-bottom: calc(max(14px, env(safe-area-inset-bottom)) + 60px + 14px);
+  }
 }
 
 /* Two columns side by side on a desktop; one under the other on a phone. */
@@ -206,77 +202,100 @@
 }
 
 /* ------------------------------------------------------------ desktop */
+.layar-bar {
+  display: none;
+}
 @media (min-width: 1024px) {
-  .layar {
-    display: grid;
-    grid-template-columns: 240px minmax(0, 1fr);
-  }
-  .layar-sisi {
+  /* A plain website: top bar, sky banner, then the cards in a centred column. */
+  .layar-bar {
+    display: block;
     position: sticky;
     top: 0;
-    height: 100vh;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding: 24px 18px;
-    background: var(--kartu);
-    box-shadow: inset -1px 0 0 var(--garis);
+    z-index: 60;
+    background: color-mix(in srgb, var(--meja) 86%, transparent);
+    backdrop-filter: blur(14px);
+    box-shadow: 0 1px 0 var(--garis);
   }
-  .layar-sisi .logo {
-    margin-bottom: 22px;
+  .layar-bar-isi {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 12px 24px;
+    display: flex;
+    align-items: center;
+    gap: 24px;
+  }
+  .layar-bar .logo {
     font-size: 22px;
   }
-  .sisi-nav {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .sb {
+  .bar-nav {
     display: flex;
     align-items: center;
-    gap: 12px;
-    min-height: 48px;
-    padding: 0 14px;
-    border-radius: 16px;
+    gap: 4px;
+    margin: 0 auto;
+    padding: 5px;
+    border-radius: 999px;
+    background: var(--kartu);
+    box-shadow: var(--b1);
+  }
+  .bar-tab {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 18px;
+    border-radius: 999px;
     color: var(--redup);
     font-weight: 700;
+    font-size: 14.5px;
     text-decoration: none;
-    transition:
-      background 0.2s,
-      color 0.2s;
+    transition: color 0.2s;
   }
-  .sb:hover {
-    background: var(--krem);
+  .bar-tab > :not(.bar-pil) {
+    position: relative;
+    z-index: 1;
+  }
+  .bar-tab:hover {
     color: var(--tinta);
   }
-  .sb[aria-current="page"] {
-    background: var(--aksi);
+  .bar-tab.on {
     color: var(--aksi-teks);
   }
-  .layar[data-peran="pendana"] .sb[aria-current="page"] {
+  .bar-pil {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    background: var(--aksi);
+  }
+  .layar[data-peran="pendana"] .bar-pil {
     background: var(--daisy-tua);
+  }
+  .layar[data-peran="pendana"] .bar-tab.on {
     color: #fff;
   }
-  [data-tema="gelap"] .layar[data-peran="pendana"] .sb[aria-current="page"] {
+  [data-tema="gelap"] .layar[data-peran="pendana"] .bar-tab.on {
     color: #1a0e22;
   }
-  .sisi-mode {
-    margin-top: auto;
-  }
-  .sisi-mode-baris {
+  .bar-kanan {
     display: flex;
-    justify-content: space-between;
     align-items: center;
-    margin-top: 8px;
+    gap: 8px;
+  }
+  .bar-kanan .bk {
+    background: var(--kartu);
+    color: var(--tinta);
+    box-shadow: var(--b1);
   }
   .layar-utama {
     min-width: 0;
-    padding: 24px;
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 20px 24px 0;
   }
   .layar-atas {
     border-radius: 28px;
-    padding: 28px;
-    min-height: 170px;
+    padding: 28px 32px;
+    min-height: 180px;
     display: flex;
     flex-direction: column;
     justify-content: flex-end;
@@ -290,39 +309,40 @@
   .layar-logo {
     visibility: hidden;
   }
+  /* The top bar carries the theme and notices; the sky keeps only "back". */
+  .layar[data-menu] .layar-atas .atas .kanan {
+    display: none;
+  }
   .layar-atas .tj {
     margin-top: 48px;
-    max-width: 30ch;
+    max-width: 36ch;
   }
   .layar-atas h1 {
-    font-size: 34px;
+    font-size: 36px;
   }
   .layar-atas-tambah {
     max-width: 560px;
   }
   .layar-isi {
-    margin-top: 20px;
+    margin-top: 24px;
     min-height: 0;
-    max-width: 820px;
     background: none;
     border-radius: 0;
-    padding: 0 0 48px;
-  }
-  .layar-isi.lebar {
-    max-width: none;
+    padding: 0 0 56px;
   }
   .layar[data-aksi] .layar-isi {
     padding-bottom: 0;
   }
   .layar-aksi {
     position: static;
-    max-width: 820px;
     background: none;
     backdrop-filter: none;
     box-shadow: none;
-    padding: 20px 0 48px;
+    padding: 24px 0 56px;
+    align-items: flex-start;
   }
   .layar-aksi > * {
+    width: 100%;
     max-width: 420px;
   }
   .nav {
@@ -2595,9 +2615,6 @@ a.button.mati {
   position: relative;
   z-index: 1;
 }
-.nav a.on {
-  background: transparent;
-}
 .nav-pil {
   position: absolute;
   inset: 0;
@@ -2605,36 +2622,8 @@ a.button.mati {
   border-radius: 999px;
   background: var(--aksi);
 }
-.nav.dana a.on {
-  background: transparent;
-}
 .nav.dana .nav-pil {
   background: var(--daisy-tua);
-}
-
-/* The desktop sidebar: the same sliding marker. */
-.sb {
-  position: relative;
-}
-.sb > :not(.sb-pil) {
-  position: relative;
-  z-index: 1;
-}
-.sb-pil {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  border-radius: 16px;
-  background: var(--aksi);
-}
-.layar[data-peran="pendana"] .sb-pil {
-  background: var(--daisy-tua);
-}
-@media (min-width: 1024px) {
-  .sb[aria-current="page"],
-  .layar[data-peran="pendana"] .sb[aria-current="page"] {
-    background: transparent;
-  }
 }
 
 /* ------------------------------------------------------------------
@@ -2648,10 +2637,8 @@ a.button.mati {
     display: block;
     min-height: 100vh;
   }
-  .layar[data-penuh] .layar-sisi {
-    display: none;
-  }
   .layar[data-penuh] .layar-utama {
+    max-width: none;
     min-height: 100vh;
     padding: 14px;
     display: flex;
@@ -2765,6 +2752,57 @@ a.button.mati {
     grid-template-columns: 1fr 1fr;
   }
   .perkiraan-rinci div:last-child {
+    grid-column: 1 / -1;
+  }
+}
+
+/* ------------------------------------------------------------------
+   Desktop deck: cards sit two side by side; headings, notes, filters and
+   anything that is not a card take the whole row. A card standing alone
+   between two full rows takes the whole row too, so no half-empty rows.
+   ------------------------------------------------------------------ */
+@media (min-width: 1024px) {
+  .layar:not([data-penuh]) .layar-isi:not(.lebar),
+  .layar:not([data-penuh]) .layar-isi:not(.lebar) > .isi-tumpuk.borrower,
+  .layar:not([data-penuh]) .layar-isi:not(.lebar) > section,
+  .layar:not([data-penuh]) .isi-tumpuk.borrower > form.isi-tumpuk {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+    align-items: start;
+  }
+  .layar:not([data-penuh]) .layar-isi:not(.lebar) > section,
+  .layar:not([data-penuh]) .isi-tumpuk.borrower > form.isi-tumpuk {
+    grid-column: 1 / -1;
+  }
+  :is(
+      .layar:not([data-penuh]) .layar-isi:not(.lebar),
+      .layar-isi > .isi-tumpuk.borrower,
+      .layar-isi > section,
+      .isi-tumpuk.borrower > form.isi-tumpuk
+    )
+    > :where(
+      :not(.kartu, .berkas, .melayang, .gelap-kartu, .tautan-kartu),
+      :only-child,
+      :first-child:has(+ :not(.kartu, .berkas, .melayang, .gelap-kartu)),
+      :not(.kartu, .berkas, .melayang, .gelap-kartu)
+        + *:has(+ :not(.kartu, .berkas, .melayang, .gelap-kartu)),
+      :not(.kartu, .berkas, .melayang, .gelap-kartu) + *:last-child,
+      :is(:first-child, :not(.kartu, .berkas, .melayang, .gelap-kartu) + *):is(
+          .kartu,
+          .berkas,
+          .melayang,
+          .gelap-kartu
+        )
+        + :is(.kartu, .berkas, .melayang, .gelap-kartu)
+        + *:is(
+          :has(+ :not(.kartu, .berkas, .melayang, .gelap-kartu)),
+          :last-child
+        )
+    ) {
+    grid-column: 1 / -1;
+  }
+  .layar:not([data-penuh]) .layar-isi:not(.lebar) > .isi-tumpuk.borrower {
     grid-column: 1 / -1;
   }
 }
