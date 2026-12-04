@@ -6,6 +6,7 @@ import type { Clock } from "./clock";
 import type { ApiConfig } from "./config";
 import type { Db } from "./db/client";
 import { handleError } from "./http";
+import { chainIdrx, type IdrxGateway } from "./integrations/idrx";
 import { chainUsdc, type UsdcGateway } from "./integrations/usdc";
 import { App } from "./router";
 import { applicationRoutes } from "./routes/applications";
@@ -35,6 +36,8 @@ export interface AppDeps {
   ekyc: Ekyc;
   /** USDC for swaps; the configured chain's when left out. */
   usdc?: UsdcGateway;
+  /** MockIDRX for deposits from and pay-outs to a user's wallet; the configured chain's when left out. */
+  idrx?: IdrxGateway;
 }
 
 export function createApp(deps: AppDeps): App {
@@ -75,6 +78,7 @@ export function createApp(deps: AppDeps): App {
       clock: deps.clock,
       config: deps.config,
       usdc: deps.usdc ?? chainUsdc(deps.config.chain),
+      idrx: deps.idrx ?? chainIdrx(deps.config.chain),
     }),
   );
   app.route(

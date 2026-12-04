@@ -547,6 +547,8 @@ export async function refreshPendingTransfers(
       const settled = { referenceId: row.referenceId, nowMs: input.nowMs };
       const id = row.providerId as string;
       try {
+        // Pay-outs to a wallet are settled against the token, not Xendit.
+        if (row.bank === "IDRX") return;
         if (row.bank === SWAP_SOURCE && row.kind === "topup") {
           await input.swap?.(row);
           return;

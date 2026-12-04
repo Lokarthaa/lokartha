@@ -69,5 +69,10 @@ export function useOverview() {
     [load],
   );
 
-  return { overview, wallet, error, busy, run, call };
+  /** Reads the loans and saldo again, e.g. after money moved outside `run`. */
+  const reload = useCallback(() => {
+    load().catch(() => {});
+  }, [load]);
+
+  return { overview, wallet, error, busy, run, call, reload };
 }

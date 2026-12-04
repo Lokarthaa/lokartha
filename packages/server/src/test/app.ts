@@ -124,7 +124,7 @@ export async function testApp(
   overrides: Partial<ApiConfig> = {},
   nowMs: number = TEST_NOW_MS,
   icsDb?: Db,
-  deps: Partial<Pick<AppDeps, "usdc">> = {},
+  deps: Partial<Pick<AppDeps, "usdc" | "idrx">> = {},
 ): Promise<TestApp> {
   const t: TestDb = await testDb();
   const clock = fixedClock(nowMs);

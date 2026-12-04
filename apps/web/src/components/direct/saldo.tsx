@@ -7,6 +7,7 @@ import { NumberTicker } from "@/components/hantui/number-ticker";
 import type { LendingParams } from "@/lib/api";
 import { Loading } from "../loading";
 import { Gerbang } from "./pilih-peran";
+import { SaldoWallet, useWalletSendiri } from "./saldo-wallet";
 import { useOverview } from "./use-overview";
 import { WalletPanel } from "./wallet-panel";
 
@@ -28,7 +29,14 @@ export function SaldoPendana() {
 }
 
 function Saldo() {
-  const { wallet, error, busy, run, call } = useOverview();
+  const { wallet, error, busy, run, call, reload } = useOverview();
+  const walletSendiri = useWalletSendiri();
+  const [terhubung, setTerhubung] = useState<string | null>(null);
+  useEffect(() => {
+    call<{ walletAddress: string | null }>("/me")
+      .then((me) => setTerhubung(me.walletAddress))
+      .catch(() => {});
+  }, [call]);
   const [demoTools, setDemoTools] = useState(false);
   useEffect(() => {
     call<LendingParams>("/lending/params")
@@ -61,7 +69,20 @@ function Saldo() {
           {error}
         </p>
       ) : null}
-      {wallet ? (
+      {wallet && walletSendiri ? (
+        <SaldoWallet
+          wallet={walletSendiri}
+          saldo={wallet.balance}
+          boundAddress={terhubung}
+          transfers={wallet.transfers}
+          onDone={() => {
+            reload();
+            call<{ walletAddress: string | null }>("/me")
+              .then((me) => setTerhubung(me.walletAddress))
+              .catch(() => {});
+          }}
+        />
+      ) : wallet ? (
         <WalletPanel
           wallet={wallet}
           busy={busy}

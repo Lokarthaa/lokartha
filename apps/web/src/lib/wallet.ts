@@ -80,6 +80,11 @@ export function transferTitle(
   >,
 ): string {
   if (row.forLoan) return "Bayar pinjaman lewat QRIS";
+  if (row.bank === "IDRX") {
+    return row.kind === "topup"
+      ? "Setor dari wallet"
+      : `Tarik ke wallet •••• ${row.accountLast4 ?? ""}`;
+  }
   if (row.kind === "topup") {
     return row.bank === "USDC" ? "Isi saldo dari USDC" : "Isi saldo";
   }
