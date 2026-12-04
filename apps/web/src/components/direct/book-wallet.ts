@@ -12,7 +12,10 @@ import {
   decodeFunctionResult,
   encodeFunctionData,
   type Hex,
+  isAddressEqual,
+  type Log,
   parseAbi,
+  parseEventLogs,
 } from "viem";
 import type { ApiCall } from "@/lib/use-api";
 
@@ -24,6 +27,15 @@ const BOOK = parseAbi([
   "function fund(bytes32 id, uint256 amount)",
   "function claim(bytes32 id)",
   "function refund(bytes32 id)",
+]);
+/**
+ * InvoiceBook (stage 3): `fund` has the same selector and returns the share
+ * token; returns and refunds go by token, to whoever holds it.
+ */
+const INVOICE_BOOK = parseAbi([
+  "function claim(uint256 tokenId)",
+  "function refund(uint256 tokenId)",
+  "event Funded(bytes32 indexed id, address indexed lender, uint256 tokenId, uint256 amount, uint256 funded)",
 ]);
 
 /** MockIDRX has 2 decimals: 100 units are one Rupiah. */
@@ -59,17 +71,17 @@ async function send(
 }
 
 /** Waits until the wallet's network has mined `hash`; throws if it reverted. */
-async function mined(provider: Provider, hash: Hex): Promise<void> {
+async function mined(provider: Provider, hash: Hex): Promise<Log[]> {
   for (let i = 0; i < POLLS; i++) {
     const receipt = (await provider.request({
       method: "eth_getTransactionReceipt",
       params: [hash],
-    })) as { status?: string } | null;
+    })) as { status?: string; logs?: Log[] } | null;
     if (receipt?.status) {
       if (receipt.status !== "0x1") {
         throw new Error("Transaksi di wallet gagal. Uangmu tidak berpindah.");
       }
-      return;
+      return receipt.logs ?? [];
     }
     await sleep(POLL_MS);
   }
@@ -97,8 +109,10 @@ async function record(call: ApiCall, path: string, body: object) {
 }
 
 /**
- * Funds `rupiah` of a request from the wallet: switches network, approves the
- * book only if its allowance is short, funds, waits, then has it recorded.
+ * Funds `rupiah` of a request from the wallet: holds the room for 10 minutes,
+ * switches network, approves the book only if its allowance is short, funds,
+ * waits, then has it recorded. On InvoiceBook it returns the share token the
+ * wallet got (from the Funded event); otherwise null.
  */
 export async function danaiDariWallet(
   call: ApiCall,
@@ -112,7 +126,11 @@ export async function danaiDariWallet(
     rupiah: number;
     onLangkah: (langkah: LangkahWallet) => void;
   },
-): Promise<void> {
+): Promise<{ tokenId: string | null }> {
+  // Hold the room first, so a saldo share cannot take it while the wallet sends.
+  await call(`/direct-loans/${input.loanId}/fund-wallet/reserve`, {
+    body: { amount: input.rupiah },
+  });
   await wallet.switchChain(input.chainId);
   const provider = await wallet.getEthereumProvider();
   const amount = BigInt(input.rupiah) * UNITS;
@@ -162,15 +180,40 @@ export async function danaiDariWallet(
       args: [input.chainLoanId, amount],
     }),
   );
-  await mined(provider, hash);
+  const logs = await mined(provider, hash);
   input.onLangkah("mencatat");
   await record(call, `/direct-loans/${input.loanId}/fund-wallet`, {
     txHash: hash,
     riskAccepted: true,
   });
+  return { tokenId: fundedToken(logs, input.book, input.chainLoanId) };
 }
 
-/** Takes returns (`claim`) or a cancelled request's share (`refund`) into the wallet. */
+/** The share token in an InvoiceBook Funded event of this loan, if any. */
+export function fundedToken(
+  logs: Log[],
+  book: Address,
+  chainLoanId: Hex,
+): string | null {
+  const event = parseEventLogs({
+    abi: INVOICE_BOOK,
+    eventName: "Funded",
+    logs,
+    strict: false,
+  }).find(
+    (log) =>
+      isAddressEqual(log.address, book) &&
+      log.args.id?.toLowerCase() === chainLoanId.toLowerCase(),
+  );
+  return event?.args.tokenId === undefined
+    ? null
+    : event.args.tokenId.toString();
+}
+
+/**
+ * Takes returns (`claim`) or a cancelled request's share (`refund`) into the
+ * wallet. An invoice goes by share token: pass `tokenId`.
+ */
 export async function ambilKeWallet(
   call: ApiCall,
   wallet: ConnectedWallet,
@@ -180,6 +223,7 @@ export async function ambilKeWallet(
     chainLoanId: Hex;
     loanId: string;
     jenis: "claim" | "refund";
+    tokenId?: string | undefined;
     onLangkah: (langkah: LangkahWallet) => void;
   },
 ): Promise<void> {
@@ -190,11 +234,17 @@ export async function ambilKeWallet(
     provider,
     wallet.address,
     input.book,
-    encodeFunctionData({
-      abi: BOOK,
-      functionName: input.jenis,
-      args: [input.chainLoanId],
-    }),
+    input.tokenId === undefined
+      ? encodeFunctionData({
+          abi: BOOK,
+          functionName: input.jenis,
+          args: [input.chainLoanId],
+        })
+      : encodeFunctionData({
+          abi: INVOICE_BOOK,
+          functionName: input.jenis,
+          args: [BigInt(input.tokenId)],
+        }),
   );
   await mined(provider, hash);
   input.onLangkah("mencatat");

@@ -165,15 +165,31 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
             );
           await pastikanTerhubung(call, walletSendiri);
           const info = await infoIdrx(walletSendiri.address);
+          const tujuan = {
+            chainId: info.chainId,
+            book: loan.chain.bookAddress as `0x${string}`,
+            chainLoanId: loan.chain.loanId as `0x${string}`,
+            loanId: id,
+            jenis,
+            onLangkah: setLangkah,
+          };
           try {
-            await ambilKeWallet(call, walletSendiri, {
-              chainId: info.chainId,
-              book: loan.chain.bookAddress as `0x${string}`,
-              chainLoanId: loan.chain.loanId as `0x${string}`,
-              loanId: id,
-              jenis,
-              onLangkah: setLangkah,
-            });
+            if (loan.product === "invoice") {
+              // An invoice is taken out per proof the wallet holds now.
+              for (const token of klaim[id]?.tokens ?? []) {
+                const ada =
+                  jenis === "refund"
+                    ? token.refundable.rupiah
+                    : token.claimable.rupiah;
+                if (ada <= 0) continue;
+                await ambilKeWallet(call, walletSendiri, {
+                  ...tujuan,
+                  tokenId: token.tokenId,
+                });
+              }
+            } else {
+              await ambilKeWallet(call, walletSendiri, tujuan);
+            }
           } finally {
             setLangkah(null);
           }

@@ -15,6 +15,8 @@ import {
   lendingTotals,
   MIN_CONTRIBUTION,
   publicRecordUrl,
+  tokenRecordUrl,
+  tokenShort,
   type WalletClaimable,
 } from "@/lib/direct";
 import { FUNDING_DAYS } from "@/lib/landing";
@@ -458,6 +460,56 @@ function KartuPengajuan({
   );
 }
 
+/**
+ * An invoice funded from the wallet (stage 3): the right to its payment is a
+ * proof the wallet holds, and whoever holds it is paid. Shown to wallet
+ * lenders only; a saldo lender never sees it.
+ */
+export const KATA_HAK_TAGIH = {
+  judul: "Hak tagih atas faktur ini ada di wallet kamu",
+  arti: "Bukti kepemilikan hakmu atas faktur ini. Siapa yang memegangnya menerima pembayarannya.",
+  // The lender jargon check (left as it is) does not allow the word for it.
+  label: (tokenId: string) => `Bukti #${tokenShort(tokenId)}`,
+};
+
+function HakTagihWallet({
+  loan,
+  klaim,
+}: {
+  loan: DirectLoan;
+  klaim?: WalletClaimable | undefined;
+}) {
+  const bukti = klaim?.tokens ?? [];
+  if (bukti.length === 0) return null;
+  return (
+    <div className="hak-tagih">
+      <span className="kk">{KATA_HAK_TAGIH.judul}</span>
+      <span className="kk redup">{KATA_HAK_TAGIH.arti}</span>
+      <span className="bukti">
+        {bukti.map((token) => {
+          const url = tokenRecordUrl(loan, token.tokenId);
+          const label = KATA_HAK_TAGIH.label(token.tokenId);
+          return url ? (
+            <a
+              key={token.tokenId}
+              className="chip catatan-publik"
+              href={url}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {label}
+            </a>
+          ) : (
+            <span key={token.tokenId} className="chip">
+              {label}
+            </span>
+          );
+        })}
+      </span>
+    </div>
+  );
+}
+
 /** One funded loan on the lender's shelf (design Pendana-Rak). */
 function KartuDidanai({
   loan,
@@ -533,6 +585,9 @@ function KartuDidanai({
           </>
         )}
       </button>
+      {dariWallet && loan.product === "invoice" ? (
+        <HakTagihWallet loan={loan} klaim={klaim} />
+      ) : null}
       {dariWallet && onAmbil ? (
         <div className="ambil-wallet">
           <span className="kk">

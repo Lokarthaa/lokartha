@@ -88,6 +88,8 @@ export interface DirectLoan {
     status: string;
     loanId: string | null;
     bookAddress: string | null;
+    /** An invoice's share token contract (stage 3); absent or null for level 1. */
+    tokenAddress?: string | null;
   } | null;
   createdAt: string;
   installments: Array<{
@@ -412,7 +414,31 @@ export interface WalletClaimable {
   units: string;
   rupiah: number;
   refundable: { units: string; rupiah: number };
+  /**
+   * An invoice (stage 3): the share tokens the wallet holds now, read from the
+   * chain. Each is claimed or refunded on its own. Empty for level 1.
+   */
+  tokens?: Array<{
+    tokenId: string;
+    claimable: { units: string; rupiah: number };
+    refundable: { units: string; rupiah: number };
+  }>;
 }
+
+/** The explorer page of one invoice share token the lender holds. */
+export function tokenRecordUrl(
+  loan: Pick<DirectLoan, "chain">,
+  tokenId: string,
+): string | null {
+  const sft = loan.chain?.tokenAddress;
+  if (!sft || !/^0x[0-9a-fA-F]{40}$/.test(sft) || !/^\d+$/.test(tokenId)) {
+    return null;
+  }
+  return `https://sepolia.basescan.org/token/${sft}?a=${tokenId}`;
+}
+
+/** The last six digits of a share token's number, as the card shows it. */
+export const tokenShort = (tokenId: string): string => tokenId.slice(-6);
 
 /** Whether funding this loan goes straight from the lender's wallet into the book. */
 export function fundsFromWallet(

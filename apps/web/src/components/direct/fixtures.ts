@@ -808,6 +808,54 @@ export const lenderFixtures: Fixture[] = [
     primary: 1,
   },
   {
+    // Stage 3: an invoice funded from the lender's wallet. The right to its
+    // payment is a proof the wallet holds; it is taken out per proof.
+    name: "home-invoice-wallet",
+    element: createElement(LenderHome, {
+      overview: {
+        borrowing: [],
+        open: [],
+        lending: [
+          {
+            ...invoiceActive,
+            id: "inv-w",
+            myShare: 20_000_000,
+            myWalletShare: 20_000_000,
+            walletTaken: 0,
+            status: "repaid",
+            chain: {
+              status: "repaid",
+              loanId: `0x${"ef".repeat(32)}`,
+              bookAddress: `0x${"5a".repeat(20)}`,
+              tokenAddress: `0x${"9b".repeat(20)}`,
+            },
+          },
+        ],
+      },
+      saldo: 0,
+      dayaWallet: 0,
+      klaim: {
+        "inv-w": {
+          units: "2025000000",
+          rupiah: 20_250_000,
+          refundable: { units: "0", rupiah: 0 },
+          tokens: [
+            {
+              tokenId: "1000042",
+              claimable: { units: "2025000000", rupiah: 20_250_000 },
+              refundable: { units: "0", rupiah: 0 },
+            },
+          ],
+        },
+      },
+      onAmbil: noop,
+      busy: null,
+      onFund: noop,
+      onTopUp: noop,
+    }),
+    primary: 0,
+  },
+  {
     name: "fund-confirm",
     element: createElement(FundConfirm, {
       amount: 2_000_000,
