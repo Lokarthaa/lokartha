@@ -18,6 +18,7 @@ import {
 } from "../integrations/reclaim";
 import { PAID_INVOICE, verifyXenditToken } from "../integrations/xendit";
 import { Router } from "../router";
+import { directChainOf } from "../services/direct-chain";
 import { recordDirectIdentity } from "../services/direct-identity";
 import { settleTopup } from "../services/direct-loans";
 import { recordKyc } from "../services/kyc";
@@ -127,6 +128,7 @@ export function webhookRoutes(deps: {
             referenceId: invoice.external_id,
             amount: invoice.paid_amount ?? 0,
             nowMs,
+            chain: directChainOf(config),
           });
           return c.json({ ok: true });
         }
@@ -145,6 +147,7 @@ export function webhookRoutes(deps: {
                 referenceId: data.reference_id,
                 amount: Math.round(captured),
                 nowMs,
+                chain: directChainOf(config),
               });
             } else {
               await settleQris(c.var.db, {

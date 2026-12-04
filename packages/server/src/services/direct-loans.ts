@@ -38,6 +38,13 @@ import {
 import { ApiError, InvalidRequest, NotFound } from "../errors";
 import { audit } from "./audit";
 import {
+  type DirectChain,
+  mirrorCancelled,
+  mirrorFunded,
+  mirrorOpened,
+  mirrorRepaid,
+} from "./direct-chain";
+import {
   credit,
   debit,
   lockWallet,
@@ -108,6 +115,15 @@ export interface DirectLoanView {
   myShare: number;
   received: number;
   daysLate: number;
+  /**
+   * The loan's mirror on DirectLoanBook, when it has one (DIRECT_ONCHAIN). It
+   * names no user: the id is a hash of a random reference.
+   */
+  chain: {
+    status: string;
+    loanId: string | null;
+    bookAddress: string | null;
+  } | null;
   createdAt: string;
   installments: Array<{
     seq: number;
@@ -349,6 +365,14 @@ function view(
     ),
     received,
     daysLate,
+    chain:
+      loan.chainStatus === "none"
+        ? null
+        : {
+            status: loan.chainStatus,
+            loanId: loan.chainLoanId,
+            bookAddress: loan.chainBook,
+          },
     createdAt: loan.createdAt.toISOString(),
     installments,
   };
@@ -631,6 +655,8 @@ export async function fundDirectLoan(
     /** The lender has read that nothing guarantees the money comes back. */
     riskAccepted: boolean;
     nowMs: number;
+    /** DIRECT_ONCHAIN: the mirror on DirectLoanBook (services/direct-chain.ts). */
+    chain?: DirectChain | undefined;
   },
 ): Promise<DirectLoanView> {
   if (!input.riskAccepted) throw new ApiError(409, "CONSENT_REQUIRED");
@@ -694,6 +720,12 @@ export async function fundDirectLoan(
       objectId: loan.id,
       meta: { riskAccepted: true, riskVersion: RISK_VERSION },
     });
+    // On-chain mirror: queued only; it can never fail this funding.
+    await mirrorFunded(tx, input.chain, {
+      loanId: loan.id,
+      amount: input.amount,
+      fundedBefore: already,
+    });
     if (already + input.amount < loan.principal) return loan;
 
     const [active] = await tx
@@ -733,7 +765,12 @@ export async function fundDirectLoan(
 /** Gives every lender their money back, and closes the request. */
 export async function cancelDirectLoan(
   db: Db,
-  input: { loanId: string; userId: string; nowMs: number },
+  input: {
+    loanId: string;
+    userId: string;
+    nowMs: number;
+    chain?: DirectChain | undefined;
+  },
 ): Promise<DirectLoanView> {
   const cancelled = await db.transaction(async (tx) => {
     const loan = await lock(tx, input.loanId);
@@ -754,6 +791,8 @@ export async function cancelDirectLoan(
       objectType: "direct_loan",
       objectId: loan.id,
     });
+    // On-chain mirror: queued only; it can never fail this cancel.
+    await mirrorCancelled(tx, input.chain, loan.id);
     return row;
   });
   return one(db, cancelled, input.userId, input.nowMs);
@@ -765,7 +804,12 @@ export async function cancelDirectLoan(
  */
 export async function acceptDirectOffer(
   db: Db,
-  input: { loanId: string; userId: string; nowMs: number },
+  input: {
+    loanId: string;
+    userId: string;
+    nowMs: number;
+    chain?: DirectChain | undefined;
+  },
 ): Promise<DirectLoanView> {
   const accepted = await db.transaction(async (tx) => {
     const loan = await lock(tx, input.loanId);
@@ -809,6 +853,11 @@ export async function acceptDirectOffer(
         rulesVersion: loan.rulesVersion,
       },
     });
+    // On-chain mirror: attest and queue `create`; it can never fail this yes.
+    if (row.status === "open" && input.chain) {
+      await mirrorOpened(tx, input.chain, row, input.nowMs);
+      return lock(tx, row.id);
+    }
     return row;
   });
   return one(db, accepted, input.userId, input.nowMs);
@@ -866,7 +915,13 @@ export function splitByShare(
 /** Takes a payment from the borrower's saldo and shares it out to the lenders. */
 export async function payDirectLoan(
   db: Db,
-  input: { loanId: string; userId: string; amount: number; nowMs: number },
+  input: {
+    loanId: string;
+    userId: string;
+    amount: number;
+    nowMs: number;
+    chain?: DirectChain | undefined;
+  },
 ): Promise<DirectLoanView> {
   const paid = await db.transaction(async (tx) => {
     const loan = await lock(tx, input.loanId);
@@ -928,6 +983,7 @@ export async function payDirectLoan(
       });
     }
 
+    const paidBefore = sum(rows.map((row) => row.paid));
     let left = toSchedule;
     let remaining = fee.owed - toFee;
     for (const row of rows) {
@@ -949,6 +1005,13 @@ export async function payDirectLoan(
       objectType: "direct_loan",
       objectId: loan.id,
       meta: { repaid: remaining === 0 },
+    });
+    // On-chain mirror: only the scheduled part; it can never fail this payment.
+    await mirrorRepaid(tx, input.chain, {
+      loanId: loan.id,
+      toSchedule: toSchedule - left,
+      paidBefore,
+      closed: remaining === 0,
     });
     if (remaining > 0) return loan;
     const [row] = await tx
@@ -1336,7 +1399,12 @@ export async function startRepayment(
  */
 export async function settleTopup(
   db: Db,
-  input: { referenceId: string; amount: number; nowMs: number },
+  input: {
+    referenceId: string;
+    amount: number;
+    nowMs: number;
+    chain?: DirectChain | undefined;
+  },
 ): Promise<void> {
   const settled = await settleWalletTopup(db, input);
   const loanId = REPAYMENT_REFERENCE.exec(input.referenceId)?.[1];
@@ -1347,6 +1415,7 @@ export async function settleTopup(
       userId: settled.userId,
       amount: settled.amount,
       nowMs: input.nowMs,
+      chain: input.chain,
     });
   } catch (error) {
     if (!(error instanceof ApiError)) throw error;

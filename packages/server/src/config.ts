@@ -36,6 +36,11 @@ export interface ApiConfig {
    * QRIS provider is set up yet. On when demoTools is on; can be on alone for real users.
    */
   demoIncome: boolean;
+  /**
+   * Mirror level 1 loans onto DirectLoanBook through the relayer outbox
+   * (docs/ONCHAIN.md). Off by default: nothing is queued and nothing changes.
+   */
+  directOnchain: boolean;
   integrations: IntegrationsConfig;
   chain: ChainConfig;
   /** How often the relayer looks for queued jobs, in milliseconds. */
@@ -123,6 +128,7 @@ const EnvSchema = z.object({
   ALLOW_UNSAFE_DB_LOGIN: z.string().optional(),
   LENDING_DEMO_TOOLS: z.string().optional(),
   DEMO_INCOME_SOURCES: z.string().optional(),
+  DIRECT_ONCHAIN: z.string().optional(),
   CHAIN_RPC_URL: z.url({ message: "must be a URL" }),
   CHAIN_ID: z.coerce
     .number({ message: "must be a positive integer" })
@@ -283,6 +289,7 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
     demoIncome:
       values.LENDING_DEMO_TOOLS === "true" ||
       values.DEMO_INCOME_SOURCES === "true",
+    directOnchain: values.DIRECT_ONCHAIN === "true",
     chain: {
       rpcUrl: values.CHAIN_RPC_URL,
       chainId: values.CHAIN_ID,

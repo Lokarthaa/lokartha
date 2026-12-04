@@ -25,6 +25,7 @@ import {
   payInvoice,
   simulateInvoicePayment,
 } from "../services/direct-buyer";
+import { directChainOf } from "../services/direct-chain";
 import {
   directIdentity,
   startDirectIdentity,
@@ -165,6 +166,8 @@ export const directLoanRoutes = ({
     clock,
   });
   const buyerDeps = (db: Db) => ({ db, config, nowMs: clock.nowMs() });
+  // DIRECT_ONCHAIN: the mirror on DirectLoanBook; undefined when off.
+  const chain = directChainOf(config);
 
   return (
     new Router()
@@ -313,6 +316,7 @@ export const directLoanRoutes = ({
             amount,
             riskAccepted: riskAccepted === true,
             nowMs: clock.nowMs(),
+            chain,
           }),
         );
       })
@@ -381,6 +385,7 @@ export const directLoanRoutes = ({
             loanId: id,
             userId: c.var.user.id,
             nowMs: clock.nowMs(),
+            chain,
           }),
         );
       })
@@ -417,6 +422,7 @@ export const directLoanRoutes = ({
             loanId: loanId(c.req.param("id")),
             userId: c.var.user.id,
             nowMs: clock.nowMs(),
+            chain,
           }),
         ),
       )
@@ -429,6 +435,7 @@ export const directLoanRoutes = ({
             userId: c.var.user.id,
             amount,
             nowMs: clock.nowMs(),
+            chain,
           }),
         );
       })

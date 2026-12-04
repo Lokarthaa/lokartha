@@ -879,6 +879,22 @@ export const DIRECT_LOAN_STATUSES = [
   "defaulted",
 ] as const;
 
+/**
+ * Where a loan's mirror on DirectLoanBook stands (docs/ONCHAIN.md). `none`:
+ * not mirrored; `opening`: attestation and create queued; `skipped`: it cannot
+ * be mirrored, `chain_error` says why. The rest follow the contract.
+ */
+export const DIRECT_CHAIN_STATUSES = [
+  "none",
+  "opening",
+  "open",
+  "active",
+  "repaid",
+  "cancelled",
+  "defaulted",
+  "skipped",
+] as const;
+
 /** What is financed: the business's cash flow (level 1), or one invoice (level 2). */
 export const DIRECT_PRODUCTS = ["cashflow", "invoice"] as const;
 
@@ -945,10 +961,26 @@ export const directLoans = pgTable(
     fundedAt: at("funded_at"),
     closedAt: at("closed_at"),
     defaultedAt: at("defaulted_at"),
+    /** The bytes32 id on DirectLoanBook: `loanIdOf(applicationRef)`. */
+    chainLoanId: text("chain_loan_id"),
+    /** The DirectLoanBook it was mirrored onto, so a redeploy never mixes books. */
+    chainBook: text("chain_book"),
+    /** The mirror's state; the database stays the record (docs/ONCHAIN.md). */
+    chainStatus: text("chain_status").notNull().default("none"),
+    /** Why the mirror was skipped, or the last call that reverted. */
+    chainError: text("chain_error"),
+    /** The score attestation the on-chain request was opened on (its nullifier). */
+    chainAttestationId: text("chain_attestation_id"),
+    /** The attestation's commitment salt, encrypted; it never goes on chain. */
+    chainSaltEnc: text("chain_salt_enc"),
     createdAt: createdAt(),
   },
   (t) => [
     check("direct_loans_status_check", inList("status", DIRECT_LOAN_STATUSES)),
+    check(
+      "direct_loans_chain_status_check",
+      inList("chain_status", DIRECT_CHAIN_STATUSES),
+    ),
     check("direct_loans_product_check", inList("product", DIRECT_PRODUCTS)),
     // One unfinished loan per borrower, even under concurrent requests.
     uniqueIndex("direct_loans_one_unfinished")
