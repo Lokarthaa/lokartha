@@ -29,6 +29,7 @@ export function SaldoPendana() {
 }
 
 function Saldo() {
+  const { linkWallet } = usePrivy();
   const { wallet, error, busy, run, call, reload } = useOverview();
   const walletSendiri = useWalletSendiri();
   const [terhubung, setTerhubung] = useState<string | null>(null);
@@ -83,13 +84,29 @@ function Saldo() {
           }}
         />
       ) : wallet ? (
-        <WalletPanel
-          wallet={wallet}
-          busy={busy}
-          run={run}
-          demoTools={demoTools}
-          kepala={false}
-        />
+        <>
+          <div className="kartu p">
+            <p className="b">Punya wallet sendiri?</p>
+            <p className="bantu">
+              Sambungkan, lalu saldo IDRX di wallet-mu terbaca di sini dan kamu
+              bisa setor atau tarik langsung, tanpa halaman bayar.
+            </p>
+            <button
+              type="button"
+              className="button btn btn-lebar"
+              onClick={() => linkWallet()}
+            >
+              Sambungkan wallet
+            </button>
+          </div>
+          <WalletPanel
+            wallet={wallet}
+            busy={busy}
+            run={run}
+            demoTools={demoTools}
+            kepala={false}
+          />
+        </>
       ) : error ? null : (
         <Loading label="Memuat saldo…" />
       )}
