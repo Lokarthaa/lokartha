@@ -2820,3 +2820,12 @@ a.button.mati {
   display: grid;
   gap: 2px;
 }
+.dompet-ringkas-aksi {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dompet-ringkas-wallet {
+  display: grid;
+  gap: 6px;
+}
