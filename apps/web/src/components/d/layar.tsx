@@ -105,6 +105,7 @@ export function Layar({
   langkah,
   lebar = false,
   menu: adaMenu = true,
+  penuh,
   children,
 }: {
   peran?: Peran | "otomatis";
@@ -132,6 +133,12 @@ export function Layar({
   menu?: boolean;
   /** Content may use the whole width on a desktop. */
   lebar?: boolean;
+  /**
+   * A full-screen step before the dashboard (choosing a side, getting
+   * verified): no sidebar or menu on a desktop, the choice centred under a
+   * tall sky. On by default for /mulai.
+   */
+  penuh?: boolean;
   children: ReactNode;
 }) {
   const peran = usePeran(peranDiminta);
@@ -140,9 +147,15 @@ export function Layar({
   const menu = MENU[peran];
   const sore = senja ?? peran === "pendana";
   const pegas = usePegas();
+  const layarPenuh = penuh ?? pathname?.startsWith("/mulai") ?? false;
 
   return (
-    <div className="layar" data-peran={peran} data-aksi={aksi ? "" : undefined}>
+    <div
+      className="layar"
+      data-peran={peran}
+      data-aksi={aksi ? "" : undefined}
+      data-penuh={layarPenuh ? "" : undefined}
+    >
       <a className="lompat" href="#isi">
         Lompat ke isi
       </a>
@@ -263,7 +276,7 @@ export function Layar({
         {aksi ? <div className="layar-aksi">{aksi}</div> : null}
       </div>
 
-      {aksi || !adaMenu ? null : (
+      {aksi || !adaMenu || layarPenuh ? null : (
         <nav
           className={peran === "pendana" ? "nav dana" : "nav"}
           aria-label="Menu"

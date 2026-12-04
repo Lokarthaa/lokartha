@@ -83,6 +83,7 @@ function Pemilih({
   return (
     <Layar
       peran="umum"
+      penuh
       judul="Kamu mau apa?"
       sub="Pilih satu dulu, lalu masuk."
       kembali="/"
@@ -162,6 +163,7 @@ function Bentrok({
   return (
     <Layar
       peran="umum"
+      penuh
       judul={`Akun ini sudah jadi ${NAMA_PERAN[terdaftar]}`}
       sub="Satu akun hanya untuk satu peran."
       kembali="/"
@@ -195,7 +197,7 @@ function Bentrok({
 
 function Gagal() {
   return (
-    <Layar peran="umum" judul="Belum tersambung" kembali="/">
+    <Layar peran="umum" penuh judul="Belum tersambung" kembali="/">
       <p className="notice error" role="alert">
         Data akunmu belum bisa dimuat. Muat ulang halaman ini sebentar lagi.
       </p>

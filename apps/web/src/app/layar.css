@@ -2636,3 +2636,82 @@ a.button.mati {
     background: transparent;
   }
 }
+
+/* ------------------------------------------------------------------
+   Full-screen steps before the dashboard (Layar `penuh`, e.g. /mulai):
+   on a desktop there is no sidebar or menu yet, just a tall sky and the
+   choice centred on the page. The dashboard comes once the side is known
+   and the person is verified.
+   ------------------------------------------------------------------ */
+@media (min-width: 1024px) {
+  .layar[data-penuh] {
+    display: block;
+    min-height: 100vh;
+  }
+  .layar[data-penuh] .layar-sisi {
+    display: none;
+  }
+  .layar[data-penuh] .layar-utama {
+    min-height: 100vh;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+  }
+  .layar[data-penuh] .layar-atas {
+    min-height: min(42vh, 380px);
+    border-radius: 36px;
+    padding: 40px 48px 120px;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+  }
+  .layar[data-penuh] .layar-atas .atas {
+    top: 24px;
+    left: 32px;
+    right: 28px;
+  }
+  .layar[data-penuh] .layar-atas .tj {
+    margin-top: 40px;
+    max-width: 900px;
+  }
+  .layar[data-penuh] .layar-atas h1 {
+    font-size: clamp(40px, 4.4vw, 60px);
+  }
+  .layar[data-penuh] .layar-atas .sub {
+    font-size: 17px;
+  }
+  .layar[data-penuh] .layar-isi {
+    position: relative;
+    z-index: 3;
+    width: 100%;
+    max-width: 980px;
+    margin: -96px auto 0;
+    padding: 0 24px;
+  }
+  .layar[data-penuh] .peran-pilih {
+    gap: 20px;
+  }
+  .layar[data-penuh] .layar-isi > p {
+    text-align: center;
+  }
+  .layar[data-penuh] .peran-pilih .opsi {
+    transition:
+      transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1),
+      box-shadow 0.3s;
+  }
+  .layar[data-penuh] .peran-pilih .opsi:hover {
+    transform: translateY(-6px);
+    box-shadow: var(--b2);
+  }
+  .layar[data-penuh] .layar-aksi {
+    width: 100%;
+    max-width: 980px;
+    margin: 0 auto;
+    padding: 24px 24px 40px;
+    align-items: center;
+  }
+  .layar[data-penuh] .layar-aksi > * {
+    width: 100%;
+    max-width: 420px;
+  }
+}
