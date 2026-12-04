@@ -50,6 +50,13 @@ export interface DirectLoan {
   /** What lenders have put in, and what the caller put in themselves. */
   funded: number;
   myShare: number;
+  /**
+   * The part of `myShare` put into the public loan book straight from the
+   * lender's own wallet (stage 2). Its returns stay there until taken.
+   */
+  myWalletShare?: number;
+  /** What the lender's wallet already took out of the book. */
+  walletTaken?: number;
   /** What the caller has been paid back so far. */
   received: number;
   grade: "A" | "B" | "C" | "D" | null;
@@ -398,4 +405,24 @@ export function publicRecordUrl(
   if (!chain?.bookAddress || !RECORDED.includes(chain.status)) return null;
   if (!/^0x[0-9a-fA-F]{40}$/.test(chain.bookAddress)) return null;
   return `https://sepolia.basescan.org/address/${chain.bookAddress}`;
+}
+
+/** What a wallet lender can take out of the book now (GET /direct-loans/:id/claimable). */
+export interface WalletClaimable {
+  units: string;
+  rupiah: number;
+  refundable: { units: string; rupiah: number };
+}
+
+/** Whether funding this loan goes straight from the lender's wallet into the book. */
+export function fundsFromWallet(
+  loan: Pick<DirectLoan, "chain">,
+  hasOwnWallet: boolean,
+): boolean {
+  return (
+    hasOwnWallet &&
+    loan.chain?.status === "open" &&
+    !!loan.chain.loanId &&
+    !!loan.chain.bookAddress
+  );
 }

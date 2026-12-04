@@ -720,6 +720,79 @@ export const lenderFixtures: Fixture[] = [
     primary: 1,
   },
   {
+    // Stage 2: a lender with their own wallet. The open request is on the
+    // public book, so it is funded straight from the wallet; funded loans hand
+    // returns (and a cancelled request's share) back to the wallet.
+    name: "home-wallet",
+    element: createElement(LenderHome, {
+      overview: {
+        borrowing: [],
+        open: [
+          loan({
+            id: "l5",
+            chain: {
+              status: "open",
+              loanId: `0x${"cd".repeat(32)}`,
+              bookAddress: "0x82Db1D8a1d07d5c6fbB0a3A5B4d84a3b1e6A2C10",
+            },
+          }),
+        ],
+        lending: [
+          {
+            ...active,
+            id: "l6",
+            myShare: 2_000_000,
+            myWalletShare: 2_000_000,
+            received: 400_000,
+            walletTaken: 0,
+            chain: {
+              ...{
+                status: "open",
+                loanId: `0x${"cd".repeat(32)}`,
+                bookAddress: "0x82Db1D8a1d07d5c6fbB0a3A5B4d84a3b1e6A2C10",
+              },
+              status: "active",
+            },
+          },
+          loan({
+            id: "l7",
+            status: "cancelled",
+            myShare: 1_000_000,
+            myWalletShare: 1_000_000,
+            chain: {
+              ...{
+                status: "open",
+                loanId: `0x${"cd".repeat(32)}`,
+                bookAddress: "0x82Db1D8a1d07d5c6fbB0a3A5B4d84a3b1e6A2C10",
+              },
+              status: "cancelled",
+            },
+          }),
+        ],
+      },
+      saldo: 0,
+      dayaWallet: 3_000_000,
+      klaim: {
+        l6: {
+          units: "40000000",
+          rupiah: 400_000,
+          refundable: { units: "0", rupiah: 0 },
+        },
+        l7: {
+          units: "0",
+          rupiah: 0,
+          refundable: { units: "100000000", rupiah: 1_000_000 },
+        },
+      },
+      langkah: "Danai di wallet",
+      onAmbil: noop,
+      busy: null,
+      onFund: noop,
+      onTopUp: noop,
+    }),
+    primary: 1,
+  },
+  {
     name: "home-invoice",
     element: createElement(LenderHome, {
       overview: {

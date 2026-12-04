@@ -285,4 +285,15 @@ describe("the next thing to do is on screen", () => {
     expect(text).toMatch(/sekali bayar|sekaligus/i);
     expect(text).not.toMatch(/minggu/i);
   });
+
+  it("lets a wallet lender fund from the wallet and take money back to it", () => {
+    const text = textOf("home-wallet", lenderFixtures);
+    expect(text).toMatch(/Isi wallet-mu/);
+    expect(text).toContain("Kamu danai langsung dari wallet");
+    expect(text).toMatch(/Bisa diambil: Rp\s?400\.000/);
+    expect(text).toMatch(/Bisa diambil: Rp\s?1\.000\.000/);
+    expect(text).toContain("Ambil ke wallet");
+    expect(text).toMatch(/Ambil kembali .* ke wallet-mu/);
+    expect(text).not.toMatch(/sudah kembali ke saldo/);
+  });
 });

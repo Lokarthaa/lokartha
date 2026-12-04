@@ -2912,3 +2912,15 @@ a.button.mati {
 .catatan-publik:hover {
   color: var(--tinta);
 }
+
+/* A wallet share: what can be taken out of the book, and the button for it. */
+.ambil-wallet {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 8px 14px 0;
+}
+.ambil-wallet .button {
+  min-height: 44px;
+}
