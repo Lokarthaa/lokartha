@@ -671,7 +671,7 @@ export function LenderHome({
   atas,
   children,
 }: {
-  /** Shown first on the home page, above the saldo, e.g. the wallet card. */
+  /** Shown right under the saldo card, e.g. the wallet row. */
   atas?: ReactNode;
   overview: DirectOverview;
   saldo: number;
@@ -780,8 +780,16 @@ export function LenderHome({
           alt=""
           style={{ width: 260, right: -90, bottom: -90, opacity: 0.35 }}
         />
-        <p className="k rak-saldo-label">Saldo tersedia</p>
-        <p className="n rak-saldo-angka">{formatRupiah(saldo)}</p>
+        <p className="k rak-saldo-label">Total asetmu di Lokartha</p>
+        <p className="n rak-saldo-angka">{formatRupiah(saldo + lent)}</p>
+        <div className="rak-saldo-rinci">
+          <span>
+            Siap dipakai <b>{formatRupiah(saldo)}</b>
+          </span>
+          <span>
+            Sedang didanai <b>{formatRupiah(lent)}</b>
+          </span>
+        </div>
         <div className="rak-saldo-tombol">
           <Link className="btn btn-krem" href="/saldo">
             <Ikon nama="tambah" /> Isi saldo
@@ -955,8 +963,8 @@ export function LenderHome({
         }
       >
         <div className="rak-hp">
-          {atas}
           {rak}
+          {atas}
           {identity}
           {daftarDidanai}
         </div>
@@ -1108,8 +1116,8 @@ export function LenderHome({
   const pertama = overview.open[0];
   return (
     <Layar peran="pendana" judul={judul} sub={sub} hias="awan">
-      {atas}
       {rak}
+      {atas}
       {identity}
       {pertama ? (
         <>

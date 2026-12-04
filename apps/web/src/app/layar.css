@@ -2880,3 +2880,23 @@ a.button.mati {
 .dompet-kartu .dompet-ringkas-baris {
   gap: 32px;
 }
+
+.rak-saldo-rinci {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  opacity: 0.9;
+}
+.rak-saldo-rinci b {
+  display: block;
+  font-size: 15px;
+}
+.dompet-kartu {
+  padding: 14px 18px;
+  gap: 10px;
+}
+.dompet-kartu .dompet-chip {
+  width: 28px;
+  height: 20px;
+}
