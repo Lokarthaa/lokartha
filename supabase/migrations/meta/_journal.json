@@ -176,6 +176,13 @@
       "when": 1796398700172,
       "tag": "20261204153820_direct_chain",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796399818080,
+      "tag": "20261204155658_direct_wallet",
+      "breakpoints": true
     }
   ]
 }

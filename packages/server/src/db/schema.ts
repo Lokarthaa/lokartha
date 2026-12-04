@@ -1019,6 +1019,8 @@ export const directInvoices = pgTable(
   ],
 );
 
+export const DIRECT_CONTRIBUTION_SOURCES = ["saldo", "wallet"] as const;
+
 /** What each lender put into a loan; several may share one. */
 export const directContributions = pgTable(
   "direct_contributions",
@@ -1031,12 +1033,64 @@ export const directContributions = pgTable(
       .notNull()
       .references(() => users.id),
     amount: money("amount").notNull(),
+    // "saldo": taken from the lender's Rupiah saldo (custody funds the book).
+    // "wallet": the lender funded DirectLoanBook from their own wallet in `tx_hash`.
+    source: text("source").notNull().default("saldo"),
+    txHash: text("tx_hash").unique(),
     createdAt: createdAt(),
   },
   (t) => [
     check("direct_contributions_amount_check", sql`"amount" > 0`),
+    check(
+      "direct_contributions_source_check",
+      inList("source", DIRECT_CONTRIBUTION_SOURCES),
+    ),
+    check(
+      "direct_contributions_wallet_tx_check",
+      sql`"source" = 'saldo' OR "tx_hash" IS NOT NULL`,
+    ),
     index("direct_contributions_loan_idx").on(t.loanId),
     index("direct_contributions_lender_idx").on(t.lenderUserId),
+  ],
+);
+
+export const DIRECT_BOOK_ENTRY_KINDS = ["owed", "claimed", "refunded"] as const;
+
+/**
+ * Money of a wallet share that stays in DirectLoanBook for the lender to take
+ * with their own wallet, never in their saldo. "owed": the lenders' part of a
+ * repayment, as the database split it. "claimed" / "refunded": a verified
+ * `claim` / `refund` transaction of the lender's wallet (amount in Rupiah,
+ * `units` exactly as on chain).
+ */
+export const directBookEntries = pgTable(
+  "direct_book_entries",
+  {
+    id: id(),
+    loanId: uuid("loan_id")
+      .notNull()
+      .references(() => directLoans.id),
+    lenderUserId: uuid("lender_user_id")
+      .notNull()
+      .references(() => users.id),
+    kind: text("kind").notNull(),
+    amount: money("amount").notNull(),
+    units: text("units"),
+    txHash: text("tx_hash").unique(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check(
+      "direct_book_entries_kind_check",
+      inList("kind", DIRECT_BOOK_ENTRY_KINDS),
+    ),
+    check("direct_book_entries_amount_check", sql`"amount" >= 0`),
+    check(
+      "direct_book_entries_tx_check",
+      sql`"kind" = 'owed' OR "tx_hash" IS NOT NULL`,
+    ),
+    index("direct_book_entries_loan_idx").on(t.loanId),
+    index("direct_book_entries_lender_idx").on(t.lenderUserId),
   ],
 );
 

@@ -25,7 +25,10 @@ import {
   payInvoice,
   simulateInvoicePayment,
 } from "../services/direct-buyer";
-import { directChainOf } from "../services/direct-chain";
+import {
+  type DirectBookGateway,
+  directChainOf,
+} from "../services/direct-chain";
 import {
   directIdentity,
   startDirectIdentity,
@@ -38,11 +41,14 @@ import {
   directMetrics,
   directOverview,
   fundDirectLoan,
+  fundDirectLoanFromWallet,
   payDirectLoan,
   proveDirectIncome,
   recordDataConsent,
+  recordWalletTake,
   requestDirectLoan,
   startRepayment,
+  walletClaimable,
 } from "../services/direct-loans";
 
 const { minPrincipal, maxPrincipal, minTenorDays, maxTenorDays } =
@@ -97,6 +103,15 @@ const Contribution = z.strictObject({
   amount: z.number().int().positive(),
   riskAccepted: z.boolean().optional(),
 });
+
+const TxHash = z
+  .string()
+  .regex(/^0x[0-9a-fA-F]{64}$/) as unknown as z.ZodType<`0x${string}`>;
+const WalletFunding = z.strictObject({
+  txHash: TxHash,
+  riskAccepted: z.boolean().optional(),
+});
+const WalletTake = z.strictObject({ txHash: TxHash });
 
 /** A dev proof is small; a Reclaim callback carries attestations. */
 const PROOF_BODY_LIMIT = 256 * 1024;
@@ -155,9 +170,12 @@ const loanId = (raw: string): string => {
 export const directLoanRoutes = ({
   clock,
   config,
+  book,
 }: {
   clock: Clock;
   config: ApiConfig;
+  /** DirectLoanBook reads and receipts, for wallet lenders (stage 2). */
+  book: DirectBookGateway;
 }): Router => {
   const limiter = rateLimit({
     key: (c) => c.var.user.id,
@@ -320,6 +338,74 @@ export const directLoanRoutes = ({
           }),
         );
       })
+      // Stage 2: a share the lender's own wallet put into DirectLoanBook.
+      .post(
+        "/direct-loans/:id/fund-wallet",
+        limitBody(),
+        limiter,
+        async (c) => {
+          const id = loanId(c.req.param("id"));
+          const { txHash, riskAccepted } = await parseBody(c, WalletFunding);
+          await requireRole(c.var.db, {
+            userId: c.var.user.id,
+            role: "lender",
+            nowMs: clock.nowMs(),
+          });
+          return c.json(
+            await fundDirectLoanFromWallet(c.var.db, book, {
+              loanId: id,
+              userId: c.var.user.id,
+              txHash,
+              riskAccepted: riskAccepted === true,
+              nowMs: clock.nowMs(),
+            }),
+          );
+        },
+      )
+      .post(
+        "/direct-loans/:id/claim-wallet",
+        limitBody(),
+        limiter,
+        async (c) => {
+          const id = loanId(c.req.param("id"));
+          const { txHash } = await parseBody(c, WalletTake);
+          return c.json(
+            await recordWalletTake(c.var.db, book, {
+              loanId: id,
+              userId: c.var.user.id,
+              txHash,
+              kind: "claimed",
+              nowMs: clock.nowMs(),
+            }),
+          );
+        },
+      )
+      .post(
+        "/direct-loans/:id/refund-wallet",
+        limitBody(),
+        limiter,
+        async (c) => {
+          const id = loanId(c.req.param("id"));
+          const { txHash } = await parseBody(c, WalletTake);
+          return c.json(
+            await recordWalletTake(c.var.db, book, {
+              loanId: id,
+              userId: c.var.user.id,
+              txHash,
+              kind: "refunded",
+              nowMs: clock.nowMs(),
+            }),
+          );
+        },
+      )
+      .get("/direct-loans/:id/claimable", limiter, async (c) =>
+        c.json(
+          await walletClaimable(c.var.db, book, {
+            loanId: loanId(c.req.param("id")),
+            userId: c.var.user.id,
+          }),
+        ),
+      )
       .get("/direct-loans/:id/buyer-link", async (c) =>
         c.json(
           await buyerLink(buyerDeps(c.var.db), {

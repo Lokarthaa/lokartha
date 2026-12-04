@@ -11,12 +11,17 @@
  * comes back to custody when a loan fills) and the one lender: per-user shares
  * stay in the database.
  *
+ * Stage 2: a lender who signed in with their own wallet funds, claims and
+ * refunds on the book themselves; the database records those only from
+ * verified receipts (services/direct-loans.ts, `fundDirectLoanFromWallet`).
+ * Custody acts only for saldo shares.
+ *
  * Calls of different senders are not ordered by the outbox, so the bridge's
  * calls for a loan are queued only once its `create` is confirmed (the
  * `directCreate` handler catches up on what happened meanwhile), and a refund
  * only once its `cancel` is confirmed.
  */
-import { buildSchedule } from "@lokartha/shared";
+import { buildSchedule, directLoanBookAbi } from "@lokartha/shared";
 import { and, eq, inArray, like, sql } from "drizzle-orm";
 import {
   type Address,
@@ -24,6 +29,8 @@ import {
   type Hex,
   maxUint256,
   type PublicClient,
+  parseEventLogs,
+  TransactionReceiptNotFoundError,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { loanIdOf, newSalt, saltedCommitment } from "../chain/ids";
@@ -223,6 +230,27 @@ async function loanRow(tx: Db, loanId: string): Promise<LoanRow | undefined> {
   return row;
 }
 
+/**
+ * Makes sure `later` sorts after `earlier` in its sender's queue. The outbox
+ * orders by `created_at` then a random id, and two inserts in one transaction
+ * can share a timestamp (PGlite shows it): `create` before its `record`, or a
+ * `fund` before its `approve`, would revert, and a revert is final.
+ */
+async function keepOrder(
+  tx: Db,
+  earlierKey: string,
+  laterKey: string,
+): Promise<void> {
+  await tx.execute(sql`
+    update relayer_jobs as later
+    set created_at = earlier.created_at + interval '1 millisecond'
+    from relayer_jobs as earlier
+    where earlier.idempotency_key = ${earlierKey}
+      and later.idempotency_key = ${laterKey}
+      and later.status = 'queued'
+      and later.created_at <= earlier.created_at`);
+}
+
 /** A call by the bridge, after its one-time approval of the book. */
 async function bridgeCall(
   tx: Db,
@@ -233,9 +261,10 @@ async function bridgeCall(
   args: readonly unknown[],
 ): Promise<void> {
   // Queued once; it stays ahead of every later bridge call.
+  const approveKey = `direct:approve:${chain.book}:${chain.custody}`;
   await enqueue(tx, {
     kind: "directStep",
-    idempotencyKey: `direct:approve:${chain.book}:${chain.custody}`,
+    idempotencyKey: approveKey,
     sender: "bridge",
     address: chain.idrx,
     abi: "mockIdrx",
@@ -251,6 +280,7 @@ async function bridgeCall(
     functionName,
     args,
   });
+  await keepOrder(tx, approveKey, keyOf(loanId, step));
 }
 
 /** Statuses in which the request exists on chain (its `create` is confirmed). */
@@ -335,6 +365,7 @@ export async function mirrorOpened(
         nullifier,
       ],
     });
+    await keepOrder(sp, keyOf(loan.id, "record"), keyOf(loan.id, "create"));
     await sp
       .update(directLoans)
       .set({
@@ -362,6 +393,17 @@ export async function mirrorFunded(
   const loan = await loanRow(tx, input.loanId);
   if (!loan?.chainLoanId || !ON_CHAIN.includes(loan.chainStatus)) return;
   const chainLoanId = loan.chainLoanId;
+  // `fundedBefore` counts wallet shares too (stage 2). Custody never sends more
+  // than the database says is left: the book would refuse it, and a refused
+  // job is final. A wallet share the database has not heard of yet can still
+  // take the room first; reconcile reports that as drift.
+  if (input.fundedBefore + input.amount > loan.principal) {
+    await tx
+      .update(directLoans)
+      .set({ chainError: "drift: custody share above what is left" })
+      .where(eq(directLoans.id, loan.id));
+    return;
+  }
   await safely(tx, loan.id, "fund", (sp) =>
     bridgeCall(sp, chain, loan.id, `fund:${input.fundedBefore}`, "fund", [
       chainLoanId,
@@ -411,7 +453,21 @@ async function queueClaims(
   loanId: string,
   chainLoanId: string,
 ): Promise<void> {
-  await bridgeCall(tx, chain, loanId, "claim", "claim", [chainLoanId]);
+  // Custody claims only when it holds a share: wallet lenders claim their own,
+  // and a claim of nothing reverts.
+  const [held] = await tx
+    .select({ id: directContributions.id })
+    .from(directContributions)
+    .where(
+      and(
+        eq(directContributions.loanId, loanId),
+        eq(directContributions.source, "saldo"),
+      ),
+    )
+    .limit(1);
+  if (held) {
+    await bridgeCall(tx, chain, loanId, "claim", "claim", [chainLoanId]);
+  }
   await bridgeCall(tx, chain, loanId, "claim-platform", "claimPlatform", [
     chainLoanId,
   ]);
@@ -527,10 +583,16 @@ export function directChainHandlers(chain: {
       });
       return;
     }
+    // Only what custody holds: wallet shares went into the book themselves.
     const shares = await db
       .select({ amount: directContributions.amount })
       .from(directContributions)
-      .where(eq(directContributions.loanId, loan.id));
+      .where(
+        and(
+          eq(directContributions.loanId, loan.id),
+          eq(directContributions.source, "saldo"),
+        ),
+      );
     const funded = sum(shares.map((row) => row.amount));
     if (funded > 0) {
       await bridgeCall(db, chain, loan.id, "fund:catchup", "fund", [
@@ -631,42 +693,147 @@ export interface ChainLoan {
   status: number;
   termWeeks: number;
   startedAt: bigint;
+  principal: bigint;
+  funded: bigint;
   totalDue: bigint;
   repaid: bigint;
 }
 
-/** Reads `loanOf`; injectable so tests never need a chain. */
-export interface DirectBookGateway {
-  loanOf(book: Address, id: Hex): Promise<ChainLoan>;
+/** A DirectLoanBook event a lender's own transaction made. */
+export interface BookEvent {
+  /** The contract that emitted it. */
+  address: Address;
+  eventName: "Funded" | "Activated" | "Claimed" | "Refunded";
+  id: Hex;
+  /** The lender (Funded, Claimed, Refunded); null for Activated. */
+  lender: Address | null;
+  /** Units moved (Funded, Claimed, Refunded); the principal for Activated. */
+  amount: bigint;
 }
 
+/** A mined transaction: its status, where it was sent and its book events. */
+export interface BookReceipt {
+  success: boolean;
+  to: Address | null;
+  from: Address;
+  events: BookEvent[];
+}
+
+/** What the server reads from DirectLoanBook; injectable so tests never need a chain. */
+export interface DirectBookGateway {
+  loanOf(book: Address, id: Hex): Promise<ChainLoan>;
+  /** Units `lender` can `claim` now. */
+  claimable(book: Address, id: Hex, lender: Address): Promise<bigint>;
+  /** Units `lender` put into the loan (0 once refunded). */
+  shareOf(book: Address, id: Hex, lender: Address): Promise<bigint>;
+  /** The mined transaction `hash`, or null while it is unknown or pending. */
+  receipt(hash: Hex): Promise<BookReceipt | null>;
+}
+
+const BOOK_EVENTS = new Set(["Funded", "Activated", "Claimed", "Refunded"]);
+
 export function directBookGateway(
-  client: Pick<PublicClient, "readContract">,
-  abi: readonly unknown[],
+  client: Pick<PublicClient, "readContract" | "getTransactionReceipt">,
 ): DirectBookGateway {
   return {
     async loanOf(book, id) {
-      const loan = (await client.readContract({
+      const loan = await client.readContract({
         address: book,
-        abi: abi as never,
-        functionName: "loanOf" as never,
-        args: [id] as never,
-      })) as unknown as {
-        status: number;
-        termWeeks: number;
-        startedAt: bigint;
-        totalDue: bigint;
-        repaid: bigint;
-      };
+        abi: directLoanBookAbi,
+        functionName: "loanOf",
+        args: [id],
+      });
       return {
         status: Number(loan.status),
         termWeeks: Number(loan.termWeeks),
         startedAt: BigInt(loan.startedAt),
+        principal: BigInt(loan.principal),
+        funded: BigInt(loan.funded),
         totalDue: BigInt(loan.totalDue),
         repaid: BigInt(loan.repaid),
       };
     },
+    claimable: (book, id, lender) =>
+      client.readContract({
+        address: book,
+        abi: directLoanBookAbi,
+        functionName: "claimable",
+        args: [id, lender],
+      }),
+    shareOf: (book, id, lender) =>
+      client.readContract({
+        address: book,
+        abi: directLoanBookAbi,
+        functionName: "shareOf",
+        args: [id, lender],
+      }),
+    async receipt(hash) {
+      let receipt: Awaited<ReturnType<typeof client.getTransactionReceipt>>;
+      try {
+        receipt = await client.getTransactionReceipt({ hash });
+      } catch (error) {
+        if (error instanceof TransactionReceiptNotFoundError) return null;
+        throw error;
+      }
+      const events: BookEvent[] = [];
+      for (const log of parseEventLogs({
+        abi: directLoanBookAbi,
+        logs: receipt.logs,
+        strict: false,
+      })) {
+        if (!BOOK_EVENTS.has(log.eventName)) continue;
+        const args = log.args as Record<string, unknown>;
+        events.push({
+          address: getAddress(log.address),
+          eventName: log.eventName as BookEvent["eventName"],
+          id: args.id as Hex,
+          lender:
+            typeof args.lender === "string" ? getAddress(args.lender) : null,
+          amount: BigInt(
+            (args.amount ?? args.principal ?? 0n) as bigint | number,
+          ),
+        });
+      }
+      return {
+        success: receipt.status === "success",
+        to: receipt.to ? getAddress(receipt.to) : null,
+        from: getAddress(receipt.from),
+        events,
+      };
+    },
   };
+}
+
+/**
+ * Whether the book and the database disagree on how much went in: "drift: …",
+ * or null. Not judged while custody still has a `fund` on its way.
+ */
+async function fundingDrift(
+  db: Db,
+  loanId: string,
+  onChain: ChainLoan,
+): Promise<string | null> {
+  if (onChain.status === 0) return null;
+  const [pending] = await db
+    .select({ id: relayerJobs.id })
+    .from(relayerJobs)
+    .where(
+      and(
+        like(relayerJobs.idempotencyKey, keyOf(loanId, "fund:%")),
+        inArray(relayerJobs.status, ["queued", "sending", "sent"]),
+      ),
+    )
+    .limit(1);
+  if (pending) return null;
+  const shares = await db
+    .select({ amount: directContributions.amount })
+    .from(directContributions)
+    .where(eq(directContributions.loanId, loanId));
+  // A refund empties the shares on chain but `funded` stays: compare `funded`.
+  const inDb = units(sum(shares.map((row) => row.amount)));
+  return inDb === onChain.funded
+    ? null
+    : `drift: funded ${inDb} in the database, ${onChain.funded} on chain`;
 }
 
 /** `LoanMath.daysPastDue` of the on-chain loan. */
@@ -689,7 +856,7 @@ export function chainDaysPastDue(loan: ChainLoan, nowS: number): number {
 export async function reconcileDirectChain(
   db: Db,
   chain: DirectChain,
-  gateway: DirectBookGateway,
+  gateway: Pick<DirectBookGateway, "loanOf">,
   nowMs: number,
 ): Promise<{ checked: number; updated: number }> {
   const loans = await db
@@ -731,6 +898,7 @@ export async function reconcileDirectChain(
       )
       .orderBy(sql`${relayerJobs.updatedAt} desc`)
       .limit(1);
+    const drift = await fundingDrift(db, candidate.id, onChain);
     const changed = await db.transaction(async (tx) => {
       const [loan] = await tx
         .select()
@@ -742,12 +910,17 @@ export async function reconcileDirectChain(
         CHAIN_STATUS_BY_INDEX[onChain.status] ??
         // Not created yet: still on its way.
         loan.chainStatus;
-      const error = problem
-        ? `${problem.functionName}: ${problem.lastError ?? "reverted"}`.slice(
-            0,
-            MAX_ERROR,
-          )
-        : loan.chainError;
+      // Reported, never fixed by itself: someone has to look at it.
+      const reasons = [
+        drift,
+        problem
+          ? `${problem.functionName}: ${problem.lastError ?? "reverted"}`
+          : null,
+      ].filter((reason): reason is string => reason !== null);
+      const error =
+        reasons.length > 0
+          ? reasons.join("; ").slice(0, MAX_ERROR)
+          : loan.chainError;
       const dirty = status !== loan.chainStatus || error !== loan.chainError;
       if (dirty) {
         await tx

@@ -4,7 +4,6 @@
  *
  *   bun run relayer   (from the repository root)
  */
-import { directLoanBookAbi } from "@lokartha/shared";
 import { privateKeyToAccount } from "viem/accounts";
 import { chainClients } from "../chain/clients";
 import { systemClock } from "../clock";
@@ -48,7 +47,7 @@ const reconciler = directChain
       reconcileDirectChain(
         db,
         directChain,
-        directBookGateway(clients.public, directLoanBookAbi),
+        directBookGateway(clients.public),
         systemClock.nowMs(),
       )
         .then((result) => {

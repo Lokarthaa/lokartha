@@ -98,6 +98,8 @@ describe("the on-chain amounts", () => {
     const loan: ChainLoan = {
       status: 2,
       termWeeks: 4,
+      principal: units(5_000_000),
+      funded: units(5_000_000),
       startedAt: 1_000_000n,
       totalDue: units(4_000_000),
       repaid: 0n,
@@ -418,6 +420,8 @@ describe("mirroring level 1 loans", () => {
     const read: ChainLoan = {
       status: 1,
       termWeeks: 4,
+      principal: units(5_000_000),
+      funded: 0n,
       startedAt: 0n,
       totalDue: 0n,
       repaid: 0n,
@@ -456,6 +460,8 @@ describe("mirroring level 1 loans", () => {
     const late = (days: number): ChainLoan => ({
       status: 2,
       termWeeks: 4,
+      principal: units(5_000_000),
+      funded: units(5_000_000),
       startedAt: BigInt(nowS - (days + 7) * 86_400),
       totalDue: units(5_100_000),
       repaid: 0n,

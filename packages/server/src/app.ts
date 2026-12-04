@@ -25,6 +25,10 @@ import { telegramRoutes, telegramWebhooks } from "./routes/telegram";
 import { walletRoutes } from "./routes/wallet";
 import { walletMoneyRoutes } from "./routes/wallet-money";
 import { webhookRoutes } from "./routes/webhooks";
+import {
+  type DirectBookGateway,
+  directBookGateway,
+} from "./services/direct-chain";
 
 export interface AppDeps {
   config: ApiConfig;
@@ -38,6 +42,8 @@ export interface AppDeps {
   usdc?: UsdcGateway;
   /** MockIDRX for deposits from and pay-outs to a user's wallet; the configured chain's when left out. */
   idrx?: IdrxGateway;
+  /** DirectLoanBook reads and receipts for wallet lenders; the configured chain's when left out. */
+  directBook?: DirectBookGateway;
 }
 
 export function createApp(deps: AppDeps): App {
@@ -97,7 +103,16 @@ export function createApp(deps: AppDeps): App {
   app.route("/", creditReviewRoutes(deps));
   app.route("/", relayerJobRoutes);
   app.route("/", lendingRoutes({ clock: deps.clock, config: deps.config }));
-  app.route("/", directLoanRoutes({ clock: deps.clock, config: deps.config }));
+  app.route(
+    "/",
+    directLoanRoutes({
+      clock: deps.clock,
+      config: deps.config,
+      book:
+        deps.directBook ??
+        directBookGateway(chainClients(deps.config.chain).public),
+    }),
+  );
 
   app.notFound((c) => c.json({ error: "NOT_FOUND" }, 404));
   app.onError(handleError);
