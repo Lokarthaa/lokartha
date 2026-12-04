@@ -1,12 +1,10 @@
 "use client";
 
 import { usePrivy } from "@privy-io/react-auth";
-import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { Layar } from "@/components/d/layar";
 import { ApiError, demoProof, type LendingParams } from "@/lib/api";
 import {
-  type BorrowerStage,
   bankConnectPath,
   borrowerStage,
   type DirectLoan,
@@ -16,6 +14,7 @@ import { Loading } from "../loading";
 import {
   ApplyForm,
   BankPicker,
+  BingkaiCtx,
   BuyerWaitCard,
   ChooseProduct,
   DefaultedCard,
@@ -24,6 +23,7 @@ import {
   InvoiceApplyForm,
   MulaiLangkah,
   OfferCard,
+  PengingatLangkah,
   RakSelesai,
   RejectedCard,
   RepaidCard,
@@ -32,9 +32,8 @@ import {
   VerifyCard,
   WaitingCard,
 } from "./borrower-screens";
-import { JourneyBar } from "./journey";
 import { SignIn } from "./sign-in";
-import { TelegramPanel, type Status as TelegramStatus } from "./telegram-panel";
+import type { Status as TelegramStatus } from "./telegram-panel";
 import { useOverview } from "./use-overview";
 import { WalletPanel } from "./wallet-panel";
 
@@ -51,41 +50,6 @@ export function DirectBorrower() {
   if (!authenticated) return <SignIn side="borrower" />;
   return <Borrowing />;
 }
-
-/** The sky header's words for each step of a loan. */
-const JUDUL: Record<BorrowerStage["stage"], { judul: string; sub: string }> = {
-  apply: {
-    judul: "Ajukan pinjaman",
-    sub: "Pilih jenisnya, lalu lihat cicilannya sebelum setuju.",
-  },
-  verify: {
-    judul: "Cek usahamu",
-    sub: "Kami lihat penjualanmu untuk menghitung tawaran.",
-  },
-  offer: {
-    judul: "Tawaran untukmu",
-    sub: "Baca dulu. Setuju hanya kalau cocok.",
-  },
-  confirm: {
-    judul: "Menunggu pembeli",
-    sub: "Pembelimu perlu membenarkan fakturnya.",
-  },
-  expired: { judul: "Waktunya habis", sub: "Kamu bisa mengajukan lagi." },
-  waiting: {
-    judul: "Mencari pendana",
-    sub: "Dana dikumpulkan dari beberapa pendana.",
-  },
-  repaying: {
-    judul: "Rak cicilan",
-    sub: "Bayar tiap minggu, sekat demi sekat.",
-  },
-  defaulted: {
-    judul: "Cicilan telat",
-    sub: "Bayar secepatnya supaya dendanya berhenti bertambah.",
-  },
-  repaid: { judul: "Lunas", sub: "Semua cicilan sudah dibayar." },
-  rejected: { judul: "Belum bisa sekarang", sub: "Alasannya ada di bawah." },
-};
 
 type IdentityStatus = "pending" | "verified" | "failed";
 
@@ -108,6 +72,10 @@ function Borrowing() {
     undefined,
   );
   const [lewatiTg, setLewatiTg] = useState(false);
+  /** On the welcome list: the borrower opened the identity step. */
+  const [bukaIdentitas, setBukaIdentitas] = useState(false);
+  const [tgBusy, setTgBusy] = useState(false);
+  const [bukaTg, setBukaTg] = useState(false);
   useEffect(() => {
     setLewatiTg(window.sessionStorage.getItem(LEWATI_TG) === "1");
   }, []);
@@ -222,15 +190,59 @@ function Borrowing() {
   // Nothing asked yet: show what is left to get ready (design Peminjam-Baru).
   const pertama = overview.borrowing.length === 0;
   const pengingat = telegram?.available ? telegram.linked : null;
-  const mulai =
-    pertama && identity !== null ? (
-      <MulaiLangkah identitas={identity} pengingat={pengingat} />
-    ) : null;
+  const lewati = () => {
+    window.sessionStorage.setItem(LEWATI_TG, "1");
+    setLewatiTg(true);
+    setBukaTg(false);
+  };
+  const sambungTelegram = async () => {
+    setTgBusy(true);
+    try {
+      const { url } = await call<{ url: string }>("/me/telegram/link", {
+        method: "POST",
+      });
+      window.open(url, "_blank", "noopener");
+      // Coming back from Telegram: check whether the link went through.
+      const cek = () => {
+        call<TelegramStatus>("/me/telegram")
+          .then(setTelegram)
+          .catch(() => {});
+        window.removeEventListener("focus", cek);
+      };
+      window.addEventListener("focus", cek);
+    } catch {
+      // The welcome list still offers it; the account page explains errors.
+    } finally {
+      setTgBusy(false);
+    }
+  };
   let screen: React.ReactNode;
   switch (current.stage) {
     case "apply":
       if (identity === null) {
         screen = <Loading label="Memuat…" />;
+      } else if (bukaTg && telegram?.available && !telegram.linked) {
+        screen = (
+          <PengingatLangkah
+            busy={tgBusy}
+            onSambung={sambungTelegram}
+            onLewati={() => {
+              setBukaTg(false);
+              lewati();
+            }}
+          />
+        );
+      } else if (pertama && identity !== "verified" && !bukaIdentitas) {
+        screen = (
+          <MulaiLangkah
+            identitas={identity}
+            pengingat={pengingat}
+            onPilih={(langkah) => {
+              if (langkah === "identitas") setBukaIdentitas(true);
+              if (langkah === "pengingat") setBukaTg(true);
+            }}
+          />
+        );
       } else if (identity !== "verified") {
         screen = (
           <IdentityCard
@@ -271,12 +283,10 @@ function Borrowing() {
         !lewatiTg
       ) {
         screen = (
-          <TelegramPanel
-            onStatus={setTelegram}
-            onLewati={() => {
-              window.sessionStorage.setItem(LEWATI_TG, "1");
-              setLewatiTg(true);
-            }}
+          <PengingatLangkah
+            busy={tgBusy}
+            onSambung={sambungTelegram}
+            onLewati={lewati}
           />
         );
       } else if (chosen === null) {
@@ -292,22 +302,12 @@ function Borrowing() {
           run("apply", async () => {
             await call("/direct-loans", { body });
           });
-        screen = (
-          <>
-            {chosen === "invoice" ? (
-              <InvoiceApplyForm busy={busy} onSubmit={send} />
-            ) : (
-              <ApplyForm busy={busy} onSubmit={send} />
-            )}
-            <button
-              type="button"
-              className="link"
-              onClick={() => setChosen(null)}
-            >
-              Pilih yang lain
-            </button>
-          </>
-        );
+        screen =
+          chosen === "invoice" ? (
+            <InvoiceApplyForm busy={busy} onSubmit={send} />
+          ) : (
+            <ApplyForm busy={busy} onSubmit={send} />
+          );
       }
       break;
     case "verify": {
@@ -468,47 +468,43 @@ function Borrowing() {
       break;
   }
 
-  const kepala =
-    current.stage === "apply" && pertama && identity !== "verified"
-      ? {
-          judul: "Selamat datang",
-          sub: "Beberapa langkah lagi sebelum pinjaman pertama.",
-        }
-      : JUDUL[current.stage];
+  const atas = error ? (
+    <p className="notice error" role="alert">
+      {error}
+    </p>
+  ) : null;
+  const bawah = (
+    <>
+      {current.stage === "apply" && chosen !== null ? (
+        <button type="button" className="link" onClick={() => setChosen(null)}>
+          Pilih yang lain
+        </button>
+      ) : null}
+      {current.stage === "apply" ? (
+        <RakSelesai loans={overview.borrowing} />
+      ) : null}
+      {showWallet(wallet, current.stage) ? (
+        <WalletPanel
+          wallet={wallet}
+          busy={busy}
+          run={run}
+          demoTools={demoTools}
+        />
+      ) : null}
+    </>
+  );
   return (
-    <Layar peran="peminjam" judul={kepala.judul} sub={kepala.sub}>
-      <div className="borrower">
-        {error ? (
-          <p className="notice error" role="alert">
-            {error}
-          </p>
-        ) : null}
-        {"loan" in current ? (
-          <JourneyBar product={current.loan.product} stage={current.stage} />
-        ) : null}
-        {current.stage === "apply" && chosen === null ? mulai : null}
-        {bankStep === "reading" && current.stage !== "verify" ? (
-          <ScoringCard invoice={chosen === "invoice"} />
-        ) : (
-          screen
-        )}
-        {current.stage === "apply" ? (
-          <RakSelesai loans={overview.borrowing} />
-        ) : null}
-        {"loan" in current && current.loan.status === "active" ? (
-          <p>
-            <Link href="/akun">Atur pengingat Telegram</Link>
-          </p>
-        ) : null}
-        {showWallet(wallet, current.stage) ? (
-          <WalletPanel
-            wallet={wallet}
-            busy={busy}
-            run={run}
-            demoTools={demoTools}
-          />
-        ) : null}
-      </div>
-    </Layar>
+    <BingkaiCtx.Provider value={{ atas, bawah }}>
+      {bankStep === "reading" && current.stage !== "verify" ? (
+        <ScoringCard invoice={chosen === "invoice"} />
+      ) : identity === null && current.stage === "apply" ? (
+        <Layar peran="peminjam" judul="Rak">
+          {atas}
+          <Loading label="Memuat…" />
+        </Layar>
+      ) : (
+        screen
+      )}
+    </BingkaiCtx.Provider>
   );
 }

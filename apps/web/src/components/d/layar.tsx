@@ -84,6 +84,8 @@ export function Layar({
   kanan,
   aksi,
   senja,
+  daisy = false,
+  langkah,
   lebar = false,
   children,
 }: {
@@ -100,6 +102,10 @@ export function Layar({
   aksi?: ReactNode;
   /** The pink evening sky; the lender's side has it by default. */
   senja?: boolean;
+  /** The pink sky of the invoice screens, with dark words on it. */
+  daisy?: boolean;
+  /** Getting ready: which of the three steps this is, as bars over the title. */
+  langkah?: 1 | 2 | 3;
   /** Content may use the whole width on a desktop. */
   lebar?: boolean;
   children: ReactNode;
@@ -146,7 +152,13 @@ export function Layar({
 
       <div className="layar-utama">
         <header
-          className={sore ? "layar-atas langit senja" : "layar-atas langit"}
+          className={
+            daisy
+              ? "layar-atas langit daisy"
+              : sore
+                ? "layar-atas langit senja"
+                : "layar-atas langit"
+          }
         >
           {kembali ? (
             <>
@@ -188,6 +200,17 @@ export function Layar({
               <TombolTema />
             </div>
           </div>
+          {langkah ? (
+            <div
+              className="lgk"
+              role="img"
+              aria-label={`Langkah ${langkah} dari 3`}
+            >
+              {[1, 2, 3].map((i) => (
+                <i key={i} className={i <= langkah ? "on" : undefined} />
+              ))}
+            </div>
+          ) : null}
           <div className="tj">
             <h1>{judul}</h1>
             {sub ? <p className="sub">{sub}</p> : null}

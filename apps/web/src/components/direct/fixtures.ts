@@ -177,12 +177,12 @@ export const borrowerFixtures: Fixture[] = [
       onLoan: noop,
       onInvoice: noop,
     }),
-    primary: 1,
+    primary: 0,
   },
   {
     name: "choose-no-invoice",
     element: createElement(ChooseProduct, { onLoan: noop }),
-    primary: 1,
+    primary: 0,
   },
   {
     name: "invoice-apply",
