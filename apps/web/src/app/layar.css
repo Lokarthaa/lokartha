@@ -2540,3 +2540,99 @@ a.button.mati {
   height: 40px;
   stroke-width: 2.6;
 }
+
+/* ------------------------------------------------------------------
+   Smoothness inside the app: each screen glides in, its cards follow one
+   after another, and the menu marker slides to the page you open.
+   (All of it stops with reduced motion: see design.css.)
+   ------------------------------------------------------------------ */
+.layar-utama {
+  animation: layarMasuk 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.layar-atas .tj {
+  animation: naikMasuk 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) 0.05s both;
+}
+.layar-atas-tambah {
+  animation: naikMasuk 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) 0.1s both;
+}
+.layar-isi > * {
+  animation-duration: 0.55s;
+}
+.layar-isi > :nth-child(2) {
+  animation-delay: 0.06s;
+}
+.layar-isi > :nth-child(3) {
+  animation-delay: 0.12s;
+}
+.layar-isi > :nth-child(4) {
+  animation-delay: 0.18s;
+}
+.layar-isi > :nth-child(5) {
+  animation-delay: 0.24s;
+}
+.layar-isi > :nth-child(6) {
+  animation-delay: 0.3s;
+}
+.layar-isi > :nth-child(n + 7) {
+  animation-delay: 0.34s;
+}
+@keyframes layarMasuk {
+  from {
+    opacity: 0;
+    translate: 0 14px;
+  }
+  to {
+    opacity: 1;
+    translate: none;
+  }
+}
+
+/* The bottom menu: one pill that slides between the tabs. */
+.nav a {
+  position: relative;
+}
+.nav a > :not(.nav-pil) {
+  position: relative;
+  z-index: 1;
+}
+.nav a.on {
+  background: transparent;
+}
+.nav-pil {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: 999px;
+  background: var(--aksi);
+}
+.nav.dana a.on {
+  background: transparent;
+}
+.nav.dana .nav-pil {
+  background: var(--daisy-tua);
+}
+
+/* The desktop sidebar: the same sliding marker. */
+.sb {
+  position: relative;
+}
+.sb > :not(.sb-pil) {
+  position: relative;
+  z-index: 1;
+}
+.sb-pil {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: 16px;
+  background: var(--aksi);
+}
+.layar[data-peran="pendana"] .sb-pil {
+  background: var(--daisy-tua);
+}
+@media (min-width: 1024px) {
+  .sb[aria-current="page"],
+  .layar[data-peran="pendana"] .sb[aria-current="page"] {
+    background: transparent;
+  }
+}

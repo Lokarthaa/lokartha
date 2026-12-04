@@ -1,11 +1,13 @@
 "use client";
 
-import Link from "next/link";
-import { useState } from "react";
+import { LayoutGroup, motion } from "motion/react";
+import { type MouseEvent, useEffect, useState } from "react";
 import { Ikon } from "@/components/d/ikon";
 import { Logo } from "@/components/d/logo";
 import { TombolTema } from "@/components/d/tema";
 import { BottomSheet } from "@/components/hantui/bottom-sheet";
+import { gerakDikurangi, gulirKe } from "./gulir";
+import { TombolMasuk } from "./tombol-masuk";
 
 const TAUTAN = [
   { href: "#atas", label: "Beranda" },
@@ -15,29 +17,95 @@ const TAUTAN = [
   { href: "#risiko", label: "Risiko" },
 ];
 
-/** The landing's top bar: menu as pills on a desktop, in a sheet on a phone. */
+/** Which section is under the middle of the screen. */
+function useBagianAktif(): string {
+  const [aktif, setAktif] = useState("atas");
+  useEffect(() => {
+    const daftar = TAUTAN.map((t) =>
+      document.getElementById(t.href.slice(1)),
+    ).filter((el): el is HTMLElement => el !== null);
+    const amati = new IntersectionObserver(
+      (entri) => {
+        for (const e of entri) {
+          if (e.isIntersecting) setAktif(e.target.id);
+        }
+      },
+      { rootMargin: "-45% 0px -50% 0px" },
+    );
+    for (const el of daftar) amati.observe(el);
+    return () => amati.disconnect();
+  }, []);
+  return aktif;
+}
+
+/** True once the hero's own menu has scrolled away. */
+function useMelayang(): boolean {
+  const [melayang, setMelayang] = useState(false);
+  useEffect(() => {
+    const cek = () => setMelayang(window.scrollY > 140);
+    cek();
+    window.addEventListener("scroll", cek, { passive: true });
+    return () => window.removeEventListener("scroll", cek);
+  }, []);
+  return melayang;
+}
+
+/**
+ * The landing's top bar: menu as pills on a desktop, in a sheet on a phone.
+ * A click glides to its section; the dark pill slides to whichever section is
+ * on screen, and once the hero scrolls away the whole bar floats on top of
+ * the page as a frosted strip.
+ */
 export function LandingAtas() {
   const [buka, setBuka] = useState(false);
+  const aktif = useBagianAktif();
+  const melayang = useMelayang();
+  const pergi = (event: MouseEvent<HTMLAnchorElement>, href: string) => {
+    if (!href.startsWith("#")) return;
+    event.preventDefault();
+    setBuka(false);
+    // Let the sheet finish closing (it hands focus back) before moving.
+    window.setTimeout(() => gulirKe(href.slice(1)), buka ? 380 : 0);
+  };
   return (
-    <header className="landing-atas lp-atas">
+    <header
+      className={
+        melayang ? "landing-atas lp-atas melayang" : "landing-atas lp-atas"
+      }
+    >
       <Logo besar />
-      <nav className="landing-nav" aria-label="Bagian halaman">
-        {TAUTAN.map((tautan, i) => (
-          <a
-            key={tautan.href}
-            className={i === 0 ? "navl on" : "navl"}
-            href={tautan.href}
-            aria-current={i === 0 ? "location" : undefined}
-          >
-            {tautan.label}
-          </a>
-        ))}
-      </nav>
+      <LayoutGroup id="lp-nav">
+        <nav className="landing-nav lp-nav" aria-label="Bagian halaman">
+          {TAUTAN.map((tautan) => {
+            const on = aktif === tautan.href.slice(1);
+            return (
+              <a
+                key={tautan.href}
+                className={on ? "navl on" : "navl"}
+                href={tautan.href}
+                aria-current={on ? "location" : undefined}
+                onClick={(event) => pergi(event, tautan.href)}
+              >
+                {on ? (
+                  <motion.span
+                    layoutId="lp-nav-pil"
+                    className="navl-pil"
+                    transition={
+                      gerakDikurangi()
+                        ? { duration: 0 }
+                        : { type: "spring", stiffness: 420, damping: 34 }
+                    }
+                  />
+                ) : null}
+                <span className="navl-kata">{tautan.label}</span>
+              </a>
+            );
+          })}
+        </nav>
+      </LayoutGroup>
       <div className="landing-kanan">
         <TombolTema />
-        <Link className="btn btn-krem btn-k landing-masuk" href="/mulai">
-          Masuk
-        </Link>
+        <TombolMasuk className="btn btn-krem btn-k landing-masuk" />
         <button
           type="button"
           className="bk landing-menu"
@@ -68,7 +136,10 @@ export function LandingAtas() {
               key={tautan.href}
               className="li"
               href={tautan.href}
-              onClick={() => setBuka(false)}
+              aria-current={
+                aktif === tautan.href.slice(1) ? "location" : undefined
+              }
+              onClick={(event) => pergi(event, tautan.href)}
             >
               <span className="ico l" aria-hidden="true">
                 <Ikon nama={tautan.ikon} />
@@ -80,9 +151,10 @@ export function LandingAtas() {
             </a>
           ))}
         </nav>
-        <Link className="btn btn-lebar" href="/mulai">
-          Masuk
-        </Link>
+        <TombolMasuk
+          className="btn btn-lebar"
+          onSebelum={() => setBuka(false)}
+        />
       </BottomSheet>
     </header>
   );

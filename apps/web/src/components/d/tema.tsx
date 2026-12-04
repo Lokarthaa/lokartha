@@ -20,8 +20,68 @@ const bacaTema = (): Tema =>
     ? "gelap"
     : "terang";
 
+type DokumenTransisi = Document & {
+  startViewTransition?: (ubah: () => void) => { ready: Promise<void> };
+};
+
+/**
+ * Switches the theme with a circle of the new colors growing from where the
+ * visitor clicked (View Transitions), or a short cross-fade of colors where
+ * that is not supported. Instant when motion is turned down.
+ */
+function gantiDenganTransisi(
+  terapkan: () => void,
+  asal?: { clientX: number; clientY: number },
+) {
+  const root = document.documentElement;
+  const tenang =
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+    root.dataset.gerak === "kurang";
+  if (tenang) {
+    terapkan();
+    return;
+  }
+  const dok = document as DokumenTransisi;
+  if (!dok.startViewTransition) {
+    root.classList.add("tema-pindah");
+    terapkan();
+    window.setTimeout(() => root.classList.remove("tema-pindah"), 600);
+    return;
+  }
+  const adaTitik = asal && (asal.clientX !== 0 || asal.clientY !== 0);
+  const x = adaTitik ? asal.clientX : window.innerWidth / 2;
+  const y = adaTitik ? asal.clientY : window.innerHeight / 2;
+  const jari = Math.hypot(
+    Math.max(x, window.innerWidth - x),
+    Math.max(y, window.innerHeight - y),
+  );
+  const transisi = dok.startViewTransition(terapkan);
+  transisi.ready
+    .then(() => {
+      root.animate(
+        {
+          clipPath: [
+            `circle(0px at ${x}px ${y}px)`,
+            `circle(${jari}px at ${x}px ${y}px)`,
+          ],
+        },
+        {
+          duration: 700,
+          easing: "cubic-bezier(0.4, 0, 0.2, 1)",
+          pseudoElement: "::view-transition-new(root)",
+        },
+      );
+    })
+    .catch(() => {
+      // The switch already happened; only the animation was skipped.
+    });
+}
+
 /** Light or dark, kept in sync across every toggle on the page. */
-export function useTema(): [Tema, () => void] {
+export function useTema(): [
+  Tema,
+  (asal?: { clientX: number; clientY: number }) => void,
+] {
   const [tema, setTema] = useState<Tema>("terang");
 
   useEffect(() => {
@@ -44,15 +104,18 @@ export function useTema(): [Tema, () => void] {
     };
   }, []);
 
-  const ganti = useCallback(() => {
-    const baru: Tema = bacaTema() === "gelap" ? "terang" : "gelap";
-    document.documentElement.dataset.tema = baru;
-    try {
-      localStorage.setItem(KUNCI_TEMA, baru);
-    } catch {
-      // Private mode: the choice lasts for this page only.
-    }
-    window.dispatchEvent(new Event("lokartha-tema"));
+  const ganti = useCallback((asal?: { clientX: number; clientY: number }) => {
+    const terapkan = () => {
+      const baru: Tema = bacaTema() === "gelap" ? "terang" : "gelap";
+      document.documentElement.dataset.tema = baru;
+      try {
+        localStorage.setItem(KUNCI_TEMA, baru);
+      } catch {
+        // Private mode: the choice lasts for this page only.
+      }
+      window.dispatchEvent(new Event("lokartha-tema"));
+    };
+    gantiDenganTransisi(terapkan, asal);
   }, []);
 
   return [tema, ganti];

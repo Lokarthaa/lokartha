@@ -1,5 +1,6 @@
 "use client";
 
+import { motion } from "motion/react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
@@ -63,6 +64,20 @@ export function usePeran(peran: Peran | "otomatis"): Peran {
   return dipakai;
 }
 
+/** Spring for the sliding menu marker; none when motion is turned down. */
+function usePegas() {
+  const [tenang, setTenang] = useState(false);
+  useEffect(() => {
+    setTenang(
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+        document.documentElement.dataset.gerak === "kurang",
+    );
+  }, []);
+  return tenang
+    ? { duration: 0 }
+    : ({ type: "spring", stiffness: 480, damping: 38 } as const);
+}
+
 const aktif = (pathname: string | null, href: string): boolean =>
   !!pathname &&
   (pathname === href ||
@@ -124,6 +139,7 @@ export function Layar({
   const [tema, gantiTema] = useTema();
   const menu = MENU[peran];
   const sore = senja ?? peran === "pendana";
+  const pegas = usePegas();
 
   return (
     <div className="layar" data-peran={peran} data-aksi={aksi ? "" : undefined}>
@@ -134,17 +150,27 @@ export function Layar({
       <aside className="layar-sisi" aria-label="Menu samping">
         <Logo href={peran === "umum" ? "/" : (menu[0]?.href ?? "/")} />
         <nav aria-label="Menu utama" className="sisi-nav">
-          {menu.map((tautan) => (
-            <Link
-              key={tautan.href}
-              href={tautan.href}
-              className="sb"
-              aria-current={aktif(pathname, tautan.href) ? "page" : undefined}
-            >
-              <Ikon nama={tautan.ikon} />
-              {tautan.label}
-            </Link>
-          ))}
+          {menu.map((tautan) => {
+            const on = aktif(pathname, tautan.href);
+            return (
+              <Link
+                key={tautan.href}
+                href={tautan.href}
+                className="sb"
+                aria-current={on ? "page" : undefined}
+              >
+                {on ? (
+                  <motion.span
+                    layoutId="sisi-penanda"
+                    className="sb-pil"
+                    transition={pegas}
+                  />
+                ) : null}
+                <Ikon nama={tautan.ikon} />
+                <span className="sb-kata">{tautan.label}</span>
+              </Link>
+            );
+          })}
         </nav>
         <div className="kartu p sisi-mode">
           <p className="k b">Mode</p>
@@ -252,6 +278,13 @@ export function Layar({
                 aria-current={on ? "page" : undefined}
                 aria-label={tautan.label}
               >
+                {on ? (
+                  <motion.span
+                    layoutId="nav-penanda"
+                    className="nav-pil"
+                    transition={pegas}
+                  />
+                ) : null}
                 <Ikon nama={tautan.ikon} />
                 <span className="lb">{tautan.label}</span>
               </Link>
