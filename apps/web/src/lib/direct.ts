@@ -73,6 +73,15 @@ export interface DirectLoan {
     | "UNFILLED"
     | null;
   daysLate: number;
+  /**
+   * The loan's public record on DirectLoanBook, when it is mirrored there
+   * (DIRECT_ONCHAIN). Null otherwise. Never shown on borrower pages.
+   */
+  chain?: {
+    status: string;
+    loanId: string | null;
+    bookAddress: string | null;
+  } | null;
   createdAt: string;
   installments: Array<{
     seq: number;
@@ -376,4 +385,17 @@ export function journeySteps(
     label,
     state: index < at ? "done" : index === at ? "now" : "next",
   }));
+}
+
+/** Statuses in which the loan exists on the public record. */
+const RECORDED = ["open", "active", "repaid", "defaulted", "cancelled"];
+
+/** The Base Sepolia explorer page of the book a loan is recorded in, if any. */
+export function publicRecordUrl(
+  loan: Pick<DirectLoan, "chain">,
+): string | null {
+  const chain = loan.chain;
+  if (!chain?.bookAddress || !RECORDED.includes(chain.status)) return null;
+  if (!/^0x[0-9a-fA-F]{40}$/.test(chain.bookAddress)) return null;
+  return `https://sepolia.basescan.org/address/${chain.bookAddress}`;
 }

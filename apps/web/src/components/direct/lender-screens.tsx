@@ -13,6 +13,7 @@ import {
   lenderRateBps,
   lendingTotals,
   MIN_CONTRIBUTION,
+  publicRecordUrl,
 } from "@/lib/direct";
 import { FUNDING_DAYS } from "@/lib/landing";
 import { formatBps, formatDay, formatHari, formatRupiah } from "@/lib/loan";
@@ -447,6 +448,7 @@ function KartuDidanai({
   const info = keadaan(loan);
   const lunas = loan.installments.filter((row) => row.status === "paid").length;
   const sisa = sisaHari(loan.fundingEndsAt);
+  const catatan = publicRecordUrl(loan);
   return (
     <div className={info.map}>
       <button type="button" className="isi berkas-tombol" onClick={onBuka}>
@@ -488,6 +490,16 @@ function KartuDidanai({
           </>
         )}
       </button>
+      {catatan ? (
+        <a
+          className="chip catatan-publik"
+          href={catatan}
+          target="_blank"
+          rel="noreferrer"
+        >
+          Tercatat publik · lihat catatan
+        </a>
+      ) : null}
     </div>
   );
 }

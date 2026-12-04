@@ -688,7 +688,17 @@ export const lenderFixtures: Fixture[] = [
           }),
         ],
         lending: [
-          { ...active, myShare: 3_000_000, received: 1_000_000 },
+          {
+            ...active,
+            myShare: 3_000_000,
+            received: 1_000_000,
+            // Recorded on the public ledger (DIRECT_ONCHAIN): a quiet link.
+            chain: {
+              status: "active",
+              loanId: `0x${"ab".repeat(32)}`,
+              bookAddress: "0x82Db1D8a1d07d5c6fbB0a3A5B4d84a3b1e6A2C10",
+            },
+          },
           loan({
             id: "l3",
             status: "repaid",

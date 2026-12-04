@@ -2900,3 +2900,15 @@ a.button.mati {
   width: 28px;
   height: 20px;
 }
+
+/* A funded loan's public record: a quiet link under its card. */
+.catatan-publik {
+  align-self: flex-start;
+  margin: 8px 0 0 14px;
+  min-height: 32px;
+  text-decoration: none;
+  color: var(--redup);
+}
+.catatan-publik:hover {
+  color: var(--tinta);
+}
