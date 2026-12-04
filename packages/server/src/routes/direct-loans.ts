@@ -9,13 +9,7 @@ import type { ApiConfig } from "../config";
 import type { Db } from "../db/client";
 import { ApiError, NotFound } from "../errors";
 import { limitBody, ownReturnUrl, parseBody, rateLimit } from "../http";
-import {
-  proofsOf,
-  ReclaimProofVerifier,
-  reclaimCallbackToken,
-  sameToken,
-  startReclaim,
-} from "../integrations/reclaim";
+import { builderReclaim, type ReclaimGateway } from "../integrations/reclaim";
 import { Router } from "../router";
 import { requireRole } from "../services/account-role";
 import {
@@ -51,6 +45,7 @@ import {
   startRepayment,
   walletClaimable,
 } from "../services/direct-loans";
+import { recordReclaimSession } from "../services/reclaim-sessions";
 
 const { minPrincipal, maxPrincipal, minTenorDays, maxTenorDays } =
   SEGMENT_PARAMS.micro;
@@ -118,50 +113,6 @@ const Reservation = z.strictObject({ amount: z.number().int().positive() });
 /** A dev proof is small; a Reclaim callback carries attestations. */
 const PROOF_BODY_LIMIT = 256 * 1024;
 
-/** The callback token of a request's bank verification. */
-const callbackToken = (config: ApiConfig, loanId: string) =>
-  reclaimCallbackToken(config.nullifierKey, `direct:${loanId}`, "bank");
-
-/**
- * The provider's callback for a bank verification started below. It has no
- * user token, so it is mounted before sign-in and checked by its own token.
- */
-export const directLoanWebhooks = ({
-  config,
-  clock,
-}: {
-  config: ApiConfig;
-  clock: Clock;
-}): Router =>
-  new Router().post(
-    "/webhooks/reclaim-direct",
-    limitBody(PROOF_BODY_LIMIT),
-    async (c) => {
-      const reclaim = config.integrations.reclaim;
-      const id = z.uuid().safeParse(c.req.query("loan"));
-      if (
-        !reclaim ||
-        !id.success ||
-        !sameToken(callbackToken(config, id.data), c.req.query("token"))
-      ) {
-        throw new NotFound();
-      }
-      const verifier = new ReclaimProofVerifier(reclaim, "bank");
-      for (const proof of proofsOf(await c.req.json().catch(() => null))) {
-        try {
-          await proveDirectIncome(
-            { db: c.var.db, config, nowMs: clock.nowMs(), verifier },
-            { loanId: id.data, proof },
-          );
-          return c.json({ accepted: true });
-        } catch (error) {
-          if (!(error instanceof ApiError) || error.status !== 422) throw error;
-        }
-      }
-      throw new ApiError(422, "INCOMPLETE_BANK_EVIDENCE");
-    },
-  );
-
 const loanId = (raw: string): string => {
   const parsed = z.uuid().safeParse(raw);
   if (!parsed.success) throw new NotFound();
@@ -173,11 +124,13 @@ export const directLoanRoutes = ({
   clock,
   config,
   book,
+  reclaim: gateway = builderReclaim,
 }: {
   clock: Clock;
   config: ApiConfig;
   /** DirectLoanBook reads and receipts, for wallet lenders (stage 2). */
   book: DirectBookGateway;
+  reclaim?: ReclaimGateway;
 }): Router => {
   const limiter = rateLimit({
     key: (c) => c.var.user.id,
@@ -298,8 +251,8 @@ export const directLoanRoutes = ({
           loanId: id,
           userId: c.var.user.id,
         });
-        const { reclaim, publicAppUrl } = config.integrations;
-        if (!reclaim || !publicAppUrl || !reclaim.providers.bank) {
+        const { reclaim } = config.integrations;
+        if (!reclaim?.providers.bank) {
           throw new ApiError(409, "PROOF_PROVIDER_DISABLED");
         }
         const { dataConsent } = await parseBody(c, DataConsent);
@@ -309,15 +262,15 @@ export const directLoanRoutes = ({
           userId: c.var.user.id,
           sources: ["bank"],
         });
-        const query = new URLSearchParams({
-          loan: id,
-          token: callbackToken(config, id),
-        });
-        const session = await startReclaim(reclaim, {
+        const session = await gateway.start(reclaim, {
           kind: "bank",
           ...binding,
-          callbackUrl: `${publicAppUrl}/api/webhooks/reclaim-direct?${query}`,
-          redirectUrl: `${publicAppUrl}/apply`,
+        });
+        await recordReclaimSession(c.var.db, {
+          id: session.sessionId,
+          purpose: "direct",
+          targetId: id,
+          kind: "bank",
         });
         return c.json(session, 201);
       })

@@ -14,6 +14,7 @@ import { acceptDirectOffer, proveDirectIncome } from "../services/direct-loans";
 import { type TestApp, testConfig } from "./app";
 import { TEST_NOW_MS, TEST_NOW_S } from "./auth";
 import { DEV_WITNESSES, signProof } from "./proofs";
+import { RECLAIM_TEST } from "./reclaim";
 
 export const DIDIT_SECRET = "didit-webhook-secret";
 export const XENDIT_TOKEN = "xendit-callback-token";
@@ -30,11 +31,7 @@ export const DIRECT_OVERRIDES = {
       workflowId: "wf-1",
       webhookSecret: DIDIT_SECRET,
     },
-    reclaim: {
-      appId: "app",
-      appSecret: "secret",
-      providers: { bank: "prov-bank" },
-    },
+    reclaim: RECLAIM_TEST,
     xendit: { secretKey: "xnd_test", webhookToken: XENDIT_TOKEN },
   },
 };

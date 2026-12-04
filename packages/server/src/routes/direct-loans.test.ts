@@ -310,17 +310,6 @@ describe("proof of income and score", () => {
     );
     expect(response.status).toBe(404);
   });
-
-  it("ignores a bank callback without its token", async () => {
-    const { id } = await apply();
-    const response = await t.call(
-      null,
-      "POST",
-      `/webhooks/reclaim-direct?loan=${id}&token=wrong`,
-      {},
-    );
-    expect(response.status).toBe(404);
-  });
 });
 
 describe("funding by one or more lenders", () => {

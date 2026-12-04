@@ -11,6 +11,7 @@
   "dependencies": {
     "@electric-sql/pglite": "~0.5.17",
     "@lokartha/shared": "workspace:*",
+    "@reclaimprotocol/client": "^0.2.11",
     "@reclaimprotocol/js-sdk": "^5.8.3",
     "drizzle-kit": "~0.31.11",
     "drizzle-orm": "~0.45.4",
