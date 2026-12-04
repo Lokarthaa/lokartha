@@ -86,6 +86,10 @@ function Bingkai({
   langkah,
   daisy,
   aksi,
+  onKembali,
+  kanan,
+  hias,
+  polos = false,
   children,
 }: {
   judul: ReactNode;
@@ -93,14 +97,25 @@ function Bingkai({
   langkah?: 1 | 2 | 3;
   daisy?: boolean;
   aksi?: ReactNode;
+  /** A screen opened from the Rak (the map, paying): back to the Rak. */
+  onKembali?: () => void;
+  kanan?: ReactNode;
+  hias?: "matahari" | "pesawat" | "awan" | "kilau" | "polos";
+  /** Leave out the shared notices and saldo below (a screen of its own). */
+  polos?: boolean;
   children: ReactNode;
 }) {
-  const { atas, bawah } = useContext(BingkaiCtx);
+  const ctx = useContext(BingkaiCtx);
+  const atas = ctx.atas;
+  const bawah = polos ? null : ctx.bawah;
   return (
     <Layar
       peran="peminjam"
       judul={judul}
       sub={sub}
+      {...(onKembali ? { onKembali } : {})}
+      {...(kanan ? { kanan } : {})}
+      {...(hias ? { hias } : {})}
       {...(langkah ? { langkah } : {})}
       {...(daisy ? { daisy } : {})}
       {...(aksi ? { aksi } : {})}
@@ -1764,6 +1779,198 @@ export function ExpiredCard({
 
 /* ------------------------------------------------------------ paying */
 
+/** Paying one installment, on a screen of its own (design Peminjam-Bayar). */
+function BayarLayar({
+  loan,
+  seq,
+  dueDate,
+  suggested,
+  balance,
+  busy,
+  run,
+  payOnPage,
+  onTutup,
+}: {
+  loan: DirectLoan;
+  seq: number | null;
+  dueDate: string;
+  suggested: number;
+  balance: number | null;
+  busy: string | null;
+  run: Run;
+  payOnPage: () => void;
+  onTutup: () => void;
+}) {
+  const call = useApi();
+  const semua = loan.outstanding + loan.lateFee;
+  const [amount, setAmount] = useState(suggested);
+  const cukup = balance !== null && balance >= amount;
+  const [cara, setCara] = useState<"saldo" | "halaman">(
+    cukup ? "saldo" : "halaman",
+  );
+  const [lunas, setLunas] = useState(false);
+  const invoice = loan.invoice !== null;
+  const nama = invoice ? "Tagihan" : seq ? `Cicilan ${seq}` : "Cicilan";
+
+  if (lunas) {
+    const berikut = loan.installments
+      .filter((row) => row.status === "due" && row.seq !== seq)
+      .sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0];
+    return (
+      <Bingkai
+        judul="Pembayaran masuk"
+        sub="Terima kasih sudah membayar."
+        onKembali={onTutup}
+        hias="awan"
+        polos
+        aksi={
+          <button
+            type="button"
+            className="button primary btn btn-lebar"
+            onClick={onTutup}
+          >
+            Kembali ke Rak
+          </button>
+        }
+      >
+        <div className="kartu p bayar-sukses">
+          <span className="cincin-sukses bayar-cincin" aria-hidden="true">
+            <Ikon nama="centang" />
+          </span>
+          <h2 className="j j3">{nama} lunas</h2>
+          <p className="redup">
+            Terima kasih.
+            {berikut ? ` Berikutnya ${formatHari(berikut.dueDate)}.` : ""}
+          </p>
+        </div>
+        <div className="slot lunas">
+          <span className="bul">
+            <Ikon nama="centang" />
+          </span>
+          <span className="t">
+            <b>{formatHari(dueDate)}</b>
+            <span>Dibayar hari ini</span>
+          </span>
+          <span className="v">{formatRupiah(amount)}</span>
+        </div>
+      </Bingkai>
+    );
+  }
+
+  return (
+    <Bingkai
+      judul={invoice ? "Bayar tagihan" : `Bayar ${nama.toLowerCase()}`}
+      sub={`Jatuh tempo ${formatHari(dueDate)}`}
+      onKembali={onTutup}
+      hias="awan"
+      kanan={<span className="chip c-kaca">{nama}</span>}
+      polos
+      aksi={
+        cara === "saldo" ? (
+          <button
+            type="button"
+            className="button primary btn btn-lebar"
+            disabled={busy !== null || amount <= 0 || !cukup}
+            onClick={() =>
+              run("pay", async () => {
+                await call(`/direct-loans/${loan.id}/payments`, {
+                  body: { amount },
+                });
+                setLunas(true);
+              })
+            }
+          >
+            {busy === "pay" ? (
+              <>
+                <span className="putar-muat" aria-hidden="true" />
+                Mencocokkan pembayaran
+              </>
+            ) : (
+              `Bayar ${formatRupiah(amount)} dari saldo`
+            )}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="button primary btn btn-lebar"
+            disabled={busy !== null}
+            onClick={payOnPage}
+          >
+            {busy === "page" ? "Membuka…" : "Buka halaman pembayaran"}
+          </button>
+        )
+      }
+    >
+      <div className="kartu p bayar-jumlah">
+        <p className="k redup">Yang dibayar</p>
+        <p className="n">
+          {formatRupiah(cara === "saldo" ? amount : suggested)}
+        </p>
+        <p className="kk redup">
+          {loan.lateFee > 0
+            ? `Termasuk denda ${formatRupiah(loan.lateFee)}.`
+            : "Sudah termasuk semua biaya."}
+        </p>
+        {cara === "saldo" && semua !== suggested ? (
+          <button
+            type="button"
+            className="link"
+            onClick={() => setAmount(amount === semua ? suggested : semua)}
+          >
+            {amount === semua
+              ? `Bayar ${nama.toLowerCase()} saja (${formatRupiah(suggested)})`
+              : `Lunasi semua (${formatRupiah(semua)})`}
+          </button>
+        ) : null}
+      </div>
+      <div className="pil">
+        <button
+          type="button"
+          className={cara === "saldo" ? "on" : undefined}
+          aria-pressed={cara === "saldo"}
+          onClick={() => setCara("saldo")}
+        >
+          Dari saldo
+        </button>
+        <button
+          type="button"
+          className={cara === "halaman" ? "on" : undefined}
+          aria-pressed={cara === "halaman"}
+          onClick={() => setCara("halaman")}
+        >
+          Bank atau dompet digital
+        </button>
+      </div>
+      {cara === "saldo" ? (
+        <div className="kartu p">
+          <Bar
+            kiri="Saldo kamu"
+            kanan={balance === null ? "–" : formatRupiah(balance)}
+          />
+          <Bar
+            kiri="Sisa saldo setelah bayar"
+            kanan={
+              balance === null
+                ? "–"
+                : formatRupiah(Math.max(0, balance - amount))
+            }
+          />
+          {!cukup ? (
+            <p className="bantu salah">
+              Saldo belum cukup. Pilih bank atau dompet digital.
+            </p>
+          ) : null}
+        </div>
+      ) : (
+        <div className="info">
+          <Ikon nama="info" />
+          <span>{CARA_BAYAR}</span>
+        </div>
+      )}
+    </Bingkai>
+  );
+}
+
 function PayForm({
   loan,
   suggested,
@@ -2283,6 +2490,54 @@ export function RepayingCard({
     .filter((row) => row.status === "due")
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   const nextRow = due[0];
+  if (peta && !invoice) {
+    const hari = nextRow
+      ? new Date(
+          `${nextRow.dueDate.slice(0, 10)}T00:00:00Z`,
+        ).toLocaleDateString("id-ID", { weekday: "long", timeZone: "UTC" })
+      : null;
+    return (
+      <Bingkai
+        judul="Modal usaha"
+        sub={`${formatRupiah(loan.amount)} · ${Math.round(loan.tenorDays / 7)} minggu${hari ? ` · tiap ${hari}` : ""}`}
+        onKembali={() => setPeta(false)}
+        hias="awan"
+        kanan={<span className="chip c-kaca">Berjalan</span>}
+        polos
+        aksi={
+          next ? (
+            <button
+              type="button"
+              className="button primary btn btn-lebar"
+              onClick={() => {
+                setPeta(false);
+                setPaying(true);
+              }}
+            >
+              Bayar cicilan {nextRow?.seq ?? ""} · {formatRupiah(suggested)}
+            </button>
+          ) : undefined
+        }
+      >
+        <PetaPinjaman loan={loan} />
+      </Bingkai>
+    );
+  }
+  if (paying && next) {
+    return (
+      <BayarLayar
+        loan={loan}
+        seq={nextRow?.seq ?? null}
+        dueDate={next.dueDate}
+        suggested={suggested}
+        balance={balance}
+        busy={busy}
+        run={run}
+        payOnPage={payOnPage}
+        onTutup={() => setPaying(false)}
+      />
+    );
+  }
   return (
     <Bingkai
       judul={`Halo, ${loan.businessName}`}
@@ -2333,7 +2588,7 @@ export function RepayingCard({
               {short ? " · belum cukup untuk pembayaran ini" : ""}.
             </p>
           ) : null}
-          {paying ? null : short ? (
+          {short ? (
             <button
               type="button"
               className="button primary btn btn-krem btn-lebar"
@@ -2353,16 +2608,7 @@ export function RepayingCard({
           )}
         </div>
       ) : null}
-      {paying ? (
-        <PayForm
-          key={suggested}
-          loan={loan}
-          suggested={suggested}
-          busy={busy}
-          run={run}
-          onDone={() => setPaying(false)}
-        />
-      ) : short ? (
+      {short ? (
         <button type="button" className="link" onClick={onTopUp}>
           Isi saldo dulu
         </button>
@@ -2393,13 +2639,12 @@ export function RepayingCard({
             <button
               type="button"
               className="tautan"
-              aria-expanded={peta}
-              onClick={() => setPeta(!peta)}
+              onClick={() => setPeta(true)}
             >
-              {peta ? "Tutup map" : "Buka map"}
+              Buka map
             </button>
           </div>
-          {peta ? <PetaPinjaman loan={loan} /> : <TumpukCicilan rows={due} />}
+          <TumpukCicilan rows={due} />
         </>
       )}
       <UbinRak />

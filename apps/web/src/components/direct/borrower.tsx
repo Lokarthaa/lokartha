@@ -1,6 +1,7 @@
 "use client";
 
 import { usePrivy } from "@privy-io/react-auth";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { Layar } from "@/components/d/layar";
 import { ApiError, demoProof, type LendingParams } from "@/lib/api";
@@ -38,17 +39,17 @@ import { useOverview } from "./use-overview";
 import { WalletPanel } from "./wallet-panel";
 
 /** Level 1, the business side: identity, ask, wait for lenders, repay. */
-export function DirectBorrower() {
+export function DirectBorrower({ ajukan = false }: { ajukan?: boolean }) {
   const { ready, authenticated } = usePrivy();
   if (!ready) {
     return (
-      <Layar peran="peminjam" judul="Rak">
+      <Layar peran="peminjam" judul={ajukan ? "Ajukan" : "Rak"}>
         <Loading label="Menyiapkan…" />
       </Layar>
     );
   }
   if (!authenticated) return <SignIn side="borrower" />;
-  return <Borrowing />;
+  return <Borrowing ajukan={ajukan} />;
 }
 
 type IdentityStatus = "pending" | "verified" | "failed";
@@ -56,8 +57,13 @@ type IdentityStatus = "pending" | "verified" | "failed";
 /** Skipping the reminder step lasts for this browser tab. */
 const LEWATI_TG = "lokartha.lewati-pengingat";
 
-function Borrowing() {
+/**
+ * `ajukan`: the Ajukan tab (design Peminjam-Ajukan), which goes straight to
+ * choosing a loan; anything already under way lives on the Rak.
+ */
+function Borrowing({ ajukan }: { ajukan: boolean }) {
   const { getAccessToken } = usePrivy();
+  const router = useRouter();
   const { overview, wallet, error, busy, run, call } = useOverview();
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [connect, setConnect] = useState(false);
@@ -166,9 +172,17 @@ function Borrowing() {
     return () => window.clearInterval(timer);
   }, [call]);
 
+  const sedangJalan =
+    ajukan && overview
+      ? borrowerStage(overview.borrowing, dismissed).stage !== "apply"
+      : false;
+  useEffect(() => {
+    if (sedangJalan) router.replace("/apply");
+  }, [sedangJalan, router]);
+
   if (!overview) {
     return (
-      <Layar peran="peminjam" judul="Rak">
+      <Layar peran="peminjam" judul={ajukan ? "Ajukan" : "Rak"}>
         {error ? (
           <p className="notice error" role="alert">
             {error}
@@ -221,7 +235,7 @@ function Borrowing() {
     case "apply":
       if (identity === null) {
         screen = <Loading label="Memuat…" />;
-      } else if (bukaTg && telegram?.available && !telegram.linked) {
+      } else if (!ajukan && bukaTg && telegram?.available && !telegram.linked) {
         screen = (
           <PengingatLangkah
             busy={tgBusy}
@@ -232,7 +246,12 @@ function Borrowing() {
             }}
           />
         );
-      } else if (pertama && identity !== "verified" && !bukaIdentitas) {
+      } else if (
+        !ajukan &&
+        pertama &&
+        identity !== "verified" &&
+        !bukaIdentitas
+      ) {
         screen = (
           <MulaiLangkah
             identitas={identity}
@@ -277,6 +296,7 @@ function Borrowing() {
         );
       } else if (
         chosen === null &&
+        !ajukan &&
         pertama &&
         telegram?.available &&
         !telegram.linked &&
@@ -480,7 +500,7 @@ function Borrowing() {
           Pilih yang lain
         </button>
       ) : null}
-      {current.stage === "apply" ? (
+      {current.stage === "apply" && !ajukan ? (
         <RakSelesai loans={overview.borrowing} />
       ) : null}
       {showWallet(wallet, current.stage) ? (
@@ -498,7 +518,7 @@ function Borrowing() {
       {bankStep === "reading" && current.stage !== "verify" ? (
         <ScoringCard invoice={chosen === "invoice"} />
       ) : identity === null && current.stage === "apply" ? (
-        <Layar peran="peminjam" judul="Rak">
+        <Layar peran="peminjam" judul={ajukan ? "Ajukan" : "Rak"}>
           {atas}
           <Loading label="Memuat…" />
         </Layar>

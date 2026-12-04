@@ -4,11 +4,9 @@ import { usePrivy } from "@privy-io/react-auth";
 import Link from "next/link";
 import { useState } from "react";
 import { Layar } from "@/components/d/layar";
-import { SegmentedControl } from "@/components/hantui/segmented-control";
 import type { DirectLoan } from "@/lib/direct";
 import { formatDay, formatRupiah } from "@/lib/loan";
 import { Loading } from "../loading";
-import { JENIS, skemaOf } from "../ui/map";
 import { SignIn } from "./sign-in";
 import { useOverview } from "./use-overview";
 
@@ -16,12 +14,27 @@ type Saring = "semua" | "lunas" | "batal";
 
 const SELESAI: Record<
   "repaid" | "cancelled" | "rejected" | "defaulted",
-  { kata: string; chip: string; saring: Exclude<Saring, "semua"> | null }
+  {
+    kata: string;
+    chip: string;
+    saring: Exclude<Saring, "semua"> | null;
+    tgl: string;
+  }
 > = {
-  repaid: { kata: "Lunas", chip: "c-r", saring: "lunas" },
-  cancelled: { kata: "Dibatalkan", chip: "", saring: "batal" },
-  rejected: { kata: "Belum disetujui", chip: "", saring: "batal" },
-  defaulted: { kata: "Macet", chip: "c-t", saring: null },
+  repaid: { kata: "Lunas", chip: "c-r", saring: "lunas", tgl: "Lunas" },
+  cancelled: {
+    kata: "Tidak terkumpul",
+    chip: "",
+    saring: "batal",
+    tgl: "Dibatalkan",
+  },
+  rejected: {
+    kata: "Belum disetujui",
+    chip: "",
+    saring: "batal",
+    tgl: "Diajukan",
+  },
+  defaulted: { kata: "Macet", chip: "c-t", saring: null, tgl: "Diajukan" },
 };
 
 const selesai = (
@@ -38,6 +51,7 @@ export function Riwayat() {
       peran="peminjam"
       judul="Riwayat"
       sub="Pinjaman yang sudah selesai atau dibatalkan."
+      hias="pesawat"
     >
       {ready ? <DaftarRiwayat /> : <Loading label="Menyiapkan…" />}
     </Layar>
@@ -65,57 +79,76 @@ function DaftarRiwayat() {
 
   return (
     <>
-      <SegmentedControl<Saring>
-        label="Tampilkan"
-        value={saring}
-        onValueChange={setSaring}
-        options={[
-          { value: "semua", label: "Semua" },
-          { value: "lunas", label: "Lunas" },
-          { value: "batal", label: "Dibatalkan" },
-        ]}
-      />
+      <div className="pil">
+        {SARING.map(([kunci, kata]) => (
+          <button
+            key={kunci}
+            type="button"
+            className={saring === kunci ? "on" : undefined}
+            aria-pressed={saring === kunci}
+            onClick={() => setSaring(kunci)}
+          >
+            {kata}
+          </button>
+        ))}
+      </div>
       {tampil.length === 0 ? (
-        <div className="empty">
-          <p className="b">Belum ada di sini</p>
-          <p className="k">
+        <div className="kartu p kosong-kartu">
+          <b>Belum ada di sini</b>
+          <p className="k redup">
             Pinjaman yang sudah lunas atau dibatalkan akan tersimpan di halaman
             ini.
           </p>
-          <p>
-            <Link className="link" href="/apply">
-              Ke Rak
-            </Link>
-          </p>
+          <Link className="btn btn-garis btn-k" href="/apply">
+            Ke Rak
+          </Link>
         </div>
       ) : (
-        <ul className="daftar-berkas">
-          {tampil.map((loan) => {
-            const info = SELESAI[loan.status];
-            const skema = skemaOf(loan.product);
-            return (
-              <li key={loan.id}>
-                <div className={skema === "daisy" ? "berkas d" : "berkas a"}>
-                  <div className="isi">
-                    <div className="bag">
-                      <span className="chip c-l">{JENIS[skema]}</span>
-                      <span className={`chip ${info.chip}`}>{info.kata}</span>
-                    </div>
-                    <p className="j4 j riwayat-nama">{loan.businessName}</p>
-                    <p className="n j3">{formatRupiah(loan.amount)}</p>
-                    <p className="k redup">
-                      {loan.status === "repaid"
-                        ? `Dikembalikan ${formatRupiah(loan.totalDue)}. `
-                        : ""}
-                      Diajukan {formatDay(loan.createdAt)}
-                    </p>
-                  </div>
+        tampil.map((loan) => {
+          const info = SELESAI[loan.status];
+          const map =
+            loan.product === "invoice"
+              ? "berkas d"
+              : loan.status === "repaid"
+                ? "berkas"
+                : "berkas a";
+          return (
+            <div key={loan.id} className={map}>
+              <div className="isi">
+                <div className="bag">
+                  <b>{namaPinjaman(loan)}</b>
+                  <span className={`chip ${info.chip}`}>{info.kata}</span>
                 </div>
-              </li>
-            );
-          })}
-        </ul>
+                <div className="riwayat-baris">
+                  <span className="n">{formatRupiah(loan.amount)}</span>
+                  <span className="k redup">
+                    {info.tgl} {formatDay(tanggalSelesai(loan))}
+                  </span>
+                </div>
+              </div>
+            </div>
+          );
+        })
       )}
     </>
   );
+}
+
+const SARING: Array<[Saring, string]> = [
+  ["semua", "Semua"],
+  ["lunas", "Lunas"],
+  ["batal", "Dibatalkan"],
+];
+
+/** "Faktur CV Maju Bersama" or "Modal usaha", as the design names them. */
+const namaPinjaman = (loan: DirectLoan): string =>
+  loan.product === "invoice" && loan.invoice
+    ? `Faktur ${loan.invoice.buyerName}`
+    : "Modal usaha";
+
+/** The last payment day of a repaid loan; otherwise the day it was asked. */
+function tanggalSelesai(loan: DirectLoan): string {
+  if (loan.status !== "repaid") return loan.createdAt;
+  const tanggal = loan.installments.map((row) => row.dueDate).sort();
+  return tanggal[tanggal.length - 1] ?? loan.createdAt;
 }

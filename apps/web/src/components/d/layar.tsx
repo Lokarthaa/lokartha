@@ -21,8 +21,8 @@ interface Tautan {
 export const MENU: Record<Peran, Tautan[]> = {
   peminjam: [
     { href: "/apply", label: "Rak", ikon: "rak" },
+    { href: "/ajukan", label: "Ajukan", ikon: "tambah" },
     { href: "/riwayat", label: "Riwayat", ikon: "jam" },
-    { href: "/bantuan", label: "Bantuan", ikon: "tanya" },
     { href: "/akun", label: "Akun", ikon: "orang" },
   ],
   pendana: [
@@ -80,13 +80,16 @@ export function Layar({
   judul,
   sub,
   kembali,
+  onKembali,
   atas,
   kanan,
   aksi,
   senja,
   daisy = false,
+  hias,
   langkah,
   lebar = false,
+  menu: adaMenu = true,
   children,
 }: {
   peran?: Peran | "otomatis";
@@ -94,6 +97,8 @@ export function Layar({
   sub?: ReactNode;
   /** Shows a back button (to this address) in place of the logo on a phone. */
   kembali?: string;
+  /** A back button that stays on this page (a detail opened from a list). */
+  onKembali?: () => void;
   /** More in the sky header: a search field, a big figure, a profile. */
   atas?: ReactNode;
   /** Extra round buttons beside the theme toggle. */
@@ -104,8 +109,12 @@ export function Layar({
   senja?: boolean;
   /** The pink sky of the invoice screens, with dark words on it. */
   daisy?: boolean;
+  /** The sky's decoration, as each design frame draws it. */
+  hias?: "matahari" | "pesawat" | "awan" | "kilau" | "polos";
   /** Getting ready: which of the three steps this is, as bars over the title. */
   langkah?: 1 | 2 | 3;
+  /** False on pages outside the app, like a buyer's invoice page. */
+  menu?: boolean;
   /** Content may use the whole width on a desktop. */
   lebar?: boolean;
   children: ReactNode;
@@ -160,31 +169,24 @@ export function Layar({
                 : "layar-atas langit"
           }
         >
-          {kembali ? (
-            <>
-              <div className="pesawat layar-pesawat" aria-hidden="true">
-                <img src="/d/pesawat.svg" alt="" />
-              </div>
-              <img
-                className="awan pelan"
-                src="/d/awan-3.svg"
-                alt=""
-                style={{ width: 150, left: -70, bottom: -40, opacity: 0.85 }}
-              />
-            </>
-          ) : (
-            <>
-              <span className="deko-matahari" aria-hidden="true" />
-              <img
-                className="awan"
-                src={sore ? "/d/awan-1.svg" : "/d/awan-pink.svg"}
-                alt=""
-                style={{ width: 300, right: -150, bottom: -110, opacity: 0.9 }}
-              />
-            </>
-          )}
+          <HiasLangit
+            jenis={
+              hias ??
+              (kembali || onKembali ? "pesawat" : sore ? "awan" : "matahari")
+            }
+            sore={sore}
+          />
           <div className="atas">
-            {kembali ? (
+            {onKembali ? (
+              <button
+                type="button"
+                className="bk layar-kembali"
+                onClick={onKembali}
+                aria-label="Kembali"
+              >
+                <Ikon nama="kembali" />
+              </button>
+            ) : kembali ? (
               <Link
                 className="bk layar-kembali"
                 href={kembali}
@@ -198,6 +200,16 @@ export function Layar({
             <div className="kanan">
               {kanan}
               <TombolTema />
+              {peran === "umum" ? null : (
+                <Link
+                  className="bk"
+                  href="/notifikasi"
+                  aria-label="Pemberitahuan"
+                  aria-current={pathname === "/notifikasi" ? "page" : undefined}
+                >
+                  <Ikon nama="lonceng" />
+                </Link>
+              )}
             </div>
           </div>
           {langkah ? (
@@ -225,7 +237,7 @@ export function Layar({
         {aksi ? <div className="layar-aksi">{aksi}</div> : null}
       </div>
 
-      {aksi ? null : (
+      {aksi || !adaMenu ? null : (
         <nav
           className={peran === "pendana" ? "nav dana" : "nav"}
           aria-label="Menu"
@@ -248,5 +260,101 @@ export function Layar({
         </nav>
       )}
     </div>
+  );
+}
+
+/** The clouds, sun, plane or sparkles over a frame's title. Decoration only. */
+function HiasLangit({
+  jenis,
+  sore,
+}: {
+  jenis: "matahari" | "pesawat" | "awan" | "kilau" | "polos";
+  sore: boolean;
+}) {
+  if (jenis === "polos") return null;
+  if (jenis === "pesawat") {
+    return (
+      <>
+        <div className="pesawat layar-pesawat" aria-hidden="true">
+          <img src="/d/pesawat.svg" alt="" />
+        </div>
+        <img
+          className="awan pelan"
+          src="/d/awan-3.svg"
+          alt=""
+          style={{ width: 150, left: -70, bottom: -40, opacity: 0.85 }}
+        />
+      </>
+    );
+  }
+  if (jenis === "kilau") {
+    return (
+      <>
+        <i className="deko-kilau" style={{ right: 40, top: 70 }} />
+        <i
+          className="deko-kilau"
+          style={{
+            right: 96,
+            top: 110,
+            animationDelay: "-1s",
+            width: 9,
+            height: 9,
+          }}
+        />
+        <i
+          className="deko-kilau"
+          style={{
+            right: 150,
+            top: 56,
+            animationDelay: "-2s",
+            width: 7,
+            height: 7,
+          }}
+        />
+        <img
+          className="awan pelan"
+          src="/d/awan-2.svg"
+          alt=""
+          style={{ width: 170, left: -80, bottom: -60, opacity: 0.8 }}
+        />
+      </>
+    );
+  }
+  if (jenis === "awan") {
+    return (
+      <>
+        <img
+          className="awan"
+          src="/d/awan-2.svg"
+          alt=""
+          style={{ width: 200, right: -90, bottom: -56, opacity: 0.95 }}
+        />
+        <img
+          className="awan pelan"
+          src="/d/awan-3.svg"
+          alt=""
+          style={{ width: 120, right: 70, top: -26, opacity: 0.6 }}
+        />
+      </>
+    );
+  }
+  return (
+    <>
+      <span className="deko-matahari" aria-hidden="true" />
+      <img
+        className="awan"
+        src="/d/awan-pink.svg"
+        alt=""
+        style={{ width: 300, right: -150, bottom: -110, opacity: 0.9 }}
+      />
+      {sore ? null : (
+        <img
+          className="awan"
+          src="/d/awan-3.svg"
+          alt=""
+          style={{ width: 180, right: -50, top: -40, opacity: 0.22 }}
+        />
+      )}
+    </>
   );
 }

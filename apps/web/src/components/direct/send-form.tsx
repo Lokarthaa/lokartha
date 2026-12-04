@@ -8,7 +8,6 @@ import {
 import { useState } from "react";
 import { formatRupiah } from "@/lib/loan";
 import { transferProblem } from "@/lib/wallet";
-import { RupiahInput } from "../ui/rupiah-input";
 
 export interface Transfer {
   amount: number;
@@ -54,7 +53,7 @@ export function SendForm({
 
   return (
     <form
-      className="form"
+      className="kirim-form"
       onSubmit={(event) => {
         event.preventDefault();
         if (problem) return;
@@ -67,14 +66,18 @@ export function SendForm({
         });
       }}
     >
-      <h2>Kirim uang</h2>
-      <p className="muted">
+      <h2 className="j4 j">Kirim uang</h2>
+      <p className="k redup">
         Bayar supplier, atau pindahkan ke rekening dan dompet digital kamu
         sendiri.
       </p>
-      <label>
-        Tujuan
+      <div>
+        <label className="lbl" htmlFor="kirim-tujuan">
+          Tujuan
+        </label>
         <select
+          id="kirim-tujuan"
+          className="inp"
           value={bank}
           onChange={(e) => setBank(e.target.value as PayoutDestination)}
         >
@@ -90,41 +93,70 @@ export function SendForm({
             </optgroup>
           ))}
         </select>
-      </label>
-      <label>
-        {toWallet ? "Nomor HP penerima" : "Nomor rekening penerima"}
+      </div>
+      <div>
+        <label className="lbl" htmlFor="kirim-nomor">
+          {toWallet ? "Nomor HP penerima" : "Nomor rekening penerima"}
+        </label>
         <input
+          id="kirim-nomor"
+          className="inp s"
           inputMode="numeric"
           value={accountNumber}
           onChange={(e) => setAccountNumber(e.target.value)}
           placeholder={toWallet ? "081234567890" : "1234567890"}
         />
-      </label>
-      <label>
-        Nama penerima
+      </div>
+      <div>
+        <label className="lbl" htmlFor="kirim-nama">
+          Nama penerima
+        </label>
         <input
+          id="kirim-nama"
+          className="inp s"
           maxLength={120}
           value={accountHolder}
           onChange={(e) => setAccountHolder(e.target.value)}
           placeholder="Toko Grosir Jaya"
         />
-      </label>
-      <RupiahInput label="Nominal" value={raw} onChange={setRaw}>
-        <span className="muted">Saldo kamu {formatRupiah(balance)}.</span>
-      </RupiahInput>
-      <label>
-        Catatan untuk penerima (boleh dikosongkan)
+      </div>
+      <div>
+        <label className="lbl" htmlFor="kirim-nominal">
+          Nominal
+        </label>
         <input
+          id="kirim-nominal"
+          className="inp"
+          inputMode="numeric"
+          autoComplete="off"
+          value={amount ? amount.toLocaleString("id-ID") : ""}
+          onChange={(e) => setRaw(e.target.value.replace(/\D/g, ""))}
+        />
+        <p className="bantu">
+          Paling banyak {formatRupiah(balance)}, saldo kamu sekarang.
+        </p>
+      </div>
+      <div>
+        <label className="lbl" htmlFor="kirim-catatan">
+          Catatan untuk penerima (boleh dikosongkan)
+        </label>
+        <input
+          id="kirim-catatan"
+          className="inp s"
           maxLength={60}
           value={note}
           onChange={(e) => setNote(e.target.value)}
           placeholder="Bayar stok beras"
         />
-      </label>
-      {touched && problem ? <p className="error">{problem}</p> : null}
+      </div>
+      {touched && problem ? (
+        <p className="bantu salah" role="alert">
+          {problem}
+        </p>
+      ) : null}
       <button
         type="submit"
-        className="button primary block"
+        className="button primary btn btn-lebar"
         disabled={busy !== null || problem !== null}
       >
         {busy === "withdraw" ? "Mengirim…" : `Kirim ${formatRupiah(amount)}`}

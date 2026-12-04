@@ -2,7 +2,7 @@
 
 import { usePrivy } from "@privy-io/react-auth";
 import { useCallback, useEffect, useState } from "react";
-import { HalamanPolos } from "@/components/d/polos";
+import { Layar } from "@/components/d/layar";
 import { borrowerErrorMessage } from "@/lib/borrower-copy";
 import { useApi } from "@/lib/use-api";
 import { Loading } from "../loading";
@@ -21,17 +21,12 @@ export function BuyerConfirm({
 }) {
   const { ready, authenticated } = usePrivy();
   if (ready && !authenticated) return <SignIn side="buyer" />;
-  return (
-    <HalamanPolos
-      judul="Konfirmasi faktur"
-      sub="Penjualmu meminta kamu membenarkan sebuah faktur."
-    >
-      {ready ? (
-        <Confirming loanId={loanId} token={token} />
-      ) : (
-        <Loading label="Menyiapkan…" />
-      )}
-    </HalamanPolos>
+  return ready ? (
+    <Confirming loanId={loanId} token={token} />
+  ) : (
+    <Layar peran="umum" menu={false} judul="Konfirmasi faktur" hias="pesawat">
+      <Loading label="Menyiapkan…" />
+    </Layar>
   );
 }
 
@@ -71,32 +66,29 @@ function Confirming({ loanId, token }: { loanId: string; token: string }) {
     }
   }
 
-  return (
-    <div className="borrower">
-      {error ? (
-        <p className="notice error" role="alert">
-          {error}
-        </p>
-      ) : null}
-      {invoice ? (
-        <InvoiceConfirmView
-          invoice={invoice}
-          busy={busy}
-          onAnswer={(agree) =>
-            act("answer", () =>
-              call(`${path}/answer`, { body: { token, agree } }),
-            )
-          }
-          onPay={(bank) =>
-            act("pay", () => call(`${path}/pay`, { body: { token, bank } }))
-          }
-          onSimulate={() =>
-            act("simulate", () => call(`${path}/simulate`, { body: { token } }))
-          }
-        />
-      ) : error ? null : (
-        <Loading label="Memuat…" />
-      )}
-    </div>
+  const salah = error ? (
+    <p className="notice error" role="alert">
+      {error}
+    </p>
+  ) : null;
+  return invoice ? (
+    <InvoiceConfirmView
+      atas={salah}
+      invoice={invoice}
+      busy={busy}
+      onAnswer={(agree) =>
+        act("answer", () => call(`${path}/answer`, { body: { token, agree } }))
+      }
+      onPay={(bank) =>
+        act("pay", () => call(`${path}/pay`, { body: { token, bank } }))
+      }
+      onSimulate={() =>
+        act("simulate", () => call(`${path}/simulate`, { body: { token } }))
+      }
+    />
+  ) : (
+    <Layar peran="umum" menu={false} judul="Konfirmasi faktur" hias="pesawat">
+      {salah ?? <Loading label="Memuat…" />}
+    </Layar>
   );
 }

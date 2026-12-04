@@ -3,7 +3,6 @@
 import { usePrivy } from "@privy-io/react-auth";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Ikon } from "@/components/d/ikon";
 import { Layar } from "@/components/d/layar";
 import { MIN_CONTRIBUTION } from "@/lib/landing";
 import { formatRupiah } from "@/lib/loan";
@@ -18,8 +17,7 @@ const PERAN = [
     isi: "Untuk usaha yang butuh modal",
     label: "Usaha",
     chip: "c-l",
-    ikon: "rak",
-    ikonWarna: "l",
+    gambar: "/d/ilus-warung.svg",
   },
   {
     id: "danai",
@@ -28,8 +26,7 @@ const PERAN = [
     isi: `Danai usaha kecil, mulai ${formatRupiah(MIN_CONTRIBUTION)}`,
     label: "Pendana",
     chip: "c-d",
-    ikon: "dompet",
-    ikonWarna: "d",
+    gambar: "/d/ilus-patungan.svg",
   },
 ] as const;
 
@@ -44,11 +41,12 @@ export function PilihPeran() {
     <Layar
       peran="umum"
       judul="Kamu mau apa?"
-      sub="Pilih satu dulu. Nanti bisa kamu ganti dari menu."
+      sub="Pilih satu. Nanti bisa kamu ganti dari menu."
+      kembali="/"
       aksi={
         <button
           type="button"
-          className="button primary block"
+          className="button primary btn btn-lebar"
           disabled={pilihan === null}
           onClick={() => pilihan && router.push(pilihan.href)}
         >
@@ -61,7 +59,10 @@ export function PilihPeran() {
         {PERAN.map((peran) => {
           const on = pilihan?.id === peran.id;
           return (
-            <label key={peran.id} className={on ? "opsi on" : "opsi"}>
+            <label
+              key={peran.id}
+              className={on ? "opsi on peran-kartu" : "opsi peran-kartu"}
+            >
               <input
                 type="radio"
                 name="peran"
@@ -69,19 +70,29 @@ export function PilihPeran() {
                 checked={on}
                 onChange={() => setPilihan(peran)}
               />
-              <span className={`ico ${peran.ikonWarna}`} aria-hidden="true">
-                <Ikon nama={peran.ikon} />
+              <span className={`peran-gambar ${peran.id}`} aria-hidden="true">
+                <img
+                  src="/d/awan-3.svg"
+                  alt=""
+                  className={`peran-awan ${peran.id}`}
+                />
+                <img className="ilus" src={peran.gambar} alt="" />
               </span>
-              <span className="peran-teks">
+              <span className="peran-baris">
+                <span className="radio" aria-hidden="true" />
+                <span className="peran-teks">
+                  <b>{peran.judul}</b>
+                  <span className="k redup">{peran.isi}</span>
+                </span>
                 <span className={`chip ${peran.chip}`}>{peran.label}</span>
-                <b className="j4 j">{peran.judul}</b>
-                <span className="k redup">{peran.isi}</span>
               </span>
-              <span className="radio" aria-hidden="true" />
             </label>
           );
         })}
       </fieldset>
+      <p className="k redup">
+        Mau meminjam dan mendanai? Pakai akun lain untuk peran kedua.
+      </p>
     </Layar>
   );
 }

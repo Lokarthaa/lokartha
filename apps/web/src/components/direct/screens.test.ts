@@ -244,8 +244,8 @@ describe("the next thing to do is on screen", () => {
 
   it("tells a lender whether each shop is on time", () => {
     const text = textOf("home", lenderFixtures);
-    expect(text).toMatch(/Lancar/);
-    expect(text).toMatch(/Warung yang kamu danai/);
+    expect(text).toMatch(/Berjalan/);
+    expect(text).toMatch(/Yang kamu danai/);
   });
 
   it("sends a lender without money to top up first", () => {

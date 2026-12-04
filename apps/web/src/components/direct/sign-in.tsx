@@ -59,80 +59,93 @@ export function SignIn({ side }: { side: keyof typeof LOGIN_METHODS }) {
 
   return (
     <div className="masuk-layar langit">
-      <span className="deko-matahari" aria-hidden="true" />
       <img
         className="awan"
         src="/d/awan-1.svg"
         alt=""
-        style={{ width: 340, left: -120, top: 150 }}
+        style={{ width: 380, left: -170, top: 330 }}
       />
       <img
         className="awan pelan"
+        src="/d/awan-2.svg"
+        alt=""
+        style={{ width: 260, right: -130, top: 40, opacity: 0.9 }}
+      />
+      <img
+        className="awan"
         src="/d/awan-pink.svg"
         alt=""
-        style={{ width: 260, right: -90, top: 300, opacity: 0.95 }}
+        style={{ width: 720, left: -170, bottom: 250 }}
       />
       <div
-        className="pesawat"
+        className="pesawat masuk-pesawat"
         aria-hidden="true"
-        style={{ right: 10, top: 90, width: 150 }}
+        style={{ left: 150, top: 300, width: 210 }}
       >
         <img src="/d/pesawat.svg" alt="" />
       </div>
       <div className="masuk-atas">
-        <Logo />
+        <Logo besar />
         <TombolTema />
       </div>
-      <p className="masuk-judul j" aria-hidden="true">
-        Modal usaha, dicicil tiap minggu.
-      </p>
+      <h1 className="masuk-judul j">Modal usaha, dicicil tiap minggu.</h1>
       <section className="masuk-kartu" aria-labelledby="judul-masuk">
-        <h1 id="judul-masuk" className="j3 j">
-          Masuk
-        </h1>
-        <p className="redup">{HINT[side]}</p>
-        {context ? <p>{context}</p> : null}
-        {carried ? (
-          <p className="info">
-            <Ikon nama="info" />
-            <span>
-              Kamu mau cek pinjaman {formatRupiah(carried.amount)} untuk{" "}
-              {carried.weeks} minggu.
-            </span>
-          </p>
-        ) : null}
-        {phase === "failed" ? (
-          <p className="notice error" role="alert">
-            Belum bisa masuk. Coba lagi sebentar.
-          </p>
-        ) : null}
-        <button
-          type="button"
-          className="button primary block"
-          onClick={start}
-          disabled={phase === "opening"}
-          aria-busy={phase === "opening"}
-        >
-          {phase === "opening" ? (
-            <>
-              <span className="putar-muat" aria-hidden="true" />
-              Membuka halaman masuk
-            </>
-          ) : phase === "failed" ? (
-            "Coba lagi"
-          ) : (
-            "Masuk"
-          )}
-        </button>
         {phase === "opening" ? (
-          <p className="kk redup">
-            Kalau jendela masuk tidak muncul, tutup lalu tekan lagi.
-          </p>
-        ) : null}
-        <p className="kk redup">
-          Dengan masuk, kamu setuju dengan aturan pinjam dan cara kami menjaga
-          datamu. <Link href="/bantuan">Baca di Bantuan</Link>.
-        </p>
+          <div className="masuk-muat" aria-live="polite">
+            <span className="masuk-putar" aria-hidden="true" />
+            <p className="b">Membuka halaman masuk</p>
+            <p className="k redup">
+              Kalau jendela masuk tidak muncul, tutup lalu tekan lagi.
+            </p>
+            <h2 id="judul-masuk" className="visually-hidden">
+              Masuk
+            </h2>
+            <button
+              type="button"
+              className="button primary btn btn-lebar"
+              onClick={start}
+            >
+              Buka lagi
+            </button>
+          </div>
+        ) : (
+          <>
+            <div>
+              <h2 id="judul-masuk" className="j j3">
+                Masuk
+              </h2>
+              <p className="redup masuk-petunjuk">{HINT[side]}</p>
+            </div>
+            {context ? <p>{context}</p> : null}
+            {carried ? (
+              <div className="info">
+                <Ikon nama="info" />
+                <span>
+                  Kamu mau cek pinjaman {formatRupiah(carried.amount)} untuk{" "}
+                  {carried.weeks} minggu.
+                </span>
+              </div>
+            ) : null}
+            {phase === "failed" ? (
+              <p className="notice error" role="alert">
+                Belum bisa masuk. Coba lagi sebentar.
+              </p>
+            ) : null}
+            <button
+              type="button"
+              className="button primary btn btn-lebar"
+              onClick={start}
+            >
+              <Ikon nama="orang" />
+              {phase === "failed" ? "Coba lagi" : "Masuk"}
+            </button>
+            <p className="kk redup masuk-syarat">
+              Dengan masuk, kamu setuju dengan{" "}
+              <Link href="/bantuan">Syarat</Link> dan{" "}
+              <Link href="/bantuan">Privasi</Link>.
+            </p>
+          </>
+        )}
       </section>
     </div>
   );

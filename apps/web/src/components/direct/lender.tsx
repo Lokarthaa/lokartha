@@ -27,16 +27,12 @@ export function DirectLender({
     );
   }
   if (!authenticated) return <SignIn side="lender" />;
-  return (
-    <Layar peran="pendana" lebar={bagian === "jelajah"} {...kepala}>
-      <Lending bagian={bagian} />
-    </Layar>
-  );
+  return <Lending bagian={bagian} />;
 }
 
 const KEPALA = {
   rak: {
-    judul: "Rak pendana",
+    judul: "Halo",
     sub: "Usaha yang kamu danai dan uang yang sudah kembali.",
   },
   jelajah: {
@@ -47,6 +43,8 @@ const KEPALA = {
 
 function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
   const router = useRouter();
+  const { user } = usePrivy();
+  const nama = user?.google?.name?.split(" ")[0] ?? null;
   const { overview, wallet, error, busy, run, call } = useOverview();
   const [demoTools, setDemoTools] = useState(false);
   const [identity, setIdentity] = useState<
@@ -68,73 +66,77 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
   }, [call, loadIdentity]);
 
   if (!overview) {
-    return error ? (
-      <p className="notice error" role="alert">
-        {error}
-      </p>
-    ) : (
-      <Loading label="Memuat…" />
+    return (
+      <Layar peran="pendana" {...KEPALA[bagian]}>
+        {error ? (
+          <p className="notice error" role="alert">
+            {error}
+          </p>
+        ) : (
+          <Loading label="Memuat…" />
+        )}
+      </Layar>
     );
   }
 
   return (
-    <>
+    <LenderHome
+      nama={nama}
+      overview={overview}
+      saldo={wallet?.balance ?? 0}
+      busy={busy}
+      verified={identity === "verified"}
+      identity={
+        identity !== null && identity !== "verified" ? (
+          <div id="identitas">
+            <IdentityCard
+              side="lender"
+              status={identity}
+              busy={busy}
+              onStart={() =>
+                run("identity", async () => {
+                  const here = window.location.origin;
+                  const session = await call<{ url: string }>(
+                    "/identity/session",
+                    {
+                      body: here.startsWith("https://")
+                        ? { returnUrl: `${here}/lend` }
+                        : {},
+                    },
+                  );
+                  window.location.assign(session.url);
+                })
+              }
+              onRefresh={() => run("refresh-identity", loadIdentity)}
+              {...(demoTools
+                ? {
+                    onDemo: () =>
+                      run("identity-demo", async () => {
+                        await call("/identity/demo", { body: {} });
+                        await loadIdentity();
+                      }),
+                  }
+                : {})}
+            />
+          </div>
+        ) : null
+      }
+      bagian={bagian}
+      onTopUp={() => router.push("/saldo")}
+      onFund={(id, amount) =>
+        run(`fund:${id}`, async () => {
+          // "Ya, danai" is only pressable after agreeing to the risk.
+          await call(`/direct-loans/${id}/fund`, {
+            body: { amount, riskAccepted: true },
+          });
+        })
+      }
+    >
       {error ? (
         <p className="notice error lender-error" role="alert">
           {error}
         </p>
       ) : null}
-      <LenderHome
-        overview={overview}
-        saldo={wallet?.balance ?? 0}
-        busy={busy}
-        verified={identity === "verified"}
-        identity={
-          identity !== null && identity !== "verified" ? (
-            <div id="identitas">
-              <IdentityCard
-                side="lender"
-                status={identity}
-                busy={busy}
-                onStart={() =>
-                  run("identity", async () => {
-                    const here = window.location.origin;
-                    const session = await call<{ url: string }>(
-                      "/identity/session",
-                      {
-                        body: here.startsWith("https://")
-                          ? { returnUrl: `${here}/lend` }
-                          : {},
-                      },
-                    );
-                    window.location.assign(session.url);
-                  })
-                }
-                onRefresh={() => run("refresh-identity", loadIdentity)}
-                {...(demoTools
-                  ? {
-                      onDemo: () =>
-                        run("identity-demo", async () => {
-                          await call("/identity/demo", { body: {} });
-                          await loadIdentity();
-                        }),
-                    }
-                  : {})}
-              />
-            </div>
-          ) : null
-        }
-        bagian={bagian}
-        onTopUp={() => router.push("/saldo")}
-        onFund={(id, amount) =>
-          run(`fund:${id}`, async () => {
-            // "Ya, danai" is only pressable after agreeing to the risk.
-            await call(`/direct-loans/${id}/fund`, {
-              body: { amount, riskAccepted: true },
-            });
-          })
-        }
-      />
-    </>
+    </LenderHome>
   );
 }

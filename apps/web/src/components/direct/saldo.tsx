@@ -37,12 +37,12 @@ function Saldo() {
     <Layar
       peran="pendana"
       judul="Saldo"
-      sub="Isi saldo untuk mendanai, tarik kapan saja ke rekeningmu."
+      hias="matahari"
       atas={
         wallet ? (
           <div className="saldo-atas">
             <p className="k">Tersedia</p>
-            <p className="n saldo-besar">
+            <p className="n">
               <NumberTicker
                 value={wallet.balance}
                 prefix="Rp"
@@ -64,6 +64,7 @@ function Saldo() {
           busy={busy}
           run={run}
           demoTools={demoTools}
+          kepala={false}
         />
       ) : error ? null : (
         <Loading label="Memuat saldo…" />
