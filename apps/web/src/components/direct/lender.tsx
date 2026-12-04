@@ -111,6 +111,7 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
       overview={overview}
       saldo={wallet?.balance ?? 0}
       daya={(wallet?.balance ?? 0) + diWallet}
+      atas={<DompetRingkas />}
       busy={busy}
       verified={identity === "verified"}
       identity={
@@ -179,7 +180,6 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
         })
       }
     >
-      <DompetRingkas />
       {error ? (
         <p className="notice error lender-error" role="alert">
           {error}

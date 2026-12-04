@@ -668,8 +668,11 @@ export function LenderHome({
   bagian = "semua",
   nama = null,
   daya,
+  atas,
   children,
 }: {
+  /** Shown first on the home page, above the saldo, e.g. the wallet card. */
+  atas?: ReactNode;
   overview: DirectOverview;
   saldo: number;
   /** What the lender can put in right now: the saldo plus IDRX in their own wallet. */
@@ -952,6 +955,7 @@ export function LenderHome({
         }
       >
         <div className="rak-hp">
+          {atas}
           {rak}
           {identity}
           {daftarDidanai}
@@ -1104,6 +1108,7 @@ export function LenderHome({
   const pertama = overview.open[0];
   return (
     <Layar peran="pendana" judul={judul} sub={sub} hias="awan">
+      {atas}
       {rak}
       {identity}
       {pertama ? (
