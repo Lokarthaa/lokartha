@@ -824,6 +824,44 @@ export async function fundDirectLoan(
 }
 
 /**
+ * Whether `userId` could fund `amount` of the loan now, saldo aside. Read
+ * before USDC is swapped for it, so a swap is not spent on a loan that would
+ * refuse the money; funding checks all of it again under the lock.
+ */
+export async function checkDirectFunding(
+  db: Db,
+  input: { loanId: string; userId: string; amount: number; nowMs: number },
+): Promise<void> {
+  const [identity] = await db
+    .select({ status: directIdentities.status })
+    .from(directIdentities)
+    .where(eq(directIdentities.userId, input.userId));
+  if (identity?.status !== "verified") {
+    throw new ApiError(409, "EKYC_REQUIRED");
+  }
+  const [loan] = await db
+    .select()
+    .from(directLoans)
+    .where(eq(directLoans.id, input.loanId));
+  if (!loan) throw new NotFound();
+  if (loan.borrowerUserId === input.userId) {
+    throw new ApiError(409, "OWN_LOAN");
+  }
+  if (loan.status !== "open") throw new ApiError(409, "LOAN_NOT_OPEN");
+  const rows = await contributionsOf(db, loan.id);
+  const remaining =
+    loan.principal -
+    sum(rows.map((row) => row.amount)) -
+    (await reservedByOthers(db, loan.id, input.nowMs, input.userId));
+  if (remaining <= 0 || input.amount > remaining) {
+    throw new ApiError(409, "FUNDING_EXCEEDED");
+  }
+  if (input.amount < MIN_CONTRIBUTION && input.amount !== remaining) {
+    throw new InvalidRequest();
+  }
+}
+
+/**
  * Records one lender's share and, once the whole principal is in, starts the
  * loan: the schedule is set and the borrower's saldo is credited. Shared by
  * saldo funding and wallet funding (`fundDirectLoanFromWallet`), so a loan

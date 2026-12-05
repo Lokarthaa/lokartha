@@ -4,12 +4,19 @@ import { z } from "zod";
 import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
 import type { Db } from "../db/client";
+import { ApiError, NotFound } from "../errors";
 import { limitBody, ownReturnUrl, parseBody, rateLimit } from "../http";
 import type { IdrxGateway } from "../integrations/idrx";
 import { swapRateSource, usdcRateSource } from "../integrations/rates";
 import type { UsdcGateway } from "../integrations/usdc";
 import { Router } from "../router";
-import { settleTopup } from "../services/direct-loans";
+import { requireRole } from "../services/account-role";
+import { directChainOf } from "../services/direct-chain";
+import {
+  checkDirectFunding,
+  fundDirectLoan,
+  settleTopup,
+} from "../services/direct-loans";
 import {
   creditDeposit,
   requireIdrx,
@@ -19,6 +26,7 @@ import {
 import {
   executeSwap,
   quoteSwap,
+  quoteSwapForRupiah,
   requireGateway,
   settleSwap,
 } from "../services/usdc";
@@ -29,6 +37,7 @@ import {
   requestWithdrawal,
   simulateTopup,
   startTopup,
+  walletBalance,
   walletView,
 } from "../services/wallet";
 
@@ -75,6 +84,21 @@ const Swap = Quote.extend({
     (value) => typeof value === "string" && /^0x[0-9a-fA-F]{130}$/.test(value),
   ),
 });
+
+const Contribution = z.number().int().positive();
+
+const FundingQuote = z.strictObject({ from: Holder, amount: Contribution });
+
+const UsdcFunding = Swap.extend({
+  amount: Contribution,
+  riskAccepted: z.literal(true),
+});
+
+const loanIdOf = (raw: string): string => {
+  const parsed = z.uuid().safeParse(raw);
+  if (!parsed.success) throw new NotFound();
+  return parsed.data;
+};
 
 /**
  * Money in and out of a wallet (PRD §3.4): QRIS top-up, a swap from USDC, and
@@ -236,6 +260,91 @@ export const walletMoneyRoutes = ({
           201,
         );
       })
+      /**
+       * Funding a loan with USDC from the lender's wallet, in one step: the
+       * lender signs for the Rupiah they are short of, the server swaps it into
+       * the saldo and funds the loan from there. The quote covers the shortfall.
+       */
+      .post(
+        "/direct-loans/:id/fund-usdc/quote",
+        limitBody(),
+        limiter,
+        async (c) => {
+          const id = loanIdOf(c.req.param("id"));
+          const { from, amount } = await parseBody(c, FundingQuote);
+          const nowMs = clock.nowMs();
+          await requireRole(c.var.db, {
+            userId: c.var.user.id,
+            role: "lender",
+            nowMs,
+          });
+          await checkDirectFunding(c.var.db, {
+            loanId: id,
+            userId: c.var.user.id,
+            amount,
+            nowMs,
+          });
+          const short = amount - (await walletBalance(c.var.db, c.var.user.id));
+          return c.json(
+            await quoteSwapForRupiah(
+              { ...swapDeps(c.var.db), rate },
+              { userId: c.var.user.id, from, idr: Math.max(short, 0) },
+            ),
+          );
+        },
+      )
+      .post(
+        "/direct-loans/:id/fund-usdc",
+        limitBody(),
+        swapLimiter,
+        async (c) => {
+          const id = loanIdOf(c.req.param("id"));
+          const { amount, riskAccepted, ...terms } = await parseBody(
+            c,
+            UsdcFunding,
+          );
+          const nowMs = clock.nowMs();
+          const userId = c.var.user.id;
+          await requireRole(c.var.db, { userId, role: "lender", nowMs });
+          // Refused before any USDC moves.
+          await checkDirectFunding(c.var.db, {
+            loanId: id,
+            userId,
+            amount,
+            nowMs,
+          });
+          const swap = await executeSwap(swapDeps(c.var.db), {
+            userId,
+            ...terms,
+          });
+          // A signed quote funds once; sending it again must not fund twice.
+          if (swap.repeated) throw new ApiError(409, "QUOTE_USED");
+          if (swap.status === "failed") {
+            throw new ApiError(409, "USDC_SWAP_FAILED");
+          }
+          if (swap.status !== "succeeded") {
+            // The saldo is credited once the chain confirms; funding waits for it.
+            return c.json({ status: "pending" }, 202);
+          }
+          try {
+            const loan = await fundDirectLoan(c.var.db, {
+              loanId: id,
+              userId,
+              amount,
+              riskAccepted,
+              nowMs: clock.nowMs(),
+              chain: directChainOf(config),
+            });
+            return c.json({ status: "funded", loan });
+          } catch (error) {
+            // The loan filled up meanwhile: the Rupiah stays in the saldo.
+            if (error instanceof ApiError && error.status === 409) {
+              throw new ApiError(409, "USDC_KEPT_IN_SALDO");
+            }
+            throw error;
+          }
+        },
+      )
       .post("/wallet/withdrawals", limitBody(), limiter, async (c) => {
         const body = await parseBody(c, Withdrawal);
         if (!(body.bank in PAYOUT_DESTINATIONS)) {

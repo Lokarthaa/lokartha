@@ -58,18 +58,58 @@ function quoteNonce(key: Uint8Array, terms: QuoteTerms): Hex {
 const rupiahFor = (units: number, idrPerUsdc: number): number =>
   Math.floor((units * Math.round(idrPerUsdc * 100)) / 100_000_000);
 
+/** The fewest USDC base units that buy at least `idr` Rupiah at this rate. */
+export const unitsFor = (idr: number, idrPerUsdc: number): number =>
+  Math.ceil((idr * 100_000_000) / Math.round(idrPerUsdc * 100));
+
 export async function quoteSwap(
   deps: SwapDeps & { rate: RateSource },
   input: { userId: string; from: Address; units: number },
 ) {
-  const gateway = requireGateway(deps.gateway);
   const { idrPerUsdc } = await deps.rate();
+  return priceSwap(deps, { ...input, idrPerUsdc });
+}
+
+/**
+ * A quote for the USDC that buys `idr` Rupiah: the lender thinks in Rupiah and
+ * never picks a USDC amount. Small amounts are raised to the top-up minimum;
+ * what is left over stays in the saldo.
+ */
+export async function quoteSwapForRupiah(
+  deps: SwapDeps & { rate: RateSource },
+  input: { userId: string; from: Address; idr: number },
+) {
+  const { idrPerUsdc } = await deps.rate();
+  const units = unitsFor(Math.max(input.idr, MIN_TOPUP), idrPerUsdc);
+  return {
+    units,
+    ...(await priceSwap(deps, {
+      userId: input.userId,
+      from: input.from,
+      units,
+      idrPerUsdc,
+    })),
+  };
+}
+
+async function priceSwap(
+  deps: SwapDeps,
+  input: { userId: string; from: Address; units: number; idrPerUsdc: number },
+) {
+  const gateway = requireGateway(deps.gateway);
+  const { idrPerUsdc } = input;
   const idr = rupiahFor(input.units, idrPerUsdc);
   if (idr < MIN_TOPUP || idr > MAX_SWAP) {
     throw new ApiError(422, "TRANSFER_LIMIT");
   }
   const validBefore = Math.floor(deps.nowMs / 1000) + QUOTE_TTL_S;
-  const nonce = quoteNonce(deps.quoteKey, { ...input, idr, validBefore });
+  const nonce = quoteNonce(deps.quoteKey, {
+    userId: input.userId,
+    from: input.from,
+    units: input.units,
+    idr,
+    validBefore,
+  });
   const data = authorizationTypedData(gateway, {
     from: input.from,
     value: BigInt(input.units),
@@ -144,7 +184,7 @@ export async function settleSwap(
 export async function executeSwap(
   deps: SwapDeps,
   input: QuoteTerms & { signature: Hex },
-): Promise<{ id: string; status: string }> {
+): Promise<{ id: string; status: string; repeated?: true }> {
   const gateway = requireGateway(deps.gateway);
   const nonce = quoteNonce(deps.quoteKey, input);
   const referenceId = `usdc-${nonce}`;
@@ -157,7 +197,8 @@ export async function executeSwap(
   };
   // Sending the same signed quote again reports what happened to the first.
   const earlier = await find();
-  if (earlier) return { id: earlier.id, status: earlier.status };
+  if (earlier)
+    return { id: earlier.id, status: earlier.status, repeated: true };
 
   if (input.validBefore <= Math.floor(deps.nowMs / 1000)) {
     throw new ApiError(409, "QUOTE_EXPIRED");
@@ -204,7 +245,7 @@ export async function executeSwap(
     // A twin request got there first.
     if (isUniqueViolation(error, ["wallet_transfers_reference_id_unique"])) {
       const twin = await find();
-      if (twin) return { id: twin.id, status: twin.status };
+      if (twin) return { id: twin.id, status: twin.status, repeated: true };
     }
     console.error("usdc transfer could not be sent", error);
     // Recorded means it may have reached the chain: the next read decides.
