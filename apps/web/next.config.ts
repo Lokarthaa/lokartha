@@ -26,6 +26,11 @@ const config: NextConfig = {
   allowedDevOrigins: publicUrl ? [new URL(publicUrl).hostname] : [],
   transpilePackages: ["@lokartha/shared", "@lokartha/server"],
   serverExternalPackages: ["postgres", "@electric-sql/pglite"],
+  // The API reads the contract addresses from contracts/deployments at runtime (DEPLOYMENTS_FILE),
+  // outside this app, so file tracing must be told to ship them.
+  outputFileTracingIncludes: {
+    "/api/**": ["../../contracts/deployments/*.json"],
+  },
   // In demo mode the mock bank, QRIS, payroll and iDeb sites are served through this origin, so one
   // public URL reaches them too: a Reclaim provider must be able to open them from outside.
   rewrites: async () => {
