@@ -7,13 +7,14 @@ import type { ApiConfig } from "./config";
 import type { Db } from "./db/client";
 import { handleError } from "./http";
 import { chainIdrx, type IdrxGateway } from "./integrations/idrx";
+import type { ZkFetcher } from "./integrations/reclaim";
 import { chainUsdc, type UsdcGateway } from "./integrations/usdc";
 import { App } from "./router";
 import { applicationRoutes } from "./routes/applications";
 import { assessmentRoutes } from "./routes/assessment";
 import { consentRoutes } from "./routes/consents";
 import { creditReviewRoutes } from "./routes/credit-review";
-import { directLoanRoutes, directLoanWebhooks } from "./routes/direct-loans";
+import { directLoanRoutes } from "./routes/direct-loans";
 import { koperasiRoutes } from "./routes/koperasi";
 import { kycRoutes } from "./routes/kyc";
 import { lendingRoutes } from "./routes/lending";
@@ -44,6 +45,8 @@ export interface AppDeps {
   idrx?: IdrxGateway;
   /** DirectLoanBook reads and receipts for wallet lenders; the configured chain's when left out. */
   directBook?: DirectBookGateway;
+  /** Fetches pasted links through an attestor; the configured client when left out. */
+  zkFetch?: ZkFetcher | null;
 }
 
 export function createApp(deps: AppDeps): App {
@@ -68,10 +71,6 @@ export function createApp(deps: AppDeps): App {
   });
   // Third-party callbacks authenticate by signature, not by a user token.
   app.route("/", webhookRoutes({ config: deps.config, clock: deps.clock }));
-  app.route(
-    "/",
-    directLoanWebhooks({ config: deps.config, clock: deps.clock }),
-  );
   app.route("/", telegramWebhooks({ config: deps.config, clock: deps.clock }));
   app.use(requireAuth(deps));
 
@@ -108,6 +107,7 @@ export function createApp(deps: AppDeps): App {
     directLoanRoutes({
       clock: deps.clock,
       config: deps.config,
+      zkFetch: deps.zkFetch,
       book:
         deps.directBook ??
         directBookGateway(chainClients(deps.config.chain).public),

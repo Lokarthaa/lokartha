@@ -30,11 +30,7 @@ export const DIRECT_OVERRIDES = {
       workflowId: "wf-1",
       webhookSecret: DIDIT_SECRET,
     },
-    reclaim: {
-      appId: "app",
-      appSecret: "secret",
-      providers: { bank: "prov-bank" },
-    },
+    reclaim: { appId: "app", appSecret: "secret" },
     xendit: { secretKey: "xnd_test", webhookToken: XENDIT_TOKEN },
   },
 };

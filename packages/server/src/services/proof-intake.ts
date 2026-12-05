@@ -6,12 +6,13 @@ import {
   ReclaimProofVerifier,
   type SourceKind,
   type VerifiedSource,
+  ZkFetchProofVerifier,
 } from "@lokartha/shared";
 import { eq } from "drizzle-orm";
 import type { Address } from "viem";
 import type { ApplicationRow, BorrowerRow } from "../auth/guards";
 import type { Clock } from "../clock";
-import type { ApiConfig } from "../config";
+import { type ApiConfig, RECLAIM_SOURCE_PATHS } from "../config";
 import { encryptJson, hmacHex } from "../crypto";
 import type { Db } from "../db/client";
 import { isUniqueViolation } from "../db/errors";
@@ -134,6 +135,39 @@ function isReclaimProof(proof: unknown): boolean {
   );
 }
 
+/** Whether the signed context names a provider: a proof of a pasted link names none. */
+function namesProvider(proof: unknown): boolean {
+  if (!isRecord(proof) || !isRecord(proof.claimData)) return false;
+  const { context } = proof.claimData;
+  if (typeof context !== "string") return false;
+  try {
+    const parsed: unknown = JSON.parse(context);
+    return isRecord(parsed) && typeof parsed.providerHash === "string";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Provider-based proofs go to the provider verifier. A proof of a link the
+ * server fetched has no provider hash, so its signed request is compared with
+ * the one the server asks for instead.
+ */
+export function reclaimVerifier(
+  reclaim: NonNullable<IntakeDeps["config"]["reclaim"]>,
+  proof: unknown,
+): ProofVerifier {
+  if (namesProvider(proof)) {
+    return new ReclaimProofVerifier({ providers: reclaim.providers });
+  }
+  return new ZkFetchProofVerifier({
+    sources: {
+      bank: { url: `${reclaim.origin}${RECLAIM_SOURCE_PATHS.bank}` },
+      qris: { url: `${reclaim.origin}${RECLAIM_SOURCE_PATHS.qris}` },
+    },
+  });
+}
+
 /**
  * The verifier for a proof and the witnesses it may be signed by: Reclaim http
  * proofs go to the Reclaim verifier and its attestors (bank and QRIS only),
@@ -160,7 +194,7 @@ function selectVerifier(
   const { reclaim } = config;
   if (reclaim === null) throw new ApiError(422, "UNKNOWN_PROVIDER");
   return {
-    verifier: new ReclaimProofVerifier({ providers: reclaim.providers }),
+    verifier: reclaimVerifier(reclaim, proof),
     verifierKind: VERIFIER_KIND_RECLAIM,
     trusted: {
       bank: reclaim.attestors,

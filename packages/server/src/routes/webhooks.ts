@@ -1,21 +1,14 @@
-import type { SourceKind } from "@lokartha/shared";
 import { eq } from "drizzle-orm";
 import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
-import { applications, borrowers, users } from "../db/schema";
-import { ApiError, NotFound } from "../errors";
+import { borrowers, users } from "../db/schema";
+import { NotFound } from "../errors";
 import { limitBody } from "../http";
 import {
   getDiditDecision,
   identityOf,
   verifyDiditWebhook,
 } from "../integrations/didit";
-import {
-  proofsOf,
-  ReclaimProofVerifier,
-  reclaimCallbackToken,
-  sameToken,
-} from "../integrations/reclaim";
 import { PAID_INVOICE, verifyXenditToken } from "../integrations/xendit";
 import { Router } from "../router";
 import { directChainOf } from "../services/direct-chain";
@@ -23,12 +16,9 @@ import { recordDirectIdentity } from "../services/direct-identity";
 import { settleTopup } from "../services/direct-loans";
 import { recordKyc } from "../services/kyc";
 import { settlePayout, settleQris } from "../services/lending";
-import { intakeProof } from "../services/proof-intake";
 import { settleWalletWithdrawal } from "../services/wallet";
 
 const WEBHOOK_BODY_LIMIT = 256 * 1024;
-const RECLAIM_BODY_LIMIT = 2 * 1024 * 1024;
-const SOURCE_KINDS: readonly SourceKind[] = ["bank", "qris", "payroll", "ideb"];
 const FINAL = new Set(["Approved", "Declined"]);
 
 /**
@@ -42,47 +32,6 @@ export function webhookRoutes(deps: {
   const { config, clock } = deps;
   return (
     new Router()
-      .post("/webhooks/reclaim", limitBody(RECLAIM_BODY_LIMIT), async (c) => {
-        const reclaim = config.integrations.reclaim;
-        const applicationId = c.req.query("application") ?? "";
-        const kind = c.req.query("kind") as SourceKind | undefined;
-        if (
-          !reclaim ||
-          !kind ||
-          !SOURCE_KINDS.includes(kind) ||
-          !sameToken(
-            reclaimCallbackToken(config.nullifierKey, applicationId, kind),
-            c.req.query("token"),
-          )
-        ) {
-          throw new NotFound();
-        }
-        const { db } = c.var;
-        const [row] = await db
-          .select({ application: applications, borrower: borrowers })
-          .from(applications)
-          .innerJoin(borrowers, eq(borrowers.id, applications.borrowerId))
-          .where(eq(applications.id, applicationId));
-        if (!row) throw new NotFound();
-        const accepted: string[] = [];
-        for (const proof of proofsOf(await c.req.json().catch(() => null))) {
-          try {
-            const result = await intakeProof(
-              { db, config, clock },
-              row.application,
-              row.borrower,
-              { proof },
-            );
-            accepted.push(result.id);
-          } catch (error) {
-            // A proof already taken is done; anything else is reported back.
-            if (!(error instanceof ApiError) || error.code !== "PROOF_REUSED") {
-              throw error;
-            }
-          }
-        }
-        return c.json({ accepted });
-      })
       /**
        * Xendit: `payment.capture` pays an installment (QRIS); `payout.*`
        * settles a disbursement (v3 `v3_payout.*` is accepted too). Authenticated

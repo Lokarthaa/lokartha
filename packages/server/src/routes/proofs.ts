@@ -6,16 +6,22 @@ import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
 import type { Db } from "../db/client";
 import { borrowers } from "../db/schema";
-import { ApiError, InvalidRequest, NotFound } from "../errors";
+import { InvalidRequest, NotFound } from "../errors";
 import { limitBody, parseBody, parseForm, rateLimit } from "../http";
-import { reclaimCallbackToken, startReclaim } from "../integrations/reclaim";
+import type { ZkFetcher } from "../integrations/reclaim";
 import { Router } from "../router";
 import { intakeProof, storeIdebUpload } from "../services/proof-intake";
+import { proveSourceLink } from "../services/source-link";
 
 const PROOF_BODY_LIMIT_BYTES = 2 * 1024 * 1024;
 const UPLOAD_BODY_LIMIT_BYTES = 5 * 1024 * 1024;
 const MAX_PER_MINUTE = 30;
 const ONE_MINUTE_MS = 60_000;
+
+const SourceLinkBody = z.strictObject({
+  kind: z.enum(["bank", "qris"]),
+  link: z.string().min(1).max(2048),
+});
 
 const ProofBody = z.strictObject({
   proof: z.record(z.string(), z.unknown()),
@@ -24,7 +30,12 @@ const ProofBody = z.strictObject({
 });
 
 /** Proof intake and iDeb file upload, for the borrower who owns the application. */
-export function proofRoutes(deps: { config: ApiConfig; clock: Clock }): Router {
+export function proofRoutes(deps: {
+  config: ApiConfig;
+  clock: Clock;
+  /** Fetches pasted links through an attestor; the configured client when left out. */
+  zkFetch?: ZkFetcher | null;
+}): Router {
   const { config, clock } = deps;
   // One limiter for both routes: proofs and uploads count against the same 30.
   const limiter = rateLimit({
@@ -50,38 +61,39 @@ export function proofRoutes(deps: { config: ApiConfig; clock: Clock }): Router {
   return (
     new Router()
       /**
-       * Starts a Reclaim zkTLS verification of one source (PRD §3.2). The proof
-       * comes back to /webhooks/reclaim and goes through the same intake.
+       * The borrower pastes a link to their data at a source. The server proves
+       * it through a Reclaim attestor and the proof goes through the same
+       * intake as any other.
        */
-      .post("/applications/:id/reclaim", limitBody(), limiter, async (c) => {
-        const { reclaim, publicAppUrl } = config.integrations;
-        const application = await requireBorrowerOf(c, c.req.param("id"));
-        const { kind } = await parseBody(
-          c,
-          z.strictObject({ kind: z.enum(["bank", "qris", "payroll", "ideb"]) }),
-        );
-        if (!reclaim || !publicAppUrl || !reclaim.providers[kind]) {
-          throw new ApiError(409, "PROOF_PROVIDER_DISABLED");
-        }
-        const borrower = await borrowerOf(c.var.db, application);
-        const query = new URLSearchParams({
-          application: application.id,
-          kind,
-          token: reclaimCallbackToken(
-            config.nullifierKey,
-            application.id,
-            kind,
-          ),
-        });
-        const session = await startReclaim(reclaim, {
-          kind,
-          applicationRef: application.applicationRef,
-          applicantRef: borrower.applicantRef,
-          callbackUrl: `${publicAppUrl}/api/webhooks/reclaim?${query}`,
-          redirectUrl: `${publicAppUrl}/apply?proof=${kind}`,
-        });
-        return c.json(session, 201);
-      })
+      .post(
+        "/applications/:id/source-link",
+        limitBody(),
+        limiter,
+        async (c) => {
+          const { db } = c.var;
+          const application = await requireBorrowerOf(c, c.req.param("id"));
+          const { kind, link } = await parseBody(c, SourceLinkBody);
+          const borrower = await borrowerOf(db, application);
+          const proof = await proveSourceLink(
+            { config, zkFetch: deps.zkFetch },
+            {
+              kind,
+              link,
+              binding: {
+                applicationRef: application.applicationRef,
+                applicantRef: borrower.applicantRef,
+              },
+            },
+          );
+          const result = await intakeProof(
+            { db, config, clock },
+            application,
+            borrower,
+            { proof },
+          );
+          return c.json(result, 201);
+        },
+      )
       .post(
         "/applications/:id/proofs",
         limitBody(PROOF_BODY_LIMIT_BYTES),

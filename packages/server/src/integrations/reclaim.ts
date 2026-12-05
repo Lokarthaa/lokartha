@@ -1,37 +1,6 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
-import {
-  checkBoundClaim,
-  type ProofExpectation,
-  type ProofVerifier,
-  type SourceKind,
-  type VerifyResult,
-} from "@lokartha/shared";
-import {
-  type Proof,
-  ReclaimProofRequest,
-  verifyProof,
-} from "@reclaimprotocol/js-sdk";
-import { getAddress, isAddress, isHex } from "viem";
-import type { IntegrationsConfig } from "./config";
-
-type ReclaimConfig = NonNullable<IntegrationsConfig["reclaim"]>;
-
-const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
-
-/**
- * The callback token: an HMAC of the application and the source, so a
- * callback URL cannot be pointed at another application. The proof itself is
- * also bound to the application through its context message.
- */
-export function reclaimCallbackToken(
-  key: Uint8Array,
-  applicationId: string,
-  kind: SourceKind,
-): string {
-  return createHmac("sha256", key)
-    .update(`reclaim:${applicationId}:${kind}`)
-    .digest("hex");
-}
+import { timingSafeEqual } from "node:crypto";
+import { type ZkFetchKind, zkFetchSpec } from "@lokartha/shared";
+import { RECLAIM_SOURCE_PATHS } from "../config";
 
 export function sameToken(
   expected: string,
@@ -43,132 +12,88 @@ export function sameToken(
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
+const MAX_LINK_LENGTH = 2048;
+
 /**
- * Starts a Reclaim verification for one evidence source. The context message
- * carries the application and applicant references, exactly like the demo
- * proofs, so the same intake checks apply. Returns the URL the borrower opens
- * (QR on desktop, App Clip / portal on mobile).
+ * The link a borrower pasted, or null when it is not a link to the data of
+ * this source on the configured origin: https, no credentials or fragment, the
+ * exact data path, and the one-time token the source put on it.
  */
-export async function startReclaim(
-  config: ReclaimConfig,
-  input: {
-    kind: SourceKind;
-    applicationRef: string;
-    applicantRef: string;
-    callbackUrl: string;
-    redirectUrl: string;
-  },
-): Promise<{ requestUrl: string; sessionId: string }> {
-  const providerId = config.providers[input.kind];
-  if (!providerId) throw new Error(`no Reclaim provider for ${input.kind}`);
-  const request = await ReclaimProofRequest.init(
-    config.appId,
-    config.appSecret,
-    providerId,
-  );
-  request.setContext(
-    ZERO_ADDRESS,
-    JSON.stringify({
-      applicationRef: input.applicationRef,
-      applicantRef: input.applicantRef,
-    }),
-  );
-  request.setAppCallbackUrl(input.callbackUrl, true);
-  request.setRedirectUrl(input.redirectUrl);
-  return {
-    requestUrl: await request.getRequestUrl(),
-    sessionId: request.getSessionId(),
-  };
-}
-
-/** The proofs in a callback body: one proof, or several for cascading providers. */
-export function proofsOf(body: unknown): unknown[] {
-  if (Array.isArray(body)) return body;
-  return body && typeof body === "object" ? [body] : [];
-}
-
-function parseJson(text: unknown): Record<string, unknown> | null {
-  if (typeof text !== "string") return null;
+export function parseSourceLink(
+  raw: string,
+  origin: string,
+  kind: ZkFetchKind,
+): URL | null {
+  if (raw.length > MAX_LINK_LENGTH) return null;
+  let url: URL;
   try {
-    const value = JSON.parse(text) as unknown;
-    return value && typeof value === "object"
-      ? (value as Record<string, unknown>)
-      : null;
+    url = new URL(raw.trim());
   } catch {
     return null;
   }
+  const plain =
+    url.protocol === "https:" &&
+    url.origin === origin &&
+    url.pathname === RECLAIM_SOURCE_PATHS[kind] &&
+    url.username === "" &&
+    url.password === "" &&
+    url.hash === "" &&
+    (url.searchParams.get("t") ?? "") !== "";
+  return plain ? url : null;
+}
+
+/** What binds a proof to one application and applicant. */
+export interface ProofBinding {
+  applicationRef: string;
+  applicantRef: string;
+}
+
+/** Proves the response of a link by fetching it through a Reclaim attestor. */
+export interface ZkFetcher {
+  prove(kind: ZkFetchKind, url: URL, binding: ProofBinding): Promise<unknown>;
+}
+
+interface ZkFetchClient {
+  zkFetch(
+    url: string,
+    options: {
+      method: string;
+      context: { contextAddress: string; contextMessage: string };
+    },
+    secretOptions: ReturnType<typeof zkFetchSpec>,
+  ): Promise<unknown>;
 }
 
 /**
- * Verifies a real Reclaim proof for one evidence source with the SDK
- * (witness signatures, the provider's request spec and the TEE attestation
- * bound to our app secret), then runs the same binding, freshness and data
- * checks as the demo proofs. The provider must extract the source as a JSON
- * string in a parameter named `data`, in the shape of the matching schema.
+ * The zkFetch client of this app. The package is loaded on first use: it
+ * brings a native attestation library the rest of the server never needs.
  */
-export class ReclaimProofVerifier implements ProofVerifier {
-  constructor(
-    private readonly config: ReclaimConfig,
-    private readonly kind: SourceKind,
-  ) {}
-
-  async verify(
-    proof: unknown,
-    expect: ProofExpectation,
-  ): Promise<VerifyResult> {
-    const providerId = this.config.providers[this.kind];
-    if (!providerId) return { ok: false, reason: "UNKNOWN_PROVIDER" };
-    const candidate = proof as Proof;
-    if (
-      !candidate ||
-      typeof candidate !== "object" ||
-      typeof candidate.identifier !== "string" ||
-      !candidate.claimData
-    ) {
-      return { ok: false, reason: "MALFORMED" };
-    }
-    let result: Awaited<ReturnType<typeof verifyProof>>;
-    try {
-      result = await verifyProof(candidate, {
-        providerId,
-        teeAttestation: { appSecret: this.config.appSecret },
-      });
-    } catch {
-      return { ok: false, reason: "BAD_SIGNATURE" };
-    }
-    if (!result.isVerified) return { ok: false, reason: "BAD_SIGNATURE" };
-
-    const context = parseJson(candidate.claimData.context);
-    const message = parseJson(context?.contextMessage);
-    const data =
-      result.data[0]?.extractedParameters?.data ??
-      (context?.extractedParameters as Record<string, string> | undefined)
-        ?.data;
-    if (
-      typeof message?.applicationRef !== "string" ||
-      typeof message?.applicantRef !== "string" ||
-      typeof data !== "string"
-    ) {
-      return { ok: false, reason: "MALFORMED" };
-    }
-    const witness = candidate.witnesses?.[0]?.id ?? candidate.claimData.owner;
-    if (!isHex(candidate.identifier) || !isAddress(witness)) {
-      return { ok: false, reason: "MALFORMED" };
-    }
-    return checkBoundClaim(
-      {
-        kind: this.kind,
-        claim: {
-          applicationRef: message.applicationRef,
-          applicantRef: message.applicantRef,
-          data,
-          month: null,
+export function createZkFetcher(credentials: {
+  appId: string;
+  appSecret: string;
+}): ZkFetcher {
+  let client: Promise<ZkFetchClient> | null = null;
+  return {
+    async prove(kind, url, binding) {
+      client ??= import("@reclaimprotocol/zk-fetch").then(
+        ({ ReclaimClient }) =>
+          new ReclaimClient(
+            credentials.appId,
+            credentials.appSecret,
+          ) as unknown as ZkFetchClient,
+      );
+      return (await client).zkFetch(
+        url.toString(),
+        {
+          method: "GET",
+          context: {
+            contextAddress: ZERO_ADDRESS,
+            contextMessage: JSON.stringify(binding),
+          },
         },
-        timestampS: candidate.claimData.timestampS,
-        claimIdentifier: candidate.identifier,
-        witness: getAddress(witness),
-      },
-      expect,
-    );
-  }
+        zkFetchSpec(kind),
+      );
+    },
+  };
 }

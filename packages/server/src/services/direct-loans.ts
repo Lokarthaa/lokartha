@@ -1815,6 +1815,10 @@ export async function proveDirectIncome(
     config: Pick<ApiConfig, "devWitnesses" | "fingerprintKey" | "columnKey">;
     nowMs: number;
     verifier: ProofVerifier;
+    /** Witnesses to trust per source instead of the dev witnesses (real attestors). */
+    trustedWitnesses?: Partial<
+      Record<"bank" | "qris" | "payroll" | "ideb", Address[]>
+    >;
   },
   input: {
     loanId: string;
@@ -1849,6 +1853,7 @@ export async function proveDirectIncome(
           qris: trusted.qris ? [trusted.qris] : [],
           payroll: trusted.payroll ? [trusted.payroll] : [],
           ideb: trusted.ideb ? [trusted.ideb] : [],
+          ...deps.trustedWitnesses,
         },
       };
       const result = await verifier.verify(input.proof, expected);

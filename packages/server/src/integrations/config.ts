@@ -1,5 +1,3 @@
-import type { SourceKind } from "@lokartha/shared";
-
 /**
  * Third-party integrations. Each one is on only when its credentials are set;
  * otherwise the app keeps its demo stand-in (fixture eKYC, demo-sources
@@ -9,12 +7,8 @@ export interface IntegrationsConfig {
   /** Public base URL of the app, for redirects and webhook callbacks. */
   publicAppUrl: string | null;
   didit: { apiKey: string; workflowId: string; webhookSecret: string } | null;
-  reclaim: {
-    appId: string;
-    appSecret: string;
-    /** Reclaim provider id per evidence source; a missing one stays on demo proofs. */
-    providers: Partial<Record<SourceKind, string>>;
-  } | null;
+  /** Credentials of the zkFetch client that proves a pasted link. */
+  reclaim: { appId: string; appSecret: string } | null;
   xendit: { secretKey: string; webhookToken: string } | null;
   /** Late-payment reminders through a Telegram bot. */
   telegram?: {
@@ -84,19 +78,9 @@ export function loadIntegrations(
     webhookSecret: "TELEGRAM_WEBHOOK_SECRET",
     cronSecret: "CRON_SECRET",
   });
-  const providers: Partial<Record<SourceKind, string>> = {};
-  for (const [kind, name] of [
-    ["bank", "RECLAIM_PROVIDER_BANK"],
-    ["qris", "RECLAIM_PROVIDER_QRIS"],
-    ["payroll", "RECLAIM_PROVIDER_PAYROLL"],
-    ["ideb", "RECLAIM_PROVIDER_IDEB"],
-  ] as const) {
-    const id = value(env, name);
-    if (id) providers[kind] = id;
-  }
   const publicAppUrl =
     value(env, "PUBLIC_APP_URL")?.replace(/\/+$/, "") ?? null;
-  if ((didit || reclaimCore || xendit || telegram) && !publicAppUrl) {
+  if ((didit || xendit || telegram) && !publicAppUrl) {
     problems.push("PUBLIC_APP_URL");
   }
   if (problems.length > 0) {
@@ -107,7 +91,7 @@ export function loadIntegrations(
   return {
     publicAppUrl,
     didit,
-    reclaim: reclaimCore ? { ...reclaimCore, providers } : null,
+    reclaim: reclaimCore,
     xendit,
     telegram: telegram
       ? {

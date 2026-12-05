@@ -9,13 +9,7 @@ import type { ApiConfig } from "../config";
 import type { Db } from "../db/client";
 import { ApiError, NotFound } from "../errors";
 import { limitBody, ownReturnUrl, parseBody, rateLimit } from "../http";
-import {
-  proofsOf,
-  ReclaimProofVerifier,
-  reclaimCallbackToken,
-  sameToken,
-  startReclaim,
-} from "../integrations/reclaim";
+import type { ZkFetcher } from "../integrations/reclaim";
 import { Router } from "../router";
 import { requireRole } from "../services/account-role";
 import {
@@ -51,6 +45,8 @@ import {
   startRepayment,
   walletClaimable,
 } from "../services/direct-loans";
+import { reclaimVerifier } from "../services/proof-intake";
+import { proveSourceLink } from "../services/source-link";
 
 const { minPrincipal, maxPrincipal, minTenorDays, maxTenorDays } =
   SEGMENT_PARAMS.micro;
@@ -83,7 +79,13 @@ const Proof = z.strictObject({
   /** The borrower agreed to have this data read (UU PDP). */
   dataConsent: z.boolean().optional(),
 });
-const DataConsent = z.strictObject({ dataConsent: z.boolean().optional() });
+const SourceLink = z.strictObject({
+  /** The link to the bank statement. */
+  link: z.string().min(1).max(2048),
+  /** The link to the QRIS sales; without it the request cannot be scored. */
+  qrisLink: z.string().min(1).max(2048).optional(),
+  dataConsent: z.boolean().optional(),
+});
 const Acceptance = z.strictObject({ accept: z.literal(true) });
 const Repayment = z.strictObject({
   amount: z.number().int().positive(),
@@ -115,52 +117,8 @@ const WalletFunding = z.strictObject({
 const WalletTake = z.strictObject({ txHash: TxHash });
 const Reservation = z.strictObject({ amount: z.number().int().positive() });
 
-/** A dev proof is small; a Reclaim callback carries attestations. */
+/** A dev proof is small. */
 const PROOF_BODY_LIMIT = 256 * 1024;
-
-/** The callback token of a request's bank verification. */
-const callbackToken = (config: ApiConfig, loanId: string) =>
-  reclaimCallbackToken(config.nullifierKey, `direct:${loanId}`, "bank");
-
-/**
- * The provider's callback for a bank verification started below. It has no
- * user token, so it is mounted before sign-in and checked by its own token.
- */
-export const directLoanWebhooks = ({
-  config,
-  clock,
-}: {
-  config: ApiConfig;
-  clock: Clock;
-}): Router =>
-  new Router().post(
-    "/webhooks/reclaim-direct",
-    limitBody(PROOF_BODY_LIMIT),
-    async (c) => {
-      const reclaim = config.integrations.reclaim;
-      const id = z.uuid().safeParse(c.req.query("loan"));
-      if (
-        !reclaim ||
-        !id.success ||
-        !sameToken(callbackToken(config, id.data), c.req.query("token"))
-      ) {
-        throw new NotFound();
-      }
-      const verifier = new ReclaimProofVerifier(reclaim, "bank");
-      for (const proof of proofsOf(await c.req.json().catch(() => null))) {
-        try {
-          await proveDirectIncome(
-            { db: c.var.db, config, nowMs: clock.nowMs(), verifier },
-            { loanId: id.data, proof },
-          );
-          return c.json({ accepted: true });
-        } catch (error) {
-          if (!(error instanceof ApiError) || error.status !== 422) throw error;
-        }
-      }
-      throw new ApiError(422, "INCOMPLETE_BANK_EVIDENCE");
-    },
-  );
 
 const loanId = (raw: string): string => {
   const parsed = z.uuid().safeParse(raw);
@@ -173,9 +131,12 @@ export const directLoanRoutes = ({
   clock,
   config,
   book,
+  zkFetch,
 }: {
   clock: Clock;
   config: ApiConfig;
+  /** Fetches pasted links through an attestor; the configured client when left out. */
+  zkFetch?: ZkFetcher | null;
   /** DirectLoanBook reads and receipts, for wallet lenders (stage 2). */
   book: DirectBookGateway;
 }): Router => {
@@ -291,36 +252,59 @@ export const directLoanRoutes = ({
         });
         return c.json(loan, 201);
       })
-      /** Starts a zkTLS check of the borrower's bank account; the proof arrives at the webhook. */
-      .post("/direct-loans/:id/reclaim", limitBody(), limiter, async (c) => {
-        const id = loanId(c.req.param("id"));
-        const binding = await directBinding(c.var.db, {
-          loanId: id,
-          userId: c.var.user.id,
-        });
-        const { reclaim, publicAppUrl } = config.integrations;
-        if (!reclaim || !publicAppUrl || !reclaim.providers.bank) {
-          throw new ApiError(409, "PROOF_PROVIDER_DISABLED");
-        }
-        const { dataConsent } = await parseBody(c, DataConsent);
-        if (!dataConsent) throw new ApiError(409, "CONSENT_REQUIRED");
-        await recordDataConsent(c.var.db, {
-          loanId: id,
-          userId: c.var.user.id,
-          sources: ["bank"],
-        });
-        const query = new URLSearchParams({
-          loan: id,
-          token: callbackToken(config, id),
-        });
-        const session = await startReclaim(reclaim, {
-          kind: "bank",
-          ...binding,
-          callbackUrl: `${publicAppUrl}/api/webhooks/reclaim-direct?${query}`,
-          redirectUrl: `${publicAppUrl}/apply`,
-        });
-        return c.json(session, 201);
-      })
+      /**
+       * The borrower pastes a link to their bank statement. The server proves
+       * it through a Reclaim attestor and lists the request with its score.
+       */
+      .post(
+        "/direct-loans/:id/source-link",
+        limitBody(),
+        limiter,
+        async (c) => {
+          const id = loanId(c.req.param("id"));
+          const binding = await directBinding(c.var.db, {
+            loanId: id,
+            userId: c.var.user.id,
+          });
+          const { link, qrisLink, dataConsent } = await parseBody(
+            c,
+            SourceLink,
+          );
+          if (!dataConsent) throw new ApiError(409, "CONSENT_REQUIRED");
+          const proof = await proveSourceLink(
+            { config, zkFetch },
+            { kind: "bank", link, binding },
+          );
+          const qrisProof =
+            qrisLink === undefined
+              ? undefined
+              : await proveSourceLink(
+                  { config, zkFetch },
+                  { kind: "qris", link: qrisLink, binding },
+                );
+          await recordDataConsent(c.var.db, {
+            loanId: id,
+            userId: c.var.user.id,
+            sources: qrisProof === undefined ? ["bank"] : ["bank", "qris"],
+          });
+          const attestors = config.reclaim?.attestors ?? [];
+          return c.json(
+            await proveDirectIncome(
+              {
+                db: c.var.db,
+                config,
+                nowMs: clock.nowMs(),
+                verifier: reclaimVerifier(
+                  config.reclaim as NonNullable<ApiConfig["reclaim"]>,
+                  proof,
+                ),
+                trustedWitnesses: { bank: attestors, qris: attestors },
+              },
+              { loanId: id, proof, qrisProof },
+            ),
+          );
+        },
+      )
       .post("/direct-loans/:id/fund", limitBody(), limiter, async (c) => {
         const id = loanId(c.req.param("id"));
         const { amount, riskAccepted } = await parseBody(c, Contribution);

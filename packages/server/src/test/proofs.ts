@@ -9,6 +9,7 @@ import {
   type SourceKind,
   serializeClaim,
   signDevProof,
+  zkFetchSpec,
 } from "@lokartha/shared";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import type { ReclaimConfig } from "../config";
@@ -131,7 +132,7 @@ export function realReclaimProof(): ReclaimProof {
 /** An attestor key for synthetic Reclaim proofs; vitest loads this module once per file. */
 export const RECLAIM_ATTESTOR_KEY = generatePrivateKey();
 
-const RECLAIM_ORIGIN = "https://lokartha-iota.vercel.app";
+export const RECLAIM_ORIGIN = "https://lokartha-iota.vercel.app";
 const RECLAIM_HASHES = {
   bank: "0x3250bbeee2f18dbffed056f967e4ed45ac42395d716169c008dc6f2ff4a3b8d4",
   qris: `0x${"11".repeat(32)}`,
@@ -150,6 +151,7 @@ export const RECLAIM_CONFIG: ReclaimConfig = {
     REAL_RECLAIM_ATTESTOR,
     privateKeyToAccount(RECLAIM_ATTESTOR_KEY).address,
   ],
+  origin: RECLAIM_ORIGIN,
   providers: {
     bank: {
       providerHashes: [RECLAIM_HASHES.bank],
@@ -186,6 +188,52 @@ export async function signReclaimProof(
     extractedParameters: { data },
     providerHash: RECLAIM_HASHES[kind],
     reclaimSessionId: "session-1",
+  });
+  const identifier = claimIdentifier("http", parameters, context);
+  const signature = await attestor.signMessage({
+    message: serializeClaim({ identifier, owner, timestampS, epoch: 1 }),
+  });
+  return {
+    identifier,
+    claimData: {
+      provider: "http",
+      parameters,
+      owner,
+      timestampS,
+      context,
+      identifier,
+      epoch: 1,
+    },
+    signatures: [signature],
+    witnesses: [{ id: attestor.address, url: "https://attestor.invalid/x" }],
+    extractedParameterValues: { data },
+  };
+}
+
+/**
+ * A proof shaped like zkFetch's of the link `url`: the refs ride in `contextMessage`
+ * and the signed request carries the patterns the server asked for.
+ */
+export async function signZkFetchProof(
+  persona: PersonaData,
+  kind: "bank" | "qris",
+  url: string,
+  binding: ProofBinding,
+  opts: { key?: `0x${string}`; timestampS?: number } = {},
+): Promise<ReclaimProof> {
+  const attestor = privateKeyToAccount(opts.key ?? RECLAIM_ATTESTOR_KEY);
+  const owner = privateKeyToAccount(generatePrivateKey()).address;
+  const timestampS = opts.timestampS ?? TEST_NOW_S - 60;
+  const data = canonicalJson(payloadOf(persona, kind));
+  const parameters = canonicalJson({
+    url,
+    method: "GET",
+    ...zkFetchSpec(kind),
+  });
+  const context = canonicalJson({
+    contextAddress: "0x0000000000000000000000000000000000000000",
+    contextMessage: JSON.stringify(binding),
+    extractedParameters: { data },
   });
   const identifier = claimIdentifier("http", parameters, context);
   const signature = await attestor.signMessage({

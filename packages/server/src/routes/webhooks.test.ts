@@ -13,7 +13,6 @@ import {
 import { decryptJson } from "../crypto";
 import { borrowers, kycDocuments, xenditTransactions } from "../db/schema";
 import { diditCanonicalJson } from "../integrations/didit";
-import { reclaimCallbackToken } from "../integrations/reclaim";
 import {
   seedBorrowerMember,
   seedKoperasi,
@@ -41,11 +40,7 @@ beforeAll(async () => {
         workflowId: "wf-1",
         webhookSecret: DIDIT_SECRET,
       },
-      reclaim: {
-        appId: "app",
-        appSecret: "secret",
-        providers: { bank: "prov-bank" },
-      },
+      reclaim: { appId: "app", appSecret: "secret" },
       xendit: { secretKey: "xnd_test", webhookToken: XENDIT_TOKEN },
     },
   });
@@ -148,23 +143,6 @@ describe("POST /webhooks/didit", () => {
     expect(
       row ? decryptJson<string>(testConfig.columnKey, row.nikEnc) : null,
     ).toBe("3273010101900001");
-  });
-});
-
-describe("POST /webhooks/reclaim", () => {
-  it("answers 404 without the application's callback token", async () => {
-    const response = await postRaw(
-      "/webhooks/reclaim?application=00000000-0000-0000-0000-000000000000&kind=bank&token=nope",
-      "{}",
-      {},
-    );
-    expect(response.status).toBe(404);
-    const token = reclaimCallbackToken(
-      testConfig.nullifierKey,
-      "00000000-0000-0000-0000-000000000000",
-      "bank",
-    );
-    expect(token).toMatch(/^[0-9a-f]{64}$/);
   });
 });
 

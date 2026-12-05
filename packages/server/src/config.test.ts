@@ -343,6 +343,7 @@ describe("loadConfig", () => {
     it("builds the attestors and the bank provider", () => {
       expect(loadConfig(ENABLED).reclaim).toEqual({
         attestors: [ATTESTOR, OTHER_ATTESTOR],
+        origin: ORIGIN,
         providers: {
           bank: {
             providerHashes: [BANK_HASH],
@@ -383,11 +384,20 @@ describe("loadConfig", () => {
     it.each([
       ["attestors", "RECLAIM_ATTESTORS"],
       ["the origin", "RECLAIM_SOURCES_ORIGIN"],
-      ["the bank hashes", "RECLAIM_PROVIDER_HASHES_BANK"],
     ])("fails closed when only %s is missing", (_label, name) => {
       const env: Record<string, string | undefined> = { ...ENABLED };
       delete env[name];
       expect(() => loadConfig(env)).toThrow(new RegExp(name));
+    });
+
+    it("enables link proofs without any provider hash", () => {
+      const { RECLAIM_PROVIDER_HASHES_BANK: _bank, ...rest } = ENABLED;
+      const config = loadConfig(rest);
+      expect(config.reclaim).toEqual({
+        attestors: [ATTESTOR, OTHER_ATTESTOR],
+        origin: ORIGIN,
+        providers: {},
+      });
     });
 
     it("enables Reclaim with the qris hashes alone", () => {

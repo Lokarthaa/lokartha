@@ -15,6 +15,9 @@ export type WitnessKind = "bank" | "qris" | "payroll" | "ideb";
 export interface ReclaimConfig {
   /** Attestor addresses whose signatures are trusted, for bank and QRIS proofs. */
   attestors: Address[];
+  /** The https origin of the demo sources; pasted links must point here. */
+  origin: string;
+  /** Provider-based proofs: the provider hashes accepted per source. May be empty. */
   providers: ReclaimVerifierConfig["providers"];
 }
 
@@ -238,7 +241,13 @@ function present(value: string | undefined): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
-/** The Reclaim block, or null when none of its variables is set; a partly set block is an error. */
+/** The path of each source's data on the demo sources. */
+export const RECLAIM_SOURCE_PATHS = RECLAIM_URL_PATHS;
+
+/**
+ * The Reclaim block, or null when none of its variables is set. The attestors and the origin
+ * are required together; the provider hashes are optional and only enable provider-based proofs.
+ */
 function reclaimConfig(
   values: z.infer<typeof EnvSchema>,
 ): ReclaimConfig | null {
@@ -255,9 +264,6 @@ function reclaimConfig(
   const missing = [
     attestors === undefined ? "RECLAIM_ATTESTORS" : undefined,
     origin === undefined ? "RECLAIM_SOURCES_ORIGIN" : undefined,
-    anyHashes
-      ? undefined
-      : "RECLAIM_PROVIDER_HASHES_BANK or RECLAIM_PROVIDER_HASHES_QRIS",
   ].filter((name) => name !== undefined);
   if (missing.length > 0 || attestors === undefined || origin === undefined) {
     throw new Error(
@@ -277,7 +283,7 @@ function reclaimConfig(
       url: `${origin}${RECLAIM_URL_PATHS.qris}`,
     };
   }
-  return { attestors, providers };
+  return { attestors, origin, providers };
 }
 
 function allDistinct(keys: Uint8Array[]): boolean {
