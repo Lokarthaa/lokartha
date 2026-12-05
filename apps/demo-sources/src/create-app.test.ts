@@ -219,6 +219,67 @@ describe("service home", () => {
   });
 });
 
+describe("shared data link", () => {
+  const linkOf = async (
+    app: ReturnType<typeof harness>["app"],
+    svc: string,
+    cookie: string,
+  ) => {
+    const html = await (await get(app, `/${svc}/`, cookie)).text();
+    const match = /class="share-link"[^>]*value="([^"]+)"/.exec(html);
+    expect(match).not.toBeNull();
+    return new URL((match?.[1] ?? "").replaceAll("&amp;", "&"));
+  };
+
+  it.each([
+    ["bank", "/bank/api/statement"],
+    ["qris", "/qris/api/settlements"],
+  ])("serves %s data to a link without a session", async (svc, path) => {
+    const { app } = harness();
+    const cookie = await login(app, svc, "warung_qris_lancar");
+    const link = await linkOf(app, svc, cookie);
+    expect(link.pathname).toBe(path);
+    const res = await get(app, `${link.pathname}${link.search}`);
+    expect(res.status).toBe(200);
+    const withCookie = await get(
+      app,
+      `${link.pathname}?${new URLSearchParams({ variant: link.searchParams.get("variant") ?? "", seed: link.searchParams.get("seed") ?? "" })}`,
+      cookie,
+    );
+    expect(await res.json()).toEqual(await withCookie.json());
+  });
+
+  it("refuses a link after 15 minutes", async () => {
+    const h = harness();
+    const cookie = await login(h.app, "bank", "warung_qris_lancar");
+    const link = await linkOf(h.app, "bank", cookie);
+    h.advance(15 * 60 * 1000);
+    const res = await get(h.app, `${link.pathname}${link.search}`);
+    expect(res.status).toBe(401);
+  });
+
+  it("refuses a bank link on the QRIS service and a broken token", async () => {
+    const { app } = harness();
+    const cookie = await login(app, "bank", "warung_qris_lancar");
+    const link = await linkOf(app, "bank", cookie);
+    const token = link.searchParams.get("t") ?? "";
+    expect((await get(app, `/qris/api/settlements?t=${token}`)).status).toBe(
+      401,
+    );
+    expect((await get(app, `/bank/api/statement?t=${token}x`)).status).toBe(
+      401,
+    );
+  });
+
+  it("does not show a link on services that cannot be shared", async () => {
+    const { app } = harness();
+    const cookie = await login(app, "ideb", "warung_qris_lancar");
+    expect(await (await get(app, "/ideb/", cookie)).text()).not.toContain(
+      'class="share-link"',
+    );
+  });
+});
+
 describe("bank statement", () => {
   it("returns the persona statement as JSON", async () => {
     const { app } = harness();

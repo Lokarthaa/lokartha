@@ -139,7 +139,25 @@ ${parts.next ? `<input type="hidden" name="next" value="${escapeHtml(parts.next)
 `;
 }
 
-export function homePage(service: ServiceDef, persona: PersonaId): string {
+/** The block that shows a link the owner can hand to another service. */
+function shareBlock(url: string | undefined): string {
+  if (!url) return "";
+  return `<section class="share">
+<strong>Link untuk dibagikan</strong>
+<p class="muted">Tempel link ini di Lokartha supaya datamu terbaca. Link berlaku 15 menit.</p>
+<input class="share-link" type="text" readonly value="${escapeHtml(url)}" onfocus="this.select()">
+</section>`;
+}
+
+const SHARE_STYLE = `
+.share{margin:1rem 0;padding:1rem 1.25rem;border:1px solid #dcd8cd;border-radius:.75rem;background:#fff}
+.share-link{width:100%;box-sizing:border-box;margin-top:.4rem;padding:.55rem .6rem;border:1px solid #dcd8cd;border-radius:.5rem;font:inherit;font-size:.8rem}`;
+
+export function homePage(
+  service: ServiceDef,
+  persona: PersonaId,
+  shareUrl?: string,
+): string {
   const links = service.endpoints
     .map(
       (e) =>
@@ -151,7 +169,9 @@ export function homePage(service: ServiceDef, persona: PersonaId): string {
     `<p>Masuk sebagai <strong>${escapeHtml(persona)}</strong>.</p>
 <ul>
 ${links}
-</ul>`,
+</ul>
+<style>${SHARE_STYLE}</style>
+${shareBlock(shareUrl)}`,
   );
 }
 
@@ -212,7 +232,7 @@ export function bankStatementPage(
   service: ServiceDef,
   persona: PersonaId,
   statement: BankStatement,
-  options: { seed: number; anyLogin: boolean },
+  options: { seed: number; anyLogin: boolean; shareUrl?: string },
 ): string {
   const last = statement.transactions.at(-1);
   const balance = last?.balanceAfter ?? statement.openingBalance;
@@ -245,7 +265,7 @@ export function bankStatementPage(
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(service.name)}</title>
-<style>${STYLE}${BANK_STYLE}</style>
+<style>${STYLE}${BANK_STYLE}${SHARE_STYLE}</style>
 </head>
 <body>
 <div class="bank-top"><strong>${escapeHtml(service.name)}</strong><span class="demo">Data contoh</span></div>
@@ -260,6 +280,7 @@ export function bankStatementPage(
 <div><span class="label">Uang keluar</span><strong class="out">${rupiah(totalOut)}</strong></div>
 <div><span class="label">Transaksi</span><strong>${statement.transactions.length}</strong></div>
 </div>
+${shareBlock(options.shareUrl)}
 <div class="toolbar">
 <span class="muted">Mutasi rekening</span>
 ${variantLinks}

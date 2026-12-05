@@ -23,7 +23,13 @@ import { DevProofRequest, signServiceProof, supportsMonth } from "./proofs";
 import { createLoginLimiter } from "./rate-limit";
 import { rollPersona } from "./roll";
 import { payloadFor, SERVICES, type ServiceDef } from "./services";
-import { readSession, SESSION_TTL_MS, signSession } from "./session";
+import {
+  readSession,
+  readShareLink,
+  SESSION_TTL_MS,
+  signSession,
+  signShareLink,
+} from "./session";
 
 const SESSION_COOKIE = "tiruan_session";
 const LOGIN_FAILURE_LIMIT = 10;
@@ -302,22 +308,42 @@ export function createApp(
       if (!persona) return c.redirect(`/${service.prefix}/login`, 302);
       const variant = variantOf(c.req.query("variant"), persona);
       const seed = seedOf(c.req.query("seed")) ?? config.personaSeed;
+      const dataPath = service.endpoints[0]?.path;
+      const shareUrl =
+        (service.kind === "bank" || service.kind === "qris") && dataPath
+          ? `${config.publicBaseUrl ?? new URL(c.req.url).origin}/${service.prefix}${dataPath}?${new URLSearchParams(
+              {
+                variant,
+                seed: String(seed),
+                t: signShareLink(config.sessionSecret, {
+                  persona,
+                  svc: service.prefix,
+                  nowMs: now(),
+                }),
+              },
+            )}`
+          : undefined;
       return service.kind === "bank"
         ? c.html(
             bankStatementPage(
               service,
               variant,
               personaData(variant, seed).statement,
-              { seed, anyLogin: config.anyLogin === true },
+              { seed, anyLogin: config.anyLogin === true, shareUrl },
             ),
           )
-        : c.html(homePage(service, persona));
+        : c.html(homePage(service, persona, shareUrl));
     });
 
     const serveData =
       (download: boolean) =>
       (c: Context): Response => {
-        const persona = sessionPersona(c, service);
+        const token = c.req.query("t");
+        const persona =
+          sessionPersona(c, service) ??
+          (token
+            ? readShareLink(config.sessionSecret, token, service.prefix, now())
+            : undefined);
         if (!persona) {
           return c.json({ error: "UNAUTHENTICATED" }, 401);
         }
