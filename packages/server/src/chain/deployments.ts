@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
 import { type Address, getAddress, isAddress } from "viem";
 import { z } from "zod";
 
@@ -72,11 +73,30 @@ export function parseDeployments(json: unknown): Deployments {
   return parsed.data;
 }
 
+/** How far above the working directory a relative path is looked for. */
+const PARENTS = 3;
+
+/**
+ * `path` as it is, or the same relative path under a parent of the working
+ * directory: it is written relative to the repository root, but a deployed
+ * function runs from inside apps/web.
+ */
+function locate(path: string): string {
+  if (isAbsolute(path)) return path;
+  let dir = process.cwd();
+  for (let i = 0; i <= PARENTS; i++) {
+    const candidate = join(dir, path);
+    if (existsSync(candidate)) return candidate;
+    dir = dirname(dir);
+  }
+  return path;
+}
+
 /** Reads and validates a deployments file. */
 export function readDeployments(path: string): Deployments {
   let json: unknown;
   try {
-    json = JSON.parse(readFileSync(path, "utf8"));
+    json = JSON.parse(readFileSync(locate(path), "utf8"));
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(`Cannot read deployments file ${path}: ${reason}`);
