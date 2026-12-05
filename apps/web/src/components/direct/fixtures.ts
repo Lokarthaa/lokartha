@@ -62,10 +62,14 @@ function loan(patch: Partial<DirectLoan> = {}): DirectLoan {
   };
 }
 
+/** The day `n` days from today, as the API writes dates, so the samples never go stale. */
+const hari = (n: number): string =>
+  new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+
 const schedule = [
   {
     seq: 1,
-    dueDate: "2026-12-04",
+    dueDate: hari(0),
     principal: 1_250_000,
     interest: 11_500,
     paid: 1_261_500,
@@ -73,7 +77,7 @@ const schedule = [
   },
   {
     seq: 2,
-    dueDate: "2026-12-11",
+    dueDate: hari(7),
     principal: 1_250_000,
     interest: 8_600,
     paid: 0,
@@ -81,7 +85,7 @@ const schedule = [
   },
   {
     seq: 3,
-    dueDate: "2026-12-18",
+    dueDate: hari(14),
     principal: 1_250_000,
     interest: 5_800,
     paid: 0,
@@ -89,7 +93,7 @@ const schedule = [
   },
   {
     seq: 4,
-    dueDate: "2026-12-25",
+    dueDate: hari(21),
     principal: 1_250_000,
     interest: 2_900,
     paid: 0,
