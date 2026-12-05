@@ -70,6 +70,8 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
   const { overview, wallet, error, busy, run, call } = useOverview();
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [connect, setConnect] = useState(false);
+  const [sourceSites, setSourceSites] =
+    useState<LendingParams["sourceSites"]>(null);
   const [identity, setIdentity] = useState<IdentityStatus | null>(null);
   const [demoTools, setDemoTools] = useState(false);
   const [demoIncome, setDemoIncome] = useState(false);
@@ -106,6 +108,7 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
     call<LendingParams>("/lending/params")
       .then((params) => {
         setConnect(params.integrations.reclaim.bank);
+        setSourceSites(params.sourceSites);
         setDemoTools(params.demoTools);
         setDemoIncome(params.demoIncome);
       })
@@ -356,13 +359,13 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
                 }),
               )
             }
-            onConnect={() =>
+            sites={sourceSites}
+            onConnect={(links) =>
               run("connect", async () => {
-                const session = await call<{ requestUrl: string }>(
-                  `/direct-loans/${id}/reclaim`,
-                  { body: { dataConsent: true } },
-                );
-                window.location.assign(session.requestUrl);
+                await call(`/direct-loans/${id}/source-link`, {
+                  body: { ...links, dataConsent: true },
+                });
+                setBankStep(null);
               })
             }
             onBack={() => setBankStep(null)}

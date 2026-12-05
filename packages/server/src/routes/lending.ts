@@ -271,6 +271,14 @@ export function lendingRoutes(deps: {
               ideb: false,
             },
           },
+          // Where the borrower gets the data links to paste.
+          sourceSites:
+            linkProofsEnabled(config) && config.reclaim
+              ? {
+                  bank: `${config.reclaim.origin}/bank`,
+                  qris: `${config.reclaim.origin}/qris`,
+                }
+              : null,
           payoutBanks: Object.entries(PAYOUT_BANKS).map(([code, bank]) => ({
             code,
             name: bank.name,

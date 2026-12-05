@@ -322,6 +322,10 @@ export const borrowerFixtures: Fixture[] = [
       onSimulate: noop,
       onConnect: noop,
       onBack: noop,
+      sites: {
+        bank: "https://sumber.example/bank",
+        qris: "https://sumber.example/qris",
+      },
     }),
     primary: 1,
   },

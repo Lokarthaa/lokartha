@@ -558,17 +558,22 @@ export function BankPicker({
   onSimulate,
   onConnect,
   onBack,
+  sites,
 }: {
   product: DirectLoan["product"];
   demo: boolean;
   connect: boolean;
   busy: string | null;
   onSimulate: (bank: string) => void;
-  onConnect: () => void;
+  onConnect: (links: DataLinks) => void;
   onBack: () => void;
+  /** Where the borrower copies the data links from; shown when `connect`. */
+  sites?: { bank: string; qris: string } | null;
 }) {
   const [agreed, setAgreed] = useState(false);
+  const [links, setLinks] = useState<DataLinks>({ link: "", qrisLink: "" });
   const locked = busy !== null || !agreed;
+  const filled = links.link.trim() !== "" && links.qrisLink.trim() !== "";
   return (
     <Bingkai
       judul="Pilih rekening bank"
@@ -580,12 +585,15 @@ export function BankPicker({
               <button
                 type="button"
                 className="button primary btn btn-lebar"
-                disabled={locked}
-                onClick={onConnect}
+                disabled={locked || !filled}
+                onClick={() =>
+                  onConnect({
+                    link: links.link.trim(),
+                    qrisLink: links.qrisLink.trim(),
+                  })
+                }
               >
-                {busy === "connect"
-                  ? "Membuka…"
-                  : "Hubungkan lewat halaman bank"}
+                {busy === "connect" ? "Membaca data…" : "Kirim data"}
               </button>
             ),
           }
@@ -602,42 +610,54 @@ export function BankPicker({
         {product === "invoice" ? ", faktur," : ""} dan riwayat pinjaman saya,
         hanya untuk menilai pengajuan ini.
       </label>
-      <div className="bag">
-        <h2>Pilih sumber data</h2>
-      </div>
-      <ul className="kartu daftar-bank">
-        {BANK_NAMES.map((bank) => (
-          <li key={bank}>
-            {demo ? (
-              <button
-                type="button"
-                className="li"
-                disabled={locked}
-                onClick={() => onSimulate(bank)}
-              >
-                <span className="ico l" aria-hidden="true">
-                  <Ikon nama="bank" />
-                </span>
-                <span className="t">
-                  <b>{bank}</b>
-                  <span>Rekening bank usaha</span>
-                </span>
-                <span className="chip c-d">Simulasi</span>
-              </button>
-            ) : (
-              <span className="li mati">
-                <span className="ico" aria-hidden="true">
-                  <Ikon nama="bank" />
-                </span>
-                <span className="t">
-                  <b>{bank}</b>
-                  <span>Belum tersedia</span>
-                </span>
-              </span>
-            )}
-          </li>
-        ))}
-      </ul>
+      {connect ? (
+        <TempelLink
+          sites={sites ?? null}
+          links={links}
+          disabled={busy !== null}
+          onChange={setLinks}
+        />
+      ) : null}
+      {connect && !demo ? null : (
+        <>
+          <div className="bag">
+            <h2>Pilih sumber data</h2>
+          </div>
+          <ul className="kartu daftar-bank">
+            {BANK_NAMES.map((bank) => (
+              <li key={bank}>
+                {demo ? (
+                  <button
+                    type="button"
+                    className="li"
+                    disabled={locked}
+                    onClick={() => onSimulate(bank)}
+                  >
+                    <span className="ico l" aria-hidden="true">
+                      <Ikon nama="bank" />
+                    </span>
+                    <span className="t">
+                      <b>{bank}</b>
+                      <span>Rekening bank usaha</span>
+                    </span>
+                    <span className="chip c-d">Simulasi</span>
+                  </button>
+                ) : (
+                  <span className="li mati">
+                    <span className="ico" aria-hidden="true">
+                      <Ikon nama="bank" />
+                    </span>
+                    <span className="t">
+                      <b>{bank}</b>
+                      <span>Belum tersedia</span>
+                    </span>
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       {demo ? (
         <p className="k redup">
           Pilihan bertanda simulasi membuka bank tiruan: kamu masuk di situs
@@ -657,6 +677,79 @@ export function BankPicker({
         Kembali
       </button>
     </Bingkai>
+  );
+}
+
+/** The two links a borrower pastes: the bank statement and the QRIS sales. */
+export interface DataLinks {
+  link: string;
+  qrisLink: string;
+}
+
+/**
+ * The borrower opens their bank and QRIS sites, copies the link each one
+ * offers for sharing, and pastes it here.
+ */
+function TempelLink({
+  sites,
+  links,
+  disabled,
+  onChange,
+}: {
+  sites: { bank: string; qris: string } | null;
+  links: DataLinks;
+  disabled: boolean;
+  onChange: (links: DataLinks) => void;
+}) {
+  const rows = [
+    {
+      key: "link",
+      label: "Link data rekening",
+      site: sites?.bank,
+      open: "Buka situs bank",
+    },
+    {
+      key: "qrisLink",
+      label: "Link data penjualan QRIS",
+      site: sites?.qris,
+      open: "Buka situs QRIS",
+    },
+  ] as const;
+  return (
+    <div className="kartu p">
+      <h2>Tempel link datamu</h2>
+      <p className="k redup">
+        Masuk ke situs bank dan QRIS-mu, salin “Link untuk dibagikan”, lalu
+        tempel di bawah. Link berlaku 15 menit.
+      </p>
+      {rows.map((row) => (
+        <div key={row.key}>
+          <label className="lbl" htmlFor={`tempel-${row.key}`}>
+            {row.label}
+          </label>
+          <input
+            id={`tempel-${row.key}`}
+            className="inp"
+            type="url"
+            inputMode="url"
+            autoComplete="off"
+            placeholder="https://…"
+            value={links[row.key]}
+            disabled={disabled}
+            onChange={(event) =>
+              onChange({ ...links, [row.key]: event.target.value })
+            }
+          />
+          {row.site ? (
+            <p className="bantu">
+              <a href={row.site} target="_blank" rel="noopener noreferrer">
+                {row.open}
+              </a>
+            </p>
+          ) : null}
+        </div>
+      ))}
+    </div>
   );
 }
 
