@@ -1,6 +1,5 @@
 import {
   type DevProof,
-  DevProofVerifier,
   generatePersona,
   PERSONA_APPLICATION_DATE,
   type PersonaData,
@@ -8,7 +7,8 @@ import {
   signDevProof,
 } from "@lokartha/shared";
 import { and, eq } from "drizzle-orm";
-import { generatePrivateKey } from "viem/accounts";
+import { getAddress } from "viem";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { fixedClock } from "../clock";
 import { decryptJson, hmacHex } from "../crypto";
@@ -40,13 +40,20 @@ import {
   PROOF_URLS,
   type ProofBinding,
   type ProofOptions,
+  REAL_RECLAIM_ATTESTOR,
+  REAL_RECLAIM_BINDING,
+  REAL_RECLAIM_TIMESTAMP_S,
+  RECLAIM_ATTESTOR_KEY,
+  RECLAIM_CONFIG,
+  realReclaimProof,
   signProof,
+  signReclaimProof,
 } from "../test/proofs";
 import { seedProof } from "../test/seed";
 
 let t: TestApp;
 beforeAll(async () => {
-  t = await testApp({ devWitnesses: DEV_WITNESSES });
+  t = await testApp({ devWitnesses: DEV_WITNESSES, reclaim: RECLAIM_CONFIG });
 });
 afterAll(async () => {
   await t.close();
@@ -650,7 +657,6 @@ describe("POST /applications/:id/proofs, freshness", () => {
       db: t.db,
       config: { ...testConfig, devWitnesses: DEV_WITNESSES },
       clock: fixedClock(TEST_NOW_MS),
-      verifier: new DevProofVerifier(),
       maxAgeS: 90 * 86_400,
     };
     const rejected = await intakeProof(
@@ -961,5 +967,222 @@ describe("proof intake after creating the application over HTTP", () => {
     } finally {
       await e.close();
     }
+  });
+});
+
+describe("POST /applications/:id/proofs, Reclaim proofs", () => {
+  const reclaimBinding = (enrolled: Enrolled): ProofBinding => ({
+    applicationRef: enrolled.application.applicationRef,
+    applicantRef: enrolled.borrower.applicantRef,
+  });
+  const attestor = getAddress(
+    privateKeyToAccount(RECLAIM_ATTESTOR_KEY).address,
+  );
+
+  it("accepts a Reclaim bank proof and stores verifier kind 1", async () => {
+    const enrolled = await warung();
+    const proof = await signReclaimProof(
+      lancar,
+      "bank",
+      reclaimBinding(enrolled),
+    );
+    const response = await submit(enrolled, proof);
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({ kind: "bank", month: null });
+
+    const [row] = await t.db.select().from(sourceProofs);
+    expect(row).toMatchObject({
+      kind: "bank",
+      claimIdentifier: proof.identifier,
+      witness: attestor,
+      verifierKind: 1,
+    });
+    const [data] = await t.db.select().from(sourceData);
+    expect(decryptJson(testConfig.columnKey, data?.payloadEnc ?? "")).toEqual(
+      lancar.statement,
+    );
+    const [audit] = await t.db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.action, "proof.accepted"));
+    expect(audit?.meta).toEqual({
+      applicationId: enrolled.application.id,
+      kind: "bank",
+      month: null,
+      claimIdentifier: proof.identifier,
+    });
+  });
+
+  it("accepts a Reclaim QRIS proof", async () => {
+    const enrolled = await warung();
+    const response = await submit(
+      enrolled,
+      await signReclaimProof(lancar, "qris", reclaimBinding(enrolled)),
+    );
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({ kind: "qris" });
+    const [row] = await t.db.select().from(sourceProofs);
+    expect(row?.verifierKind).toBe(1);
+  });
+
+  it("stores verifier kind 0 for a dev proof", async () => {
+    const enrolled = await warung();
+    const response = await submit(
+      enrolled,
+      await makeProof(lancar, "bank", enrolled),
+    );
+    expect(response.status).toBe(201);
+    const [row] = await t.db.select().from(sourceProofs);
+    expect(row?.verifierKind).toBe(0);
+  });
+
+  it("accepts a per-month Reclaim proof for one of the four prior months", async () => {
+    const enrolled = await warung();
+    const proof = await signReclaimProof(
+      lancar,
+      "bank",
+      reclaimBinding(enrolled),
+      { month: "2026-10", payload: monthOf(lancar, "2026-10") },
+    );
+    const response = await submit(enrolled, proof, "2026-10");
+    expect(response.status).toBe(201);
+    const [row] = await t.db.select().from(sourceProofs);
+    expect(row).toMatchObject({ month: "2026-10", verifierKind: 1 });
+  });
+
+  it("accepts the real Reclaim bank proof at the time it was made", async () => {
+    const enrolled = await warung("2026-11-30");
+    await t.admin
+      .update(applications)
+      .set({ applicationRef: REAL_RECLAIM_BINDING.applicationRef })
+      .where(eq(applications.id, enrolled.application.id));
+    await t.admin
+      .update(borrowers)
+      .set({ applicantRef: REAL_RECLAIM_BINDING.applicantRef })
+      .where(eq(borrowers.id, enrolled.borrower.id));
+    // The proof is only valid for a day, so judge it a minute after it was made.
+    const proof = realReclaimProof();
+    const accepted = await intakeProof(
+      {
+        db: t.db,
+        config: {
+          ...testConfig,
+          devWitnesses: DEV_WITNESSES,
+          reclaim: RECLAIM_CONFIG,
+        },
+        clock: fixedClock((REAL_RECLAIM_TIMESTAMP_S + 60) * 1000),
+      },
+      {
+        ...enrolled.application,
+        applicationRef: REAL_RECLAIM_BINDING.applicationRef,
+      },
+      {
+        ...enrolled.borrower,
+        applicantRef: REAL_RECLAIM_BINDING.applicantRef,
+      },
+      { proof },
+    );
+    expect(accepted).toMatchObject({ kind: "bank", month: null });
+    const [row] = await t.db.select().from(sourceProofs);
+    expect(row).toMatchObject({
+      kind: "bank",
+      claimIdentifier: proof.identifier,
+      witness: getAddress(REAL_RECLAIM_ATTESTOR),
+      verifierKind: 1,
+    });
+    expect(row?.proofTimestamp.getTime()).toBe(REAL_RECLAIM_TIMESTAMP_S * 1000);
+  });
+
+  it("answers 422 UNTRUSTED_WITNESS for an attestor that is not configured", async () => {
+    const enrolled = await warung();
+    const proof = await signReclaimProof(
+      lancar,
+      "bank",
+      reclaimBinding(enrolled),
+      { key: generatePrivateKey() },
+    );
+    const response = await submit(enrolled, proof);
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({ error: "UNTRUSTED_WITNESS" });
+    expect(await t.db.select().from(sourceProofs)).toHaveLength(0);
+  });
+
+  it("does not trust a dev witness on a Reclaim proof", async () => {
+    const enrolled = await warung();
+    const proof = await signReclaimProof(
+      lancar,
+      "bank",
+      reclaimBinding(enrolled),
+      { key: DEV_KEYS.bank },
+    );
+    expect(await errorOf(await submit(enrolled, proof))).toBe(
+      "UNTRUSTED_WITNESS",
+    );
+  });
+
+  it("does not trust a Reclaim attestor on a dev proof", async () => {
+    const enrolled = await warung();
+    const proof = await makeProof(lancar, "bank", enrolled, {
+      key: RECLAIM_ATTESTOR_KEY,
+    });
+    expect(await errorOf(await submit(enrolled, proof))).toBe(
+      "UNTRUSTED_WITNESS",
+    );
+  });
+
+  it("answers 422 WRONG_APPLICATION for a Reclaim proof of another application", async () => {
+    const enrolled = await warung();
+    const proof = await signReclaimProof(lancar, "bank", {
+      ...reclaimBinding(enrolled),
+      applicationRef: "some-other-application",
+    });
+    expect(await errorOf(await submit(enrolled, proof))).toBe(
+      "WRONG_APPLICATION",
+    );
+  });
+
+  it("answers 409 PROOF_REUSED when the same Reclaim proof comes twice", async () => {
+    const enrolled = await warung();
+    const proof = await signReclaimProof(
+      lancar,
+      "bank",
+      reclaimBinding(enrolled),
+    );
+    expect((await submit(enrolled, proof)).status).toBe(201);
+    const again = await submit(enrolled, proof);
+    expect(again.status).toBe(409);
+    expect(await errorOf(again)).toBe("PROOF_REUSED");
+  });
+
+  it("answers 422 STALE_DATA for a Reclaim bank statement that ended too long ago", async () => {
+    const enrolled = await warung("2027-02-01");
+    const proof = await signReclaimProof(
+      lancar,
+      "bank",
+      reclaimBinding(enrolled),
+    );
+    expect(await errorOf(await submit(enrolled, proof))).toBe("STALE_DATA");
+  });
+
+  it("answers 422 UNKNOWN_PROVIDER for a Reclaim proof when Reclaim is not configured", async () => {
+    const enrolled = await warung();
+    const proof = await signReclaimProof(
+      lancar,
+      "bank",
+      reclaimBinding(enrolled),
+    );
+    const rejected = await intakeProof(
+      {
+        db: t.db,
+        config: { ...testConfig, devWitnesses: DEV_WITNESSES, reclaim: null },
+        clock: fixedClock(TEST_NOW_MS),
+      },
+      enrolled.application,
+      enrolled.borrower,
+      { proof },
+    ).catch((error: unknown) => error);
+    expect(rejected).toBeInstanceOf(ApiError);
+    expect(rejected).toMatchObject({ status: 422, code: "UNKNOWN_PROVIDER" });
+    expect(await t.db.select().from(sourceProofs)).toHaveLength(0);
   });
 });

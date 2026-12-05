@@ -1,4 +1,4 @@
-import { DevProofVerifier, IdebReport } from "@lokartha/shared";
+import { IdebReport } from "@lokartha/shared";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { type ApplicationRow, requireBorrowerOf } from "../auth/guards";
@@ -26,7 +26,6 @@ const ProofBody = z.strictObject({
 /** Proof intake and iDeb file upload, for the borrower who owns the application. */
 export function proofRoutes(deps: { config: ApiConfig; clock: Clock }): Router {
   const { config, clock } = deps;
-  const verifier = new DevProofVerifier();
   // One limiter for both routes: proofs and uploads count against the same 30.
   const limiter = rateLimit({
     key: (c) => c.var.user.id,
@@ -93,7 +92,7 @@ export function proofRoutes(deps: { config: ApiConfig; clock: Clock }): Router {
           const body = await parseBody(c, ProofBody);
           const borrower = await borrowerOf(db, application);
           const result = await intakeProof(
-            { db, config, clock, verifier },
+            { db, config, clock },
             application,
             borrower,
             body,

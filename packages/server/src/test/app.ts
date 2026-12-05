@@ -42,6 +42,7 @@ export const testConfig: ApiConfig = {
   nullifierKey: key(1),
   fingerprintKey: key(2),
   columnKey: key(3),
+  reclaim: null,
   devWitnesses: {
     bank: address,
     qris: address,

@@ -64,12 +64,11 @@ export function webhookRoutes(deps: {
           .innerJoin(borrowers, eq(borrowers.id, applications.borrowerId))
           .where(eq(applications.id, applicationId));
         if (!row) throw new NotFound();
-        const verifier = new ReclaimProofVerifier(reclaim, kind);
         const accepted: string[] = [];
         for (const proof of proofsOf(await c.req.json().catch(() => null))) {
           try {
             const result = await intakeProof(
-              { db, config, clock, verifier },
+              { db, config, clock },
               row.application,
               row.borrower,
               { proof },
