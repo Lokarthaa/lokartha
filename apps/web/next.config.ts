@@ -25,7 +25,12 @@ const config: NextConfig = {
   reactStrictMode: true,
   allowedDevOrigins: publicUrl ? [new URL(publicUrl).hostname] : [],
   transpilePackages: ["@lokartha/shared", "@lokartha/server"],
-  serverExternalPackages: ["postgres", "@electric-sql/pglite"],
+  // zkFetch ships native code and data files that only load from node_modules.
+  serverExternalPackages: [
+    "postgres",
+    "@electric-sql/pglite",
+    "@reclaimprotocol/zk-fetch",
+  ],
   // In demo mode the mock bank, QRIS, payroll and iDeb sites are served through this origin, so one
   // public URL reaches them too: a Reclaim provider must be able to open them from outside.
   rewrites: async () => {
