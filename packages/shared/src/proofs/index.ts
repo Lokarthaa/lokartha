@@ -31,3 +31,9 @@ export {
   type VerifiedSource,
   type VerifyResult,
 } from "./verifier";
+export {
+  type ZkFetchKind,
+  ZkFetchProofVerifier,
+  type ZkFetchVerifierConfig,
+  zkFetchSpec,
+} from "./zkfetch-verifier";

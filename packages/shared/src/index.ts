@@ -173,4 +173,8 @@ export {
   signDevProof,
   type VerifiedSource,
   type VerifyResult,
+  type ZkFetchKind,
+  ZkFetchProofVerifier,
+  type ZkFetchVerifierConfig,
+  zkFetchSpec,
 } from "./proofs";
