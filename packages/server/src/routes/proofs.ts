@@ -8,9 +8,10 @@ import type { Db } from "../db/client";
 import { borrowers } from "../db/schema";
 import { ApiError, InvalidRequest, NotFound } from "../errors";
 import { limitBody, parseBody, parseForm, rateLimit } from "../http";
-import { reclaimCallbackToken, startReclaim } from "../integrations/reclaim";
+import { builderReclaim, type ReclaimGateway } from "../integrations/reclaim";
 import { Router } from "../router";
 import { intakeProof, storeIdebUpload } from "../services/proof-intake";
+import { recordReclaimSession } from "../services/reclaim-sessions";
 
 const PROOF_BODY_LIMIT_BYTES = 2 * 1024 * 1024;
 const UPLOAD_BODY_LIMIT_BYTES = 5 * 1024 * 1024;
@@ -24,8 +25,13 @@ const ProofBody = z.strictObject({
 });
 
 /** Proof intake and iDeb file upload, for the borrower who owns the application. */
-export function proofRoutes(deps: { config: ApiConfig; clock: Clock }): Router {
+export function proofRoutes(deps: {
+  config: ApiConfig;
+  clock: Clock;
+  reclaim?: ReclaimGateway;
+}): Router {
   const { config, clock } = deps;
+  const gateway = deps.reclaim ?? builderReclaim;
   const verifier = new DevProofVerifier();
   // One limiter for both routes: proofs and uploads count against the same 30.
   const limiter = rateLimit({
@@ -52,34 +58,29 @@ export function proofRoutes(deps: { config: ApiConfig; clock: Clock }): Router {
     new Router()
       /**
        * Starts a Reclaim zkTLS verification of one source (PRD §3.2). The proof
-       * comes back to /webhooks/reclaim and goes through the same intake.
+       * comes back to /webhooks/reclaim (the organization's callback) and goes through the same intake.
        */
       .post("/applications/:id/reclaim", limitBody(), limiter, async (c) => {
-        const { reclaim, publicAppUrl } = config.integrations;
+        const { reclaim } = config.integrations;
         const application = await requireBorrowerOf(c, c.req.param("id"));
         const { kind } = await parseBody(
           c,
           z.strictObject({ kind: z.enum(["bank", "qris", "payroll", "ideb"]) }),
         );
-        if (!reclaim || !publicAppUrl || !reclaim.providers[kind]) {
+        if (!reclaim?.providers[kind]) {
           throw new ApiError(409, "PROOF_PROVIDER_DISABLED");
         }
         const borrower = await borrowerOf(c.var.db, application);
-        const query = new URLSearchParams({
-          application: application.id,
-          kind,
-          token: reclaimCallbackToken(
-            config.nullifierKey,
-            application.id,
-            kind,
-          ),
-        });
-        const session = await startReclaim(reclaim, {
+        const session = await gateway.start(reclaim, {
           kind,
           applicationRef: application.applicationRef,
           applicantRef: borrower.applicantRef,
-          callbackUrl: `${publicAppUrl}/api/webhooks/reclaim?${query}`,
-          redirectUrl: `${publicAppUrl}/apply?proof=${kind}`,
+        });
+        await recordReclaimSession(c.var.db, {
+          id: session.sessionId,
+          purpose: "application",
+          targetId: application.id,
+          kind,
         });
         return c.json(session, 201);
       })

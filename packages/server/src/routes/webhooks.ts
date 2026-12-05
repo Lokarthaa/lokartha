@@ -1,9 +1,9 @@
-import type { SourceKind } from "@lokartha/shared";
+import { ResultVerificationError } from "@reclaimprotocol/client";
 import { eq } from "drizzle-orm";
 import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
-import { applications, borrowers, users } from "../db/schema";
-import { ApiError, NotFound } from "../errors";
+import { borrowers, users } from "../db/schema";
+import { NotFound } from "../errors";
 import { limitBody } from "../http";
 import {
   getDiditDecision,
@@ -11,10 +11,9 @@ import {
   verifyDiditWebhook,
 } from "../integrations/didit";
 import {
-  proofsOf,
-  ReclaimProofVerifier,
-  reclaimCallbackToken,
-  sameToken,
+  builderReclaim,
+  deliverySessionId,
+  type ReclaimGateway,
 } from "../integrations/reclaim";
 import { PAID_INVOICE, verifyXenditToken } from "../integrations/xendit";
 import { Router } from "../router";
@@ -23,13 +22,27 @@ import { recordDirectIdentity } from "../services/direct-identity";
 import { settleTopup } from "../services/direct-loans";
 import { recordKyc } from "../services/kyc";
 import { settlePayout, settleQris } from "../services/lending";
-import { intakeProof } from "../services/proof-intake";
+import {
+  findReclaimSession,
+  markReclaimSession,
+  type ReclaimSessionStatus,
+  takeReclaimProofs,
+} from "../services/reclaim-sessions";
 import { settleWalletWithdrawal } from "../services/wallet";
 
 const WEBHOOK_BODY_LIMIT = 256 * 1024;
 const RECLAIM_BODY_LIMIT = 2 * 1024 * 1024;
-const SOURCE_KINDS: readonly SourceKind[] = ["bank", "qris", "payroll", "ideb"];
 const FINAL = new Set(["Approved", "Declined"]);
+
+/** The Builder events that end a session without a signed result. */
+const EVENT_STATUS = new Map<string, ReclaimSessionStatus>([
+  ["verification_rejected", "rejected"],
+  ["verification_error", "error"],
+  ["verification_cancelled", "cancelled"],
+  ["session_expired", "expired"],
+]);
+/** The `verification_session.status` values of a signed result that proved nothing. */
+const RESULT_ENDED = new Set<unknown>(["rejected", "error", "cancelled"]);
 
 /**
  * Callbacks from third parties. They carry no user token, so each one is
@@ -38,51 +51,82 @@ const FINAL = new Set(["Approved", "Declined"]);
 export function webhookRoutes(deps: {
   config: ApiConfig;
   clock: Clock;
+  reclaim?: ReclaimGateway;
 }): Router {
   const { config, clock } = deps;
+  const gateway = deps.reclaim ?? builderReclaim;
   return (
     new Router()
+      /**
+       * Reclaim Builder: the organization's one callback URL. The session id in
+       * the envelope only finds our own row, which then names the application
+       * or loan and the session id the result must carry. An unknown session is
+       * acknowledged and ignored, so Builder stops retrying it. Invalid results
+       * are acknowledged too, unless the failure was temporary (503).
+       * Lifecycle events are unsigned: they only update the row's status, which
+       * no decision depends on.
+       */
       .post("/webhooks/reclaim", limitBody(RECLAIM_BODY_LIMIT), async (c) => {
         const reclaim = config.integrations.reclaim;
-        const applicationId = c.req.query("application") ?? "";
-        const kind = c.req.query("kind") as SourceKind | undefined;
-        if (
-          !reclaim ||
-          !kind ||
-          !SOURCE_KINDS.includes(kind) ||
-          !sameToken(
-            reclaimCallbackToken(config.nullifierKey, applicationId, kind),
-            c.req.query("token"),
-          )
-        ) {
-          throw new NotFound();
-        }
+        if (!reclaim) throw new NotFound();
         const { db } = c.var;
-        const [row] = await db
-          .select({ application: applications, borrower: borrowers })
-          .from(applications)
-          .innerJoin(borrowers, eq(borrowers.id, applications.borrowerId))
-          .where(eq(applications.id, applicationId));
-        if (!row) throw new NotFound();
-        const verifier = new ReclaimProofVerifier(reclaim, kind);
-        const accepted: string[] = [];
-        for (const proof of proofsOf(await c.req.json().catch(() => null))) {
-          try {
-            const result = await intakeProof(
-              { db, config, clock, verifier },
-              row.application,
-              row.borrower,
-              { proof },
-            );
-            accepted.push(result.id);
-          } catch (error) {
-            // A proof already taken is done; anything else is reported back.
-            if (!(error instanceof ApiError) || error.code !== "PROOF_REUSED") {
-              throw error;
-            }
-          }
+        const body = await c.req.json().catch(() => null);
+        const sessionId = deliverySessionId(body);
+        const session = sessionId
+          ? await findReclaimSession(db, sessionId)
+          : null;
+        if (!session) return c.json({ ok: true });
+        // A repeated delivery of a result already taken.
+        if (session.status === "success") return c.json({ ok: true });
+        const nowMs = clock.nowMs();
+
+        let delivery: Awaited<ReturnType<ReclaimGateway["receive"]>>;
+        try {
+          delivery = await gateway.receive(reclaim, body, session.id);
+        } catch (error) {
+          if (!(error instanceof ResultVerificationError)) throw error;
+          await markReclaimSession(db, {
+            id: session.id,
+            status: "invalid",
+            reason: error.reason,
+            nowMs,
+          });
+          return c.json({ ok: false }, error.retryable ? 503 : 200);
         }
-        return c.json({ accepted });
+
+        if (delivery.kind === "event") {
+          const status = EVENT_STATUS.get(delivery.event);
+          if (status) {
+            await markReclaimSession(db, { id: session.id, status, nowMs });
+          }
+          return c.json({ ok: true });
+        }
+
+        const outcome = (
+          delivery.result.payload.verification_session as
+            | { status?: unknown }
+            | undefined
+        )?.status;
+        if (outcome !== "success") {
+          // Anything but a success proved nothing; an unknown status is an error.
+          const status = RESULT_ENDED.has(outcome)
+            ? (outcome as ReclaimSessionStatus)
+            : "error";
+          await markReclaimSession(db, { id: session.id, status, nowMs });
+          return c.json({ ok: true });
+        }
+        const taken = await takeReclaimProofs(
+          { db, config, clock, reclaim },
+          session,
+          delivery.result.proofs ?? [],
+        );
+        await markReclaimSession(db, {
+          id: session.id,
+          status: taken.status,
+          reason: taken.reason,
+          nowMs,
+        });
+        return c.json({ ok: true });
       })
       /**
        * Xendit: `payment.capture` pays an installment (QRIS); `payout.*`

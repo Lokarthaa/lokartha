@@ -25,7 +25,12 @@ const config: NextConfig = {
   reactStrictMode: true,
   allowedDevOrigins: publicUrl ? [new URL(publicUrl).hostname] : [],
   transpilePackages: ["@lokartha/shared", "@lokartha/server"],
-  serverExternalPackages: ["postgres", "@electric-sql/pglite"],
+  // @reclaimprotocol/client ships assets and optional email modules that the bundler cannot pack.
+  serverExternalPackages: [
+    "postgres",
+    "@electric-sql/pglite",
+    "@reclaimprotocol/client",
+  ],
   // The API reads the contract addresses from contracts/deployments at runtime (DEPLOYMENTS_FILE),
   // outside this app, so file tracing must be told to ship them.
   outputFileTracingIncludes: {

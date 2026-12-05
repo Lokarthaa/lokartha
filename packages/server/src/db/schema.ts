@@ -1312,3 +1312,48 @@ export const lateReminders = pgTable(
     unique("late_reminders_installment_day_key").on(t.installmentId, t.dayLate),
   ],
 );
+
+export const RECLAIM_PURPOSES = ["application", "direct"] as const;
+export const RECLAIM_SESSION_STATUSES = [
+  "pending",
+  "success",
+  "rejected",
+  "error",
+  "cancelled",
+  "expired",
+  "invalid",
+] as const;
+
+/**
+ * A Reclaim Builder verification we started. Builder has one callback URL for
+ * the whole organization, so this row is how a delivery finds its application
+ * or request, and the only trusted source of the session id a result must
+ * carry. `invalid` is a result that failed verification or intake.
+ */
+export const reclaimSessions = pgTable(
+  "reclaim_sessions",
+  {
+    /** The Builder session id. */
+    id: text("id").primaryKey(),
+    purpose: text("purpose").notNull(),
+    /** The application or the direct loan, by `purpose`. */
+    targetId: uuid("target_id").notNull(),
+    kind: text("kind").notNull(),
+    status: text("status").notNull().default("pending"),
+    failureReason: text("failure_reason"),
+    createdAt: createdAt(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check(
+      "reclaim_sessions_purpose_check",
+      inList("purpose", RECLAIM_PURPOSES),
+    ),
+    check("reclaim_sessions_kind_check", inList("kind", PROOF_KINDS)),
+    check(
+      "reclaim_sessions_status_check",
+      inList("status", RECLAIM_SESSION_STATUSES),
+    ),
+    index("reclaim_sessions_target_idx").on(t.purpose, t.targetId),
+  ],
+);

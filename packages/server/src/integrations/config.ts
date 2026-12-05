@@ -10,9 +10,11 @@ export interface IntegrationsConfig {
   publicAppUrl: string | null;
   didit: { apiKey: string; workflowId: string; webhookSecret: string } | null;
   reclaim: {
-    appId: string;
-    appSecret: string;
-    /** Reclaim provider id per evidence source; a missing one stays on demo proofs. */
+    /** The Reclaim Builder organization token (`rorg_...`). */
+    orgSecret: string;
+    /** The Builder organization id; a result's audience must equal it. */
+    orgId: string;
+    /** Builder provider id per evidence source; a missing one stays on demo proofs. */
     providers: Partial<Record<SourceKind, string>>;
   } | null;
   xendit: { secretKey: string; webhookToken: string } | null;
@@ -71,8 +73,8 @@ export function loadIntegrations(
     webhookSecret: "DIDIT_WEBHOOK_SECRET",
   });
   const reclaimCore = group({
-    appId: "RECLAIM_APP_ID",
-    appSecret: "RECLAIM_APP_SECRET",
+    orgSecret: "RECLAIM_ORG_SECRET",
+    orgId: "RECLAIM_ORG_ID",
   });
   const xendit = group({
     secretKey: "XENDIT_SECRET_KEY",

@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { timingSafeEqual } from "node:crypto";
 import {
   checkBoundClaim,
   type ProofExpectation,
@@ -7,31 +7,15 @@ import {
   type VerifyResult,
 } from "@lokartha/shared";
 import {
-  type Proof,
-  ReclaimProofRequest,
-  verifyProof,
-} from "@reclaimprotocol/js-sdk";
+  type CallbackBody,
+  type ReceivedDelivery,
+  ReclaimVerification,
+  type ResultProofOutcome,
+} from "@reclaimprotocol/client";
 import { getAddress, isAddress, isHex } from "viem";
 import type { IntegrationsConfig } from "./config";
 
 type ReclaimConfig = NonNullable<IntegrationsConfig["reclaim"]>;
-
-const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
-
-/**
- * The callback token: an HMAC of the application and the source, so a
- * callback URL cannot be pointed at another application. The proof itself is
- * also bound to the application through its context message.
- */
-export function reclaimCallbackToken(
-  key: Uint8Array,
-  applicationId: string,
-  kind: SourceKind,
-): string {
-  return createHmac("sha256", key)
-    .update(`reclaim:${applicationId}:${kind}`)
-    .digest("hex");
-}
 
 export function sameToken(
   expected: string,
@@ -44,10 +28,31 @@ export function sameToken(
 }
 
 /**
- * Starts a Reclaim verification for one evidence source. The context message
- * carries the application and applicant references, exactly like the demo
- * proofs, so the same intake checks apply. Returns the URL the borrower opens
- * (QR on desktop, App Clip / portal on mobile).
+ * The two calls the app makes to Reclaim Builder. Routes take it as a
+ * dependency so tests never reach the network.
+ */
+export interface ReclaimGateway {
+  start: typeof startReclaim;
+  receive: typeof receiveReclaim;
+}
+
+/** Builder's SDK client. */
+export const builderReclaim: ReclaimGateway = {
+  start: (config, input) => startReclaim(config, input),
+  receive: (config, body, expectedSessionId) =>
+    receiveReclaim(config, body, expectedSessionId),
+};
+
+const client = (config: ReclaimConfig) =>
+  ReclaimVerification.create({ orgSecret: config.orgSecret });
+
+/**
+ * Starts a Builder verification session for one evidence source. The session
+ * context carries the application and applicant references, exactly like the
+ * demo proofs, so the same intake checks apply; Builder echoes it back in the
+ * signed result. Returns the URL the borrower opens (QR on desktop, link on
+ * mobile). Builder takes no per-session callback or redirect URL: results go
+ * to the organization's callback subscription.
  */
 export async function startReclaim(
   config: ReclaimConfig,
@@ -55,56 +60,59 @@ export async function startReclaim(
     kind: SourceKind;
     applicationRef: string;
     applicantRef: string;
-    callbackUrl: string;
-    redirectUrl: string;
   },
 ): Promise<{ requestUrl: string; sessionId: string }> {
   const providerId = config.providers[input.kind];
   if (!providerId) throw new Error(`no Reclaim provider for ${input.kind}`);
-  const request = await ReclaimProofRequest.init(
-    config.appId,
-    config.appSecret,
-    providerId,
-  );
-  request.setContext(
-    ZERO_ADDRESS,
-    JSON.stringify({
+  const session = await client(config).sessions.create({
+    providers: [{ providerId }],
+    context: {
       applicationRef: input.applicationRef,
       applicantRef: input.applicantRef,
-    }),
-  );
-  request.setAppCallbackUrl(input.callbackUrl, true);
-  request.setRedirectUrl(input.redirectUrl);
-  return {
-    requestUrl: await request.getRequestUrl(),
-    sessionId: request.getSessionId(),
-  };
-}
-
-/** The proofs in a callback body: one proof, or several for cascading providers. */
-export function proofsOf(body: unknown): unknown[] {
-  if (Array.isArray(body)) return body;
-  return body && typeof body === "object" ? [body] : [];
-}
-
-function parseJson(text: unknown): Record<string, unknown> | null {
-  if (typeof text !== "string") return null;
-  try {
-    const value = JSON.parse(text) as unknown;
-    return value && typeof value === "object"
-      ? (value as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
-  }
+    },
+  });
+  return { requestUrl: session.verificationUrl, sessionId: session.id };
 }
 
 /**
- * Verifies a real Reclaim proof for one evidence source with the SDK
- * (witness signatures, the provider's request spec and the TEE attestation
- * bound to our app secret), then runs the same binding, freshness and data
- * checks as the demo proofs. The provider must extract the source as a JSON
- * string in a parameter named `data`, in the shape of the matching schema.
+ * The session id a delivery says it belongs to. The envelope is
+ * unauthenticated, so this only finds our own row; `receiveReclaim` is given
+ * the id from that row, never the one in the body.
+ */
+export function deliverySessionId(body: unknown): string | null {
+  if (!body || typeof body !== "object") return null;
+  const { sessionId } = body as { sessionId?: unknown };
+  return typeof sessionId === "string" && sessionId.length > 0
+    ? sessionId
+    : null;
+}
+
+/**
+ * Checks a delivery from Builder: a lifecycle event, or a signed result whose
+ * issuer, audience, session and every proof were verified. Throws
+ * `ResultVerificationError` for an invalid result; any other error is a
+ * configuration or network problem.
+ */
+export function receiveReclaim(
+  config: ReclaimConfig,
+  body: unknown,
+  expectedSessionId: string,
+): Promise<ReceivedDelivery> {
+  return client(config).results.receive(body as CallbackBody, {
+    reclaimSessionId: expectedSessionId,
+    expectedAud: config.orgId,
+  });
+}
+
+const isText = (value: unknown): value is string => typeof value === "string";
+
+/**
+ * Checks one proof of a verified Builder result, then runs the same binding,
+ * freshness and data checks as the demo proofs. `receive` already verified the
+ * attestor signatures, the provider's request and the session binding, so only
+ * `proof.data` is read: `publicData` and the outer copies are not trusted. The
+ * provider must extract the source as a JSON string in a parameter named
+ * `data`, in the shape of the matching schema.
  */
 export class ReclaimProofVerifier implements ProofVerifier {
   constructor(
@@ -118,55 +126,45 @@ export class ReclaimProofVerifier implements ProofVerifier {
   ): Promise<VerifyResult> {
     const providerId = this.config.providers[this.kind];
     if (!providerId) return { ok: false, reason: "UNKNOWN_PROVIDER" };
-    const candidate = proof as Proof;
-    if (
-      !candidate ||
-      typeof candidate !== "object" ||
-      typeof candidate.identifier !== "string" ||
-      !candidate.claimData
-    ) {
+    if (!proof || typeof proof !== "object") {
       return { ok: false, reason: "MALFORMED" };
     }
-    let result: Awaited<ReturnType<typeof verifyProof>>;
-    try {
-      result = await verifyProof(candidate, {
-        providerId,
-        teeAttestation: { appSecret: this.config.appSecret },
-      });
-    } catch {
+    const entry = proof as Partial<ResultProofOutcome>;
+    if (entry.providerId !== providerId) {
+      return { ok: false, reason: "UNKNOWN_PROVIDER" };
+    }
+    if (entry.proofValid !== true) {
       return { ok: false, reason: "BAD_SIGNATURE" };
     }
-    if (!result.isVerified) return { ok: false, reason: "BAD_SIGNATURE" };
-
-    const context = parseJson(candidate.claimData.context);
-    const message = parseJson(context?.contextMessage);
-    const data =
-      result.data[0]?.extractedParameters?.data ??
-      (context?.extractedParameters as Record<string, string> | undefined)
-        ?.data;
+    const context = entry.data?.context;
+    const data = entry.data?.extractedParameters?.data;
+    const identifier = entry.proof?.identifier;
+    const timestampS = entry.proof?.claimData?.timestampS;
+    const attestor = entry.attestorAddress ?? entry.attestorAddresses?.[0];
     if (
-      typeof message?.applicationRef !== "string" ||
-      typeof message?.applicantRef !== "string" ||
-      typeof data !== "string"
+      !isText(context?.applicationRef) ||
+      !isText(context?.applicantRef) ||
+      !isText(data) ||
+      !isText(identifier) ||
+      !isHex(identifier) ||
+      typeof timestampS !== "number" ||
+      !isText(attestor) ||
+      !isAddress(attestor)
     ) {
-      return { ok: false, reason: "MALFORMED" };
-    }
-    const witness = candidate.witnesses?.[0]?.id ?? candidate.claimData.owner;
-    if (!isHex(candidate.identifier) || !isAddress(witness)) {
       return { ok: false, reason: "MALFORMED" };
     }
     return checkBoundClaim(
       {
         kind: this.kind,
         claim: {
-          applicationRef: message.applicationRef,
-          applicantRef: message.applicantRef,
+          applicationRef: context.applicationRef,
+          applicantRef: context.applicantRef,
           data,
           month: null,
         },
-        timestampS: candidate.claimData.timestampS,
-        claimIdentifier: candidate.identifier,
-        witness: getAddress(witness),
+        timestampS,
+        claimIdentifier: identifier,
+        witness: getAddress(attestor),
       },
       expect,
     );
