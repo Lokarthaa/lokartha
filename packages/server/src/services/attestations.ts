@@ -6,7 +6,14 @@ import { loanIdOf, newSalt, saltedCommitment } from "../chain/ids";
 import type { ApiConfig } from "../config";
 import { encryptJson, hmacHex } from "../crypto";
 import type { Db } from "../db/client";
-import { type ATTESTED_KINDS, applications, attestations } from "../db/schema";
+import {
+  type ATTESTED_KINDS,
+  applications,
+  attestations,
+  VERIFIER_KIND_DEV,
+  VERIFIER_KIND_RECLAIM,
+  type VerifierKind,
+} from "../db/schema";
 import type { JobHandler } from "../relayer/handlers";
 import { enqueue } from "../relayer/jobs";
 import { audit } from "./audit";
@@ -15,8 +22,6 @@ export type AttestedKind = (typeof ATTESTED_KINDS)[number];
 
 /** How long the signed attestation may wait to be sent. */
 export const ATTESTATION_TTL_S = 3_600;
-/** `verifierKind` 0: the dev witness. */
-export const VERIFIER_KIND_DEV = 0;
 
 /** The EIP-712 domain name and version of the registry, as the contract defines them. */
 export const ATTESTATION_DOMAIN = {
@@ -75,11 +80,27 @@ export function attestationPeriodEnd(source: VerifiedSource): number | null {
   }
 }
 
+/**
+ * The registry's `verifierKind` of an attestation over `proofs`: Reclaim only
+ * when every proof behind it was verified as Reclaim, dev otherwise. The lowest
+ * assurance among the proofs wins, so a dev proof is never attested as Reclaim.
+ */
+export function attestationVerifierKind(
+  proofs: readonly { verifierKind?: VerifierKind }[],
+): VerifierKind {
+  const allReclaim =
+    proofs.length > 0 &&
+    proofs.every((proof) => proof.verifierKind === VERIFIER_KIND_RECLAIM);
+  return allReclaim ? VERIFIER_KIND_RECLAIM : VERIFIER_KIND_DEV;
+}
+
 export interface NewAttestation {
   application: { id: string; applicationRef: string };
   kind: AttestedKind;
   /** The claim identifiers of the proofs the assembled evidence was built from. */
   claimIdentifiers: string[];
+  /** The registry's `verifierKind`: see `attestationVerifierKind`. */
+  verifierKind: VerifierKind;
   periodEnd: number;
   nowS: number;
 }
@@ -131,7 +152,7 @@ export async function enqueueAttestation(
     commitment: saltedCommitment(salt, { kind, claimIdentifiers }),
     periodEnd: BigInt(periodEnd),
     nullifier,
-    verifierKind: VERIFIER_KIND_DEV,
+    verifierKind: input.verifierKind,
     deadline: BigInt(nowS + ATTESTATION_TTL_S),
   };
   const signature = await privateKeyToAccount(

@@ -49,6 +49,7 @@ import {
   directInstallments,
   directLoans,
   relayerJobs,
+  VERIFIER_KIND_DEV,
 } from "../db/schema";
 import { logger } from "../logger";
 import type { JobHandler } from "../relayer/handlers";
@@ -62,7 +63,6 @@ import {
   ATTESTATION_DOMAIN,
   ATTESTATION_TTL_S,
   ATTESTATION_TYPES,
-  VERIFIER_KIND_DEV,
 } from "./attestations";
 import { audit } from "./audit";
 import { credit, lockWallet } from "./wallet";
