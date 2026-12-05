@@ -30,6 +30,7 @@ import {
   RepaidCard,
   RepayingCard,
   ScoringCard,
+  type SumberData,
   VerifyCard,
   WaitingCard,
 } from "./borrower-screens";
@@ -70,6 +71,11 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
   const { overview, wallet, error, busy, run, call } = useOverview();
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [connect, setConnect] = useState(false);
+  const [portal, setPortal] = useState(false);
+  const [sumber, setSumber] = useState<SumberData>({
+    bank: "none",
+    qris: "none",
+  });
   const [sourceSites, setSourceSites] =
     useState<LendingParams["sourceSites"]>(null);
   const [identity, setIdentity] = useState<IdentityStatus | null>(null);
@@ -107,7 +113,10 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
       .catch(() => setTelegram(null));
     call<LendingParams>("/lending/params")
       .then((params) => {
-        setConnect(params.integrations.reclaim.bank);
+        const { reclaim } = params.integrations;
+        // The portal needs both providers; pasted links stand in without it.
+        setPortal(reclaim.bank && reclaim.qris);
+        setConnect(params.sourceSites !== null);
         setSourceSites(params.sourceSites);
         setDemoTools(params.demoTools);
         setDemoIncome(params.demoIncome);
@@ -118,6 +127,14 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
   const verifyingId = overview?.borrowing.find(
     (loan) => loan.status === "verifying",
   )?.id;
+
+  const loadSumber = useCallback(async () => {
+    if (!portal || !verifyingId) return;
+    setSumber(await call<SumberData>(`/direct-loans/${verifyingId}/reclaim`));
+  }, [call, portal, verifyingId]);
+  useEffect(() => {
+    if (bankStep === "pick") loadSumber().catch(() => {});
+  }, [bankStep, loadSumber]);
 
   const confirmingId = overview?.borrowing.find(
     (loan) => loan.status === "confirming",
@@ -348,7 +365,37 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
           <BankPicker
             product={current.loan.product}
             demo={demoIncome}
-            connect={connect && !invoice}
+            connect={!portal && connect && !invoice}
+            {...(portal && !invoice
+              ? {
+                  portal: {
+                    progress: sumber,
+                    onOpen: (kind: keyof SumberData) => {
+                      // Opened on the press itself, or the browser blocks it.
+                      const tab = window.open("", "_blank");
+                      run("connect", async () => {
+                        try {
+                          const session = await call<{ requestUrl: string }>(
+                            `/direct-loans/${id}/reclaim`,
+                            { body: { dataConsent: true, kind } },
+                          );
+                          if (tab) {
+                            tab.opener = null;
+                            tab.location.href = session.requestUrl;
+                          } else {
+                            window.location.assign(session.requestUrl);
+                          }
+                        } catch (cause) {
+                          tab?.close();
+                          throw cause;
+                        }
+                        await loadSumber();
+                      });
+                    },
+                    onCheck: () => run("refresh", loadSumber),
+                  },
+                }
+              : {})}
             busy={busy}
             onSimulate={(bank) =>
               window.location.assign(
@@ -373,8 +420,8 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
         ) : (
           <VerifyCard
             loan={current.loan}
-            available={demoIncome || (connect && !invoice)}
-            connect={connect && !invoice}
+            available={demoIncome || ((portal || connect) && !invoice)}
+            connect={(portal || connect) && !invoice}
             busy={busy}
             onPickBank={() => setBankStep("pick")}
             onRefresh={() => run("refresh", async () => {})}

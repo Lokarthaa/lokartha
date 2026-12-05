@@ -263,13 +263,13 @@ export function lendingRoutes(deps: {
           integrations: {
             didit: integrations.didit !== null,
             xendit: integrations.xendit !== null,
-            // A pasted link proves the bank statement and QRIS sales only.
-            reclaim: {
-              bank: linkProofsEnabled(config),
-              qris: linkProofsEnabled(config),
-              payroll: false,
-              ideb: false,
-            },
+            // The sources a Reclaim Builder provider is set up for.
+            reclaim: Object.fromEntries(
+              (["bank", "qris", "payroll", "ideb"] as const).map((kind) => [
+                kind,
+                Boolean(integrations.reclaim?.providers[kind]),
+              ]),
+            ),
           },
           // Where the borrower gets the data links to paste.
           sourceSites:

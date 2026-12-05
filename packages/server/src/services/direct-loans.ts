@@ -1842,6 +1842,32 @@ export async function directBinding(
   };
 }
 
+/** What a proof for this request must be bound to. */
+export function directExpectation(
+  loan: { applicationRef: string; applicantRef: string },
+  config: Pick<ApiConfig, "devWitnesses">,
+  nowMs: number,
+  trustedWitnesses?: Partial<
+    Record<"bank" | "qris" | "payroll" | "ideb", Address[]>
+  >,
+) {
+  // Every demo source is trusted, so a proof of the wrong source is named as such.
+  const trusted = config.devWitnesses;
+  return {
+    applicationRef: loan.applicationRef,
+    applicantRef: loan.applicantRef,
+    nowS: Math.floor(nowMs / 1000),
+    maxAgeS: PROOF_MAX_AGE_S,
+    trustedWitnesses: {
+      bank: trusted.bank ? [trusted.bank] : [],
+      qris: trusted.qris ? [trusted.qris] : [],
+      payroll: trusted.payroll ? [trusted.payroll] : [],
+      ideb: trusted.ideb ? [trusted.ideb] : [],
+      ...trustedWitnesses,
+    },
+  };
+}
+
 /**
  * Checks a bank-statement proof for a request and, if it holds, lists the
  * request for lenders with the PRD §4 score. Only the score, never the
@@ -1879,21 +1905,12 @@ export async function proveDirectIncome(
       }
       if (loan.status !== "verifying") throw new ApiError(409, "LOAN_NOT_OPEN");
 
-      // Every demo source is trusted, so a proof of the wrong source is named as such.
-      const trusted = config.devWitnesses;
-      const expected = {
-        applicationRef: loan.applicationRef,
-        applicantRef: loan.applicantRef,
-        nowS: Math.floor(nowMs / 1000),
-        maxAgeS: PROOF_MAX_AGE_S,
-        trustedWitnesses: {
-          bank: trusted.bank ? [trusted.bank] : [],
-          qris: trusted.qris ? [trusted.qris] : [],
-          payroll: trusted.payroll ? [trusted.payroll] : [],
-          ideb: trusted.ideb ? [trusted.ideb] : [],
-          ...deps.trustedWitnesses,
-        },
-      };
+      const expected = directExpectation(
+        loan,
+        config,
+        nowMs,
+        deps.trustedWitnesses,
+      );
       const result = await verifier.verify(input.proof, expected);
       if (!result.ok) {
         // The verifier requires the statement to cover at least 91 days.
@@ -1921,7 +1938,7 @@ export async function proveDirectIncome(
               loanId: loan.id,
               proof: input.invoiceProof,
               expected,
-              witness: trusted.bank,
+              witness: config.devWitnesses.bank,
               key: config.fingerprintKey,
             })
           : null;

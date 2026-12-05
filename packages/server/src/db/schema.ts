@@ -1358,6 +1358,8 @@ export const reclaimSessions = pgTable(
     kind: text("kind").notNull(),
     status: text("status").notNull().default("pending"),
     failureReason: text("failure_reason"),
+    /** A direct request's verified proof, encrypted, while the other source is still missing. */
+    proofEnc: text("proof_enc"),
     createdAt: createdAt(),
     updatedAt: at("updated_at").notNull().defaultNow(),
   },

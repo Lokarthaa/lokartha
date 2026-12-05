@@ -559,6 +559,7 @@ export function BankPicker({
   onConnect,
   onBack,
   sites,
+  portal,
 }: {
   product: DirectLoan["product"];
   demo: boolean;
@@ -569,35 +570,56 @@ export function BankPicker({
   onBack: () => void;
   /** Where the borrower copies the data links from; shown when `connect`. */
   sites?: { bank: string; qris: string } | null;
+  /** The verification portal, which proves each source on its own page; replaces pasted links. */
+  portal?: {
+    progress: SumberData;
+    onOpen: (kind: keyof SumberData) => void;
+    onCheck: () => void;
+  };
 }) {
   const [agreed, setAgreed] = useState(false);
   const [links, setLinks] = useState<DataLinks>({ link: "", qrisLink: "" });
   const locked = busy !== null || !agreed;
   const filled = links.link.trim() !== "" && links.qrisLink.trim() !== "";
+  const next: keyof SumberData =
+    portal?.progress.bank === "received" ? "qris" : "bank";
   return (
     <Bingkai
       judul="Pilih rekening bank"
       sub="Rekening tempat uang usahamu masuk."
       langkah={2}
-      {...(connect
+      {...(portal
         ? {
             aksi: (
               <button
                 type="button"
                 className="button primary btn btn-lebar"
-                disabled={locked || !filled}
-                onClick={() =>
-                  onConnect({
-                    link: links.link.trim(),
-                    qrisLink: links.qrisLink.trim(),
-                  })
-                }
+                disabled={locked}
+                onClick={() => portal.onOpen(next)}
               >
-                {busy === "connect" ? "Membaca data…" : "Kirim data"}
+                {busy === "connect" ? "Membuka…" : TOMBOL_SUMBER[next]}
               </button>
             ),
           }
-        : {})}
+        : connect
+          ? {
+              aksi: (
+                <button
+                  type="button"
+                  className="button primary btn btn-lebar"
+                  disabled={locked || !filled}
+                  onClick={() =>
+                    onConnect({
+                      link: links.link.trim(),
+                      qrisLink: links.qrisLink.trim(),
+                    })
+                  }
+                >
+                  {busy === "connect" ? "Membaca data…" : "Kirim data"}
+                </button>
+              ),
+            }
+          : {})}
     >
       <YangDibaca invoice={product === "invoice"} />
       <label className="cek">
@@ -610,7 +632,31 @@ export function BankPicker({
         {product === "invoice" ? ", faktur," : ""} dan riwayat pinjaman saya,
         hanya untuk menilai pengajuan ini.
       </label>
-      {connect ? (
+      {portal ? (
+        <div className="kartu p">
+          <h2>Dua data yang dibaca</h2>
+          <ul>
+            {(["bank", "qris"] as const).map((kind) => (
+              <li key={kind}>
+                <b>{NAMA_SUMBER[kind]}</b>:{" "}
+                {STATUS_SUMBER[portal.progress[kind]]}
+              </li>
+            ))}
+          </ul>
+          <p className="k redup">
+            Halaman bank terbuka di tab baru. Kata sandimu tidak pernah sampai
+            ke kami. Setelah selesai, kembali ke sini.
+          </p>
+          <button
+            type="button"
+            className="link"
+            disabled={busy !== null}
+            onClick={portal.onCheck}
+          >
+            Periksa lagi
+          </button>
+        </div>
+      ) : connect ? (
         <TempelLink
           sites={sites ?? null}
           links={links}
@@ -618,7 +664,7 @@ export function BankPicker({
           onChange={setLinks}
         />
       ) : null}
-      {connect && !demo ? null : (
+      {(connect || portal) && !demo ? null : (
         <>
           <div className="bag">
             <h2>Pilih sumber data</h2>
@@ -679,6 +725,24 @@ export function BankPicker({
     </Bingkai>
   );
 }
+
+/** Where each source proven on the portal stands. */
+export type SumberData = Record<
+  "bank" | "qris",
+  "none" | "waiting" | "received" | "failed"
+>;
+
+const NAMA_SUMBER = { bank: "Rekening bank", qris: "Penjualan QRIS" } as const;
+const TOMBOL_SUMBER = {
+  bank: "Hubungkan rekening bank",
+  qris: "Hubungkan data QRIS",
+} as const;
+const STATUS_SUMBER = {
+  none: "belum dihubungkan",
+  waiting: "menunggu hasil",
+  received: "sudah diterima",
+  failed: "belum berhasil, coba lagi",
+} as const;
 
 /** The two links a borrower pastes: the bank statement and the QRIS sales. */
 export interface DataLinks {

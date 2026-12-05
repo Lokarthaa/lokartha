@@ -154,7 +154,7 @@ describe("POST /applications/:id/reclaim", () => {
       WARUNG,
       "POST",
       `/applications/${enrolled.applicationId}/reclaim`,
-      { kind: "qris" },
+      { kind: "payroll" },
     );
     expect([response.status, await json(response)]).toEqual([
       409,
@@ -594,26 +594,95 @@ describe("POST /webhooks/reclaim for a loan request", () => {
     });
   });
 
-  it("verifies the statement, then asks for the QRIS evidence a real connection still lacks", async () => {
-    const loan = await startedLoan();
-    reclaim.receive.mockResolvedValue(
-      resultDelivery([
-        personaOutcome(sample(), "bank", {
-          applicationRef: loan.applicationRef,
-          applicantRef: loan.applicantRef,
-        }),
-      ]),
+  /** A second session on the same request, for the QRIS sales. */
+  const QRIS_SESSION = "019e0000-0000-7000-8000-000000000002";
+  async function startedQris(loanId: string) {
+    reclaim.start.mockResolvedValueOnce({
+      requestUrl: `https://verify.test/?sessionId=${QRIS_SESSION}&api=2`,
+      sessionId: QRIS_SESSION,
+    });
+    const response = await t.call(
+      WARUNG,
+      "POST",
+      `/direct-loans/${loanId}/reclaim`,
+      { dataConsent: true, kind: "qris" },
     );
-    const response = await callback(envelope("verification_success"));
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(201);
+  }
+
+  type Loan = Awaited<ReturnType<typeof startedLoan>>;
+  const deliver = (loan: Loan, kind: "bank" | "qris", sessionId: string) => {
+    reclaim.receive.mockResolvedValue(
+      resultDelivery(
+        [
+          personaOutcome(
+            sample(),
+            kind,
+            {
+              applicationRef: loan.applicationRef,
+              applicantRef: loan.applicantRef,
+            },
+            { providerId: RECLAIM_TEST.providers[kind] },
+          ),
+        ],
+        "success",
+        sessionId,
+      ),
+    );
+    return callback(envelope("verification_success", sessionId));
+  };
+
+  /** The status the borrower sees. */
+  const statusOf = async (id: string) =>
+    (
+      await json<{ borrowing: Array<{ id: string; status: string }> }>(
+        await t.call(WARUNG, "GET", "/direct-loans"),
+      )
+    ).borrowing.find((row) => row.id === id)?.status;
+
+  const progressOf = async (id: string) =>
+    json(await t.call(WARUNG, "GET", `/direct-loans/${id}/reclaim`));
+
+  it("keeps the first source and scores the request when the second arrives", async () => {
+    const loan = await startedLoan();
+    expect((await deliver(loan, "bank", SESSION_ID)).status).toBe(200);
+    expect(await statusOf(loan.id)).toBe("verifying");
+    expect(await progressOf(loan.id)).toEqual({
+      bank: "received",
+      qris: "none",
+    });
+    expect((await sessionRow())?.proofEnc).toEqual(expect.any(String));
+
+    await startedQris(loan.id);
+    expect(await progressOf(loan.id)).toEqual({
+      bank: "received",
+      qris: "waiting",
+    });
+    expect((await deliver(loan, "qris", QRIS_SESSION)).status).toBe(200);
+    expect(await sessionRow(QRIS_SESSION)).toMatchObject({
+      status: "success",
+      failureReason: null,
+    });
+    expect(await statusOf(loan.id)).toBe("offered");
+    // Nothing of the statements stays behind.
+    const rows = await t.db.select().from(reclaimSessions);
+    expect(rows.map((row) => row.proofEnc)).toEqual([null, null]);
+  });
+
+  it("takes the two sources in either order", async () => {
+    const loan = await startedLoan();
+    await startedQris(loan.id);
+    await deliver(loan, "qris", QRIS_SESSION);
+    await deliver(loan, "bank", SESSION_ID);
+    expect(await statusOf(loan.id)).toBe("offered");
+  });
+
+  it("refuses a bank session that answers with QRIS data only", async () => {
+    const loan = await startedLoan();
+    await deliver(loan, "qris", SESSION_ID);
     expect(await sessionRow()).toMatchObject({
       status: "invalid",
-      failureReason: "INCOMPLETE_QRIS_EVIDENCE",
+      failureReason: "UNKNOWN_PROVIDER",
     });
-    const [after] = await t.db
-      .select()
-      .from(directLoans)
-      .where(eq(directLoans.id, loan.id));
-    expect(after?.status).toBe("verifying");
   });
 });

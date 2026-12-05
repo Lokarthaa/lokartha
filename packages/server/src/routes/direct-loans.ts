@@ -47,7 +47,10 @@ import {
   walletClaimable,
 } from "../services/direct-loans";
 import { reclaimVerifier } from "../services/proof-intake";
-import { recordReclaimSession } from "../services/reclaim-sessions";
+import {
+  directSourceProgress,
+  recordReclaimSession,
+} from "../services/reclaim-sessions";
 import { proveSourceLink } from "../services/source-link";
 
 const { minPrincipal, maxPrincipal, minTenorDays, maxTenorDays } =
@@ -81,7 +84,11 @@ const Proof = z.strictObject({
   /** The borrower agreed to have this data read (UU PDP). */
   dataConsent: z.boolean().optional(),
 });
-const DataConsent = z.strictObject({ dataConsent: z.boolean().optional() });
+const ReclaimStart = z.strictObject({
+  dataConsent: z.boolean().optional(),
+  /** Which source to prove; a request needs both. */
+  kind: z.enum(["bank", "qris"]).default("bank"),
+});
 const SourceLink = z.strictObject({
   /** The link to the bank statement. */
   link: z.string().min(1).max(2048),
@@ -310,7 +317,13 @@ export const directLoanRoutes = ({
           );
         },
       )
-      /** Starts a zkTLS check of the borrower's bank account; the proof arrives at the webhook. */
+      /** Which of the two sources of a request have arrived through Reclaim. */
+      .get("/direct-loans/:id/reclaim", async (c) => {
+        const id = loanId(c.req.param("id"));
+        await directBinding(c.var.db, { loanId: id, userId: c.var.user.id });
+        return c.json(await directSourceProgress(c.var.db, id));
+      })
+      /** Starts a zkTLS check of one source of the borrower's income; the proof arrives at the webhook. */
       .post("/direct-loans/:id/reclaim", limitBody(), limiter, async (c) => {
         const id = loanId(c.req.param("id"));
         const binding = await directBinding(c.var.db, {
@@ -318,25 +331,26 @@ export const directLoanRoutes = ({
           userId: c.var.user.id,
         });
         const { reclaim } = config.integrations;
-        if (!reclaim?.providers.bank) {
+        const { dataConsent, kind } = await parseBody(c, ReclaimStart);
+        // Both providers, or the request could never be scored.
+        if (!reclaim?.providers.bank || !reclaim.providers.qris) {
           throw new ApiError(409, "PROOF_PROVIDER_DISABLED");
         }
-        const { dataConsent } = await parseBody(c, DataConsent);
         if (!dataConsent) throw new ApiError(409, "CONSENT_REQUIRED");
         await recordDataConsent(c.var.db, {
           loanId: id,
           userId: c.var.user.id,
-          sources: ["bank"],
+          sources: [kind],
         });
         const session = await gateway.start(reclaim, {
-          kind: "bank",
+          kind,
           ...binding,
         });
         await recordReclaimSession(c.var.db, {
           id: session.sessionId,
           purpose: "direct",
           targetId: id,
-          kind: "bank",
+          kind,
         });
         return c.json(session, 201);
       })

@@ -60,11 +60,11 @@ describe("startReclaim", () => {
   it("refuses a source without a provider", async () => {
     await expect(
       startReclaim(RECLAIM_TEST, {
-        kind: "qris",
+        kind: "payroll",
         applicationRef: "a",
         applicantRef: "b",
       }),
-    ).rejects.toThrow("no Reclaim provider for qris");
+    ).rejects.toThrow("no Reclaim provider for payroll");
   });
 });
 
@@ -137,9 +137,12 @@ describe("ReclaimProofVerifier", () => {
   });
 
   it("rejects a source without a provider", async () => {
-    const qris = new ReclaimProofVerifier(RECLAIM_TEST, "qris");
+    const payroll = new ReclaimProofVerifier(RECLAIM_TEST, "payroll");
     expect(
-      await qris.verify(personaOutcome(persona, "qris", binding), expectation),
+      await payroll.verify(
+        personaOutcome(persona, "bank", binding),
+        expectation,
+      ),
     ).toEqual({ ok: false, reason: "UNKNOWN_PROVIDER" });
   });
 
