@@ -80,7 +80,7 @@ export interface ProofVerifier {
   verify(proof: unknown, expect: ProofExpectation): Promise<VerifyResult>;
 }
 
-const reject = (reason: ProofRejectReason): VerifyResult => ({
+export const reject = (reason: ProofRejectReason): VerifyResult => ({
   ok: false,
   reason,
 });
@@ -103,7 +103,7 @@ export interface ParsedClaim {
   month: string | null;
 }
 
-function parseJson(text: string): unknown {
+export function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
@@ -111,7 +111,7 @@ function parseJson(text: string): unknown {
   }
 }
 
-function queryMonth(url: string): string | null | undefined {
+export function queryMonth(url: string): string | null | undefined {
   try {
     const months = new URL(url).searchParams.getAll("month");
     if (months.length > 1) return undefined;
@@ -142,7 +142,7 @@ function kindOf(provider: string): SourceKind | undefined {
   return kinds.find((kind) => PROVIDERS[kind] === provider);
 }
 
-const sameAddress = (a: string, b: string): boolean =>
+export const sameAddress = (a: string, b: string): boolean =>
   a.toLowerCase() === b.toLowerCase();
 
 function sameBinding(expected: string, actual: string): boolean {
@@ -158,7 +158,7 @@ function sameMonth(
   return MONTH.test(expected) && expected === actual;
 }
 
-async function recoverSigner(
+export async function recoverSigner(
   claim: Parameters<typeof serializeClaim>[0],
   signature: Hex,
 ): Promise<Address | undefined> {
@@ -323,6 +323,21 @@ export async function openDevProof<K>(
   };
 }
 
+/** Whether `signer` is one of the witnesses configured as trusted for this kind. */
+export function isTrustedWitness(
+  expect: ProofExpectation,
+  kind: SourceKind,
+  signer: Address,
+): boolean {
+  const configured = expect.trustedWitnesses?.[kind];
+  const trusted = Array.isArray(configured) ? configured : [];
+  return trusted.some((a) => sameAddress(a, signer));
+}
+
+/** Whether a month query may appear on this kind's url: per-month bank and QRIS proofs only. */
+export const allowsMonth = (kind: SourceKind): boolean =>
+  kind === "bank" || kind === "qris";
+
 /** Verifies dev proofs signed by demo-source witness keys. Pure: no I/O, never throws. */
 export class DevProofVerifier implements ProofVerifier {
   async verify(
@@ -331,9 +346,7 @@ export class DevProofVerifier implements ProofVerifier {
   ): Promise<VerifyResult> {
     const opened = await openDevProof(proof, kindOf);
     if (!opened.ok) return opened;
-    const configured = expect.trustedWitnesses?.[opened.kind];
-    const trusted = Array.isArray(configured) ? configured : [];
-    if (!trusted.some((a) => sameAddress(a, opened.witness))) {
+    if (!isTrustedWitness(expect, opened.kind, opened.witness)) {
       return reject("UNTRUSTED_WITNESS");
     }
     return checkBoundClaim(opened, expect);
