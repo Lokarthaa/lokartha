@@ -395,6 +395,8 @@ export interface SeniorPoolView {
 
 export interface LendingParams {
   demoTools: boolean;
+  /** Income is proved with the sample bank and QRIS sources (no real provider yet). */
+  demoIncome: boolean;
   idrPerUsdc: number;
   seniorRateBps: number;
   qrisInstallmentBps: number;

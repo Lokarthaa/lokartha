@@ -285,4 +285,37 @@ describe("the next thing to do is on screen", () => {
     expect(text).toMatch(/sekali bayar|sekaligus/i);
     expect(text).not.toMatch(/minggu/i);
   });
+
+  it("tells a wallet lender the invoice's right is in their wallet", () => {
+    const text = textOf("home-invoice-wallet", lenderFixtures);
+    expect(text).toContain("Hak tagih atas faktur ini ada di wallet kamu");
+    expect(text).toContain(
+      "Bukti kepemilikan hakmu atas faktur ini. Siapa yang memegangnya menerima pembayarannya.",
+    );
+    expect(text).toMatch(/Bisa diambil: Rp\s?20\.250\.000/);
+    expect(text).toContain("Ambil ke wallet");
+    expect(text).toContain("#000042");
+    const html = renderToStaticMarkup(
+      lenderFixtures.find((row) => row.name === "home-invoice-wallet")
+        ?.element ?? null,
+    );
+    expect(html).toContain(
+      `https://sepolia.basescan.org/token/0x${"9b".repeat(20)}?a=1000042`,
+    );
+    // A saldo lender on an invoice sees none of it.
+    expect(textOf("home-invoice", lenderFixtures)).not.toMatch(
+      /Hak tagih|Bukti #/,
+    );
+  });
+
+  it("lets a wallet lender fund from the wallet and take money back to it", () => {
+    const text = textOf("home-wallet", lenderFixtures);
+    expect(text).toMatch(/Isi wallet-mu/);
+    expect(text).toContain("Kamu danai langsung dari wallet");
+    expect(text).toMatch(/Bisa diambil: Rp\s?400\.000/);
+    expect(text).toMatch(/Bisa diambil: Rp\s?1\.000\.000/);
+    expect(text).toContain("Ambil ke wallet");
+    expect(text).toMatch(/Ambil kembali .* ke wallet-mu/);
+    expect(text).not.toMatch(/sudah kembali ke saldo/);
+  });
 });

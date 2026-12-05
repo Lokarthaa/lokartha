@@ -6,14 +6,14 @@ import { Layar } from "@/components/d/layar";
 import { NumberTicker } from "@/components/hantui/number-ticker";
 import type { LendingParams } from "@/lib/api";
 import { Loading } from "../loading";
-import { SignIn } from "./sign-in";
+import { Gerbang } from "./pilih-peran";
+import { SaldoWallet, useWalletSendiri } from "./saldo-wallet";
 import { useOverview } from "./use-overview";
 import { WalletPanel } from "./wallet-panel";
 
 /** The lender's saldo: top up, withdraw, and what moved (design Pendana-Saldo). */
 export function SaldoPendana() {
-  const { ready, authenticated } = usePrivy();
-  if (ready && !authenticated) return <SignIn side="lender" />;
+  const { ready } = usePrivy();
   if (!ready) {
     return (
       <Layar peran="pendana" judul="Saldo">
@@ -21,11 +21,23 @@ export function SaldoPendana() {
       </Layar>
     );
   }
-  return <Saldo />;
+  return (
+    <Gerbang peran="lender">
+      <Saldo />
+    </Gerbang>
+  );
 }
 
 function Saldo() {
-  const { wallet, error, busy, run, call } = useOverview();
+  const { linkWallet } = usePrivy();
+  const { wallet, error, busy, run, call, reload } = useOverview();
+  const walletSendiri = useWalletSendiri();
+  const [terhubung, setTerhubung] = useState<string | null>(null);
+  useEffect(() => {
+    call<{ walletAddress: string | null }>("/me")
+      .then((me) => setTerhubung(me.walletAddress))
+      .catch(() => {});
+  }, [call]);
   const [demoTools, setDemoTools] = useState(false);
   useEffect(() => {
     call<LendingParams>("/lending/params")
@@ -58,14 +70,43 @@ function Saldo() {
           {error}
         </p>
       ) : null}
-      {wallet ? (
-        <WalletPanel
-          wallet={wallet}
-          busy={busy}
-          run={run}
-          demoTools={demoTools}
-          kepala={false}
+      {wallet && walletSendiri ? (
+        <SaldoWallet
+          wallet={walletSendiri}
+          saldo={wallet.balance}
+          boundAddress={terhubung}
+          transfers={wallet.transfers}
+          onDone={() => {
+            reload();
+            call<{ walletAddress: string | null }>("/me")
+              .then((me) => setTerhubung(me.walletAddress))
+              .catch(() => {});
+          }}
         />
+      ) : wallet ? (
+        <>
+          <div className="kartu p">
+            <p className="b">Punya wallet sendiri?</p>
+            <p className="bantu">
+              Sambungkan, lalu saldo IDRX di wallet-mu terbaca di sini dan kamu
+              bisa setor atau tarik langsung, tanpa halaman bayar.
+            </p>
+            <button
+              type="button"
+              className="button btn btn-lebar"
+              onClick={() => linkWallet()}
+            >
+              Sambungkan wallet
+            </button>
+          </div>
+          <WalletPanel
+            wallet={wallet}
+            busy={busy}
+            run={run}
+            demoTools={demoTools}
+            kepala={false}
+          />
+        </>
       ) : error ? null : (
         <Loading label="Memuat saldo…" />
       )}

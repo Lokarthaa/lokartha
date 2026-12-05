@@ -50,6 +50,8 @@ export const testConfig: ApiConfig = {
   },
   allowUnsafeDbLogin: false,
   demoTools: true,
+  demoIncome: true,
+  directOnchain: false,
   integrations: NO_INTEGRATIONS,
   // Inert: route tests that touch the chain override this with `testChain()`.
   chain: {
@@ -123,7 +125,7 @@ export async function testApp(
   overrides: Partial<ApiConfig> = {},
   nowMs: number = TEST_NOW_MS,
   icsDb?: Db,
-  deps: Partial<Pick<AppDeps, "usdc">> = {},
+  deps: Partial<Pick<AppDeps, "usdc" | "idrx" | "directBook">> = {},
 ): Promise<TestApp> {
   const t: TestDb = await testDb();
   const clock = fixedClock(nowMs);

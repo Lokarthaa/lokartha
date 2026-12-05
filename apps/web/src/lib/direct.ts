@@ -50,6 +50,13 @@ export interface DirectLoan {
   /** What lenders have put in, and what the caller put in themselves. */
   funded: number;
   myShare: number;
+  /**
+   * The part of `myShare` put into the public loan book straight from the
+   * lender's own wallet (stage 2). Its returns stay there until taken.
+   */
+  myWalletShare?: number;
+  /** What the lender's wallet already took out of the book. */
+  walletTaken?: number;
   /** What the caller has been paid back so far. */
   received: number;
   grade: "A" | "B" | "C" | "D" | null;
@@ -73,6 +80,17 @@ export interface DirectLoan {
     | "UNFILLED"
     | null;
   daysLate: number;
+  /**
+   * The loan's public record on DirectLoanBook, when it is mirrored there
+   * (DIRECT_ONCHAIN). Null otherwise. Never shown on borrower pages.
+   */
+  chain?: {
+    status: string;
+    loanId: string | null;
+    bookAddress: string | null;
+    /** An invoice's share token contract (stage 3); absent or null for level 1. */
+    tokenAddress?: string | null;
+  } | null;
   createdAt: string;
   installments: Array<{
     seq: number;
@@ -376,4 +394,61 @@ export function journeySteps(
     label,
     state: index < at ? "done" : index === at ? "now" : "next",
   }));
+}
+
+/** Statuses in which the loan exists on the public record. */
+const RECORDED = ["open", "active", "repaid", "defaulted", "cancelled"];
+
+/** The Base Sepolia explorer page of the book a loan is recorded in, if any. */
+export function publicRecordUrl(
+  loan: Pick<DirectLoan, "chain">,
+): string | null {
+  const chain = loan.chain;
+  if (!chain?.bookAddress || !RECORDED.includes(chain.status)) return null;
+  if (!/^0x[0-9a-fA-F]{40}$/.test(chain.bookAddress)) return null;
+  return `https://sepolia.basescan.org/address/${chain.bookAddress}`;
+}
+
+/** What a wallet lender can take out of the book now (GET /direct-loans/:id/claimable). */
+export interface WalletClaimable {
+  units: string;
+  rupiah: number;
+  refundable: { units: string; rupiah: number };
+  /**
+   * An invoice (stage 3): the share tokens the wallet holds now, read from the
+   * chain. Each is claimed or refunded on its own. Empty for level 1.
+   */
+  tokens?: Array<{
+    tokenId: string;
+    claimable: { units: string; rupiah: number };
+    refundable: { units: string; rupiah: number };
+  }>;
+}
+
+/** The explorer page of one invoice share token the lender holds. */
+export function tokenRecordUrl(
+  loan: Pick<DirectLoan, "chain">,
+  tokenId: string,
+): string | null {
+  const sft = loan.chain?.tokenAddress;
+  if (!sft || !/^0x[0-9a-fA-F]{40}$/.test(sft) || !/^\d+$/.test(tokenId)) {
+    return null;
+  }
+  return `https://sepolia.basescan.org/token/${sft}?a=${tokenId}`;
+}
+
+/** The last six digits of a share token's number, as the card shows it. */
+export const tokenShort = (tokenId: string): string => tokenId.slice(-6);
+
+/** Whether funding this loan goes straight from the lender's wallet into the book. */
+export function fundsFromWallet(
+  loan: Pick<DirectLoan, "chain">,
+  hasOwnWallet: boolean,
+): boolean {
+  return (
+    hasOwnWallet &&
+    loan.chain?.status === "open" &&
+    !!loan.chain.loanId &&
+    !!loan.chain.bookAddress
+  );
 }

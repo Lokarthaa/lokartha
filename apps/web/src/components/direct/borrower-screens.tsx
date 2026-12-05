@@ -1052,13 +1052,28 @@ export function ApplyForm({
           </div>
         </div>
         {quote ? (
-          <div className="gelap-kartu" aria-live="polite">
+          <div className="gelap-kartu perkiraan" aria-live="polite">
             <p className="k pudar">Perkiraan cicilan tiap minggu</p>
-            <p className="n besar">{formatRupiah(quote.weekly)}</p>
-            <p className="k pudar">
-              Total {formatRupiah(quote.total)} · biaya{" "}
-              {formatRupiah(quote.cost)}. Dihitung dengan biaya tertinggi;
-              angkamu bisa lebih kecil.
+            <p className="n perkiraan-angka">
+              {formatRupiah(quote.weekly)}
+              <span className="perkiraan-per">/minggu</span>
+            </p>
+            <dl className="perkiraan-rinci">
+              <div>
+                <dt>Lama</dt>
+                <dd>{weeks} minggu</dd>
+              </div>
+              <div>
+                <dt>Biaya</dt>
+                <dd>{formatRupiah(quote.cost)}</dd>
+              </div>
+              <div>
+                <dt>Total dibayar</dt>
+                <dd>{formatRupiah(quote.total)}</dd>
+              </div>
+            </dl>
+            <p className="kk pudar perkiraan-catatan">
+              Dihitung dengan biaya tertinggi; angkamu bisa lebih kecil.
             </p>
           </div>
         ) : null}

@@ -22,6 +22,7 @@ export const SHOP: PersonaId = "warung_qris_lancar";
 export const DIRECT_OVERRIDES = {
   devWitnesses: DEV_WITNESSES,
   demoTools: true,
+  demoIncome: true,
   integrations: {
     publicAppUrl: "https://lokartha.test",
     didit: {

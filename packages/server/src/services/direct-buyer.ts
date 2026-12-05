@@ -12,6 +12,7 @@ import type { Db } from "../db/client";
 import { directInvoices, directLoans, walletTransfers } from "../db/schema";
 import { ApiError, NotFound } from "../errors";
 import { audit } from "./audit";
+import { directChainOf, mirrorOpened } from "./direct-chain";
 import { INVOICE_CLOSES_DAYS, loanOwed, settleTopup } from "./direct-loans";
 import { refreshPendingTransfers, simulateTopup, startTopup } from "./wallet";
 
@@ -167,7 +168,7 @@ export async function answerInvoice(
       .update(directInvoices)
       .set({ buyerUserId: input.userId })
       .where(eq(directInvoices.loanId, loan.id));
-    await tx
+    const [listed] = await tx
       .update(directLoans)
       .set(
         input.agree
@@ -178,7 +179,18 @@ export async function answerInvoice(
               closedAt: new Date(deps.nowMs),
             },
       )
-      .where(eq(directLoans.id, loan.id));
+      .where(eq(directLoans.id, loan.id))
+      .returning();
+    // Listed: put it on InvoiceBook too (stage 3). It never fails the answer.
+    if (input.agree && listed) {
+      await mirrorOpened(
+        tx,
+        directChainOf(deps.config),
+        listed,
+        deps.nowMs,
+        invoice,
+      );
+    }
     await audit(tx, {
       actorUserId: input.userId,
       action: input.agree

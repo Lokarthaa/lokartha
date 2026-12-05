@@ -1770,3 +1770,28 @@ html[data-gerak="kurang"] .pesawat,
 html[data-gerak="kurang"] .berbutir::before {
   display: none;
 }
+
+/* Theme switch: the new colors grow from the click (see tema.tsx). */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+::view-transition-old(root) {
+  z-index: 1;
+}
+::view-transition-new(root) {
+  z-index: 2;
+}
+/* Where View Transitions are missing: a short cross-fade of colors. */
+html.tema-pindah *,
+html.tema-pindah *::before,
+html.tema-pindah *::after {
+  transition:
+    background-color 0.5s ease,
+    color 0.5s ease,
+    border-color 0.5s ease,
+    fill 0.5s ease,
+    stroke 0.5s ease,
+    box-shadow 0.5s ease !important;
+}

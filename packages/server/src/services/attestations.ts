@@ -16,11 +16,14 @@ export type AttestedKind = (typeof ATTESTED_KINDS)[number];
 /** How long the signed attestation may wait to be sent. */
 export const ATTESTATION_TTL_S = 3_600;
 /** `verifierKind` 0: the dev witness. */
-const VERIFIER_KIND_DEV = 0;
+export const VERIFIER_KIND_DEV = 0;
 
 /** The EIP-712 domain name and version of the registry, as the contract defines them. */
-const DOMAIN = { name: "Lokartha Attestation Registry", version: "1" } as const;
-const ATTESTATION_TYPES = {
+export const ATTESTATION_DOMAIN = {
+  name: "Lokartha Attestation Registry",
+  version: "1",
+} as const;
+export const ATTESTATION_TYPES = {
   Attestation: [
     { name: "applicationRef", type: "bytes32" },
     { name: "commitment", type: "bytes32" },
@@ -135,7 +138,7 @@ export async function enqueueAttestation(
     chain.keys.attestor,
   ).signTypedData({
     domain: {
-      ...DOMAIN,
+      ...ATTESTATION_DOMAIN,
       chainId: chain.chainId,
       verifyingContract: registry,
     },

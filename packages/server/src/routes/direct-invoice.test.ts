@@ -167,7 +167,11 @@ describe("asking to finance an invoice", () => {
   });
 
   it("is closed while there is no way to check an invoice for real", async () => {
-    const own = await testApp({ ...DIRECT_OVERRIDES, demoTools: false });
+    const own = await testApp({
+      ...DIRECT_OVERRIDES,
+      demoTools: false,
+      demoIncome: false,
+    });
     const response = await own.call(OWNER, "POST", "/direct-loans", {
       product: "invoice",
       businessName: "Kafe",

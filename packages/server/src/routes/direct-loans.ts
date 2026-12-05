@@ -17,6 +17,7 @@ import {
   startReclaim,
 } from "../integrations/reclaim";
 import { Router } from "../router";
+import { requireRole } from "../services/account-role";
 import {
   answerInvoice,
   buyerInvoice,
@@ -24,6 +25,10 @@ import {
   payInvoice,
   simulateInvoicePayment,
 } from "../services/direct-buyer";
+import {
+  type DirectBookGateway,
+  directChainOf,
+} from "../services/direct-chain";
 import {
   directIdentity,
   startDirectIdentity,
@@ -36,11 +41,15 @@ import {
   directMetrics,
   directOverview,
   fundDirectLoan,
+  fundDirectLoanFromWallet,
   payDirectLoan,
   proveDirectIncome,
   recordDataConsent,
+  recordWalletTake,
   requestDirectLoan,
+  reserveWalletFunding,
   startRepayment,
+  walletClaimable,
 } from "../services/direct-loans";
 
 const { minPrincipal, maxPrincipal, minTenorDays, maxTenorDays } =
@@ -95,6 +104,16 @@ const Contribution = z.strictObject({
   amount: z.number().int().positive(),
   riskAccepted: z.boolean().optional(),
 });
+
+const TxHash = z
+  .string()
+  .regex(/^0x[0-9a-fA-F]{64}$/) as unknown as z.ZodType<`0x${string}`>;
+const WalletFunding = z.strictObject({
+  txHash: TxHash,
+  riskAccepted: z.boolean().optional(),
+});
+const WalletTake = z.strictObject({ txHash: TxHash });
+const Reservation = z.strictObject({ amount: z.number().int().positive() });
 
 /** A dev proof is small; a Reclaim callback carries attestations. */
 const PROOF_BODY_LIMIT = 256 * 1024;
@@ -153,9 +172,12 @@ const loanId = (raw: string): string => {
 export const directLoanRoutes = ({
   clock,
   config,
+  book,
 }: {
   clock: Clock;
   config: ApiConfig;
+  /** DirectLoanBook reads and receipts, for wallet lenders (stage 2). */
+  book: DirectBookGateway;
 }): Router => {
   const limiter = rateLimit({
     key: (c) => c.var.user.id,
@@ -164,6 +186,8 @@ export const directLoanRoutes = ({
     clock,
   });
   const buyerDeps = (db: Db) => ({ db, config, nowMs: clock.nowMs() });
+  // DIRECT_ONCHAIN: the mirror on DirectLoanBook; undefined when off.
+  const chain = directChainOf(config);
 
   return (
     new Router()
@@ -195,9 +219,9 @@ export const directLoanRoutes = ({
         });
         return c.json({ status: "verified" }, 201);
       })
-      /** Demo-only: a signed sample bank proof, so the flow can be tried without a provider. */
+      /** Sample sources only: a signed sample bank proof, so the flow can be tried without a provider. */
       .get("/direct-loans/:id/demo/binding", async (c) => {
-        if (!config.demoTools) throw new NotFound();
+        if (!config.demoIncome) throw new NotFound();
         return c.json(
           await directBinding(c.var.db, {
             loanId: loanId(c.req.param("id")),
@@ -211,7 +235,7 @@ export const directLoanRoutes = ({
         limitBody(PROOF_BODY_LIMIT * 4),
         limiter,
         async (c) => {
-          if (!config.demoTools) throw new NotFound();
+          if (!config.demoIncome) throw new NotFound();
           const id = loanId(c.req.param("id"));
           const { proof, creditProof, invoiceProof, qrisProof, dataConsent } =
             await parseBody(c, Proof);
@@ -251,8 +275,13 @@ export const directLoanRoutes = ({
       )
       .post("/direct-loans", limitBody(), limiter, async (c) => {
         const body = await parseBody(c, NewLoan);
-        // Only demo mode can check an invoice so far.
-        if (body.product === "invoice" && !config.demoTools) {
+        await requireRole(c.var.db, {
+          userId: c.var.user.id,
+          role: "borrower",
+          nowMs: clock.nowMs(),
+        });
+        // Only the sample sources can check an invoice so far.
+        if (body.product === "invoice" && !config.demoIncome) {
           throw new ApiError(409, "PROOF_PROVIDER_DISABLED");
         }
         const loan = await requestDirectLoan(c.var.db, {
@@ -295,6 +324,11 @@ export const directLoanRoutes = ({
       .post("/direct-loans/:id/fund", limitBody(), limiter, async (c) => {
         const id = loanId(c.req.param("id"));
         const { amount, riskAccepted } = await parseBody(c, Contribution);
+        await requireRole(c.var.db, {
+          userId: c.var.user.id,
+          role: "lender",
+          nowMs: clock.nowMs(),
+        });
         return c.json(
           await fundDirectLoan(c.var.db, {
             loanId: id,
@@ -302,9 +336,102 @@ export const directLoanRoutes = ({
             amount,
             riskAccepted: riskAccepted === true,
             nowMs: clock.nowMs(),
+            chain,
           }),
         );
       })
+      // Stage 2: hold room for the wallet before it sends `fund`.
+      .post(
+        "/direct-loans/:id/fund-wallet/reserve",
+        limitBody(),
+        limiter,
+        async (c) => {
+          const id = loanId(c.req.param("id"));
+          const { amount } = await parseBody(c, Reservation);
+          await requireRole(c.var.db, {
+            userId: c.var.user.id,
+            role: "lender",
+            nowMs: clock.nowMs(),
+          });
+          return c.json(
+            await reserveWalletFunding(c.var.db, {
+              loanId: id,
+              userId: c.var.user.id,
+              amount,
+              nowMs: clock.nowMs(),
+            }),
+            201,
+          );
+        },
+      )
+      // Stage 2: a share the lender's own wallet put into DirectLoanBook.
+      .post(
+        "/direct-loans/:id/fund-wallet",
+        limitBody(),
+        limiter,
+        async (c) => {
+          const id = loanId(c.req.param("id"));
+          const { txHash, riskAccepted } = await parseBody(c, WalletFunding);
+          await requireRole(c.var.db, {
+            userId: c.var.user.id,
+            role: "lender",
+            nowMs: clock.nowMs(),
+          });
+          return c.json(
+            await fundDirectLoanFromWallet(c.var.db, book, {
+              loanId: id,
+              userId: c.var.user.id,
+              txHash,
+              riskAccepted: riskAccepted === true,
+              nowMs: clock.nowMs(),
+            }),
+          );
+        },
+      )
+      .post(
+        "/direct-loans/:id/claim-wallet",
+        limitBody(),
+        limiter,
+        async (c) => {
+          const id = loanId(c.req.param("id"));
+          const { txHash } = await parseBody(c, WalletTake);
+          return c.json(
+            await recordWalletTake(c.var.db, book, {
+              loanId: id,
+              userId: c.var.user.id,
+              txHash,
+              kind: "claimed",
+              nowMs: clock.nowMs(),
+            }),
+          );
+        },
+      )
+      .post(
+        "/direct-loans/:id/refund-wallet",
+        limitBody(),
+        limiter,
+        async (c) => {
+          const id = loanId(c.req.param("id"));
+          const { txHash } = await parseBody(c, WalletTake);
+          return c.json(
+            await recordWalletTake(c.var.db, book, {
+              loanId: id,
+              userId: c.var.user.id,
+              txHash,
+              kind: "refunded",
+              nowMs: clock.nowMs(),
+            }),
+          );
+        },
+      )
+      .get("/direct-loans/:id/claimable", limiter, async (c) =>
+        c.json(
+          await walletClaimable(c.var.db, book, {
+            loanId: loanId(c.req.param("id")),
+            userId: c.var.user.id,
+          }),
+        ),
+      )
       .get("/direct-loans/:id/buyer-link", async (c) =>
         c.json(
           await buyerLink(buyerDeps(c.var.db), {
@@ -370,6 +497,7 @@ export const directLoanRoutes = ({
             loanId: id,
             userId: c.var.user.id,
             nowMs: clock.nowMs(),
+            chain,
           }),
         );
       })
@@ -406,6 +534,7 @@ export const directLoanRoutes = ({
             loanId: loanId(c.req.param("id")),
             userId: c.var.user.id,
             nowMs: clock.nowMs(),
+            chain,
           }),
         ),
       )
@@ -418,6 +547,7 @@ export const directLoanRoutes = ({
             userId: c.var.user.id,
             amount,
             nowMs: clock.nowMs(),
+            chain,
           }),
         );
       })

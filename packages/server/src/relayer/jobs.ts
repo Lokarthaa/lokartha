@@ -1,5 +1,7 @@
 import {
   attestationRegistryAbi,
+  directLoanBookAbi,
+  invoiceBookAbi,
   koperasiPoolAbi,
   koperasiPoolFactoryAbi,
   mockIdrxAbi,
@@ -25,7 +27,15 @@ import { relayerJobs } from "../db/schema";
 export type JobRow = typeof relayerJobs.$inferSelect;
 
 /** What a job does. Later tasks extend the list with their own kinds. */
-export const JOB_KINDS = ["record", "submit"] as const;
+export const JOB_KINDS = [
+  "record",
+  "submit",
+  // The level 1 mirror on DirectLoanBook (services/direct-chain.ts).
+  "directRecord",
+  "directCreate",
+  "directCancel",
+  "directStep",
+] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 
 /**
@@ -38,6 +48,8 @@ export const ABI_REFS = {
   factory: koperasiPoolFactoryAbi,
   attestationRegistry: attestationRegistryAbi,
   mockIdrx: mockIdrxAbi,
+  directLoanBook: directLoanBookAbi,
+  invoiceBook: invoiceBookAbi,
 } as const satisfies Record<string, Abi>;
 export type AbiRef = keyof typeof ABI_REFS;
 

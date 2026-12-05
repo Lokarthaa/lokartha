@@ -2594,3 +2594,414 @@
     font-size: 14px;
   }
 }
+
+/* ==================================================================
+   The hero fits one screen: a rounded sky with a margin around it, the
+   phone scaled into whatever room is left, and a living garden below.
+   ================================================================== */
+.lp-langit {
+  margin: 10px 10px 0;
+  border-radius: 30px;
+  min-height: 0;
+  height: clamp(540px, calc(100svh - 20px), 1000px);
+  display: flex;
+  flex-direction: column;
+}
+.lp-kepala,
+.lp-hero {
+  flex: none;
+}
+.lp-hero {
+  padding-top: clamp(10px, 3svh, 40px) !important;
+  gap: clamp(10px, 2svh, 18px);
+}
+.lp-hero h1 {
+  font-size: min(42px, 5.2svh);
+}
+.lp-lead {
+  font-size: min(16.5px, 2.1svh);
+}
+.lp-tombol {
+  gap: clamp(8px, 1.4svh, 14px);
+}
+.lp-tombol .btn {
+  min-height: min(56px, 6.4svh);
+}
+.lp-hero > * {
+  animation: naikMasuk 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.lp-hero > :nth-child(2) {
+  animation-delay: 0.08s;
+}
+.lp-hero > :nth-child(3) {
+  animation-delay: 0.16s;
+}
+.lp-hero > :nth-child(4) {
+  animation-delay: 0.24s;
+}
+
+/* the phone gets the room that is left */
+.lp-panggung {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
+  margin-top: clamp(6px, 2svh, 30px);
+  perspective: none;
+}
+.lp-panggung-isi {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 390px;
+  height: 400px;
+  transform: translateX(-50%) scale(var(--skala, 1));
+  transform-origin: 50% 100%;
+  perspective: 1400px;
+  animation: hpNaik 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) 0.25s both;
+}
+@keyframes hpNaik {
+  from {
+    opacity: 0;
+    translate: 0 60px;
+  }
+  to {
+    opacity: 1;
+    translate: none;
+  }
+}
+
+/* clouds and planes drift with the pointer, nearer ones more */
+.lp-langit .awan {
+  translate: calc(var(--gx, 0) * -12px) calc(var(--gy, 0) * -6px);
+}
+.lp-langit .awan.pelan {
+  translate: calc(var(--gx, 0) * -6px) calc(var(--gy, 0) * -3px);
+}
+.lp-langit .pesawat {
+  translate: calc(var(--gx, 0) * 18px) calc(var(--gy, 0) * 10px);
+}
+.lp-warung {
+  z-index: 3 !important;
+  translate: calc(var(--gx, 0) * -16px) 0;
+}
+
+/* ------------------------------------------------------------ garden */
+.lp-langit {
+  --tm-jauh-0: #9dbcf2;
+  --tm-pohon-0: #b6dc8c;
+  --tm-pohon-1: #6fa548;
+  --tm-pohon-2: #5e9a3b;
+  --tm-batang: #8a6a4a;
+  --tm-jauh-1: #6a97e6;
+  --tm-jauh-2: #3c74d6;
+  --tm-kabut: #e3edfd;
+  --tm-padang-1: #f0c6df;
+  --tm-padang-2: #f9e2ef;
+  --tm-hijau-1: #9ccb72;
+  --tm-hijau-2: #6fa548;
+  --tm-jalan: #c7e3a6;
+  --tm-dekat: #6fa548;
+  --tm-sinar: rgba(255, 244, 205, 0.55);
+  --tm-bayang: rgba(24, 60, 30, 0.22);
+}
+[data-tema="gelap"] .lp-langit {
+  --tm-jauh-0: #34508c;
+  --tm-pohon-0: #3f7050;
+  --tm-pohon-1: #24492f;
+  --tm-pohon-2: #1c3c26;
+  --tm-batang: #3a2e2a;
+  --tm-jauh-1: #2b4682;
+  --tm-jauh-2: #1c315f;
+  --tm-kabut: #3c5288;
+  --tm-padang-1: #4a3358;
+  --tm-padang-2: #3a2848;
+  --tm-hijau-1: #2f5a3c;
+  --tm-hijau-2: #21442c;
+  --tm-jalan: #4c7356;
+  --tm-dekat: #1d3f28;
+  --tm-sinar: rgba(160, 190, 255, 0.22);
+  --tm-bayang: rgba(0, 0, 0, 0.35);
+}
+.lp-bukit {
+  display: none;
+}
+.taman {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: clamp(150px, 30%, 330px);
+  pointer-events: none;
+}
+.taman-lapis {
+  position: absolute;
+  left: -48px;
+  right: -48px;
+  bottom: -2px;
+  top: 0;
+  z-index: 1;
+  will-change: transform;
+}
+.taman-lapis svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.taman-jauh {
+  transform: translate3d(
+    calc(var(--gx, 0) * -5px),
+    calc(var(--gulir, 0) * 46px),
+    0
+  );
+}
+.taman-padang {
+  transform: translate3d(
+    calc(var(--gx, 0) * -10px),
+    calc(var(--gulir, 0) * 28px),
+    0
+  );
+}
+.taman-bukit {
+  transform: translate3d(
+    calc(var(--gx, 0) * -16px),
+    calc(var(--gulir, 0) * 14px),
+    0
+  );
+}
+.taman-dekat {
+  transform: translate3d(calc(var(--gx, 0) * -22px), 0, 0);
+}
+/* sunlight that follows the pointer, and shade toward the bottom edge */
+.taman-cahaya {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background:
+    radial-gradient(
+      55% 90% at calc(32% + var(--gx, 0) * 14%) 8%,
+      var(--tm-sinar),
+      transparent 70%
+    ),
+    linear-gradient(to top, var(--tm-bayang), transparent 45%);
+}
+.taman-kanvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.taman-kanvas-b {
+  z-index: 2;
+}
+.taman-kanvas-d {
+  z-index: 4;
+}
+
+/* ------------------------------------------------------------ navigation */
+.lp section[id] {
+  scroll-margin-top: 16px;
+}
+.lp .landing-nav a.navl {
+  position: relative;
+}
+.navl-kata {
+  position: relative;
+  z-index: 1;
+}
+.navl-pil {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: 999px;
+  background: var(--gelap);
+}
+
+/* ------------------------------------------------------------ reveal */
+.muncul {
+  transition:
+    opacity 0.75s cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 0.75s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.muncul:not(.tampak) {
+  opacity: 0;
+  transform: translateY(32px);
+}
+.muncul-grup > * {
+  transition:
+    opacity 0.65s cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 0.65s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition-delay: calc(var(--urut, 0) * 90ms);
+}
+.muncul-grup:not(.tampak) > * {
+  opacity: 0;
+  transform: translateY(28px) scale(0.98);
+}
+
+@media (min-width: 1024px) {
+  .lp-langit {
+    margin: 0;
+    border-radius: 36px;
+    height: clamp(560px, calc(100svh - 28px), 1090px);
+  }
+  .lp-hero {
+    padding-top: clamp(12px, 4.4svh, 74px) !important;
+    gap: clamp(10px, 2.2svh, 22px);
+  }
+  .lp-hero h1 {
+    font-size: min(clamp(40px, 6vw, 78px), 7.4svh);
+  }
+  .lp-lead {
+    font-size: min(19px, 2.3svh);
+  }
+  .lp-tombol .btn {
+    min-height: min(56px, 6.6svh);
+  }
+  .lp-panggung {
+    height: auto;
+    margin-top: clamp(6px, 3svh, 44px);
+  }
+  .lp-panggung-isi {
+    width: 900px;
+    height: 540px;
+  }
+  .lp-warung {
+    width: min(250px, 24svh);
+    bottom: 5%;
+  }
+  .lp section[id] {
+    scroll-margin-top: 84px;
+  }
+  .lp .landing-nav a.navl.on {
+    background: transparent;
+  }
+  .lp .landing-nav a.navl {
+    transition: color 0.25s;
+  }
+  .lp-nav.melayang-atas {
+    position: fixed;
+    top: 12px;
+    left: 50%;
+    z-index: 80;
+    translate: -50% 0;
+    animation: navTurun 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+}
+@keyframes navTurun {
+  from {
+    opacity: 0;
+    transform: translateY(-16px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ------------------------------------------------------------ top bar
+   In the hero the bar sits on the sky. Once the hero scrolls away the whole
+   bar floats as a frosted strip above everything on the page (the hero is a
+   stacking context, so the hero itself is lifted to carry it). Sheets and
+   toasts still go over it. */
+.lp-langit {
+  z-index: 70;
+}
+.lp-kepala {
+  min-height: 62px;
+}
+.lp .landing-atas {
+  transition:
+    padding 0.3s,
+    background 0.3s;
+}
+.lp-atas.melayang {
+  position: fixed;
+  z-index: 10;
+  top: max(8px, env(safe-area-inset-top));
+  left: 10px;
+  right: 10px;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 6px 6px 6px 14px;
+  border-radius: 999px;
+  color: var(--tinta);
+  background: color-mix(in srgb, var(--kartu) 80%, transparent);
+  backdrop-filter: blur(18px) saturate(1.6);
+  -webkit-backdrop-filter: blur(18px) saturate(1.6);
+  box-shadow:
+    0 18px 40px -22px rgba(10, 30, 80, 0.55),
+    inset 0 0 0 1px color-mix(in srgb, var(--garis) 70%, transparent);
+  animation: barTurun 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.lp .lp-atas.melayang .logo {
+  color: var(--tinta);
+  font-size: 20px !important;
+  min-height: 40px;
+}
+.lp .lp-atas.melayang .logo-kotak {
+  width: 30px !important;
+  height: 30px !important;
+}
+.lp-atas.melayang .bk {
+  background: var(--krem);
+  color: var(--tinta);
+  box-shadow: none;
+}
+.lp-atas.melayang .landing-masuk {
+  background: var(--aksi);
+  color: var(--aksi-teks);
+}
+@keyframes barTurun {
+  from {
+    opacity: 0;
+    transform: translateY(-18px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* the section pills */
+.lp .landing-nav {
+  gap: 2px;
+}
+.lp .landing-nav a.navl {
+  color: var(--tinta);
+  border-radius: 999px;
+}
+.lp .landing-nav a.navl:hover {
+  background: color-mix(in srgb, var(--tinta) 7%, transparent);
+}
+.lp .landing-nav a.navl:focus-visible {
+  outline: 3px solid var(--link);
+  outline-offset: 2px;
+}
+.lp .landing-nav a.navl.on,
+.lp .landing-nav a.navl.on:hover {
+  background: transparent;
+  color: var(--aksi-teks);
+}
+.navl-pil {
+  background: var(--aksi);
+  box-shadow: 0 6px 16px -8px rgba(10, 30, 80, 0.6);
+}
+.lp-atas.melayang .landing-nav {
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+}
+.landing-masuk[disabled] {
+  opacity: 0.75;
+  cursor: progress;
+}
+
+@media (min-width: 1024px) {
+  .lp-kepala {
+    min-height: 68px;
+  }
+  .lp-atas.melayang {
+    left: 24px;
+    right: 24px;
+    padding: 6px 6px 6px 18px;
+  }
+}

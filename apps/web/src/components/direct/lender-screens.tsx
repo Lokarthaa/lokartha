@@ -10,9 +10,14 @@ import {
   type DirectOverview,
   defaultContribution,
   expectedBack,
+  fundsFromWallet,
   lenderRateBps,
   lendingTotals,
   MIN_CONTRIBUTION,
+  publicRecordUrl,
+  tokenRecordUrl,
+  tokenShort,
+  type WalletClaimable,
 } from "@/lib/direct";
 import { FUNDING_DAYS } from "@/lib/landing";
 import { formatBps, formatDay, formatHari, formatRupiah } from "@/lib/loan";
@@ -187,15 +192,23 @@ function RequestDetail({
   onTopUp,
   verified,
   identity,
+  dariWallet = false,
+  langkah = null,
 }: {
   loan: DirectLoan;
+  /** What can go in: the saldo, or what the wallet holds when `dariWallet`. */
   saldo: number;
   busy: string | null;
   onFund: (id: string, amount: number) => void;
   onTopUp: () => void;
   verified: boolean;
   identity?: ReactNode;
+  /** The share goes straight from the lender's own wallet. */
+  dariWallet?: boolean;
+  /** What the wallet is doing now, while it funds. */
+  langkah?: string | null;
 }) {
+  const asal = dariWallet ? "isi wallet-mu" : "saldomu";
   const [typed, setTyped] = useState<string | null>(null);
   const remaining = Math.max(0, loan.amount - loan.funded);
   const amount =
@@ -211,12 +224,12 @@ function RequestDetail({
   const geser = max > min ? ((amount - min) / (max - min)) * 100 : 100;
   const pesan =
     problem === "short_saldo"
-      ? `Melebihi saldomu (${formatRupiah(saldo)}).`
+      ? `Melebihi ${asal} (${formatRupiah(saldo)}).`
       : problem === "too_much"
         ? `Paling banyak ${formatRupiah(remaining)}, sisa yang perlu didanai.`
         : problem === "too_small"
           ? `Minimal ${formatRupiah(MIN_CONTRIBUTION)}.`
-          : `Mulai ${formatRupiah(MIN_CONTRIBUTION)}, paling banyak ${formatRupiah(remaining)}. Saldomu ${formatRupiah(saldo)}.`;
+          : `Mulai ${formatRupiah(MIN_CONTRIBUTION)}, paling banyak ${formatRupiah(remaining)}. ${dariWallet ? "Isi wallet-mu" : "Saldomu"} ${formatRupiah(saldo)}.`;
 
   const fakta: Array<[string, string]> = loan.invoice
     ? [
@@ -379,6 +392,12 @@ function RequestDetail({
               </div>
             ) : null}
           </div>
+          {dariWallet ? (
+            <p className="kk redup">
+              Uangnya langsung dari wallet-mu: kamu akan diminta menyetujui di
+              wallet, lalu mendanai. Butuh sedikit ETH untuk biaya jaringan.
+            </p>
+          ) : null}
           <FundConfirm
             key={loan.id}
             risiko={false}
@@ -388,6 +407,11 @@ function RequestDetail({
             locked={busy !== null || !valid}
             onConfirm={() => onFund(loan.id, amount)}
           />
+          {langkah && busy === `fund:${loan.id}` ? (
+            <p className="bantu" role="status" aria-live="polite">
+              {langkah}…
+            </p>
+          ) : null}
         </>
       )}
     </>
@@ -436,17 +460,85 @@ function KartuPengajuan({
   );
 }
 
+/**
+ * An invoice funded from the wallet (stage 3): the right to its payment is a
+ * proof the wallet holds, and whoever holds it is paid. Shown to wallet
+ * lenders only; a saldo lender never sees it.
+ */
+export const KATA_HAK_TAGIH = {
+  judul: "Hak tagih atas faktur ini ada di wallet kamu",
+  arti: "Bukti kepemilikan hakmu atas faktur ini. Siapa yang memegangnya menerima pembayarannya.",
+  // The lender jargon check (left as it is) does not allow the word for it.
+  label: (tokenId: string) => `Bukti #${tokenShort(tokenId)}`,
+};
+
+function HakTagihWallet({
+  loan,
+  klaim,
+}: {
+  loan: DirectLoan;
+  klaim?: WalletClaimable | undefined;
+}) {
+  const bukti = klaim?.tokens ?? [];
+  if (bukti.length === 0) return null;
+  return (
+    <div className="hak-tagih">
+      <span className="kk">{KATA_HAK_TAGIH.judul}</span>
+      <span className="kk redup">{KATA_HAK_TAGIH.arti}</span>
+      <span className="bukti">
+        {bukti.map((token) => {
+          const url = tokenRecordUrl(loan, token.tokenId);
+          const label = KATA_HAK_TAGIH.label(token.tokenId);
+          return url ? (
+            <a
+              key={token.tokenId}
+              className="chip catatan-publik"
+              href={url}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {label}
+            </a>
+          ) : (
+            <span key={token.tokenId} className="chip">
+              {label}
+            </span>
+          );
+        })}
+      </span>
+    </div>
+  );
+}
+
 /** One funded loan on the lender's shelf (design Pendana-Rak). */
 function KartuDidanai({
   loan,
   onBuka,
+  klaim,
+  busy = null,
+  langkah = null,
+  onAmbil,
 }: {
   loan: DirectLoan;
   onBuka: () => void;
+  /** What the lender's wallet can take out of the book now, if it funded from there. */
+  klaim?: WalletClaimable | undefined;
+  busy?: string | null;
+  langkah?: string | null;
+  onAmbil?: ((id: string, jenis: "claim" | "refund") => void) | undefined;
 }) {
+  const dariWallet = (loan.myWalletShare ?? 0) > 0;
+  const jenisAmbil: "claim" | "refund" =
+    loan.status === "cancelled" ? "refund" : "claim";
+  const bisaAmbil =
+    jenisAmbil === "refund"
+      ? (klaim?.refundable.rupiah ?? 0)
+      : (klaim?.rupiah ?? 0);
+  const kunciAmbil = `ambil:${loan.id}`;
   const info = keadaan(loan);
   const lunas = loan.installments.filter((row) => row.status === "paid").length;
   const sisa = sisaHari(loan.fundingEndsAt);
+  const catatan = publicRecordUrl(loan);
   return (
     <div className={info.map}>
       <button type="button" className="isi berkas-tombol" onClick={onBuka}>
@@ -463,9 +555,14 @@ function KartuDidanai({
           {loan.status === "open"
             ? `Porsimu ${formatRupiah(loan.myShare)}${sisa !== null ? ` · sisa ${sisa} hari` : ""}`
             : loan.status === "cancelled"
-              ? `Tidak terkumpul dalam ${FUNDING_DAYS} hari. ${formatRupiah(loan.myShare)} sudah kembali ke saldo.`
+              ? dariWallet
+                ? `Tidak terkumpul dalam ${FUNDING_DAYS} hari. Ambil kembali ${formatRupiah(loan.myWalletShare ?? 0)} ke wallet-mu.`
+                : `Tidak terkumpul dalam ${FUNDING_DAYS} hari. ${formatRupiah(loan.myShare)} sudah kembali ke saldo.`
               : `Porsimu ${formatRupiah(loan.myShare)} dari ${formatRupiah(loan.amount)}`}
         </span>
+        {dariWallet ? (
+          <span className="kk redup">Kamu danai langsung dari wallet</span>
+        ) : null}
         {loan.status === "open" ? (
           <span className="prog">
             <i style={{ width: `${persenTerkumpul(loan)}%` }} />
@@ -488,6 +585,39 @@ function KartuDidanai({
           </>
         )}
       </button>
+      {dariWallet && loan.product === "invoice" ? (
+        <HakTagihWallet loan={loan} klaim={klaim} />
+      ) : null}
+      {dariWallet && onAmbil ? (
+        <div className="ambil-wallet">
+          <span className="kk">
+            {bisaAmbil > 0
+              ? `Bisa diambil: ${formatRupiah(bisaAmbil)}`
+              : (loan.walletTaken ?? 0) > 0
+                ? `Sudah diambil ${formatRupiah(loan.walletTaken ?? 0)}`
+                : "Belum ada yang bisa diambil"}
+          </span>
+          <button
+            type="button"
+            className="button btn"
+            disabled={bisaAmbil <= 0 || busy !== null}
+            aria-busy={busy === kunciAmbil}
+            onClick={() => onAmbil(loan.id, jenisAmbil)}
+          >
+            {busy === kunciAmbil ? (langkah ?? "Memproses") : "Ambil ke wallet"}
+          </button>
+        </div>
+      ) : null}
+      {catatan ? (
+        <a
+          className="chip catatan-publik"
+          href={catatan}
+          target="_blank"
+          rel="noreferrer"
+        >
+          Tercatat publik · lihat catatan
+        </a>
+      ) : null}
     </div>
   );
 }
@@ -667,10 +797,31 @@ export function LenderHome({
   identity,
   bagian = "semua",
   nama = null,
+  daya,
+  dayaWallet = null,
+  klaim = {},
+  langkah = null,
+  onAmbil,
+  atas,
   children,
 }: {
+  /**
+   * IDRX in the lender's own wallet, or null without one. A request on the
+   * public book is funded straight from it, so this is all that can go in.
+   */
+  dayaWallet?: number | null;
+  /** What each wallet-funded loan can hand back now, by loan id. */
+  klaim?: Record<string, WalletClaimable>;
+  /** What the wallet is doing now (funding or taking money out). */
+  langkah?: string | null;
+  /** Takes returns or a refund out of the book into the wallet. */
+  onAmbil?: (id: string, jenis: "claim" | "refund") => void;
+  /** Shown right under the saldo card, e.g. the wallet row. */
+  atas?: ReactNode;
   overview: DirectOverview;
   saldo: number;
+  /** What the lender can put in right now: the saldo plus IDRX in their own wallet. */
+  daya?: number;
   busy: string | null;
   onFund: (id: string, amount: number) => void;
   onTopUp: () => void;
@@ -705,6 +856,11 @@ export function LenderHome({
     if (tampil.jenis === "buka" && !dibuka) setTampil({ jenis: "daftar" });
   }, [tampil, dibuka]);
   const tutup = () => setTampil({ jenis: "daftar" });
+  // A request on the public book takes only what the wallet holds.
+  const dayaUntuk = (loan: DirectLoan): number =>
+    fundsFromWallet(loan, dayaWallet !== null)
+      ? (dayaWallet ?? 0)
+      : (daya ?? saldo);
 
   if (
     dibuka &&
@@ -738,7 +894,9 @@ export function LenderHome({
       >
         <RequestDetail
           loan={dibuka}
-          saldo={saldo}
+          saldo={dayaUntuk(dibuka)}
+          dariWallet={fundsFromWallet(dibuka, dayaWallet !== null)}
+          langkah={langkah}
           busy={busy}
           onFund={onFund}
           onTopUp={onTopUp}
@@ -774,8 +932,16 @@ export function LenderHome({
           alt=""
           style={{ width: 260, right: -90, bottom: -90, opacity: 0.35 }}
         />
-        <p className="k rak-saldo-label">Saldo tersedia</p>
-        <p className="n rak-saldo-angka">{formatRupiah(saldo)}</p>
+        <p className="k rak-saldo-label">Total asetmu di Lokartha</p>
+        <p className="n rak-saldo-angka">{formatRupiah(saldo + lent)}</p>
+        <div className="rak-saldo-rinci">
+          <span>
+            Siap dipakai <b>{formatRupiah(saldo)}</b>
+          </span>
+          <span>
+            Sedang didanai <b>{formatRupiah(lent)}</b>
+          </span>
+        </div>
         <div className="rak-saldo-tombol">
           <Link className="btn btn-krem" href="/saldo">
             <Ikon nama="tambah" /> Isi saldo
@@ -829,6 +995,10 @@ export function LenderHome({
             key={loan.id}
             loan={loan}
             onBuka={() => setTampil({ jenis: "buka", id: loan.id })}
+            klaim={klaim[loan.id]}
+            busy={busy}
+            langkah={langkah}
+            onAmbil={onAmbil}
           />
         ))
       )}
@@ -950,6 +1120,7 @@ export function LenderHome({
       >
         <div className="rak-hp">
           {rak}
+          {atas}
           {identity}
           {daftarDidanai}
         </div>
@@ -1102,6 +1273,7 @@ export function LenderHome({
   return (
     <Layar peran="pendana" judul={judul} sub={sub} hias="awan">
       {rak}
+      {atas}
       {identity}
       {pertama ? (
         <>
@@ -1110,7 +1282,9 @@ export function LenderHome({
             <RequestDetail
               key={pertama.id}
               loan={pertama}
-              saldo={saldo}
+              saldo={dayaUntuk(pertama)}
+              dariWallet={fundsFromWallet(pertama, dayaWallet !== null)}
+              langkah={langkah}
               busy={busy}
               onFund={onFund}
               onTopUp={onTopUp}

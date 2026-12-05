@@ -1,11 +1,12 @@
 "use client";
 
+import { motion } from "motion/react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
 import { Ikon, type NamaIkon } from "./ikon";
 import { Logo } from "./logo";
-import { Sakelar, TombolTema, useTema } from "./tema";
+import { TombolTema } from "./tema";
 
 /** Who the screen is for: it picks the menu and the color of the sky. */
 export type Peran = "peminjam" | "pendana" | "umum";
@@ -63,6 +64,30 @@ export function usePeran(peran: Peran | "otomatis"): Peran {
   return dipakai;
 }
 
+/** Spring for the sliding menu marker; none when motion is turned down. */
+function usePegas():
+  | { duration: number }
+  | {
+      type: "spring";
+      stiffness: number;
+      damping: number;
+      duration?: undefined;
+    } {
+  const [tenang, setTenang] = useState(false);
+  useEffect(() => {
+    setTenang(
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+        document.documentElement.dataset.gerak === "kurang",
+    );
+  }, []);
+  return tenang
+    ? { duration: 0 }
+    : ({ type: "spring", stiffness: 480, damping: 38 } as const);
+}
+
+const MotionNav = motion.nav;
+const MotionLink = motion.create(Link);
+
 const aktif = (pathname: string | null, href: string): boolean =>
   !!pathname &&
   (pathname === href ||
@@ -72,8 +97,9 @@ const aktif = (pathname: string | null, href: string): boolean =>
 /**
  * The frame of every app screen, from the design's phone screens:
  * a sky header with the title, the page on a sheet that overlaps it, and a
- * floating menu at the bottom. From 1024px it becomes the desktop dashboard:
- * a sidebar, a sky banner and the content beside it.
+ * floating menu at the bottom that stays on every app screen. From 1024px it
+ * is a plain website: a top bar with the same menu as tabs, then the sky
+ * banner and the cards in a centred column.
  */
 export function Layar({
   peran: peranDiminta = "otomatis",
@@ -90,6 +116,7 @@ export function Layar({
   langkah,
   lebar = false,
   menu: adaMenu = true,
+  penuh,
   children,
 }: {
   peran?: Peran | "otomatis";
@@ -117,47 +144,78 @@ export function Layar({
   menu?: boolean;
   /** Content may use the whole width on a desktop. */
   lebar?: boolean;
+  /**
+   * A full-screen step before the dashboard (choosing a side, getting
+   * verified): no sidebar or menu on a desktop, the choice centred under a
+   * tall sky. On by default for /mulai.
+   */
+  penuh?: boolean;
   children: ReactNode;
 }) {
   const peran = usePeran(peranDiminta);
   const pathname = usePathname();
-  const [tema, gantiTema] = useTema();
   const menu = MENU[peran];
   const sore = senja ?? peran === "pendana";
+  const pegas = usePegas();
+  const layarPenuh = penuh ?? pathname?.startsWith("/mulai") ?? false;
 
   return (
-    <div className="layar" data-peran={peran} data-aksi={aksi ? "" : undefined}>
+    <div
+      className="layar"
+      data-peran={peran}
+      data-aksi={aksi ? "" : undefined}
+      data-penuh={layarPenuh ? "" : undefined}
+      data-menu={adaMenu && !layarPenuh ? "" : undefined}
+    >
       <a className="lompat" href="#isi">
         Lompat ke isi
       </a>
 
-      <aside className="layar-sisi" aria-label="Menu samping">
-        <Logo href={peran === "umum" ? "/" : (menu[0]?.href ?? "/")} />
-        <nav aria-label="Menu utama" className="sisi-nav">
-          {menu.map((tautan) => (
-            <Link
-              key={tautan.href}
-              href={tautan.href}
-              className="sb"
-              aria-current={aktif(pathname, tautan.href) ? "page" : undefined}
-            >
-              <Ikon nama={tautan.ikon} />
-              {tautan.label}
-            </Link>
-          ))}
-        </nav>
-        <div className="kartu p sisi-mode">
-          <p className="k b">Mode</p>
-          <div className="sisi-mode-baris">
-            <span className="k redup">Gelap</span>
-            <Sakelar
-              nyala={tema === "gelap"}
-              onGanti={gantiTema}
-              label="Mode gelap"
-            />
+      {adaMenu && !layarPenuh ? (
+        <header className="layar-bar">
+          <div className="layar-bar-isi">
+            <Logo href={peran === "umum" ? "/" : (menu[0]?.href ?? "/")} />
+            <nav aria-label="Menu utama" className="bar-nav">
+              {menu.map((tautan) => {
+                const on = aktif(pathname, tautan.href);
+                return (
+                  <Link
+                    key={tautan.href}
+                    href={tautan.href}
+                    className={on ? "bar-tab on" : "bar-tab"}
+                    aria-current={on ? "page" : undefined}
+                  >
+                    {on ? (
+                      <motion.span
+                        layoutId="bar-penanda"
+                        className="bar-pil"
+                        transition={pegas}
+                        style={{ borderRadius: 999 }}
+                      />
+                    ) : null}
+                    <Ikon nama={tautan.ikon} />
+                    <span className="bar-kata">{tautan.label}</span>
+                  </Link>
+                );
+              })}
+            </nav>
+            <div className="bar-kanan">
+              {kanan}
+              <TombolTema />
+              {peran === "umum" ? null : (
+                <Link
+                  className="bk"
+                  href="/notifikasi"
+                  aria-label="Pemberitahuan"
+                  aria-current={pathname === "/notifikasi" ? "page" : undefined}
+                >
+                  <Ikon nama="lonceng" />
+                </Link>
+              )}
+            </div>
           </div>
-        </div>
-      </aside>
+        </header>
+      ) : null}
 
       <div className="layar-utama">
         <header
@@ -237,28 +295,56 @@ export function Layar({
         {aksi ? <div className="layar-aksi">{aksi}</div> : null}
       </div>
 
-      {aksi || !adaMenu ? null : (
-        <nav
+      {adaMenu && !layarPenuh ? (
+        <MotionNav
+          layout
+          transition={pegas}
           className={peran === "pendana" ? "nav dana" : "nav"}
           aria-label="Menu"
         >
           {menu.map((tautan) => {
             const on = aktif(pathname, tautan.href);
             return (
-              <Link
+              <MotionLink
+                layout
+                transition={pegas}
                 key={tautan.href}
                 href={tautan.href}
                 className={on ? "on" : undefined}
                 aria-current={on ? "page" : undefined}
                 aria-label={tautan.label}
               >
-                <Ikon nama={tautan.ikon} />
-                <span className="lb">{tautan.label}</span>
-              </Link>
+                {on ? (
+                  <motion.span
+                    layoutId="nav-penanda"
+                    className="nav-pil"
+                    transition={pegas}
+                    style={{ borderRadius: 999 }}
+                  />
+                ) : null}
+                <motion.span
+                  layout="position"
+                  transition={pegas}
+                  className="nav-ikon"
+                >
+                  <Ikon nama={tautan.ikon} />
+                </motion.span>
+                {on ? (
+                  <motion.span
+                    layout="position"
+                    className="lb"
+                    initial={pegas.duration === 0 ? false : { opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    transition={pegas}
+                  >
+                    {tautan.label}
+                  </motion.span>
+                ) : null}
+              </MotionLink>
             );
           })}
-        </nav>
-      )}
+        </MotionNav>
+      ) : null}
     </div>
   );
 }

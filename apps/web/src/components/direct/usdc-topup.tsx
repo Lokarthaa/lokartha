@@ -149,10 +149,17 @@ interface Quote {
   typedData: unknown;
 }
 
-export function UsdcTopup({ onDone }: { onDone: () => void }) {
+export function UsdcTopup({
+  onDone,
+  dari,
+}: {
+  onDone: () => void;
+  /** The wallet to pay from when the lender signed in with one; otherwise the first. */
+  dari?: string;
+}) {
   const call = useApi();
   const { wallets } = useWallets();
-  const [chosen, setChosen] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string | null>(dari ?? null);
   const wallet =
     wallets.find((row) => row.address === chosen) ?? wallets[0] ?? null;
   const from = wallet?.address ?? null;

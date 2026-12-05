@@ -7,7 +7,7 @@ import { Layar } from "@/components/d/layar";
 import type { DirectLoan, DirectOverview } from "@/lib/direct";
 import { formatHari, formatRupiah } from "@/lib/loan";
 import { Loading } from "../loading";
-import { SignIn } from "./sign-in";
+import { Gerbang } from "./pilih-peran";
 import { useOverview } from "./use-overview";
 
 type Jenis = "cicilan" | "dana";
@@ -143,10 +143,11 @@ export function kabarDari(overview: DirectOverview, hariIni: string): Kabar[] {
 
 /** Notifications (design Peminjam-Notifikasi). */
 export function Notifikasi() {
-  const { ready, authenticated } = usePrivy();
-  if (ready && !authenticated) return <SignIn side="borrower" />;
+  const { ready } = usePrivy();
   return ready ? (
-    <DaftarKabar />
+    <Gerbang peran="semua">
+      <DaftarKabar />
+    </Gerbang>
   ) : (
     <Layar judul="Notifikasi" hias="kilau">
       <Loading label="Menyiapkan…" />

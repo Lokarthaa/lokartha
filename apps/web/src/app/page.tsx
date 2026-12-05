@@ -6,6 +6,8 @@ import { CaraKerja } from "@/components/home/cara-kerja";
 import { HeroHp } from "@/components/home/hero-hp";
 import { Hitung } from "@/components/home/hitung";
 import { LandingAtas } from "@/components/home/landing-atas";
+import { Muncul } from "@/components/home/muncul";
+import { Taman } from "@/components/home/taman";
 import {
   AMOUNT,
   DEFAULT_DAYS,
@@ -116,6 +118,7 @@ export default function Home() {
     : 0;
   return (
     <main id="isi" className="landing halaman lp">
+      <Muncul />
       <section id="atas" className="langit lp-langit" aria-labelledby="judul">
         <img className="awan lp-awan-1" src="/d/awan-1.svg" alt="" />
         <img className="awan pelan lp-awan-2" src="/d/awan-2.svg" alt="" />
@@ -126,7 +129,7 @@ export default function Home() {
         <div className="pesawat lp-pesawat-2">
           <img src="/d/pesawat.svg" alt="" />
         </div>
-        <img className="ilus lp-bukit" src="/d/bukit.svg" alt="" />
+        <Taman />
         <img className="ilus lp-warung" src="/d/ilus-warung.svg" alt="" />
 
         <div className="wrap lp-kepala">
@@ -195,8 +198,6 @@ export default function Home() {
             </div>
           </HeroHp>
         ) : null}
-        <img className="awan lp-awan-pink" src="/d/awan-pink.svg" alt="" />
-        <img className="awan pelan lp-awan-bawah" src="/d/awan-1.svg" alt="" />
       </section>
       <p className="kk redup lp-catatan">
         Tampilan di atas contoh. Angka sebenarnya dihitung dari data usahamu.

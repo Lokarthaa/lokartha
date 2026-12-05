@@ -2,7 +2,7 @@
 
 import { useLogin } from "@privy-io/react-auth";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Ikon } from "@/components/d/ikon";
 import { Logo } from "@/components/d/logo";
 import { TombolTema } from "@/components/d/tema";
@@ -55,6 +55,14 @@ export function SignIn({ side }: { side: keyof typeof LOGIN_METHODS }) {
     setPhase("opening");
     login({ loginMethods: [...LOGIN_METHODS[side]] });
   };
+  // Open the Privy window straight away; the screen behind it stays as the fallback.
+  const dibuka = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: open once, on arrival
+  useEffect(() => {
+    if (dibuka.current) return;
+    dibuka.current = true;
+    start();
+  }, []);
   const context = side === "borrower" ? null : CONTEXT[side];
 
   return (

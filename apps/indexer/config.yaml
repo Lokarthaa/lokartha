@@ -54,8 +54,12 @@ contracts:
     events:
       - event: OffRampBurn
       - event: PoolMint
+      - event: Redeemed
+      - event: RedemptionReversed
+      - event: RedemptionSettled
       - event: RegistrySet
       - event: Transfer
+      - event: WalletMint
   - name: AttestationRegistry
     abi_file_path: abis/AttestationRegistry.json
     events:
@@ -68,21 +72,21 @@ chains:
         for: sync
     contracts:
       - name: KoperasiPoolFactory
-        address: "0x0000000000000000000000000000000000000000"
+        address: "0xDc64a140Aa3E981100a9becA4E685f962f0cF6C9"
       - name: KoperasiPool
       - name: PoolGovernance
       - name: MockIDRX
-        address: "0x0000000000000000000000000000000000000000"
+        address: "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512"
       - name: AttestationRegistry
-        address: "0x0000000000000000000000000000000000000000"
+        address: "0x5FbDB2315678afecb367f032d93F642f64180aa3"
   - id: 84532
     start_block: 0
     contracts:
       - name: KoperasiPoolFactory
-        address: "0xbE433dD9ba0b9b56fa0c2139e94FC89708B4C6b5"
+        address: "0x6b33d49CDDcd37EaCA16A96c08E60aD9A642452E"
       - name: KoperasiPool
       - name: PoolGovernance
       - name: MockIDRX
-        address: "0x2E7A126952d27d8F4443D89f4c37769863B00645"
+        address: "0x27df539c1080d0454e6BE951bfbbFbdeE151CBc9"
       - name: AttestationRegistry
-        address: "0x26A1ef05D5AaE3456B9c1364e547B81BE5BA2365"
+        address: "0x4dE89bB8c149d51D09cc4fAE649d6342e47b9465"

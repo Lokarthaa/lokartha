@@ -62,10 +62,14 @@ function loan(patch: Partial<DirectLoan> = {}): DirectLoan {
   };
 }
 
+/** The day `n` days from today, as the API writes dates, so the samples never go stale. */
+const hari = (n: number): string =>
+  new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+
 const schedule = [
   {
     seq: 1,
-    dueDate: "2026-12-04",
+    dueDate: hari(0),
     principal: 1_250_000,
     interest: 11_500,
     paid: 1_261_500,
@@ -73,7 +77,7 @@ const schedule = [
   },
   {
     seq: 2,
-    dueDate: "2026-12-11",
+    dueDate: hari(7),
     principal: 1_250_000,
     interest: 8_600,
     paid: 0,
@@ -81,7 +85,7 @@ const schedule = [
   },
   {
     seq: 3,
-    dueDate: "2026-12-18",
+    dueDate: hari(14),
     principal: 1_250_000,
     interest: 5_800,
     paid: 0,
@@ -89,7 +93,7 @@ const schedule = [
   },
   {
     seq: 4,
-    dueDate: "2026-12-25",
+    dueDate: hari(21),
     principal: 1_250_000,
     interest: 2_900,
     paid: 0,
@@ -688,7 +692,17 @@ export const lenderFixtures: Fixture[] = [
           }),
         ],
         lending: [
-          { ...active, myShare: 3_000_000, received: 1_000_000 },
+          {
+            ...active,
+            myShare: 3_000_000,
+            received: 1_000_000,
+            // Recorded on the public ledger (DIRECT_ONCHAIN): a quiet link.
+            chain: {
+              status: "active",
+              loanId: `0x${"ab".repeat(32)}`,
+              bookAddress: "0x82Db1D8a1d07d5c6fbB0a3A5B4d84a3b1e6A2C10",
+            },
+          },
           loan({
             id: "l3",
             status: "repaid",
@@ -710,6 +724,79 @@ export const lenderFixtures: Fixture[] = [
     primary: 1,
   },
   {
+    // Stage 2: a lender with their own wallet. The open request is on the
+    // public book, so it is funded straight from the wallet; funded loans hand
+    // returns (and a cancelled request's share) back to the wallet.
+    name: "home-wallet",
+    element: createElement(LenderHome, {
+      overview: {
+        borrowing: [],
+        open: [
+          loan({
+            id: "l5",
+            chain: {
+              status: "open",
+              loanId: `0x${"cd".repeat(32)}`,
+              bookAddress: "0x82Db1D8a1d07d5c6fbB0a3A5B4d84a3b1e6A2C10",
+            },
+          }),
+        ],
+        lending: [
+          {
+            ...active,
+            id: "l6",
+            myShare: 2_000_000,
+            myWalletShare: 2_000_000,
+            received: 400_000,
+            walletTaken: 0,
+            chain: {
+              ...{
+                status: "open",
+                loanId: `0x${"cd".repeat(32)}`,
+                bookAddress: "0x82Db1D8a1d07d5c6fbB0a3A5B4d84a3b1e6A2C10",
+              },
+              status: "active",
+            },
+          },
+          loan({
+            id: "l7",
+            status: "cancelled",
+            myShare: 1_000_000,
+            myWalletShare: 1_000_000,
+            chain: {
+              ...{
+                status: "open",
+                loanId: `0x${"cd".repeat(32)}`,
+                bookAddress: "0x82Db1D8a1d07d5c6fbB0a3A5B4d84a3b1e6A2C10",
+              },
+              status: "cancelled",
+            },
+          }),
+        ],
+      },
+      saldo: 0,
+      dayaWallet: 3_000_000,
+      klaim: {
+        l6: {
+          units: "40000000",
+          rupiah: 400_000,
+          refundable: { units: "0", rupiah: 0 },
+        },
+        l7: {
+          units: "0",
+          rupiah: 0,
+          refundable: { units: "100000000", rupiah: 1_000_000 },
+        },
+      },
+      langkah: "Danai di wallet",
+      onAmbil: noop,
+      busy: null,
+      onFund: noop,
+      onTopUp: noop,
+    }),
+    primary: 1,
+  },
+  {
     name: "home-invoice",
     element: createElement(LenderHome, {
       overview: {
@@ -723,6 +810,54 @@ export const lenderFixtures: Fixture[] = [
       onTopUp: noop,
     }),
     primary: 1,
+  },
+  {
+    // Stage 3: an invoice funded from the lender's wallet. The right to its
+    // payment is a proof the wallet holds; it is taken out per proof.
+    name: "home-invoice-wallet",
+    element: createElement(LenderHome, {
+      overview: {
+        borrowing: [],
+        open: [],
+        lending: [
+          {
+            ...invoiceActive,
+            id: "inv-w",
+            myShare: 20_000_000,
+            myWalletShare: 20_000_000,
+            walletTaken: 0,
+            status: "repaid",
+            chain: {
+              status: "repaid",
+              loanId: `0x${"ef".repeat(32)}`,
+              bookAddress: `0x${"5a".repeat(20)}`,
+              tokenAddress: `0x${"9b".repeat(20)}`,
+            },
+          },
+        ],
+      },
+      saldo: 0,
+      dayaWallet: 0,
+      klaim: {
+        "inv-w": {
+          units: "2025000000",
+          rupiah: 20_250_000,
+          refundable: { units: "0", rupiah: 0 },
+          tokens: [
+            {
+              tokenId: "1000042",
+              claimable: { units: "2025000000", rupiah: 20_250_000 },
+              refundable: { units: "0", rupiah: 0 },
+            },
+          ],
+        },
+      },
+      onAmbil: noop,
+      busy: null,
+      onFund: noop,
+      onTopUp: noop,
+    }),
+    primary: 0,
   },
   {
     name: "fund-confirm",

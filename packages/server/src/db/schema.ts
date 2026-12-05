@@ -73,6 +73,9 @@ export const KOPERASI_ROLES = [
   "member",
 ] as const;
 export const MEMBERSHIP_STATUSES = ["pending", "active"] as const;
+/** The one side an account uses on the direct market; chosen once, never changed by the user. */
+export const ACCOUNT_ROLES = ["borrower", "lender"] as const;
+export type AccountRole = (typeof ACCOUNT_ROLES)[number];
 export const CONSENT_KINDS = [
   "cashflow_scoring",
   "credit_history_review",
@@ -128,9 +131,16 @@ export const users = pgTable(
     // EIP-55 checksummed, set once by a signed challenge (never replaced by the user).
     walletAddress: text("wallet_address"),
     walletBoundAt: timestamp("wallet_bound_at", { withTimezone: true }),
+    // Borrower or lender, set once on the first sign-in; null until chosen.
+    role: text("role"),
+    roleSetAt: timestamp("role_set_at", { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [
+    check(
+      "users_role_check",
+      sql`${t.role} IS NULL OR ${t.role} IN ('borrower', 'lender')`,
+    ),
     // One user per address, whatever the casing it was written in.
     uniqueIndex("users_wallet_address_lower_key").on(
       sql`lower(${t.walletAddress})`,
@@ -869,6 +879,22 @@ export const DIRECT_LOAN_STATUSES = [
   "defaulted",
 ] as const;
 
+/**
+ * Where a loan's mirror on DirectLoanBook stands (docs/ONCHAIN.md). `none`:
+ * not mirrored; `opening`: attestation and create queued; `skipped`: it cannot
+ * be mirrored, `chain_error` says why. The rest follow the contract.
+ */
+export const DIRECT_CHAIN_STATUSES = [
+  "none",
+  "opening",
+  "open",
+  "active",
+  "repaid",
+  "cancelled",
+  "defaulted",
+  "skipped",
+] as const;
+
 /** What is financed: the business's cash flow (level 1), or one invoice (level 2). */
 export const DIRECT_PRODUCTS = ["cashflow", "invoice"] as const;
 
@@ -935,10 +961,31 @@ export const directLoans = pgTable(
     fundedAt: at("funded_at"),
     closedAt: at("closed_at"),
     defaultedAt: at("defaulted_at"),
+    /** The bytes32 id on DirectLoanBook: `loanIdOf(applicationRef)`. */
+    chainLoanId: text("chain_loan_id"),
+    /** The DirectLoanBook it was mirrored onto, so a redeploy never mixes books. */
+    chainBook: text("chain_book"),
+    /** The mirror's state; the database stays the record (docs/ONCHAIN.md). */
+    chainStatus: text("chain_status").notNull().default("none"),
+    /** Why the mirror was skipped, or the last call that reverted. */
+    chainError: text("chain_error"),
+    /** The score attestation the on-chain request was opened on (its nullifier). */
+    chainAttestationId: text("chain_attestation_id"),
+    /** The attestation's commitment salt, encrypted; it never goes on chain. */
+    chainSaltEnc: text("chain_salt_enc"),
+    // What `create` put on the book as due, in MockIDRX units (stage 3: an
+    // invoice is repaid on chain with this one amount).
+    chainTotalDue: text("chain_total_due"),
+    // The share token contract of an invoice on InvoiceBook.
+    chainToken: text("chain_token"),
     createdAt: createdAt(),
   },
   (t) => [
     check("direct_loans_status_check", inList("status", DIRECT_LOAN_STATUSES)),
+    check(
+      "direct_loans_chain_status_check",
+      inList("chain_status", DIRECT_CHAIN_STATUSES),
+    ),
     check("direct_loans_product_check", inList("product", DIRECT_PRODUCTS)),
     // One unfinished loan per borrower, even under concurrent requests.
     uniqueIndex("direct_loans_one_unfinished")
@@ -977,6 +1024,8 @@ export const directInvoices = pgTable(
   ],
 );
 
+export const DIRECT_CONTRIBUTION_SOURCES = ["saldo", "wallet"] as const;
+
 /** What each lender put into a loan; several may share one. */
 export const directContributions = pgTable(
   "direct_contributions",
@@ -989,12 +1038,134 @@ export const directContributions = pgTable(
       .notNull()
       .references(() => users.id),
     amount: money("amount").notNull(),
+    // "saldo": taken from the lender's Rupiah saldo (custody funds the book).
+    // "wallet": the lender funded DirectLoanBook from their own wallet in `tx_hash`.
+    source: text("source").notNull().default("saldo"),
+    txHash: text("tx_hash").unique(),
+    // The relayer job that puts a saldo share into the book for custody.
+    chainJobKey: text("chain_job_key"),
+    // An invoice share funded from a wallet: the share token it got (stage 3).
+    tokenId: text("token_id"),
+    // Set when that job was refused on chain: the share was given back to the
+    // saldo and no longer counts.
+    reversedAt: at("reversed_at"),
     createdAt: createdAt(),
   },
   (t) => [
     check("direct_contributions_amount_check", sql`"amount" > 0`),
+    check(
+      "direct_contributions_source_check",
+      inList("source", DIRECT_CONTRIBUTION_SOURCES),
+    ),
+    check(
+      "direct_contributions_wallet_tx_check",
+      sql`"source" = 'saldo' OR "tx_hash" IS NOT NULL`,
+    ),
     index("direct_contributions_loan_idx").on(t.loanId),
     index("direct_contributions_lender_idx").on(t.lenderUserId),
+  ],
+);
+
+/**
+ * Room a wallet lender holds on a request while their wallet sends `fund`, so
+ * nobody else (custody included) can take it in the meantime. It lapses at
+ * `expires_at` and is used up by the verified share (`consumed_at`).
+ */
+export const directWalletReservations = pgTable(
+  "direct_wallet_reservations",
+  {
+    id: id(),
+    loanId: uuid("loan_id")
+      .notNull()
+      .references(() => directLoans.id),
+    lenderUserId: uuid("lender_user_id")
+      .notNull()
+      .references(() => users.id),
+    amount: money("amount").notNull(),
+    expiresAt: at("expires_at").notNull(),
+    consumedAt: at("consumed_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check("direct_wallet_reservations_amount_check", sql`"amount" > 0`),
+    index("direct_wallet_reservations_loan_idx").on(t.loanId),
+  ],
+);
+
+export const DIRECT_BOOK_TOKEN_HOLDERS = ["custody", "wallet"] as const;
+
+/**
+ * The InvoiceBook share tokens (ERC-3525) a mirrored invoice minted, from
+ * verified receipts: custody's (saldo shares, held by the bridge) and those a
+ * lender's wallet got. A token can be sold on: who holds it now is read from
+ * the chain, never from here. `lender_user_id` is who funded it.
+ */
+export const directBookTokens = pgTable(
+  "direct_book_tokens",
+  {
+    id: id(),
+    loanId: uuid("loan_id")
+      .notNull()
+      .references(() => directLoans.id),
+    tokenId: text("token_id").notNull().unique(),
+    holder: text("holder").notNull(),
+    lenderUserId: uuid("lender_user_id").references(() => users.id),
+    units: text("units").notNull(),
+    txHash: text("tx_hash").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check(
+      "direct_book_tokens_holder_check",
+      inList("holder", DIRECT_BOOK_TOKEN_HOLDERS),
+    ),
+    check(
+      "direct_book_tokens_wallet_lender_check",
+      sql`"holder" = 'custody' OR "lender_user_id" IS NOT NULL`,
+    ),
+    index("direct_book_tokens_loan_idx").on(t.loanId),
+  ],
+);
+
+export const DIRECT_BOOK_ENTRY_KINDS = ["owed", "claimed", "refunded"] as const;
+
+/**
+ * Money of a wallet share that stays in DirectLoanBook for the lender to take
+ * with their own wallet, never in their saldo. "owed": the lenders' part of a
+ * repayment, as the database split it. "claimed" / "refunded": a verified
+ * `claim` / `refund` transaction of the lender's wallet (amount in Rupiah,
+ * `units` exactly as on chain).
+ */
+export const directBookEntries = pgTable(
+  "direct_book_entries",
+  {
+    id: id(),
+    loanId: uuid("loan_id")
+      .notNull()
+      .references(() => directLoans.id),
+    lenderUserId: uuid("lender_user_id")
+      .notNull()
+      .references(() => users.id),
+    kind: text("kind").notNull(),
+    amount: money("amount").notNull(),
+    units: text("units"),
+    txHash: text("tx_hash").unique(),
+    // An invoice claim or refund is per share token (stage 3).
+    tokenId: text("token_id"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check(
+      "direct_book_entries_kind_check",
+      inList("kind", DIRECT_BOOK_ENTRY_KINDS),
+    ),
+    check("direct_book_entries_amount_check", sql`"amount" >= 0`),
+    check(
+      "direct_book_entries_tx_check",
+      sql`"kind" = 'owed' OR "tx_hash" IS NOT NULL`,
+    ),
+    index("direct_book_entries_loan_idx").on(t.loanId),
+    index("direct_book_entries_lender_idx").on(t.lenderUserId),
   ],
 );
 

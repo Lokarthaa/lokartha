@@ -5,10 +5,27 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { Layar } from "@/components/d/layar";
 import type { LendingParams } from "@/lib/api";
+import {
+  type DirectLoan,
+  fundsFromWallet,
+  type WalletClaimable,
+} from "@/lib/direct";
 import { Loading } from "../loading";
+import {
+  ambilKeWallet,
+  danaiDariWallet,
+  KATA_LANGKAH,
+  type LangkahWallet,
+} from "./book-wallet";
 import { IdentityCard } from "./borrower-screens";
+import { DompetRingkas } from "./dompet-ringkas";
 import { LenderHome } from "./lender-screens";
-import { SignIn } from "./sign-in";
+import { Gerbang } from "./pilih-peran";
+import {
+  pastikanTerhubung,
+  setorDariWallet,
+  useWalletSendiri,
+} from "./saldo-wallet";
 import { useOverview } from "./use-overview";
 
 /** Level 1, the lender side: fill a saldo, pick a request, fund it, watch it come back. */
@@ -17,7 +34,7 @@ export function DirectLender({
 }: {
   bagian?: "rak" | "jelajah";
 }) {
-  const { ready, authenticated } = usePrivy();
+  const { ready } = usePrivy();
   const kepala = KEPALA[bagian];
   if (!ready) {
     return (
@@ -26,8 +43,11 @@ export function DirectLender({
       </Layar>
     );
   }
-  if (!authenticated) return <SignIn side="lender" />;
-  return <Lending bagian={bagian} />;
+  return (
+    <Gerbang peran="lender">
+      <Lending bagian={bagian} />
+    </Gerbang>
+  );
 }
 
 const KEPALA = {
@@ -46,6 +66,47 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
   const { user } = usePrivy();
   const nama = user?.google?.name?.split(" ")[0] ?? null;
   const { overview, wallet, error, busy, run, call } = useOverview();
+  const walletSendiri = useWalletSendiri();
+  const alamat = walletSendiri?.address ?? null;
+  const [diWallet, setDiWallet] = useState(0);
+  const saldoLokartha = wallet?.balance;
+  useEffect(() => {
+    // Read again whenever the saldo moves, e.g. after funding pulled IDRX out of the wallet.
+    void saldoLokartha;
+    if (!alamat) {
+      setDiWallet(0);
+      return;
+    }
+    call<{ balance: string | null }>(`/wallet/idrx?address=${alamat}`)
+      .then((r) =>
+        setDiWallet(r.balance === null ? 0 : Number(BigInt(r.balance) / 100n)),
+      )
+      .catch(() => {});
+  }, [call, alamat, saldoLokartha]);
+  const [langkah, setLangkah] = useState<LangkahWallet | null>(null);
+  const [klaim, setKlaim] = useState<Record<string, WalletClaimable>>({});
+  // What each wallet-funded loan can hand back now, read from the book.
+  const lending = overview?.lending;
+  useEffect(() => {
+    const milikWallet = (lending ?? []).filter(
+      (loan) => (loan.myWalletShare ?? 0) > 0 && loan.chain,
+    );
+    if (milikWallet.length === 0) return;
+    let batal = false;
+    Promise.all(
+      milikWallet.map(async (loan) => [
+        loan.id,
+        await call<WalletClaimable>(`/direct-loans/${loan.id}/claimable`),
+      ]),
+    )
+      .then((pairs) => {
+        if (!batal) setKlaim(Object.fromEntries(pairs));
+      })
+      .catch(() => {});
+    return () => {
+      batal = true;
+    };
+  }, [call, lending]);
   const [demoTools, setDemoTools] = useState(false);
   const [identity, setIdentity] = useState<
     "pending" | "verified" | "failed" | null
@@ -64,6 +125,13 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
       .catch(() => {});
     loadIdentity();
   }, [call, loadIdentity]);
+
+  const infoIdrx = (address: string) =>
+    call<{
+      chainId: number;
+      token: `0x${string}`;
+      custody: `0x${string}`;
+    }>(`/wallet/idrx?address=${address}`);
 
   if (!overview) {
     return (
@@ -84,6 +152,50 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
       nama={nama}
       overview={overview}
       saldo={wallet?.balance ?? 0}
+      daya={(wallet?.balance ?? 0) + diWallet}
+      dayaWallet={walletSendiri ? diWallet : null}
+      klaim={klaim}
+      langkah={langkah ? KATA_LANGKAH[langkah] : null}
+      onAmbil={(id, jenis) =>
+        run(`ambil:${id}`, async () => {
+          const loan = overview.lending.find((row) => row.id === id);
+          if (!walletSendiri || !loan?.chain?.loanId || !loan.chain.bookAddress)
+            throw new Error(
+              "Sambungkan wallet yang kamu pakai untuk mendanai.",
+            );
+          await pastikanTerhubung(call, walletSendiri);
+          const info = await infoIdrx(walletSendiri.address);
+          const tujuan = {
+            chainId: info.chainId,
+            book: loan.chain.bookAddress as `0x${string}`,
+            chainLoanId: loan.chain.loanId as `0x${string}`,
+            loanId: id,
+            jenis,
+            onLangkah: setLangkah,
+          };
+          try {
+            if (loan.product === "invoice") {
+              // An invoice is taken out per proof the wallet holds now.
+              for (const token of klaim[id]?.tokens ?? []) {
+                const ada =
+                  jenis === "refund"
+                    ? token.refundable.rupiah
+                    : token.claimable.rupiah;
+                if (ada <= 0) continue;
+                await ambilKeWallet(call, walletSendiri, {
+                  ...tujuan,
+                  tokenId: token.tokenId,
+                });
+              }
+            } else {
+              await ambilKeWallet(call, walletSendiri, tujuan);
+            }
+          } finally {
+            setLangkah(null);
+          }
+        })
+      }
+      atas={<DompetRingkas />}
       busy={busy}
       verified={identity === "verified"}
       identity={
@@ -125,7 +237,50 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
       onTopUp={() => router.push("/saldo")}
       onFund={(id, amount) =>
         run(`fund:${id}`, async () => {
+          const loan: DirectLoan | undefined = overview.open.find(
+            (row) => row.id === id,
+          );
+          // On the public book: straight from the wallet, the saldo stays as it is.
+          if (
+            walletSendiri &&
+            loan?.chain?.loanId &&
+            loan.chain.bookAddress &&
+            fundsFromWallet(loan, true)
+          ) {
+            await pastikanTerhubung(call, walletSendiri);
+            const info = await infoIdrx(walletSendiri.address);
+            try {
+              await danaiDariWallet(call, walletSendiri, {
+                chainId: info.chainId,
+                token: info.token,
+                book: loan.chain.bookAddress as `0x${string}`,
+                chainLoanId: loan.chain.loanId as `0x${string}`,
+                loanId: id,
+                rupiah: amount,
+                onLangkah: setLangkah,
+              });
+            } finally {
+              setLangkah(null);
+            }
+            return;
+          }
           // "Ya, danai" is only pressable after agreeing to the risk.
+          // Short on saldo but holding IDRX in the connected wallet: bring the difference over first.
+          const kurang = amount - (wallet?.balance ?? 0);
+          if (kurang > 0 && walletSendiri) {
+            await pastikanTerhubung(call, walletSendiri);
+            const info = await infoIdrx(walletSendiri.address);
+            const masuk = await setorDariWallet(
+              call,
+              walletSendiri,
+              info,
+              kurang,
+            );
+            if (!masuk)
+              throw new Error(
+                "Setoran dari wallet belum terbaca. Coba lagi sebentar.",
+              );
+          }
           await call(`/direct-loans/${id}/fund`, {
             body: { amount, riskAccepted: true },
           });
