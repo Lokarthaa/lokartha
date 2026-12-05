@@ -15,7 +15,7 @@ const fetchers = new WeakMap<object, ZkFetcher>();
 
 /** The zkFetch client for the configured credentials; one per config. */
 export function zkFetcherOf(config: ApiConfig): ZkFetcher | null {
-  const credentials = config.integrations.reclaim;
+  const credentials = config.integrations.zkFetch;
   if (!credentials || !config.reclaim) return null;
   let fetcher = fetchers.get(config);
   if (!fetcher) {

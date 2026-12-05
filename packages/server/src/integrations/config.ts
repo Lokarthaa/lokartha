@@ -1,3 +1,5 @@
+import type { SourceKind } from "@lokartha/shared";
+
 /**
  * Third-party integrations. Each one is on only when its credentials are set;
  * otherwise the app keeps its demo stand-in (fixture eKYC, demo-sources
@@ -7,8 +9,16 @@ export interface IntegrationsConfig {
   /** Public base URL of the app, for redirects and webhook callbacks. */
   publicAppUrl: string | null;
   didit: { apiKey: string; workflowId: string; webhookSecret: string } | null;
-  /** Credentials of the zkFetch client that proves a pasted link. */
-  reclaim: { appId: string; appSecret: string } | null;
+  reclaim: {
+    /** The Reclaim Builder organization token (`rorg_...`). */
+    orgSecret: string;
+    /** The Builder organization id; a result's audience must equal it. */
+    orgId: string;
+    /** Builder provider id per evidence source; a missing one stays on demo proofs. */
+    providers: Partial<Record<SourceKind, string>>;
+  } | null;
+  /** Credentials of the zkFetch client that proves a pasted data link (dev.reclaimprotocol.org). */
+  zkFetch?: { appId: string; appSecret: string } | null;
   xendit: { secretKey: string; webhookToken: string } | null;
   /** Late-payment reminders through a Telegram bot. */
   telegram?: {
@@ -67,6 +77,10 @@ export function loadIntegrations(
     webhookSecret: "DIDIT_WEBHOOK_SECRET",
   });
   const reclaimCore = group({
+    orgSecret: "RECLAIM_ORG_SECRET",
+    orgId: "RECLAIM_ORG_ID",
+  });
+  const zkFetch = group({
     appId: "RECLAIM_APP_ID",
     appSecret: "RECLAIM_APP_SECRET",
   });
@@ -80,9 +94,19 @@ export function loadIntegrations(
     webhookSecret: "TELEGRAM_WEBHOOK_SECRET",
     cronSecret: "CRON_SECRET",
   });
+  const providers: Partial<Record<SourceKind, string>> = {};
+  for (const [kind, name] of [
+    ["bank", "RECLAIM_PROVIDER_BANK"],
+    ["qris", "RECLAIM_PROVIDER_QRIS"],
+    ["payroll", "RECLAIM_PROVIDER_PAYROLL"],
+    ["ideb", "RECLAIM_PROVIDER_IDEB"],
+  ] as const) {
+    const id = value(env, name);
+    if (id) providers[kind] = id;
+  }
   const publicAppUrl =
     value(env, "PUBLIC_APP_URL")?.replace(/\/+$/, "") ?? null;
-  if ((didit || xendit || telegram) && !publicAppUrl) {
+  if ((didit || reclaimCore || xendit || telegram) && !publicAppUrl) {
     problems.push("PUBLIC_APP_URL");
   }
   if (problems.length > 0) {
@@ -93,7 +117,8 @@ export function loadIntegrations(
   return {
     publicAppUrl,
     didit,
-    reclaim: reclaimCore,
+    reclaim: reclaimCore ? { ...reclaimCore, providers } : null,
+    zkFetch,
     xendit,
     cronSecret: value(env, "CRON_SECRET") ?? null,
     telegram: telegram

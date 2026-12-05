@@ -10,6 +10,7 @@ import type { Db } from "../db/client";
 import { ApiError, NotFound } from "../errors";
 import { limitBody, ownReturnUrl, parseBody, rateLimit } from "../http";
 import type { ZkFetcher } from "../integrations/reclaim";
+import { builderReclaim, type ReclaimGateway } from "../integrations/reclaim";
 import { Router } from "../router";
 import { requireRole } from "../services/account-role";
 import {
@@ -46,6 +47,7 @@ import {
   walletClaimable,
 } from "../services/direct-loans";
 import { reclaimVerifier } from "../services/proof-intake";
+import { recordReclaimSession } from "../services/reclaim-sessions";
 import { proveSourceLink } from "../services/source-link";
 
 const { minPrincipal, maxPrincipal, minTenorDays, maxTenorDays } =
@@ -79,6 +81,7 @@ const Proof = z.strictObject({
   /** The borrower agreed to have this data read (UU PDP). */
   dataConsent: z.boolean().optional(),
 });
+const DataConsent = z.strictObject({ dataConsent: z.boolean().optional() });
 const SourceLink = z.strictObject({
   /** The link to the bank statement. */
   link: z.string().min(1).max(2048),
@@ -132,6 +135,7 @@ export const directLoanRoutes = ({
   config,
   book,
   zkFetch,
+  reclaim: gateway = builderReclaim,
 }: {
   clock: Clock;
   config: ApiConfig;
@@ -139,6 +143,7 @@ export const directLoanRoutes = ({
   zkFetch?: ZkFetcher | null;
   /** DirectLoanBook reads and receipts, for wallet lenders (stage 2). */
   book: DirectBookGateway;
+  reclaim?: ReclaimGateway;
 }): Router => {
   const limiter = rateLimit({
     key: (c) => c.var.user.id,
@@ -305,6 +310,36 @@ export const directLoanRoutes = ({
           );
         },
       )
+      /** Starts a zkTLS check of the borrower's bank account; the proof arrives at the webhook. */
+      .post("/direct-loans/:id/reclaim", limitBody(), limiter, async (c) => {
+        const id = loanId(c.req.param("id"));
+        const binding = await directBinding(c.var.db, {
+          loanId: id,
+          userId: c.var.user.id,
+        });
+        const { reclaim } = config.integrations;
+        if (!reclaim?.providers.bank) {
+          throw new ApiError(409, "PROOF_PROVIDER_DISABLED");
+        }
+        const { dataConsent } = await parseBody(c, DataConsent);
+        if (!dataConsent) throw new ApiError(409, "CONSENT_REQUIRED");
+        await recordDataConsent(c.var.db, {
+          loanId: id,
+          userId: c.var.user.id,
+          sources: ["bank"],
+        });
+        const session = await gateway.start(reclaim, {
+          kind: "bank",
+          ...binding,
+        });
+        await recordReclaimSession(c.var.db, {
+          id: session.sessionId,
+          purpose: "direct",
+          targetId: id,
+          kind: "bank",
+        });
+        return c.json(session, 201);
+      })
       .post("/direct-loans/:id/fund", limitBody(), limiter, async (c) => {
         const id = loanId(c.req.param("id"));
         const { amount, riskAccepted } = await parseBody(c, Contribution);

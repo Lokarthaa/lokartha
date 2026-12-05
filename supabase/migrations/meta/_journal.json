@@ -201,6 +201,13 @@
     {
       "idx": 28,
       "version": "7",
+      "when": 1796451240741,
+      "tag": "20261205061400_reclaim_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
       "when": 1796478096819,
       "tag": "20261205134136_special_spacker_dave",
       "breakpoints": true

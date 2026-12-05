@@ -1,6 +1,6 @@
 {
-  "id": "921dd834-7a5f-4175-aed7-93bddb597329",
-  "prevId": "6bb8f768-5fb1-4ac9-8a83-0bf0d8783747",
+  "id": "7f5ca0e9-80c1-4980-97c1-f970dede6b94",
+  "prevId": "4546cbc1-64b8-4e70-9998-be3bebe38a90",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3527,6 +3527,105 @@
       },
       "policies": {},
       "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.reclaim_sessions": {
+      "name": "reclaim_sessions",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "purpose": {
+          "name": "purpose",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "target_id": {
+          "name": "target_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "failure_reason": {
+          "name": "failure_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "reclaim_sessions_target_idx": {
+          "name": "reclaim_sessions_target_idx",
+          "columns": [
+            {
+              "expression": "purpose",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "target_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "reclaim_sessions_purpose_check": {
+          "name": "reclaim_sessions_purpose_check",
+          "value": "\"purpose\" in ('application', 'direct')"
+        },
+        "reclaim_sessions_kind_check": {
+          "name": "reclaim_sessions_kind_check",
+          "value": "\"kind\" in ('bank', 'qris', 'payroll', 'ideb')"
+        },
+        "reclaim_sessions_status_check": {
+          "name": "reclaim_sessions_status_check",
+          "value": "\"status\" in ('pending', 'success', 'rejected', 'error', 'cancelled', 'expired', 'invalid')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.relayer_jobs": {

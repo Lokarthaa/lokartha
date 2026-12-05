@@ -23,6 +23,7 @@ import {
 import { TEST_NOW_S } from "../test/auth";
 import { enroll, json, score } from "../test/lending";
 import { DEV_WITNESSES } from "../test/proofs";
+import { RECLAIM_TEST } from "../test/reclaim";
 
 const DIDIT_SECRET = "didit-webhook-secret";
 const XENDIT_TOKEN = "xendit-callback-token";
@@ -40,7 +41,7 @@ beforeAll(async () => {
         workflowId: "wf-1",
         webhookSecret: DIDIT_SECRET,
       },
-      reclaim: { appId: "app", appSecret: "secret" },
+      reclaim: RECLAIM_TEST,
       xendit: { secretKey: "xnd_test", webhookToken: XENDIT_TOKEN },
     },
   });

@@ -11,6 +11,7 @@
   "dependencies": {
     "@electric-sql/pglite": "~0.5.17",
     "@lokartha/shared": "workspace:*",
+    "@reclaimprotocol/client": "^0.2.11",
     "@reclaimprotocol/zk-fetch": "^2.2.0",
     "@vercel/functions": "~3.12.1",
     "drizzle-kit": "~0.31.11",

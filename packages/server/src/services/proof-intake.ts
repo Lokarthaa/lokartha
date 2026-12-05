@@ -52,6 +52,8 @@ export interface IntakeDeps {
     "devWitnesses" | "reclaim" | "nullifierKey" | "fingerprintKey" | "columnKey"
   >;
   clock: Clock;
+  /** A verifier that already checked where the proof came from (Reclaim Builder); else chosen by proof. */
+  verifier?: ProofVerifier;
   /** Verifier proof age limit in seconds; one day unless set. */
   maxAgeS?: number;
 }
@@ -177,18 +179,27 @@ export function reclaimVerifier(
 function selectVerifier(
   config: IntakeDeps["config"],
   proof: unknown,
+  given: ProofVerifier | undefined,
 ): SelectedVerifier {
+  const dev = config.devWitnesses;
+  const devTrusted = {
+    bank: dev.bank ? [dev.bank] : [],
+    qris: dev.qris ? [dev.qris] : [],
+    payroll: dev.payroll ? [dev.payroll] : [],
+    ideb: dev.ideb ? [dev.ideb] : [],
+  };
+  if (given) {
+    return {
+      verifier: given,
+      verifierKind: VERIFIER_KIND_RECLAIM,
+      trusted: devTrusted,
+    };
+  }
   if (!isReclaimProof(proof)) {
-    const dev = config.devWitnesses;
     return {
       verifier: new DevProofVerifier(),
       verifierKind: VERIFIER_KIND_DEV,
-      trusted: {
-        bank: dev.bank ? [dev.bank] : [],
-        qris: dev.qris ? [dev.qris] : [],
-        payroll: dev.payroll ? [dev.payroll] : [],
-        ideb: dev.ideb ? [dev.ideb] : [],
-      },
+      trusted: devTrusted,
     };
   }
   const { reclaim } = config;
@@ -228,6 +239,7 @@ export async function intakeProof(
   const { verifier, verifierKind, trusted } = selectVerifier(
     config,
     body.proof,
+    deps.verifier,
   );
   const result = await verifier.verify(body.proof, {
     applicationRef: application.applicationRef,

@@ -7,7 +7,7 @@ import type { ApiConfig } from "./config";
 import type { Db } from "./db/client";
 import { handleError } from "./http";
 import { chainIdrx, type IdrxGateway } from "./integrations/idrx";
-import type { ZkFetcher } from "./integrations/reclaim";
+import type { ReclaimGateway, ZkFetcher } from "./integrations/reclaim";
 import { chainUsdc, type UsdcGateway } from "./integrations/usdc";
 import { App } from "./router";
 import { applicationRoutes } from "./routes/applications";
@@ -50,6 +50,8 @@ export interface AppDeps {
   zkFetch?: ZkFetcher | null;
   /** One relayer pass for the scheduler; the real relayer when left out. */
   relay?: () => Promise<void>;
+  /** Reclaim Builder; the SDK client when left out. */
+  reclaim?: ReclaimGateway;
 }
 
 export function createApp(deps: AppDeps): App {
@@ -73,7 +75,14 @@ export function createApp(deps: AppDeps): App {
     await next();
   });
   // Third-party callbacks authenticate by signature, not by a user token.
-  app.route("/", webhookRoutes({ config: deps.config, clock: deps.clock }));
+  app.route(
+    "/",
+    webhookRoutes({
+      config: deps.config,
+      clock: deps.clock,
+      ...(deps.reclaim ? { reclaim: deps.reclaim } : {}),
+    }),
+  );
   app.route("/", telegramWebhooks({ config: deps.config, clock: deps.clock }));
   app.route(
     "/",
@@ -121,6 +130,7 @@ export function createApp(deps: AppDeps): App {
       book:
         deps.directBook ??
         directBookGateway(chainClients(deps.config.chain).public),
+      ...(deps.reclaim ? { reclaim: deps.reclaim } : {}),
     }),
   );
 

@@ -18,7 +18,7 @@ import {
   signCode,
 } from "./connect";
 import { efakturRoutes } from "./efaktur";
-import { bankStatementPage, homePage, loginPage } from "./pages";
+import { bankStatementPage, homePage, indexPage, loginPage } from "./pages";
 import { DevProofRequest, signServiceProof, supportsMonth } from "./proofs";
 import { createLoginLimiter } from "./rate-limit";
 import { rollPersona } from "./roll";
@@ -130,6 +130,7 @@ export function createApp(
     }
   });
 
+  app.get("/", (c) => c.html(indexPage(SERVICES)));
   for (const service of SERVICES) {
     app.route(`/${service.prefix}`, serviceRoutes(service));
   }

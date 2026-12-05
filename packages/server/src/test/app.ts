@@ -127,7 +127,10 @@ export async function testApp(
   nowMs: number = TEST_NOW_MS,
   icsDb?: Db,
   deps: Partial<
-    Pick<AppDeps, "usdc" | "idrx" | "directBook" | "zkFetch" | "relay">
+    Pick<
+      AppDeps,
+      "usdc" | "idrx" | "directBook" | "zkFetch" | "relay" | "reclaim"
+    >
   > = {},
 ): Promise<TestApp> {
   const t: TestDb = await testDb();
