@@ -230,9 +230,10 @@ export function UsdcTopup({
             method: "eth_signTypedData_v4",
             params: [quote.from, JSON.stringify(quote.typedData)],
           });
-          const { typedData: _, ...terms } = quote;
+          // The server refuses any field beyond the quoted terms and the signature.
+          const { from: payer, units, idr, validBefore } = quote;
           const result = await call<{ status: string }>("/wallet/usdc/swaps", {
-            body: { ...terms, signature },
+            body: { from: payer, units, idr, validBefore, signature },
           });
           setQuote(null);
           setRaw("");
