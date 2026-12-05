@@ -1,14 +1,18 @@
 import {
   addDays,
+  DevProofVerifier,
   type IdebReport,
   type ProofVerifier,
+  ReclaimProofVerifier,
   type SourceKind,
   type VerifiedSource,
+  ZkFetchProofVerifier,
 } from "@lokartha/shared";
 import { eq } from "drizzle-orm";
+import type { Address } from "viem";
 import type { ApplicationRow, BorrowerRow } from "../auth/guards";
 import type { Clock } from "../clock";
-import type { ApiConfig } from "../config";
+import { type ApiConfig, RECLAIM_SOURCE_PATHS } from "../config";
 import { encryptJson, hmacHex } from "../crypto";
 import type { Db } from "../db/client";
 import { isUniqueViolation } from "../db/errors";
@@ -17,6 +21,9 @@ import {
   idebReports,
   sourceData,
   sourceProofs,
+  VERIFIER_KIND_DEV,
+  VERIFIER_KIND_RECLAIM,
+  type VerifierKind,
 } from "../db/schema";
 import { ApiError } from "../errors";
 import { audit } from "./audit";
@@ -42,10 +49,11 @@ export interface IntakeDeps {
   db: Db;
   config: Pick<
     ApiConfig,
-    "devWitnesses" | "nullifierKey" | "fingerprintKey" | "columnKey"
+    "devWitnesses" | "reclaim" | "nullifierKey" | "fingerprintKey" | "columnKey"
   >;
   clock: Clock;
-  verifier: ProofVerifier;
+  /** A verifier that already checked where the proof came from (Reclaim Builder); else chosen by proof. */
+  verifier?: ProofVerifier;
   /** Verifier proof age limit in seconds; one day unless set. */
   maxAgeS?: number;
 }
@@ -109,8 +117,107 @@ function isFresh(
   }
 }
 
+/** The `claimData.provider` of every real Reclaim http proof; dev proofs name a `lokartha-dev/...` provider. */
+const RECLAIM_HTTP_PROVIDER = "http";
+
+interface SelectedVerifier {
+  verifier: ProofVerifier;
+  verifierKind: VerifierKind;
+  trusted: Record<SourceKind, Address[]>;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+function isReclaimProof(proof: unknown): boolean {
+  return (
+    isRecord(proof) &&
+    isRecord(proof.claimData) &&
+    proof.claimData.provider === RECLAIM_HTTP_PROVIDER
+  );
+}
+
+/** Whether the signed context names a provider: a proof of a pasted link names none. */
+function namesProvider(proof: unknown): boolean {
+  if (!isRecord(proof) || !isRecord(proof.claimData)) return false;
+  const { context } = proof.claimData;
+  if (typeof context !== "string") return false;
+  try {
+    const parsed: unknown = JSON.parse(context);
+    return isRecord(parsed) && typeof parsed.providerHash === "string";
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Verify, check and store one dev proof for the owner of `application`.
+ * Provider-based proofs go to the provider verifier. A proof of a link the
+ * server fetched has no provider hash, so its signed request is compared with
+ * the one the server asks for instead.
+ */
+export function reclaimVerifier(
+  reclaim: NonNullable<IntakeDeps["config"]["reclaim"]>,
+  proof: unknown,
+): ProofVerifier {
+  if (namesProvider(proof)) {
+    return new ReclaimProofVerifier({ providers: reclaim.providers });
+  }
+  return new ZkFetchProofVerifier({
+    sources: {
+      bank: { url: `${reclaim.origin}${RECLAIM_SOURCE_PATHS.bank}` },
+      qris: { url: `${reclaim.origin}${RECLAIM_SOURCE_PATHS.qris}` },
+    },
+  });
+}
+
+/**
+ * The verifier for a proof and the witnesses it may be signed by: Reclaim http
+ * proofs go to the Reclaim verifier and its attestors (bank and QRIS only),
+ * everything else to the dev verifier and the dev witnesses. A Reclaim proof
+ * is refused when Reclaim is not configured.
+ */
+function selectVerifier(
+  config: IntakeDeps["config"],
+  proof: unknown,
+  given: ProofVerifier | undefined,
+): SelectedVerifier {
+  const dev = config.devWitnesses;
+  const devTrusted = {
+    bank: dev.bank ? [dev.bank] : [],
+    qris: dev.qris ? [dev.qris] : [],
+    payroll: dev.payroll ? [dev.payroll] : [],
+    ideb: dev.ideb ? [dev.ideb] : [],
+  };
+  if (given) {
+    return {
+      verifier: given,
+      verifierKind: VERIFIER_KIND_RECLAIM,
+      trusted: devTrusted,
+    };
+  }
+  if (!isReclaimProof(proof)) {
+    return {
+      verifier: new DevProofVerifier(),
+      verifierKind: VERIFIER_KIND_DEV,
+      trusted: devTrusted,
+    };
+  }
+  const { reclaim } = config;
+  if (reclaim === null) throw new ApiError(422, "UNKNOWN_PROVIDER");
+  return {
+    verifier: reclaimVerifier(reclaim, proof),
+    verifierKind: VERIFIER_KIND_RECLAIM,
+    trusted: {
+      bank: reclaim.attestors,
+      qris: reclaim.attestors,
+      payroll: [],
+      ideb: [],
+    },
+  };
+}
+
+/**
+ * Verify, check and store one proof (dev or Reclaim) for the owner of `application`.
  * Everything is written in one transaction: a rejected proof leaves nothing.
  */
 export async function intakeProof(
@@ -119,7 +226,7 @@ export async function intakeProof(
   borrower: IntakeBorrower,
   body: IntakeBody,
 ): Promise<IntakeResult> {
-  const { db, config, clock, verifier } = deps;
+  const { db, config, clock } = deps;
   const { applicationDate } = application;
   if (
     body.month !== undefined &&
@@ -129,18 +236,17 @@ export async function intakeProof(
   }
 
   const nowS = Math.floor(clock.nowMs() / 1000);
-  const trusted = config.devWitnesses;
+  const { verifier, verifierKind, trusted } = selectVerifier(
+    config,
+    body.proof,
+    deps.verifier,
+  );
   const result = await verifier.verify(body.proof, {
     applicationRef: application.applicationRef,
     applicantRef: borrower.applicantRef,
     nowS,
     maxAgeS: deps.maxAgeS ?? DEFAULT_MAX_AGE_S,
-    trustedWitnesses: {
-      bank: trusted.bank ? [trusted.bank] : [],
-      qris: trusted.qris ? [trusted.qris] : [],
-      payroll: trusted.payroll ? [trusted.payroll] : [],
-      ideb: trusted.ideb ? [trusted.ideb] : [],
-    },
+    trustedWitnesses: trusted,
     month: body.month,
   });
   if (!result.ok) throw new ApiError(422, result.reason);
@@ -179,6 +285,7 @@ export async function intakeProof(
           claimIdentifier: result.claimIdentifier,
           nullifier: hmacHex(config.nullifierKey, result.claimIdentifier),
           witness: result.witness,
+          verifierKind,
           proofTimestamp: new Date(result.timestampS * 1000),
         })
         .returning({ id: sourceProofs.id });

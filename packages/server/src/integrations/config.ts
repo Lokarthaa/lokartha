@@ -17,6 +17,8 @@ export interface IntegrationsConfig {
     /** Builder provider id per evidence source; a missing one stays on demo proofs. */
     providers: Partial<Record<SourceKind, string>>;
   } | null;
+  /** Credentials of the zkFetch client that proves a pasted data link (dev.reclaimprotocol.org). */
+  zkFetch?: { appId: string; appSecret: string } | null;
   xendit: { secretKey: string; webhookToken: string } | null;
   /** Late-payment reminders through a Telegram bot. */
   telegram?: {
@@ -28,6 +30,8 @@ export interface IntegrationsConfig {
     /** The bearer token a scheduler sends to run the reminders. */
     cronSecret: string;
   } | null;
+  /** The bearer token a scheduler sends to run scheduled work (CRON_SECRET). */
+  cronSecret?: string | null;
 }
 
 export const NO_INTEGRATIONS: IntegrationsConfig = {
@@ -76,6 +80,10 @@ export function loadIntegrations(
     orgSecret: "RECLAIM_ORG_SECRET",
     orgId: "RECLAIM_ORG_ID",
   });
+  const zkFetch = group({
+    appId: "RECLAIM_APP_ID",
+    appSecret: "RECLAIM_APP_SECRET",
+  });
   const xendit = group({
     secretKey: "XENDIT_SECRET_KEY",
     webhookToken: "XENDIT_WEBHOOK_TOKEN",
@@ -110,7 +118,9 @@ export function loadIntegrations(
     publicAppUrl,
     didit,
     reclaim: reclaimCore ? { ...reclaimCore, providers } : null,
+    zkFetch,
     xendit,
+    cronSecret: value(env, "CRON_SECRET") ?? null,
     telegram: telegram
       ? {
           ...telegram,

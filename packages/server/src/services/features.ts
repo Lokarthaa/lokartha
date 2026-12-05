@@ -23,11 +23,13 @@ import {
   kycDocuments,
   sourceData,
   sourceProofs,
+  type VerifierKind,
 } from "../db/schema";
 import { ApiError } from "../errors";
 import {
   type AttestedKind,
   attestationPeriodEnd,
+  attestationVerifierKind,
   enqueueAttestation,
 } from "./attestations";
 import { audit } from "./audit";
@@ -86,6 +88,7 @@ async function loadEvidence(
     .select({
       kind: sourceProofs.kind,
       claimIdentifier: sourceProofs.claimIdentifier,
+      verifierKind: sourceProofs.verifierKind,
       month: sourceProofs.month,
       proofTimestamp: sourceProofs.proofTimestamp,
       payloadEnc: sourceData.payloadEnc,
@@ -108,6 +111,7 @@ async function loadEvidence(
   for (const row of rows) {
     const common = {
       claimIdentifier: row.claimIdentifier,
+      verifierKind: row.verifierKind,
       month: row.month,
       timestampS: Math.floor(row.proofTimestamp.getTime() / 1000),
     };
@@ -251,16 +255,19 @@ export async function extractFeatures(
       kind: AttestedKind;
       source: VerifiedSource | undefined;
       claimIdentifiers: string[];
+      verifierKind: VerifierKind;
     }[] = [
       {
         kind: "bank",
         source: { kind: "bank", data: statement },
         claimIdentifiers: claimsOf(proofsUsed(evidence.bank)),
+        verifierKind: attestationVerifierKind(proofsUsed(evidence.bank)),
       },
       {
         kind: "qris",
         source: qris ? { kind: "qris", data: qris } : undefined,
         claimIdentifiers: claimsOf(proofsUsed(evidence.qris)),
+        verifierKind: attestationVerifierKind(proofsUsed(evidence.qris)),
       },
       {
         kind: "payroll",
@@ -268,15 +275,19 @@ export async function extractFeatures(
         claimIdentifiers: claimsOf(
           newestPayrollProof ? [newestPayrollProof] : [],
         ),
+        verifierKind: attestationVerifierKind(
+          newestPayrollProof ? [newestPayrollProof] : [],
+        ),
       },
     ];
-    for (const { kind, source, claimIdentifiers } of attested) {
+    for (const { kind, source, claimIdentifiers, verifierKind } of attested) {
       const periodEnd = source ? attestationPeriodEnd(source) : null;
       if (periodEnd === null) continue;
       await enqueueAttestation(tx, config, {
         application,
         kind,
         claimIdentifiers,
+        verifierKind,
         periodEnd,
         nowS,
       });

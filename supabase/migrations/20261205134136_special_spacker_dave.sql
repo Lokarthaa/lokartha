@@ -1,0 +1,2 @@
+ALTER TABLE "source_proofs" ADD COLUMN "verifier_kind" smallint DEFAULT 0 NOT NULL;--> statement-breakpoint
+ALTER TABLE "source_proofs" ADD CONSTRAINT "source_proofs_verifier_kind_check" CHECK ("source_proofs"."verifier_kind" in (0, 1));

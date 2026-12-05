@@ -1,4 +1,9 @@
+import { waitUntil } from "@vercel/functions";
 import { runtime } from "./runtime";
+
+/** What one relayer pass after a request may spend. */
+const RELAY_AFTER_REQUEST_MS = 120_000;
+const READS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 /** Path prefix the Next.js app serves the API under. */
 export const API_PREFIX = "/api";
@@ -22,7 +27,17 @@ export function apiRoute(): (request: Request) => Promise<Response> {
     }
     const url = new URL(request.url);
     url.pathname = url.pathname.slice(API_PREFIX.length) || "/";
-    return app.fetch(new Request(url, request));
+    const response = await app.fetch(new Request(url, request));
+    // Vercel runs no long-lived relayer: a write may have queued a contract
+    // call, so send what is queued once the answer is out.
+    if (process.env.VERCEL === "1" && !READS.has(request.method)) {
+      waitUntil(
+        import("./relayer/once").then(({ relayOnce }) =>
+          relayOnce(RELAY_AFTER_REQUEST_MS),
+        ),
+      );
+    }
+    return response;
   };
 }
 

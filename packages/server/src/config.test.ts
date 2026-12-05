@@ -311,4 +311,138 @@ describe("loadConfig", () => {
       ).toThrow(/DEPLOYMENTS_FILE/);
     });
   });
+
+  describe("reclaim", () => {
+    const ATTESTOR = "0x244897572368eadf65bfbc5aec98d8e5443a9072";
+    const OTHER_ATTESTOR = "0x5555555555555555555555555555555555555555";
+    const ORIGIN = "https://lokartha-iota.vercel.app";
+    const BANK_HASH = `0x${"ab".repeat(32)}`;
+    const QRIS_HASH = `0x${"cd".repeat(32)}`;
+    const ENABLED = {
+      ...VALID_ENV,
+      RECLAIM_ATTESTORS: `${ATTESTOR}, ${OTHER_ATTESTOR}`,
+      RECLAIM_SOURCES_ORIGIN: ORIGIN,
+      RECLAIM_PROVIDER_HASHES_BANK: BANK_HASH,
+    };
+
+    it("is off when none of the variables is set", () => {
+      expect(loadConfig(VALID_ENV).reclaim).toBeNull();
+    });
+
+    it("is off when the variables are blank", () => {
+      const config = loadConfig({
+        ...VALID_ENV,
+        RECLAIM_ATTESTORS: " ",
+        RECLAIM_SOURCES_ORIGIN: "",
+        RECLAIM_PROVIDER_HASHES_BANK: " ",
+        RECLAIM_PROVIDER_HASHES_QRIS: "",
+      });
+      expect(config.reclaim).toBeNull();
+    });
+
+    it("builds the attestors and the bank provider", () => {
+      expect(loadConfig(ENABLED).reclaim).toEqual({
+        attestors: [ATTESTOR, OTHER_ATTESTOR],
+        origin: ORIGIN,
+        providers: {
+          bank: {
+            providerHashes: [BANK_HASH],
+            url: `${ORIGIN}/bank/api/statement`,
+          },
+        },
+      });
+    });
+
+    it("adds the qris provider and lists several hashes per kind", () => {
+      const config = loadConfig({
+        ...ENABLED,
+        RECLAIM_PROVIDER_HASHES_BANK: `${BANK_HASH},${QRIS_HASH}`,
+        RECLAIM_PROVIDER_HASHES_QRIS: QRIS_HASH,
+      });
+      expect(config.reclaim?.providers).toEqual({
+        bank: {
+          providerHashes: [BANK_HASH, QRIS_HASH],
+          url: `${ORIGIN}/bank/api/statement`,
+        },
+        qris: {
+          providerHashes: [QRIS_HASH],
+          url: `${ORIGIN}/qris/api/settlements`,
+        },
+      });
+    });
+
+    it("accepts an origin with a trailing slash", () => {
+      const config = loadConfig({
+        ...ENABLED,
+        RECLAIM_SOURCES_ORIGIN: `${ORIGIN}/`,
+      });
+      expect(config.reclaim?.providers.bank?.url).toBe(
+        `${ORIGIN}/bank/api/statement`,
+      );
+    });
+
+    it.each([
+      ["attestors", "RECLAIM_ATTESTORS"],
+      ["the origin", "RECLAIM_SOURCES_ORIGIN"],
+    ])("fails closed when only %s is missing", (_label, name) => {
+      const env: Record<string, string | undefined> = { ...ENABLED };
+      delete env[name];
+      expect(() => loadConfig(env)).toThrow(new RegExp(name));
+    });
+
+    it("enables link proofs without any provider hash", () => {
+      const { RECLAIM_PROVIDER_HASHES_BANK: _bank, ...rest } = ENABLED;
+      const config = loadConfig(rest);
+      expect(config.reclaim).toEqual({
+        attestors: [ATTESTOR, OTHER_ATTESTOR],
+        origin: ORIGIN,
+        providers: {},
+      });
+    });
+
+    it("enables Reclaim with the qris hashes alone", () => {
+      const { RECLAIM_PROVIDER_HASHES_BANK: _bank, ...rest } = ENABLED;
+      const config = loadConfig({
+        ...rest,
+        RECLAIM_PROVIDER_HASHES_QRIS: QRIS_HASH,
+      });
+      expect(Object.keys(config.reclaim?.providers ?? {})).toEqual(["qris"]);
+    });
+
+    it("fails closed when only the hashes are set", () => {
+      expect(() =>
+        loadConfig({ ...VALID_ENV, RECLAIM_PROVIDER_HASHES_QRIS: QRIS_HASH }),
+      ).toThrow(/RECLAIM_ATTESTORS, RECLAIM_SOURCES_ORIGIN/);
+    });
+
+    it.each([
+      ["an attestor that is not an address", { RECLAIM_ATTESTORS: "0x123" }],
+      [
+        "a list with one bad attestor",
+        { RECLAIM_ATTESTORS: `${ATTESTOR},nope` },
+      ],
+      ["an origin with a path", { RECLAIM_SOURCES_ORIGIN: `${ORIGIN}/bank` }],
+      ["an origin with a query", { RECLAIM_SOURCES_ORIGIN: `${ORIGIN}?a=1` }],
+      [
+        "an http origin",
+        { RECLAIM_SOURCES_ORIGIN: "http://lokartha-iota.vercel.app" },
+      ],
+      ["an origin that is not a url", { RECLAIM_SOURCES_ORIGIN: "nope" }],
+      ["a hash of the wrong length", { RECLAIM_PROVIDER_HASHES_BANK: "0xab" }],
+      [
+        "a hash that is not hex",
+        { RECLAIM_PROVIDER_HASHES_BANK: `0x${"zz".repeat(32)}` },
+      ],
+    ])("rejects %s without echoing it", (_label, extra) => {
+      const [name, value] = Object.entries(extra)[0] ?? [];
+      let message = "";
+      try {
+        loadConfig({ ...ENABLED, ...extra });
+      } catch (error) {
+        message = error instanceof Error ? error.message : String(error);
+      }
+      expect(message).toContain(String(name));
+      expect(message).not.toContain(String(value));
+    });
+  });
 });

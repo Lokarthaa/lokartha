@@ -49,3 +49,27 @@ export const DevProofSchema = z.strictObject({
   extractedParameterValues: z.strictObject({ data: z.string() }),
 });
 export type DevProof = z.infer<typeof DevProofSchema>;
+
+/**
+ * A real Reclaim proof as the attestor returns it. Unsigned extras (such as
+ * witness urls or response redactions) are tolerated; every field the checks
+ * rely on is covered by the claim identifier or the signature.
+ */
+export const ReclaimProofSchema = z.object({
+  identifier: Identifier,
+  claimData: z.object({
+    provider: z.string(),
+    parameters: z.string(),
+    owner: WitnessAddress,
+    timestampS: z.number().int().nonnegative(),
+    context: z.string(),
+    identifier: Identifier,
+    epoch: z.number().int().positive(),
+  }),
+  signatures: z.array(Signature).length(1),
+  witnesses: z
+    .array(z.object({ id: WitnessAddress, url: z.string() }))
+    .length(1),
+  extractedParameterValues: z.object({ data: z.string() }),
+});
+export type ReclaimProof = z.infer<typeof ReclaimProofSchema>;

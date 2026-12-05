@@ -1,0 +1,15 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "relayer": {
+      "schedule": "*/15 * * * *",
+      "path": "/api/cron/relayer",
+      "requestMethod": "GET"
+    },
+    "late-reminders": {
+      "schedule": "0 1 * * *",
+      "path": "/api/cron/late-reminders",
+      "requestMethod": "GET"
+    }
+  }
+}

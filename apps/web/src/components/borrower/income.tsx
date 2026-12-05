@@ -57,13 +57,14 @@ export function IncomeScreen({
   const connects = SOURCES.some((source) => reclaim[source.kind]);
   const usesDemo = SOURCES.some((source) => !reclaim[source.kind]);
 
+  const [links, setLinks] = useState<Record<string, string>>({});
+  /** Proves a pasted data link; the server fetches and checks it. */
   const connect = (kind: string) =>
     run(`connect:${kind}`, async () => {
-      const session = await call<{ requestUrl: string }>(
-        `/applications/${application.id}/reclaim`,
-        { body: { kind } },
-      );
-      window.open(session.requestUrl, "_blank", "noopener");
+      await call(`/applications/${application.id}/source-link`, {
+        body: { kind, link: (links[kind] ?? "").trim() },
+      });
+      setSent((current) => ({ ...current, [kind]: true }));
     });
 
   const sendDemo = (service: string) =>
@@ -122,14 +123,34 @@ export function IncomeScreen({
               </span>
             </span>
             {reclaim[source.kind] ? (
-              <button
-                type="button"
-                className="button small"
-                disabled={busy !== null}
-                onClick={() => connect(source.kind)}
-              >
-                Hubungkan
-              </button>
+              <span className="paste-link">
+                <input
+                  type="url"
+                  inputMode="url"
+                  aria-label={`Link data ${source.label}`}
+                  placeholder="Tempel link data"
+                  value={links[source.kind] ?? ""}
+                  disabled={busy !== null}
+                  onChange={(event) =>
+                    setLinks((current) => ({
+                      ...current,
+                      [source.kind]: event.target.value,
+                    }))
+                  }
+                />
+                <button
+                  type="button"
+                  className="button small"
+                  disabled={busy !== null || !(links[source.kind] ?? "").trim()}
+                  onClick={() => connect(source.kind)}
+                >
+                  {sent[source.kind]
+                    ? "✓ Terkirim"
+                    : busy === `connect:${source.kind}`
+                      ? "Membaca…"
+                      : "Kirim"}
+                </button>
+              </span>
             ) : (
               <button
                 type="button"
@@ -145,20 +166,10 @@ export function IncomeScreen({
       </ul>
 
       {connects ? (
-        <div className="followup">
-          <p className="muted">
-            Halaman verifikasi terbuka di tab baru. Kalau sudah selesai, kembali
-            ke sini.
-          </p>
-          <button
-            type="button"
-            className="button small"
-            disabled={busy !== null}
-            onClick={() => run("refresh", async () => {})}
-          >
-            {busy === "refresh" ? "Memeriksa…" : "Periksa lagi"}
-          </button>
-        </div>
+        <p className="muted small">
+          Masuk ke situs bank atau QRIS-mu, salin “Link untuk dibagikan”, lalu
+          tempel di sini. Link berlaku 15 menit.
+        </p>
       ) : null}
       {usesDemo ? (
         <p className="muted small">

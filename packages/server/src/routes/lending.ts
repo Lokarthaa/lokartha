@@ -68,6 +68,7 @@ import {
   seniorWithdraw,
   shiftLoanSchedule,
 } from "../services/lending";
+import { linkProofsEnabled } from "../services/source-link";
 
 const STAFF = [
   "koperasi_officer",
@@ -262,13 +263,22 @@ export function lendingRoutes(deps: {
           integrations: {
             didit: integrations.didit !== null,
             xendit: integrations.xendit !== null,
-            reclaim: Object.fromEntries(
-              (["bank", "qris", "payroll", "ideb"] as const).map((kind) => [
-                kind,
-                Boolean(integrations.reclaim?.providers[kind]),
-              ]),
-            ),
+            // A pasted link proves the bank statement and QRIS sales only.
+            reclaim: {
+              bank: linkProofsEnabled(config),
+              qris: linkProofsEnabled(config),
+              payroll: false,
+              ideb: false,
+            },
           },
+          // Where the borrower gets the data links to paste.
+          sourceSites:
+            linkProofsEnabled(config) && config.reclaim
+              ? {
+                  bank: `${config.reclaim.origin}/bank`,
+                  qris: `${config.reclaim.origin}/qris`,
+                }
+              : null,
           payoutBanks: Object.entries(PAYOUT_BANKS).map(([code, bank]) => ({
             code,
             name: bank.name,

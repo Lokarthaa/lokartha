@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { readSession, SESSION_TTL_MS, signSession } from "./session";
+import {
+  readSession,
+  readShareLink,
+  SESSION_TTL_MS,
+  SHARE_TTL_MS,
+  signSession,
+  signShareLink,
+} from "./session";
 
 const SECRET = "test-session-secret-with-at-least-32-chars";
 const NOW = 1_800_000_000_000;
@@ -100,5 +107,61 @@ describe("session cookie", () => {
       nowMs: NOW,
     });
     expect(readSession(SECRET, token, "bank", NOW)).toBeUndefined();
+  });
+});
+
+describe("share link token", () => {
+  const claims = {
+    persona: "warung_qris_lancar",
+    svc: "bank",
+    nowMs: NOW,
+  } as const;
+
+  it("round-trips the persona for the service it was issued for", () => {
+    const token = signShareLink(SECRET, claims);
+    expect(readShareLink(SECRET, token, "bank", NOW + 1_000)).toBe(
+      "warung_qris_lancar",
+    );
+  });
+
+  it("rejects another service, another secret and a tampered body", () => {
+    const token = signShareLink(SECRET, claims);
+    expect(readShareLink(SECRET, token, "qris", NOW)).toBeUndefined();
+    expect(
+      readShareLink(
+        "another-secret-with-at-least-32-chars!",
+        token,
+        "bank",
+        NOW,
+      ),
+    ).toBeUndefined();
+    const [, signature] = token.split(".") as [string, string];
+    const forged = Buffer.from(
+      JSON.stringify({
+        persona: "warung_tanpa_qris",
+        svc: "bank",
+        exp: NOW + 1e9,
+      }),
+    ).toString("base64url");
+    expect(
+      readShareLink(SECRET, `${forged}.${signature}`, "bank", NOW),
+    ).toBeUndefined();
+  });
+
+  it("expires exactly after 15 minutes", () => {
+    const token = signShareLink(SECRET, claims);
+    expect(
+      readShareLink(SECRET, token, "bank", NOW + SHARE_TTL_MS - 1),
+    ).toBeDefined();
+    expect(
+      readShareLink(SECRET, token, "bank", NOW + SHARE_TTL_MS),
+    ).toBeUndefined();
+  });
+
+  it("is never accepted as a session cookie, and a cookie is never accepted as a link", () => {
+    const link = signShareLink(SECRET, claims);
+    expect(readSession(SECRET, link, "bank", NOW)).toBeUndefined();
+    const cookie = signSession(SECRET, claims);
+    expect(readShareLink(SECRET, cookie, "bank", NOW)).toBeUndefined();
   });
 });

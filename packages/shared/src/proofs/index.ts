@@ -5,10 +5,17 @@ export {
   signDevProof,
 } from "./claim";
 export {
+  ReclaimProofVerifier,
+  type ReclaimProviderConfig,
+  type ReclaimVerifierConfig,
+} from "./reclaim-verifier";
+export {
   BindingRef,
   type DevProof,
   DevProofSchema,
   PROVIDERS,
+  type ReclaimProof,
+  ReclaimProofSchema,
   type SourceKind,
 } from "./types";
 export {
@@ -24,3 +31,9 @@ export {
   type VerifiedSource,
   type VerifyResult,
 } from "./verifier";
+export {
+  type ZkFetchKind,
+  ZkFetchProofVerifier,
+  type ZkFetchVerifierConfig,
+  zkFetchSpec,
+} from "./zkfetch-verifier";

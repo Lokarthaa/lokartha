@@ -254,3 +254,59 @@ export async function ambilKeWallet(
     { txHash: hash },
   );
 }
+
+/** What the server quotes for the Rupiah a lender is short of. */
+interface UsdcFundingQuote {
+  units: number;
+  idr: number;
+  validBefore: number;
+  typedData: unknown;
+}
+
+/**
+ * Funds a loan with the USDC in the lender's wallet, in one signature: the
+ * server swaps what the saldo is short of and funds the loan from the saldo.
+ * The wallet pays no gas.
+ */
+export async function danaiPakaiUsdc(
+  call: ApiCall,
+  wallet: ConnectedWallet,
+  input: {
+    chainId: number;
+    loanId: string;
+    rupiah: number;
+    onLangkah: (langkah: LangkahWallet) => void;
+  },
+): Promise<void> {
+  const quote = await call<UsdcFundingQuote>(
+    `/direct-loans/${input.loanId}/fund-usdc/quote`,
+    { body: { from: wallet.address, amount: input.rupiah } },
+  );
+  input.onLangkah("setujui");
+  await wallet.switchChain(input.chainId);
+  const provider = await wallet.getEthereumProvider();
+  const signature = await provider.request({
+    method: "eth_signTypedData_v4",
+    params: [wallet.address, JSON.stringify(quote.typedData)],
+  });
+  input.onLangkah("mencatat");
+  const result = await call<{ status: string }>(
+    `/direct-loans/${input.loanId}/fund-usdc`,
+    {
+      body: {
+        from: wallet.address,
+        units: quote.units,
+        idr: quote.idr,
+        validBefore: quote.validBefore,
+        signature,
+        amount: input.rupiah,
+        riskAccepted: true,
+      },
+    },
+  );
+  if (result.status === "pending") {
+    throw new Error(
+      "Penukaran USDC masih diproses. Rupiah-nya masuk saldo sebentar lagi; setelah itu tekan danai lagi.",
+    );
+  }
+}

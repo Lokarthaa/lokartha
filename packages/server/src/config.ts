@@ -1,3 +1,4 @@
+import type { ReclaimVerifierConfig } from "@lokartha/shared";
 import { type Address, type Hex, isAddress } from "viem";
 import { z } from "zod";
 import { type ChainConfig, SENDERS } from "./chain/config";
@@ -9,6 +10,16 @@ import {
 } from "./integrations/config";
 
 export type WitnessKind = "bank" | "qris" | "payroll" | "ideb";
+
+/** What the API needs to verify real Reclaim proofs. */
+export interface ReclaimConfig {
+  /** Attestor addresses whose signatures are trusted, for bank and QRIS proofs. */
+  attestors: Address[];
+  /** The https origin of the demo sources; pasted links must point here. */
+  origin: string;
+  /** Provider-based proofs: the provider hashes accepted per source. May be empty. */
+  providers: ReclaimVerifierConfig["providers"];
+}
 
 export interface ApiConfig {
   databaseUrl: string;
@@ -27,6 +38,8 @@ export interface ApiConfig {
   columnKey: Uint8Array;
   /** Witness addresses whose dev proofs are accepted, per source; a missing one rejects demo proofs. */
   devWitnesses: Record<WitnessKind, Address | undefined>;
+  /** Real Reclaim proofs; null when they are not configured, and then every one is refused. */
+  reclaim: ReclaimConfig | null;
   /** Local development only: start even when the database login is a superuser or can edit `audit_log`. */
   allowUnsafeDbLogin: boolean;
   /** Demo-only endpoints (moving a loan schedule back in time). Never in production. */
@@ -65,6 +78,12 @@ const REQUIRED_VARIABLES = [
   "SCORER_PRIVATE_KEY",
   "BRIDGE_PRIVATE_KEY",
 ] as const;
+
+/** The demo sources' paths a Reclaim proof must have fetched. */
+const RECLAIM_URL_PATHS = {
+  bank: "/bank/api/statement",
+  qris: "/qris/api/settlements",
+} as const;
 
 const HEX_KEY = /^[0-9a-fA-F]{64}$/;
 const BASE64_KEY = /^[A-Za-z0-9+/]{43}=$/;
@@ -112,6 +131,63 @@ const List = z
       .filter((item) => item !== ""),
   );
 
+const HEX_32_BYTES = /^0x[0-9a-fA-F]{64}$/;
+
+/** A comma-separated list whose every item must pass `isValid`; an unset variable stays undefined. */
+const listOf = <T extends string>(
+  isValid: (item: string) => item is T,
+  message: string,
+) =>
+  z
+    .string()
+    .transform((value, ctx) => {
+      const items = value
+        .split(",")
+        .map((item) => item.trim())
+        .filter((item) => item !== "");
+      if (!items.every(isValid)) {
+        ctx.addIssue({ code: "custom", message });
+        return z.NEVER;
+      }
+      return items;
+    })
+    .optional();
+
+const isEvmAddress = (item: string): item is Address => isAddress(item);
+const isHash = (item: string): item is Hex => HEX_32_BYTES.test(item);
+
+/** An https origin with no path, query or credentials; trailing slash allowed. */
+const HttpsOrigin = z
+  .string()
+  .transform((value, ctx) => {
+    const origin = parseOrigin(value);
+    if (origin === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        message: "must be an https origin without a path, like https://host",
+      });
+      return z.NEVER;
+    }
+    return origin;
+  })
+  .optional();
+
+function parseOrigin(value: string): string | undefined {
+  try {
+    const url = new URL(value);
+    const plain =
+      url.protocol === "https:" &&
+      url.pathname === "/" &&
+      url.search === "" &&
+      url.hash === "" &&
+      url.username === "" &&
+      url.password === "";
+    return plain ? url.origin : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const EnvSchema = z.object({
   DATABASE_URL: z.string().min(1),
   DATABASE_URL_ICS: z.string().min(1).optional(),
@@ -125,6 +201,19 @@ const EnvSchema = z.object({
   DEV_WITNESS_QRIS_ADDRESS: WitnessAddress.optional(),
   DEV_WITNESS_HR_ADDRESS: WitnessAddress.optional(),
   DEV_WITNESS_IDEB_ADDRESS: WitnessAddress.optional(),
+  RECLAIM_ATTESTORS: listOf(
+    isEvmAddress,
+    "must be comma-separated valid EVM addresses",
+  ),
+  RECLAIM_SOURCES_ORIGIN: HttpsOrigin,
+  RECLAIM_PROVIDER_HASHES_BANK: listOf(
+    isHash,
+    "must be comma-separated 0x-prefixed 32-byte hex hashes",
+  ),
+  RECLAIM_PROVIDER_HASHES_QRIS: listOf(
+    isHash,
+    "must be comma-separated 0x-prefixed 32-byte hex hashes",
+  ),
   ALLOW_UNSAFE_DB_LOGIN: z.string().optional(),
   LENDING_DEMO_TOOLS: z.string().optional(),
   DEMO_INCOME_SOURCES: z.string().optional(),
@@ -150,6 +239,51 @@ const EnvSchema = z.object({
 function present(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
   return trimmed ? trimmed : undefined;
+}
+
+/** The path of each source's data on the demo sources. */
+export const RECLAIM_SOURCE_PATHS = RECLAIM_URL_PATHS;
+
+/**
+ * The Reclaim block, or null when none of its variables is set. The attestors and the origin
+ * are required together; the provider hashes are optional and only enable provider-based proofs.
+ */
+function reclaimConfig(
+  values: z.infer<typeof EnvSchema>,
+): ReclaimConfig | null {
+  const attestors = values.RECLAIM_ATTESTORS;
+  const origin = values.RECLAIM_SOURCES_ORIGIN;
+  const hashes = {
+    bank: values.RECLAIM_PROVIDER_HASHES_BANK,
+    qris: values.RECLAIM_PROVIDER_HASHES_QRIS,
+  };
+  const anyHashes = Object.values(hashes).some((list) => list !== undefined);
+  if (attestors === undefined && origin === undefined && !anyHashes) {
+    return null;
+  }
+  const missing = [
+    attestors === undefined ? "RECLAIM_ATTESTORS" : undefined,
+    origin === undefined ? "RECLAIM_SOURCES_ORIGIN" : undefined,
+  ].filter((name) => name !== undefined);
+  if (missing.length > 0 || attestors === undefined || origin === undefined) {
+    throw new Error(
+      `Invalid environment variables: Reclaim is partly configured, also set ${missing.join(", ")}`,
+    );
+  }
+  const providers: ReclaimConfig["providers"] = {};
+  if (hashes.bank) {
+    providers.bank = {
+      providerHashes: hashes.bank,
+      url: `${origin}${RECLAIM_URL_PATHS.bank}`,
+    };
+  }
+  if (hashes.qris) {
+    providers.qris = {
+      providerHashes: hashes.qris,
+      url: `${origin}${RECLAIM_URL_PATHS.qris}`,
+    };
+  }
+  return { attestors, origin, providers };
 }
 
 function allDistinct(keys: Uint8Array[]): boolean {
@@ -183,6 +317,10 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
     DEV_WITNESS_QRIS_ADDRESS: present(env.DEV_WITNESS_QRIS_ADDRESS),
     DEV_WITNESS_HR_ADDRESS: present(env.DEV_WITNESS_HR_ADDRESS),
     DEV_WITNESS_IDEB_ADDRESS: present(env.DEV_WITNESS_IDEB_ADDRESS),
+    RECLAIM_ATTESTORS: present(env.RECLAIM_ATTESTORS),
+    RECLAIM_SOURCES_ORIGIN: present(env.RECLAIM_SOURCES_ORIGIN),
+    RECLAIM_PROVIDER_HASHES_BANK: present(env.RECLAIM_PROVIDER_HASHES_BANK),
+    RECLAIM_PROVIDER_HASHES_QRIS: present(env.RECLAIM_PROVIDER_HASHES_QRIS),
     ALLOW_UNSAFE_DB_LOGIN: present(env.ALLOW_UNSAFE_DB_LOGIN),
     LENDING_DEMO_TOOLS: present(env.LENDING_DEMO_TOOLS),
     DEMO_INCOME_SOURCES: present(env.DEMO_INCOME_SOURCES),
@@ -284,6 +422,7 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
       payroll: values.DEV_WITNESS_HR_ADDRESS,
       ideb: values.DEV_WITNESS_IDEB_ADDRESS,
     },
+    reclaim: reclaimConfig(values),
     allowUnsafeDbLogin: values.ALLOW_UNSAFE_DB_LOGIN === "true",
     demoTools: values.LENDING_DEMO_TOOLS === "true",
     demoIncome:

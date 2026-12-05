@@ -42,6 +42,7 @@ export const testConfig: ApiConfig = {
   nullifierKey: key(1),
   fingerprintKey: key(2),
   columnKey: key(3),
+  reclaim: null,
   devWitnesses: {
     bank: address,
     qris: address,
@@ -125,7 +126,12 @@ export async function testApp(
   overrides: Partial<ApiConfig> = {},
   nowMs: number = TEST_NOW_MS,
   icsDb?: Db,
-  deps: Partial<Pick<AppDeps, "usdc" | "idrx" | "directBook" | "reclaim">> = {},
+  deps: Partial<
+    Pick<
+      AppDeps,
+      "usdc" | "idrx" | "directBook" | "zkFetch" | "relay" | "reclaim"
+    >
+  > = {},
 ): Promise<TestApp> {
   const t: TestDb = await testDb();
   const clock = fixedClock(nowMs);

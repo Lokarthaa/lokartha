@@ -5,14 +5,16 @@ import {
   type ProofVerifier,
   type SourceKind,
   type VerifyResult,
+  type ZkFetchKind,
+  zkFetchSpec,
 } from "@lokartha/shared";
-import {
-  type CallbackBody,
-  type ReceivedDelivery,
-  ReclaimVerification,
-  type ResultProofOutcome,
+import type {
+  CallbackBody,
+  ReceivedDelivery,
+  ResultProofOutcome,
 } from "@reclaimprotocol/client";
 import { getAddress, isAddress, isHex } from "viem";
+import { RECLAIM_SOURCE_PATHS } from "../config";
 import type { IntegrationsConfig } from "./config";
 
 type ReclaimConfig = NonNullable<IntegrationsConfig["reclaim"]>;
@@ -43,8 +45,11 @@ export const builderReclaim: ReclaimGateway = {
     receiveReclaim(config, body, expectedSessionId),
 };
 
-const client = (config: ReclaimConfig) =>
-  ReclaimVerification.create({ orgSecret: config.orgSecret });
+/** Loaded on first use: if the package fails to load, only these calls fail, not the whole API. */
+const client = async (config: ReclaimConfig) => {
+  const { ReclaimVerification } = await import("@reclaimprotocol/client");
+  return ReclaimVerification.create({ orgSecret: config.orgSecret });
+};
 
 /**
  * Starts a Builder verification session for one evidence source. The session
@@ -64,7 +69,7 @@ export async function startReclaim(
 ): Promise<{ requestUrl: string; sessionId: string }> {
   const providerId = config.providers[input.kind];
   if (!providerId) throw new Error(`no Reclaim provider for ${input.kind}`);
-  const session = await client(config).sessions.create({
+  const session = await (await client(config)).sessions.create({
     providers: [{ providerId }],
     context: {
       applicationRef: input.applicationRef,
@@ -93,12 +98,13 @@ export function deliverySessionId(body: unknown): string | null {
  * `ResultVerificationError` for an invalid result; any other error is a
  * configuration or network problem.
  */
-export function receiveReclaim(
+export async function receiveReclaim(
   config: ReclaimConfig,
   body: unknown,
   expectedSessionId: string,
 ): Promise<ReceivedDelivery> {
-  return client(config).results.receive(body as CallbackBody, {
+  const reclaim = await client(config);
+  return reclaim.results.receive(body as CallbackBody, {
     reclaimSessionId: expectedSessionId,
     expectedAud: config.orgId,
   });
@@ -169,4 +175,92 @@ export class ReclaimProofVerifier implements ProofVerifier {
       expect,
     );
   }
+}
+
+// ---------------------------------------------------------------- pasted data links (zkFetch)
+
+const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
+const MAX_LINK_LENGTH = 2048;
+
+/**
+ * The link a borrower pasted, or null when it is not a link to the data of
+ * this source on the configured origin: https, no credentials or fragment, the
+ * exact data path, and the one-time token the source put on it.
+ */
+export function parseSourceLink(
+  raw: string,
+  origin: string,
+  kind: ZkFetchKind,
+): URL | null {
+  if (raw.length > MAX_LINK_LENGTH) return null;
+  let url: URL;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    return null;
+  }
+  const plain =
+    url.protocol === "https:" &&
+    url.origin === origin &&
+    url.pathname === RECLAIM_SOURCE_PATHS[kind] &&
+    url.username === "" &&
+    url.password === "" &&
+    url.hash === "" &&
+    (url.searchParams.get("t") ?? "") !== "";
+  return plain ? url : null;
+}
+
+/** What binds a proof to one application and applicant. */
+export interface ProofBinding {
+  applicationRef: string;
+  applicantRef: string;
+}
+
+/** Proves the response of a link by fetching it through a Reclaim attestor. */
+export interface ZkFetcher {
+  prove(kind: ZkFetchKind, url: URL, binding: ProofBinding): Promise<unknown>;
+}
+
+interface ZkFetchClient {
+  zkFetch(
+    url: string,
+    options: {
+      method: string;
+      context: { contextAddress: string; contextMessage: string };
+    },
+    secretOptions: ReturnType<typeof zkFetchSpec>,
+  ): Promise<unknown>;
+}
+
+/**
+ * The zkFetch client of this app. The package is loaded on first use: it
+ * brings a native attestation library the rest of the server never needs.
+ */
+export function createZkFetcher(credentials: {
+  appId: string;
+  appSecret: string;
+}): ZkFetcher {
+  let client: Promise<ZkFetchClient> | null = null;
+  return {
+    async prove(kind, url, binding) {
+      client ??= import("@reclaimprotocol/zk-fetch").then(
+        ({ ReclaimClient }) =>
+          new ReclaimClient(
+            credentials.appId,
+            credentials.appSecret,
+          ) as unknown as ZkFetchClient,
+      );
+      return (await client).zkFetch(
+        url.toString(),
+        {
+          method: "GET",
+          context: {
+            contextAddress: ZERO_ADDRESS,
+            contextMessage: JSON.stringify(binding),
+          },
+        },
+        zkFetchSpec(kind),
+      );
+    },
+  };
 }

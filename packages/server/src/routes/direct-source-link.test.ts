@@ -1,0 +1,130 @@
+import { eq } from "drizzle-orm";
+import { generatePrivateKey } from "viem/accounts";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { directLoans } from "../db/schema";
+import type { ZkFetcher } from "../integrations/reclaim";
+import { type TestApp, testApp } from "../test/app";
+import { TEST_NOW_MS } from "../test/auth";
+import { DIRECT_OVERRIDES, sample, verifyIdentity } from "../test/direct";
+import {
+  RECLAIM_CONFIG,
+  RECLAIM_ORIGIN,
+  signZkFetchProof,
+} from "../test/proofs";
+
+const WARUNG = "did:privy:warung";
+const BANK_LINK = `${RECLAIM_ORIGIN}/bank/api/statement?variant=warung_qris_lancar&seed=1&t=tok`;
+const QRIS_LINK = `${RECLAIM_ORIGIN}/qris/api/settlements?variant=warung_qris_lancar&seed=1&t=tok`;
+
+let prove: ZkFetcher["prove"] = () => Promise.reject(new Error("not set"));
+let t: TestApp;
+beforeAll(async () => {
+  t = await testApp(
+    { ...DIRECT_OVERRIDES, reclaim: RECLAIM_CONFIG },
+    TEST_NOW_MS,
+    undefined,
+    { zkFetch: { prove: (...args) => prove(...args) } },
+  );
+});
+afterAll(async () => {
+  await t.close();
+});
+beforeEach(async () => {
+  await t.reset();
+});
+
+async function apply(): Promise<string> {
+  await verifyIdentity(t, WARUNG);
+  const response = await t.call(WARUNG, "POST", "/direct-loans", {
+    businessName: "Warung Bu Sari",
+    purpose: "Tambah stok dagangan",
+    amount: 5_000_000,
+    tenorDays: 28,
+  });
+  expect(response.status).toBe(201);
+  return ((await response.json()) as { id: string }).id;
+}
+
+const post = (id: string, body: unknown) =>
+  t.call(WARUNG, "POST", `/direct-loans/${id}/source-link`, body);
+
+describe("POST /direct-loans/:id/source-link", () => {
+  it("proves the pasted bank link and scores the request", async () => {
+    const id = await apply();
+    prove = (kind, url, binding) =>
+      signZkFetchProof(sample(), kind, url.toString(), binding);
+    const response = await post(id, {
+      link: BANK_LINK,
+      qrisLink: QRIS_LINK,
+      dataConsent: true,
+    });
+    expect(response.status).toBe(200);
+    const [row] = await t.db
+      .select()
+      .from(directLoans)
+      .where(eq(directLoans.id, id));
+    expect(row?.incomeClaimId).not.toBeNull();
+  });
+
+  it("cannot score a request without the QRIS link", async () => {
+    const id = await apply();
+    prove = (kind, url, binding) =>
+      signZkFetchProof(sample(), kind, url.toString(), binding);
+    const response = await post(id, { link: BANK_LINK, dataConsent: true });
+    expect(response.status).toBe(422);
+    expect(((await response.json()) as { error: string }).error).toBe(
+      "INCOMPLETE_QRIS_EVIDENCE",
+    );
+  });
+
+  it("needs the borrower's consent to read the data", async () => {
+    const id = await apply();
+    prove = () => Promise.reject(new Error("must not be called"));
+    const response = await post(id, { link: BANK_LINK });
+    expect(response.status).toBe(409);
+    expect(((await response.json()) as { error: string }).error).toBe(
+      "CONSENT_REQUIRED",
+    );
+  });
+
+  it("refuses a link to another origin before anything is fetched", async () => {
+    const id = await apply();
+    let called = false;
+    prove = () => {
+      called = true;
+      return Promise.reject(new Error("must not be called"));
+    };
+    const response = await post(id, {
+      link: "https://evil.example/bank/api/statement?t=x",
+      dataConsent: true,
+    });
+    expect(response.status).toBe(422);
+    expect(called).toBe(false);
+  });
+
+  it("refuses a proof from an attestor we do not trust", async () => {
+    const id = await apply();
+    prove = (kind, url, binding) =>
+      signZkFetchProof(sample(), kind, url.toString(), binding, {
+        key: generatePrivateKey(),
+      });
+    const response = await post(id, { link: BANK_LINK, dataConsent: true });
+    expect(response.status).toBe(422);
+    expect(((await response.json()) as { error: string }).error).toBe(
+      "UNTRUSTED_WITNESS",
+    );
+  });
+
+  it("answers 404 to someone else's request", async () => {
+    const id = await apply();
+    prove = (kind, url, binding) =>
+      signZkFetchProof(sample(), kind, url.toString(), binding);
+    const response = await t.call(
+      "did:privy:other",
+      "POST",
+      `/direct-loans/${id}/source-link`,
+      { link: BANK_LINK, dataConsent: true },
+    );
+    expect(response.status).toBe(404);
+  });
+});

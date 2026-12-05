@@ -214,6 +214,10 @@ const MESSAGES: Record<string, string> = {
   FEATURES_CHANGED: "Bukti berubah sejak skor dihitung.",
   INCOMPLETE_BANK_EVIDENCE: "Bukti rekening bank belum lengkap.",
   INCOMPLETE_QRIS_EVIDENCE: "Bukti QRIS belum lengkap.",
+  QUOTE_USED: "Tanda tangan ini sudah dipakai. Tekan danai lagi.",
+  USDC_SWAP_FAILED: "Penukaran USDC gagal. USDC kamu tidak berpindah.",
+  USDC_KEPT_IN_SALDO:
+    "Pinjaman ini keburu penuh. USDC-mu sudah ditukar dan Rupiah-nya ada di saldo.",
   PROOF_REUSED: "Bukti ini sudah pernah dikirim.",
   SCORE_LOCKED: "Skor sudah dikunci.",
   SCORE_REQUIRED: "Pengajuan ini belum punya skor kredit.",
@@ -406,6 +410,8 @@ export interface LendingParams {
     xendit: boolean;
     reclaim: { bank: boolean; qris: boolean; payroll: boolean; ideb: boolean };
   };
+  /** The bank and QRIS sites a borrower copies data links from; null when links are off. */
+  sourceSites: { bank: string; qris: string } | null;
   payoutBanks: Array<{ code: string; name: string }>;
 }
 
@@ -437,6 +443,10 @@ Object.assign(MESSAGES, {
   INVOICE_VERIFIED: "Faktur sudah terverifikasi dan tidak bisa diubah.",
   WRONG_SEGMENT: "Faktur hanya untuk pengajuan segmen usaha kecil.",
   KYC_PROVIDER_DISABLED: "Verifikasi Didit belum dikonfigurasi.",
-  PROOF_PROVIDER_DISABLED: "Reclaim belum dikonfigurasi untuk sumber ini.",
+  PROOF_PROVIDER_DISABLED: "Membaca data lewat link belum bisa dipakai.",
+  SOURCE_LINK_INVALID:
+    "Link tidak dikenali. Salin lagi “Link untuk dibagikan” dari situs bank atau QRIS-mu.",
+  SOURCE_FETCH_FAILED:
+    "Data dari link belum terbaca. Link mungkin sudah lewat 15 menit; ambil link baru lalu coba lagi.",
   PAYMENT_PROVIDER_DISABLED: "Pembayaran Xendit belum dikonfigurasi.",
 });

@@ -32,6 +32,7 @@ export const DIRECT_OVERRIDES = {
       webhookSecret: DIDIT_SECRET,
     },
     reclaim: RECLAIM_TEST,
+    zkFetch: { appId: "app", appSecret: "secret" },
     xendit: { secretKey: "xnd_test", webhookToken: XENDIT_TOKEN },
   },
 };

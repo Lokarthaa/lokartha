@@ -1,4 +1,3 @@
-import { ResultVerificationError } from "@reclaimprotocol/client";
 import { eq } from "drizzle-orm";
 import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
@@ -84,6 +83,10 @@ export function webhookRoutes(deps: {
         try {
           delivery = await gateway.receive(reclaim, body, session.id);
         } catch (error) {
+          // Loaded here: a static import would take every route down if the package failed.
+          const { ResultVerificationError } = await import(
+            "@reclaimprotocol/client"
+          );
           if (!(error instanceof ResultVerificationError)) throw error;
           await markReclaimSession(db, {
             id: session.id,

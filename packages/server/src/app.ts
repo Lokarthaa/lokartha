@@ -7,13 +7,14 @@ import type { ApiConfig } from "./config";
 import type { Db } from "./db/client";
 import { handleError } from "./http";
 import { chainIdrx, type IdrxGateway } from "./integrations/idrx";
-import type { ReclaimGateway } from "./integrations/reclaim";
+import type { ReclaimGateway, ZkFetcher } from "./integrations/reclaim";
 import { chainUsdc, type UsdcGateway } from "./integrations/usdc";
 import { App } from "./router";
 import { applicationRoutes } from "./routes/applications";
 import { assessmentRoutes } from "./routes/assessment";
 import { consentRoutes } from "./routes/consents";
 import { creditReviewRoutes } from "./routes/credit-review";
+import { cronRoutes } from "./routes/cron";
 import { directLoanRoutes } from "./routes/direct-loans";
 import { koperasiRoutes } from "./routes/koperasi";
 import { kycRoutes } from "./routes/kyc";
@@ -45,6 +46,10 @@ export interface AppDeps {
   idrx?: IdrxGateway;
   /** DirectLoanBook reads and receipts for wallet lenders; the configured chain's when left out. */
   directBook?: DirectBookGateway;
+  /** Fetches pasted links through an attestor; the configured client when left out. */
+  zkFetch?: ZkFetcher | null;
+  /** One relayer pass for the scheduler; the real relayer when left out. */
+  relay?: () => Promise<void>;
   /** Reclaim Builder; the SDK client when left out. */
   reclaim?: ReclaimGateway;
 }
@@ -79,6 +84,13 @@ export function createApp(deps: AppDeps): App {
     }),
   );
   app.route("/", telegramWebhooks({ config: deps.config, clock: deps.clock }));
+  app.route(
+    "/",
+    cronRoutes({
+      config: deps.config,
+      ...(deps.relay ? { relay: deps.relay } : {}),
+    }),
+  );
   app.use(requireAuth(deps));
 
   app.route("/", meRoutes({ clock: deps.clock }));
@@ -114,6 +126,7 @@ export function createApp(deps: AppDeps): App {
     directLoanRoutes({
       clock: deps.clock,
       config: deps.config,
+      zkFetch: deps.zkFetch,
       book:
         deps.directBook ??
         directBookGateway(chainClients(deps.config.chain).public),

@@ -1,4 +1,4 @@
-import { DevProofVerifier, IdebReport } from "@lokartha/shared";
+import { IdebReport } from "@lokartha/shared";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { type ApplicationRow, requireBorrowerOf } from "../auth/guards";
@@ -8,15 +8,22 @@ import type { Db } from "../db/client";
 import { borrowers } from "../db/schema";
 import { ApiError, InvalidRequest, NotFound } from "../errors";
 import { limitBody, parseBody, parseForm, rateLimit } from "../http";
+import type { ZkFetcher } from "../integrations/reclaim";
 import { builderReclaim, type ReclaimGateway } from "../integrations/reclaim";
 import { Router } from "../router";
 import { intakeProof, storeIdebUpload } from "../services/proof-intake";
 import { recordReclaimSession } from "../services/reclaim-sessions";
+import { proveSourceLink } from "../services/source-link";
 
 const PROOF_BODY_LIMIT_BYTES = 2 * 1024 * 1024;
 const UPLOAD_BODY_LIMIT_BYTES = 5 * 1024 * 1024;
 const MAX_PER_MINUTE = 30;
 const ONE_MINUTE_MS = 60_000;
+
+const SourceLinkBody = z.strictObject({
+  kind: z.enum(["bank", "qris"]),
+  link: z.string().min(1).max(2048),
+});
 
 const ProofBody = z.strictObject({
   proof: z.record(z.string(), z.unknown()),
@@ -28,11 +35,13 @@ const ProofBody = z.strictObject({
 export function proofRoutes(deps: {
   config: ApiConfig;
   clock: Clock;
+  /** Fetches pasted links through an attestor; the configured client when left out. */
+  zkFetch?: ZkFetcher | null;
+  /** Reclaim Builder; the SDK client when left out. */
   reclaim?: ReclaimGateway;
 }): Router {
   const { config, clock } = deps;
   const gateway = deps.reclaim ?? builderReclaim;
-  const verifier = new DevProofVerifier();
   // One limiter for both routes: proofs and uploads count against the same 30.
   const limiter = rateLimit({
     key: (c) => c.var.user.id,
@@ -56,6 +65,40 @@ export function proofRoutes(deps: {
 
   return (
     new Router()
+      /**
+       * The borrower pastes a link to their data at a source. The server proves
+       * it through a Reclaim attestor and the proof goes through the same
+       * intake as any other.
+       */
+      .post(
+        "/applications/:id/source-link",
+        limitBody(),
+        limiter,
+        async (c) => {
+          const { db } = c.var;
+          const application = await requireBorrowerOf(c, c.req.param("id"));
+          const { kind, link } = await parseBody(c, SourceLinkBody);
+          const borrower = await borrowerOf(db, application);
+          const proof = await proveSourceLink(
+            { config, zkFetch: deps.zkFetch },
+            {
+              kind,
+              link,
+              binding: {
+                applicationRef: application.applicationRef,
+                applicantRef: borrower.applicantRef,
+              },
+            },
+          );
+          const result = await intakeProof(
+            { db, config, clock },
+            application,
+            borrower,
+            { proof },
+          );
+          return c.json(result, 201);
+        },
+      )
       /**
        * Starts a Reclaim zkTLS verification of one source (PRD §3.2). The proof
        * comes back to /webhooks/reclaim (the organization's callback) and goes through the same intake.
@@ -94,7 +137,7 @@ export function proofRoutes(deps: {
           const body = await parseBody(c, ProofBody);
           const borrower = await borrowerOf(db, application);
           const result = await intakeProof(
-            { db, config, clock, verifier },
+            { db, config, clock },
             application,
             borrower,
             body,

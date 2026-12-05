@@ -9,6 +9,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  smallint,
   text,
   timestamp,
   unique,
@@ -99,6 +100,12 @@ export const COMMITMENT_KINDS = [
 /** The evidence kinds put on chain; iDeb never is. */
 export const ATTESTED_KINDS = ["bank", "qris", "payroll"] as const;
 export const PROOF_KINDS = ["bank", "qris", "payroll", "ideb"] as const;
+/** Which verifier accepted a proof: the registry's `verifierKind` 0 (dev witness) or 1 (Reclaim). */
+export const VERIFIER_KIND_DEV = 0;
+export const VERIFIER_KIND_RECLAIM = 1;
+export type VerifierKind =
+  | typeof VERIFIER_KIND_DEV
+  | typeof VERIFIER_KIND_RECLAIM;
 export const KYC_STATUSES = ["pending", "verified", "failed"] as const;
 export const RELAYER_SENDERS = [
   "relayer",
@@ -393,12 +400,22 @@ export const sourceProofs = pgTable(
     claimIdentifier: text("claim_identifier").notNull().unique(),
     nullifier: text("nullifier").notNull().unique(),
     witness: text("witness").notNull(),
+    verifierKind: smallint("verifier_kind")
+      .$type<VerifierKind>()
+      .notNull()
+      .default(VERIFIER_KIND_DEV),
     proofTimestamp: timestamp("proof_timestamp", {
       withTimezone: true,
     }).notNull(),
     createdAt: createdAt(),
   },
-  () => [check("source_proofs_kind_check", inList("kind", PROOF_KINDS))],
+  (t) => [
+    check("source_proofs_kind_check", inList("kind", PROOF_KINDS)),
+    check(
+      "source_proofs_verifier_kind_check",
+      sql`${t.verifierKind} in (${sql.raw(String(VERIFIER_KIND_DEV))}, ${sql.raw(String(VERIFIER_KIND_RECLAIM))})`,
+    ),
+  ],
 );
 
 export const sourceData = pgTable("source_data", {
