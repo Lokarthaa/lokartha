@@ -180,6 +180,7 @@ contract LokarthaCreditSFT is ERC721, IERC3525 {
 
         // The book is trusted (wired once by the deployer): it pays out what both tokens are owed first.
         // forge-lint: disable-next-line(reentrancy-no-eth)
+        // slither-disable-next-line reentrancy-no-eth
         IShareLedger(book).beforeValueMove(fromTokenId, toTokenId);
         _value[fromTokenId] -= value_;
         _value[toTokenId] += value_;
