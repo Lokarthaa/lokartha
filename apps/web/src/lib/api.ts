@@ -214,6 +214,10 @@ const MESSAGES: Record<string, string> = {
   FEATURES_CHANGED: "Bukti berubah sejak skor dihitung.",
   INCOMPLETE_BANK_EVIDENCE: "Bukti rekening bank belum lengkap.",
   INCOMPLETE_QRIS_EVIDENCE: "Bukti QRIS belum lengkap.",
+  QUOTE_USED: "Tanda tangan ini sudah dipakai. Tekan danai lagi.",
+  USDC_SWAP_FAILED: "Penukaran USDC gagal. USDC kamu tidak berpindah.",
+  USDC_KEPT_IN_SALDO:
+    "Pinjaman ini keburu penuh. USDC-mu sudah ditukar dan Rupiah-nya ada di saldo.",
   PROOF_REUSED: "Bukti ini sudah pernah dikirim.",
   SCORE_LOCKED: "Skor sudah dikunci.",
   SCORE_REQUIRED: "Pengajuan ini belum punya skor kredit.",

@@ -10,10 +10,12 @@ import {
   fundsFromWallet,
   type WalletClaimable,
 } from "@/lib/direct";
+import type { UsdcInfo } from "@/lib/wallet";
 import { Loading } from "../loading";
 import {
   ambilKeWallet,
   danaiDariWallet,
+  danaiPakaiUsdc,
   KATA_LANGKAH,
   type LangkahWallet,
 } from "./book-wallet";
@@ -83,6 +85,30 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
       )
       .catch(() => {});
   }, [call, alamat, saldoLokartha]);
+  // USDC in the wallet counts as Rupiah too: funding swaps it on the way.
+  const [usdc, setUsdc] = useState<{ chainId: number; rupiah: number } | null>(
+    null,
+  );
+  useEffect(() => {
+    void saldoLokartha;
+    if (!alamat) {
+      setUsdc(null);
+      return;
+    }
+    call<UsdcInfo>(`/wallet/usdc?from=${alamat}`)
+      .then((r) =>
+        setUsdc({
+          chainId: r.chainId,
+          // A little under the live rate, so a small move does not fail the swap.
+          rupiah:
+            r.balance === null
+              ? 0
+              : Math.floor((Number(r.balance) / 1e6) * r.idrPerUsdc * 0.99),
+        }),
+      )
+      .catch(() => setUsdc(null));
+  }, [call, alamat, saldoLokartha]);
+  const diUsdc = usdc?.rupiah ?? 0;
   const [langkah, setLangkah] = useState<LangkahWallet | null>(null);
   const [klaim, setKlaim] = useState<Record<string, WalletClaimable>>({});
   // What each wallet-funded loan can hand back now, read from the book.
@@ -152,8 +178,9 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
       nama={nama}
       overview={overview}
       saldo={wallet?.balance ?? 0}
-      daya={(wallet?.balance ?? 0) + diWallet}
-      dayaWallet={walletSendiri ? diWallet : null}
+      daya={(wallet?.balance ?? 0) + Math.max(diWallet, diUsdc)}
+      // Book loans go straight from the wallet only when it holds IDRX.
+      dayaWallet={walletSendiri && diWallet > 0 ? diWallet : null}
       klaim={klaim}
       langkah={langkah ? KATA_LANGKAH[langkah] : null}
       onAmbil={(id, jenis) =>
@@ -243,6 +270,7 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
           // On the public book: straight from the wallet, the saldo stays as it is.
           if (
             walletSendiri &&
+            diWallet > 0 &&
             loan?.chain?.loanId &&
             loan.chain.bookAddress &&
             fundsFromWallet(loan, true)
@@ -267,6 +295,21 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
           // "Ya, danai" is only pressable after agreeing to the risk.
           // Short on saldo but holding IDRX in the connected wallet: bring the difference over first.
           const kurang = amount - (wallet?.balance ?? 0);
+          // Short, and the wallet holds USDC rather than IDRX: swap and fund in one signature.
+          if (kurang > 0 && walletSendiri && diWallet < kurang && usdc) {
+            await pastikanTerhubung(call, walletSendiri);
+            try {
+              await danaiPakaiUsdc(call, walletSendiri, {
+                chainId: usdc.chainId,
+                loanId: id,
+                rupiah: amount,
+                onLangkah: setLangkah,
+              });
+            } finally {
+              setLangkah(null);
+            }
+            return;
+          }
           if (kurang > 0 && walletSendiri) {
             await pastikanTerhubung(call, walletSendiri);
             const info = await infoIdrx(walletSendiri.address);
