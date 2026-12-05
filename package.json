@@ -6,6 +6,9 @@
   "engines": {
     "node": ">=22.15"
   },
+  "overrides": {
+    "ws": "8.23.1"
+  },
   "workspaces": [
     "packages/*",
     "apps/web",

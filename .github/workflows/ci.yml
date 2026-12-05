@@ -176,4 +176,6 @@ jobs:
         with:
           node-version: 22
       - run: bun install --frozen-lockfile
-      - run: bun audit --audit-level=high
+      # GHSA-mrhx-c7xc-m3w5 (zod < 4.6.6) has no fixed 3.x release. Our own zod is 4.x; the
+      # remaining 3.x copies come from wallet SDKs inside Privy and run in the browser.
+      - run: bun audit --audit-level=high --ignore=GHSA-mrhx-c7xc-m3w5
