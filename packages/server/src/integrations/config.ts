@@ -20,6 +20,8 @@ export interface IntegrationsConfig {
     /** The bearer token a scheduler sends to run the reminders. */
     cronSecret: string;
   } | null;
+  /** The bearer token a scheduler sends to run scheduled work (CRON_SECRET). */
+  cronSecret?: string | null;
 }
 
 export const NO_INTEGRATIONS: IntegrationsConfig = {
@@ -93,6 +95,7 @@ export function loadIntegrations(
     didit,
     reclaim: reclaimCore,
     xendit,
+    cronSecret: value(env, "CRON_SECRET") ?? null,
     telegram: telegram
       ? {
           ...telegram,

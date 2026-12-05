@@ -12,6 +12,7 @@
     "@electric-sql/pglite": "~0.5.17",
     "@lokartha/shared": "workspace:*",
     "@reclaimprotocol/zk-fetch": "^2.2.0",
+    "@vercel/functions": "~3.12.1",
     "drizzle-kit": "~0.31.11",
     "drizzle-orm": "~0.45.4",
     "jose": "~6.2.18",

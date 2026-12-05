@@ -14,6 +14,7 @@ import { applicationRoutes } from "./routes/applications";
 import { assessmentRoutes } from "./routes/assessment";
 import { consentRoutes } from "./routes/consents";
 import { creditReviewRoutes } from "./routes/credit-review";
+import { cronRoutes } from "./routes/cron";
 import { directLoanRoutes } from "./routes/direct-loans";
 import { koperasiRoutes } from "./routes/koperasi";
 import { kycRoutes } from "./routes/kyc";
@@ -47,6 +48,8 @@ export interface AppDeps {
   directBook?: DirectBookGateway;
   /** Fetches pasted links through an attestor; the configured client when left out. */
   zkFetch?: ZkFetcher | null;
+  /** One relayer pass for the scheduler; the real relayer when left out. */
+  relay?: () => Promise<void>;
 }
 
 export function createApp(deps: AppDeps): App {
@@ -72,6 +75,13 @@ export function createApp(deps: AppDeps): App {
   // Third-party callbacks authenticate by signature, not by a user token.
   app.route("/", webhookRoutes({ config: deps.config, clock: deps.clock }));
   app.route("/", telegramWebhooks({ config: deps.config, clock: deps.clock }));
+  app.route(
+    "/",
+    cronRoutes({
+      config: deps.config,
+      ...(deps.relay ? { relay: deps.relay } : {}),
+    }),
+  );
   app.use(requireAuth(deps));
 
   app.route("/", meRoutes({ clock: deps.clock }));
