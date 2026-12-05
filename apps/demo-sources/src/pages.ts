@@ -25,6 +25,35 @@ function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (char) => ESCAPES[char] ?? char);
 }
 
+/** The root page: a list of the mock sites, so the bare domain is not a 404. */
+export function indexPage(services: readonly ServiceDef[]): string {
+  const items = services
+    .map(
+      (s) =>
+        `<li><a href="/${s.prefix}/login">${escapeHtml(s.name)}</a> · ${escapeHtml(s.description)}</li>`,
+    )
+    .join("\n");
+  return `<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sumber data tiruan · ${SYNTHETIC_LABEL}</title>
+<style>${STYLE}li{margin:.5rem 0}</style>
+</head>
+<body>
+<p class="label">${SYNTHETIC_LABEL}</p>
+<h1>Sumber data tiruan Lokartha</h1>
+<p>Situs uji untuk bukti pendapatan. Semua data sintetis; masuk dengan id persona sebagai username dan password demo.</p>
+<ul>
+${items}
+<li><a href="/efaktur">e-Faktur Tiruan</a> · Tagihan dan mutasi sintetis.</li>
+</ul>
+</body>
+</html>
+`;
+}
+
 function layout(service: ServiceDef, body: string): string {
   return `<!doctype html>
 <html lang="id">
