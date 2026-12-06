@@ -16,12 +16,24 @@ import {
   lendingTotals,
   MIN_CONTRIBUTION,
   publicRecordUrl,
+  stillLent,
   tokenRecordUrl,
   tokenShort,
   type WalletClaimable,
 } from "@/lib/direct";
 import { FUNDING_DAYS } from "@/lib/landing";
 import { formatBps, formatDay, formatHari, formatRupiah } from "@/lib/loan";
+
+/** Where a funding amount comes from. The lender picks exactly one. */
+export type SumberDana = "saldo" | "idrx" | "usdc";
+
+export interface PilihanDana {
+  id: SumberDana;
+  label: string;
+  ket: string;
+  /** What this source holds, in Rupiah. */
+  ada: number;
+}
 
 const titik = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 0 });
 const HARI = 86_400_000;
@@ -195,12 +207,15 @@ function RequestDetail({
   identity,
   dariWallet = false,
   langkah = null,
+  pilihan = [],
 }: {
   loan: DirectLoan;
   /** What can go in: the saldo, or what the wallet holds when `dariWallet`. */
   saldo: number;
+  /** The sources that hold money for this request; with two or more, one is picked. */
+  pilihan?: PilihanDana[];
   busy: string | null;
-  onFund: (id: string, amount: number) => void;
+  onFund: (id: string, amount: number, sumber?: SumberDana) => void;
   onTopUp: () => void;
   verified: boolean;
   identity?: ReactNode;
@@ -209,28 +224,41 @@ function RequestDetail({
   /** What the wallet is doing now, while it funds. */
   langkah?: string | null;
 }) {
-  const asal = dariWallet ? "isi wallet-mu" : "saldomu";
+  const [pilih, setPilih] = useState<SumberDana | null>(null);
+  // Exactly one source funds a request; what it holds is all that can go in.
+  const dipakai = pilihan.find((item) => item.id === pilih) ?? pilihan[0];
+  const ada = dipakai ? dipakai.ada : saldo;
+  const dariDompet = dipakai ? dipakai.id !== "saldo" : dariWallet;
+  const asal = !dipakai
+    ? dariWallet
+      ? "isi wallet-mu"
+      : "saldomu"
+    : dipakai.id === "usdc"
+      ? "USDC di wallet-mu"
+      : dipakai.id === "idrx"
+        ? "isi wallet-mu"
+        : "saldomu";
   const [typed, setTyped] = useState<string | null>(null);
   const remaining = Math.max(0, loan.amount - loan.funded);
   const amount =
     typed === null
-      ? defaultContribution(remaining, saldo)
+      ? defaultContribution(remaining, ada)
       : Number(typed.replace(/\D/g, "")) || 0;
-  const problem = contributionProblem(amount, remaining, saldo);
+  const problem = contributionProblem(amount, remaining, ada);
   const valid = problem === null;
-  const broke = saldo < Math.min(MIN_CONTRIBUTION, remaining);
+  const broke = ada < Math.min(MIN_CONTRIBUTION, remaining);
   const sisa = sisaHari(loan.fundingEndsAt);
   const min = Math.min(MIN_CONTRIBUTION, remaining);
-  const max = Math.max(min, Math.min(remaining, Math.max(saldo, min)));
+  const max = Math.max(min, Math.min(remaining, Math.max(ada, min)));
   const geser = max > min ? ((amount - min) / (max - min)) * 100 : 100;
   const pesan =
     problem === "short_saldo"
-      ? `Melebihi ${asal} (${formatRupiah(saldo)}).`
+      ? `Melebihi ${asal} (${formatRupiah(ada)}).`
       : problem === "too_much"
         ? `Paling banyak ${formatRupiah(remaining)}, sisa yang perlu didanai.`
         : problem === "too_small"
           ? `Minimal ${formatRupiah(MIN_CONTRIBUTION)}.`
-          : `Mulai ${formatRupiah(MIN_CONTRIBUTION)}, paling banyak ${formatRupiah(remaining)}. ${dariWallet ? "Isi wallet-mu" : "Saldomu"} ${formatRupiah(saldo)}.`;
+          : `Mulai ${formatRupiah(MIN_CONTRIBUTION)}, paling banyak ${formatRupiah(remaining)}. ${asal.charAt(0).toUpperCase()}${asal.slice(1)} ${formatRupiah(ada)}.`;
 
   const cerita = bacaCerita(loan.purpose);
   const ceritaFakta: Array<[string, string]> = [];
@@ -404,10 +432,49 @@ function RequestDetail({
               </div>
             ) : null}
           </div>
-          {dariWallet ? (
+          {pilihan.length >= 2 ? (
+            <fieldset className="kelompok sumber-dana">
+              <legend className="lbl">Mau pakai uang yang mana?</legend>
+              {pilihan.map((item) => (
+                <label
+                  key={item.id}
+                  className={
+                    dipakai?.id === item.id
+                      ? "opsi on sumber-opsi"
+                      : "opsi sumber-opsi"
+                  }
+                >
+                  <input
+                    type="radio"
+                    name={`sumber-${loan.id}`}
+                    className="visually-hidden"
+                    checked={dipakai?.id === item.id}
+                    disabled={busy !== null}
+                    onChange={() => {
+                      setPilih(item.id);
+                      setTyped(null);
+                    }}
+                  />
+                  <span className="t">
+                    <b>{item.label}</b>
+                    <span>{item.ket}</span>
+                  </span>
+                  <span className="b">{formatRupiah(item.ada)}</span>
+                </label>
+              ))}
+              <p className="bantu">Satu pendanaan memakai satu sumber saja.</p>
+            </fieldset>
+          ) : null}
+          {dariDompet && dipakai?.id !== "usdc" ? (
             <p className="kk redup">
               Uangnya langsung dari wallet-mu: kamu akan diminta menyetujui di
               wallet, lalu mendanai. Butuh sedikit ETH untuk biaya jaringan.
+            </p>
+          ) : null}
+          {dipakai?.id === "usdc" ? (
+            <p className="kk redup">
+              USDC di wallet-mu ditukar ke Rupiah dalam satu tanda tangan, lalu
+              langsung dipakai mendanai. Butuh sedikit ETH untuk biaya jaringan.
             </p>
           ) : null}
           <FundConfirm
@@ -417,7 +484,7 @@ function RequestDetail({
             businessName={loan.businessName}
             busy={busy === `fund:${loan.id}`}
             locked={busy !== null || !valid}
-            onConfirm={() => onFund(loan.id, amount)}
+            onConfirm={() => onFund(loan.id, amount, dipakai?.id)}
           />
           {langkah && busy === `fund:${loan.id}` ? (
             <p className="bantu" role="status" aria-live="polite">
@@ -817,6 +884,7 @@ export function LenderHome({
   langkah = null,
   onAmbil,
   atas,
+  sumber,
   children,
 }: {
   /**
@@ -826,6 +894,8 @@ export function LenderHome({
   dayaWallet?: number | null;
   /** What each wallet-funded loan can hand back now, by loan id. */
   klaim?: Record<string, WalletClaimable>;
+  /** What the lender's own wallet holds, in Rupiah, by kind. */
+  sumber?: { idrx: number; usdc: number };
   /** What the wallet is doing now (funding or taking money out). */
   langkah?: string | null;
   /** Takes returns or a refund out of the book into the wallet. */
@@ -837,7 +907,7 @@ export function LenderHome({
   /** What the lender can put in right now: the saldo plus IDRX in their own wallet. */
   daya?: number;
   busy: string | null;
-  onFund: (id: string, amount: number) => void;
+  onFund: (id: string, amount: number, sumber?: SumberDana) => void;
   onTopUp: () => void;
   /** The lender's identity has been checked. */
   verified?: boolean;
@@ -857,7 +927,8 @@ export function LenderHome({
   const [saring, setSaring] = useState<"semua" | DirectLoan["product"]>(
     "semua",
   );
-  const { lent, back } = lendingTotals(overview.lending);
+  const { back } = lendingTotals(overview.lending);
+  const lent = stillLent(overview.lending);
 
   const dibuka =
     tampil.jenis === "buka"
@@ -870,6 +941,36 @@ export function LenderHome({
     if (tampil.jenis === "buka" && !dibuka) setTampil({ jenis: "daftar" });
   }, [tampil, dibuka]);
   const tutup = () => setTampil({ jenis: "daftar" });
+  // Every source with money for this request; with two or more, the lender picks one.
+  const pilihanUntuk = (loan: DirectLoan): PilihanDana[] => {
+    const dariBuku = fundsFromWallet(loan, dayaWallet !== null);
+    const out: PilihanDana[] = [];
+    if (!dariBuku && saldo > 0) {
+      out.push({
+        id: "saldo",
+        label: "Saldo Lokartha",
+        ket: "Uang yang sudah ada di Lokartha",
+        ada: saldo,
+      });
+    }
+    if ((sumber?.idrx ?? 0) > 0) {
+      out.push({
+        id: "idrx",
+        label: "MockIDRX di wallet",
+        ket: "Langsung dari wallet-mu",
+        ada: sumber?.idrx ?? 0,
+      });
+    }
+    if ((sumber?.usdc ?? 0) > 0) {
+      out.push({
+        id: "usdc",
+        label: "USDC di wallet",
+        ket: "Ditukar ke Rupiah saat mendanai",
+        ada: sumber?.usdc ?? 0,
+      });
+    }
+    return out;
+  };
   // A request on the public book takes only what the wallet holds.
   const dayaUntuk = (loan: DirectLoan): number =>
     fundsFromWallet(loan, dayaWallet !== null)
@@ -909,6 +1010,7 @@ export function LenderHome({
         <RequestDetail
           loan={dibuka}
           saldo={dayaUntuk(dibuka)}
+          pilihan={pilihanUntuk(dibuka)}
           dariWallet={fundsFromWallet(dibuka, dayaWallet !== null)}
           langkah={langkah}
           busy={busy}
@@ -1297,6 +1399,7 @@ export function LenderHome({
               key={pertama.id}
               loan={pertama}
               saldo={dayaUntuk(pertama)}
+              pilihan={pilihanUntuk(pertama)}
               dariWallet={fundsFromWallet(pertama, dayaWallet !== null)}
               langkah={langkah}
               busy={busy}
@@ -1310,5 +1413,62 @@ export function LenderHome({
       {overview.lending.length > 0 ? daftarDidanai : null}
       {children}
     </Layar>
+  );
+}
+
+const PERCIK = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+
+/** Shown right after a share went in: a check mark, a thank-you and what happens next. */
+export function DanaBerhasil({
+  usaha,
+  jumlah,
+  onTutup,
+}: {
+  usaha: string;
+  jumlah: number;
+  onTutup: () => void;
+}) {
+  return (
+    <div
+      className="berhasil-latar"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="berhasil-judul"
+    >
+      <div className="berhasil-kartu">
+        <svg
+          className="berhasil-centang"
+          viewBox="0 0 52 52"
+          aria-hidden="true"
+          focusable="false"
+        >
+          <circle className="lingkar" cx="26" cy="26" r="24" />
+          <path className="tanda" d="M14 27l8 8 16-17" />
+        </svg>
+        <div className="berhasil-percik" aria-hidden="true">
+          {PERCIK.map((i) => (
+            <i key={`percik-${i}`} style={{ "--i": i } as CSSProperties} />
+          ))}
+        </div>
+        <h2 id="berhasil-judul">Transaksi berhasil</h2>
+        <p className="berhasil-angka">{formatRupiah(jumlah)}</p>
+        <p>
+          Terima kasih sudah mendanai{usaha ? ` ${usaha}` : ""}. Uangmu sudah
+          masuk ke kumpulan dana.
+        </p>
+        <p className="kk redup">
+          Begitu dana penuh, uang cair ke usaha, dan cicilan mulai kembali ke
+          kamu. Kalau tidak penuh dalam {FUNDING_DAYS} hari, uangmu kembali
+          otomatis.
+        </p>
+        <button
+          type="button"
+          className="button primary btn btn-lebar"
+          onClick={onTutup}
+        >
+          Lihat rak saya
+        </button>
+      </div>
+    </div>
   );
 }

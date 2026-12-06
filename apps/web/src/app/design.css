@@ -2046,3 +2046,135 @@ html.tema-pindah *::after {
   min-height: 40px;
   font-size: 13.5px;
 }
+
+/* ------------------------------------------------------------ pick one funding source */
+.sumber-dana {
+  display: grid;
+  gap: 8px;
+}
+.sumber-opsi {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--kartu);
+  box-shadow: inset 0 0 0 1.5px var(--garis);
+  cursor: pointer;
+}
+.sumber-opsi.on {
+  box-shadow: inset 0 0 0 2px var(--aksi);
+}
+.sumber-opsi .t {
+  flex: 1;
+  min-width: 0;
+}
+.sumber-opsi .t b {
+  display: block;
+  font-size: 14.5px;
+}
+.sumber-opsi .t span {
+  display: block;
+  font-size: 12.5px;
+  color: var(--redup);
+}
+
+/* ------------------------------------------------------------ funding done */
+.berhasil-latar {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgb(20 24 30 / 0.55);
+  animation: berhasil-masuk 0.25s ease-out;
+}
+.berhasil-kartu {
+  position: relative;
+  width: min(420px, 100%);
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+  text-align: center;
+  padding: 28px 22px 22px;
+  border-radius: 24px;
+  background: var(--kartu, #fff);
+  animation: berhasil-naik 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+.berhasil-centang {
+  width: 84px;
+  height: 84px;
+}
+.berhasil-centang .lingkar {
+  fill: none;
+  stroke: var(--aksi, #1a7f4b);
+  stroke-width: 3;
+  stroke-dasharray: 151;
+  stroke-dashoffset: 151;
+  animation: berhasil-gambar 0.6s ease-out forwards;
+}
+.berhasil-centang .tanda {
+  fill: none;
+  stroke: var(--aksi, #1a7f4b);
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 40;
+  stroke-dashoffset: 40;
+  animation: berhasil-gambar 0.4s 0.5s ease-out forwards;
+}
+.berhasil-angka {
+  font-size: 28px;
+  font-weight: 700;
+}
+.berhasil-percik i {
+  position: absolute;
+  top: 70px;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--aksi, #1a7f4b);
+  opacity: 0;
+  animation: berhasil-percik 0.9s 0.6s ease-out forwards;
+  transform: rotate(calc(var(--i) * 36deg)) translateY(0);
+}
+@keyframes berhasil-gambar {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes berhasil-masuk {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes berhasil-naik {
+  from {
+    opacity: 0;
+    transform: translateY(24px) scale(0.96);
+  }
+}
+@keyframes berhasil-percik {
+  0% {
+    opacity: 1;
+    transform: rotate(calc(var(--i) * 36deg)) translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: rotate(calc(var(--i) * 36deg)) translateY(-70px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .berhasil-latar,
+  .berhasil-kartu,
+  .berhasil-percik i {
+    animation: none;
+  }
+  .berhasil-centang .lingkar,
+  .berhasil-centang .tanda {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+}
