@@ -1482,7 +1482,7 @@ export function ApplyForm({
           </div>
           <fieldset className="kelompok">
             <legend className="lbl">Jenis usahamu</legend>
-            <div className="chip-baris">
+            <div className="chip-baris cepat">
               {JENIS_USAHA.map((nama) => (
                 <button
                   key={nama}
@@ -1498,7 +1498,7 @@ export function ApplyForm({
           </fieldset>
           <fieldset className="kelompok">
             <legend className="lbl">Sudah berapa lama usaha berjalan?</legend>
-            <div className="chip-baris">
+            <div className="chip-baris cepat">
               {LAMA_USAHA.map((nama) => (
                 <button
                   key={nama}

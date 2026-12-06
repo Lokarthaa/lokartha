@@ -2039,3 +2039,10 @@ html.tema-pindah *::after {
 .kelompok legend {
   padding: 0;
 }
+.kelompok .chip-baris.cepat {
+  margin-top: 0;
+}
+.kelompok .chip-baris.cepat .chip {
+  min-height: 40px;
+  font-size: 13.5px;
+}
