@@ -334,7 +334,12 @@ export const directLoanRoutes = ({
                 ),
                 trustedWitnesses: { bank: attestors, qris: attestors },
               },
-              { loanId: id, proof, qrisProof, sampleAccount: true },
+              {
+                loanId: id,
+                proof,
+                qrisProof,
+                sampleAccount: config.demoIncome,
+              },
             ),
           );
         },

@@ -290,7 +290,8 @@ export async function takeLinkProof(
           ? decryptJson(config.columnKey, kept.qris)
           : undefined,
         withoutQris: alone,
-        sampleAccount: true,
+        // Only in demo mode: the sample sources have made-up owners.
+        sampleAccount: config.demoIncome,
       },
     );
   } catch (error) {
