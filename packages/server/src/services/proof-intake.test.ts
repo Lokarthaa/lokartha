@@ -1,5 +1,6 @@
+import { ReclaimProofVerifier, ZkFetchProofVerifier } from "@lokartha/shared";
 import { describe, expect, it } from "vitest";
-import { priorMonths } from "./proof-intake";
+import { priorMonths, reclaimVerifier } from "./proof-intake";
 
 describe("priorMonths", () => {
   it("lists the months before the application month, nearest first", () => {
@@ -21,5 +22,30 @@ describe("priorMonths", () => {
 
   it("never includes the application month itself", () => {
     expect(priorMonths("2026-11-30", 2)).not.toContain("2026-11");
+  });
+});
+
+describe("reclaimVerifier", () => {
+  const reclaim = {
+    attestors: [],
+    origin: "https://demo.example",
+    providers: {
+      bank: { providerHashes: ["0xAAA"], url: "https://demo.example/b" },
+    },
+  } as unknown as Parameters<typeof reclaimVerifier>[0];
+  const proofWith = (providerHash: string) => ({
+    claimData: { provider: "http", context: JSON.stringify({ providerHash }) },
+  });
+
+  it("takes a proof that names one of our providers as a portal proof", () => {
+    expect(reclaimVerifier(reclaim, proofWith("0xaaa"))).toBeInstanceOf(
+      ReclaimProofVerifier,
+    );
+  });
+
+  it("takes a pasted-link proof as such even when the attestor adds its own provider hash", () => {
+    expect(reclaimVerifier(reclaim, proofWith("0xfeed"))).toBeInstanceOf(
+      ZkFetchProofVerifier,
+    );
   });
 });
