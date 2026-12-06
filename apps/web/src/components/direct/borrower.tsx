@@ -52,7 +52,7 @@ export function DirectBorrower({ ajukan = false }: { ajukan?: boolean }) {
     return (
       <Layar
         peran="peminjam"
-        judul={ajukan ? t("Ajukan", "Apply") : t("Rak", "Home")}
+        judul={ajukan ? t("Ajukan", "Apply") : t("Pinjaman", "Loan")}
       >
         <Loading label={t("Menyiapkan…", "Getting ready…")} />
       </Layar>
@@ -224,7 +224,7 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
     return (
       <Layar
         peran="peminjam"
-        judul={ajukan ? t("Ajukan", "Apply") : t("Rak", "Home")}
+        judul={ajukan ? t("Ajukan", "Apply") : t("Pinjaman", "Loan")}
       >
         {error ? (
           <p className="notice error" role="alert">
@@ -655,7 +655,7 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
       ) : identity === null && current.stage === "apply" ? (
         <Layar
           peran="peminjam"
-          judul={ajukan ? t("Ajukan", "Apply") : t("Rak", "Home")}
+          judul={ajukan ? t("Ajukan", "Apply") : t("Pinjaman", "Loan")}
         >
           {atas}
           <Loading label={t("Memuat…", "Loading…")} />

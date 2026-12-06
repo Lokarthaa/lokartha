@@ -25,14 +25,14 @@ interface Tautan {
 
 export const MENU: Record<Peran, Tautan[]> = {
   peminjam: [
-    { href: "/apply", label: "Rak", en: "Home", ikon: "rak" },
+    { href: "/beranda", label: "Home", en: "Home", ikon: "rak" },
     { href: "/ajukan", label: "Ajukan", en: "Apply", ikon: "tambah" },
     { href: "/bayar", label: "Bayar", en: "Pay", ikon: "dompet" },
     { href: "/riwayat", label: "Riwayat", en: "History", ikon: "jam" },
     { href: "/akun", label: "Akun", en: "Account", ikon: "orang" },
   ],
   pendana: [
-    { href: "/lend", label: "Rak", en: "Home", ikon: "rak" },
+    { href: "/lend", label: "Home", en: "Home", ikon: "rak" },
     { href: "/lend/jelajah", label: "Jelajah", en: "Explore", ikon: "cari" },
     { href: "/saldo", label: "Saldo", en: "Balance", ikon: "dompet" },
     { href: "/akun", label: "Akun", en: "Account", ikon: "orang" },
@@ -50,14 +50,14 @@ export const MENU: Record<Peran, Tautan[]> = {
  */
 export const MENU_LEBAR: Record<Peran, Tautan[]> = {
   peminjam: [
-    { href: "/apply", label: "Beranda", en: "Home", ikon: "rak" },
+    { href: "/beranda", label: "Home", en: "Home", ikon: "rak" },
     { href: "/ajukan", label: "Ajukan", en: "Apply", ikon: "tambah" },
     { href: "/bayar", label: "Bayar", en: "Pay", ikon: "dompet" },
     { href: "/riwayat", label: "Riwayat", en: "History", ikon: "jam" },
     { href: "/bantuan", label: "Bantuan", en: "Help", ikon: "tanya" },
   ],
   pendana: [
-    { href: "/lend", label: "Beranda", en: "Home", ikon: "rak" },
+    { href: "/lend", label: "Home", en: "Home", ikon: "rak" },
     { href: "/lend/jelajah", label: "Jelajah", en: "Explore", ikon: "cari" },
     { href: "/saldo", label: "Saldo", en: "Balance", ikon: "dompet" },
     { href: "/bantuan", label: "Bantuan", en: "Help", ikon: "tanya" },
@@ -137,6 +137,8 @@ const MotionLink = motion.create(Link);
 const aktif = (pathname: string | null, href: string): boolean =>
   !!pathname &&
   (pathname === href ||
+    // The loan's own screens belong to the borrower's home.
+    (href === "/beranda" && pathname === "/apply") ||
     // "/lend" is not active on "/lend/jelajah", which has its own tab.
     (href !== "/lend" && href !== "/" && pathname.startsWith(`${href}/`)));
 

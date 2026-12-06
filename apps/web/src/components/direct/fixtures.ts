@@ -1,6 +1,7 @@
 /** Every level 1 screen with sample data, for the render test and for previews. */
 import { createElement, type ReactElement } from "react";
 import type { DirectLoan } from "../../lib/direct";
+import { BerandaView } from "./beranda";
 import {
   ApplyForm,
   BankPicker,
@@ -150,6 +151,16 @@ const invoiceActive = invoiceLoan({
 type Fixture = { name: string; element: ReactElement; primary: number };
 
 export const borrowerFixtures: Fixture[] = [
+  {
+    name: "home-borrower-new",
+    element: createElement(BerandaView, { loans: [], saldo: 0 }),
+    primary: 1,
+  },
+  {
+    name: "home-borrower",
+    element: createElement(BerandaView, { loans: [active], saldo: 1_500_000 }),
+    primary: 1,
+  },
   {
     name: "sign-in",
     element: createElement(SignIn, { side: "borrower" }),

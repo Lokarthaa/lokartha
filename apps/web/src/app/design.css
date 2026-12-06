@@ -2215,3 +2215,41 @@ html.tema-pindah *::after {
   border-radius: 50%;
   box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.12);
 }
+
+/* ------------------------------------------------------------ borrower home */
+.beranda-proses {
+  display: grid;
+  gap: 6px;
+}
+.beranda-pintas {
+  display: grid;
+}
+.beranda-pintas a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  color: inherit;
+  text-decoration: none;
+}
+.beranda-pintas a + a {
+  border-top: 1px solid var(--garis);
+}
+.beranda-pintas .t {
+  flex: 1;
+  min-width: 0;
+}
+.beranda-pintas .t b {
+  display: block;
+  font-size: 14.5px;
+}
+.beranda-pintas .t span {
+  display: block;
+  font-size: 12.5px;
+  color: var(--redup);
+}
+@media (min-width: 1024px) {
+  .fakta-kisi.beranda-angka {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
