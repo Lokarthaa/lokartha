@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { ProofVerifier, SourceKind } from "@lokartha/shared";
+import {
+  type ProofVerifier,
+  ReclaimProofSchema,
+  type SourceKind,
+} from "@lokartha/shared";
 import type { ResultProofOutcome } from "@reclaimprotocol/client";
 import { and, desc, eq, isNotNull, ne } from "drizzle-orm";
 import type { Clock } from "../clock";
@@ -240,7 +244,18 @@ export async function takeLinkProof(
     proof,
     directExpectation(loan, config, nowMs, trustedWitnesses),
   );
-  if (!checked.ok) throw new ApiError(422, checked.reason);
+  if (!checked.ok) {
+    // Field paths only, never values: enough to see which part of the proof was off.
+    const shape = ReclaimProofSchema.safeParse(proof);
+    console.warn(
+      `link proof refused (${checked.reason}) for ${kind}${
+        shape.success
+          ? ""
+          : `: ${shape.error.issues.map((issue) => `${issue.path.join(".")} ${issue.message}`).join("; ")}`
+      }`,
+    );
+    throw new ApiError(422, checked.reason);
+  }
   if (checked.source.kind !== kind) throw new ApiError(422, "UNKNOWN_PROVIDER");
   await db.insert(reclaimSessions).values({
     id: `link-${randomUUID()}`,

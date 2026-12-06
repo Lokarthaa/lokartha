@@ -585,6 +585,7 @@ export function BankPicker({
   const locked = busy !== null || !agreed;
   const next: keyof SumberData =
     progress?.bank === "received" ? "qris" : "bank";
+  if (connect && busy === "connect") return <MembacaLink kind={kind} />;
   return (
     <Bingkai
       judul="Hubungkan data usahamu"
@@ -839,6 +840,75 @@ function TempelLink({
         </p>
       ) : null}
     </div>
+  );
+}
+
+/** Seconds since it first showed, ticking every second. */
+function useDetik(): number {
+  const [detik, setDetik] = useState(0);
+  useEffect(() => {
+    const mulai = Date.now();
+    const id = window.setInterval(
+      () => setDetik(Math.floor((Date.now() - mulai) / 1000)),
+      1000,
+    );
+    return () => window.clearInterval(id);
+  }, []);
+  return detik;
+}
+
+/**
+ * Shown while a pasted link is being read. The server answers once, at the
+ * end, so the steps follow the clock; the seconds are real.
+ */
+function MembacaLink({ kind }: { kind: keyof SumberData }) {
+  const detik = useDetik();
+  const tahap = [
+    { dari: 0, judul: "Memeriksa link", ket: "Link dicek di server kami" },
+    {
+      dari: 2,
+      judul: `Mengambil data ${kind === "bank" ? "rekening" : "penjualan QRIS"}`,
+      ket: "Pemeriksa independen membuka link-nya dan membaca datanya",
+    },
+    {
+      dari: 15,
+      judul: "Memeriksa tanda tangan bukti",
+      ket: "Memastikan datanya asli dan belum diubah",
+    },
+    {
+      dari: 25,
+      judul: "Menyimpan dengan aman",
+      ket: "Hampir selesai, jangan tutup halaman ini",
+    },
+  ];
+  const aktif = tahap.reduce((a, t, i) => (detik >= t.dari ? i : a), 0);
+  return (
+    <Bingkai
+      judul={`Membaca data ${kind === "bank" ? "rekening" : "QRIS"}`}
+      sub={`Sudah ${detik} detik. Biasanya 10 sampai 40 detik.`}
+      langkah={2}
+      aksi={
+        <button type="button" className="button btn btn-lebar" disabled>
+          Sedang membaca data…
+        </button>
+      }
+    >
+      <div className="kartu p" aria-live="polite" aria-busy="true">
+        {tahap.map((item, i) => (
+          <Li
+            key={item.judul}
+            ikon={i < aktif ? "centang" : i === aktif ? <Putar /> : "jam"}
+            warna={i < aktif ? "d" : i === aktif ? "l" : ""}
+            judul={item.judul}
+            ket={i < aktif ? "Selesai" : i === aktif ? item.ket : "Menunggu"}
+          />
+        ))}
+      </div>
+      <p className="k redup">
+        Halaman ini berpindah sendiri begitu selesai. Kalau gagal, alasannya
+        ditampilkan di sini.
+      </p>
+    </Bingkai>
   );
 }
 
