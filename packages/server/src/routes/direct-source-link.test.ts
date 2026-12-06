@@ -127,6 +127,8 @@ describe("POST /direct-loans/:id/source-link", () => {
       .from(directLoans)
       .where(eq(directLoans.id, id));
     expect(row?.incomeClaimId).not.toBeNull();
+    // Skipping QRIS is allowed, so it is not the reason for a refusal.
+    expect(row?.rejectReason).not.toBe("QRIS_REQUIRED");
   });
 
   it("still waits for the bank when only the QRIS link comes", async () => {

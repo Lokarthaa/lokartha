@@ -2034,7 +2034,10 @@ export async function proveDirectIncome(
         statement,
         features,
         defaultedBefore: defaulted !== undefined || banned !== undefined,
-        qrisMonths: qrisMonths(sales ?? [], features.window),
+        // Skipping QRIS leaves the QRIS gate out instead of counting zero months.
+        ...(sales === undefined && input.withoutQris
+          ? {}
+          : { qrisMonths: qrisMonths(sales ?? [], features.window) }),
         ...(credit ? { externalCheck: externalCheckOf(credit) } : {}),
       };
       let score: DirectScore | InvoiceScore;
