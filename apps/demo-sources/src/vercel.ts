@@ -16,5 +16,10 @@ export function createServerlessApp(
       "Missing required environment variables: DEMO_SOURCES_PUBLIC_URL",
     );
   }
-  return createApp(loadConfig({ ...env, NODE_ENV: "production" }));
+  // The sample statements end on a fixed date; roll them forward so a
+  // deployment never serves data older than the lenders' freshness limit.
+  return createApp({
+    ...loadConfig({ ...env, NODE_ENV: "production" }),
+    rollToToday: true,
+  });
 }

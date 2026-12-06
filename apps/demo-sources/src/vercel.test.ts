@@ -76,6 +76,25 @@ describe("vercel entry", () => {
     );
   });
 
+  it("serves a statement that ends within the last two weeks", async () => {
+    const app = createServerlessApp({
+      ...env(),
+      DEMO_SOURCES_ANY_LOGIN: "true",
+    });
+    const cookie = (await login(app, "anything")).headers
+      .get("set-cookie")
+      ?.split(";")[0];
+    const response = await app.request(
+      new Request("https://sources.example.test/bank/api/statement", {
+        headers: { cookie: cookie ?? "" },
+      }),
+    );
+    expect(response.status).toBe(200);
+    const { periodEnd } = (await response.json()) as { periodEnd: string };
+    const ageDays = (Date.now() - Date.parse(periodEnd)) / 86_400_000;
+    expect(ageDays).toBeLessThan(14);
+  });
+
   it("fails loudly without the public url", () => {
     const { DEMO_SOURCES_PUBLIC_URL: _omitted, ...rest } = env();
     expect(() => createServerlessApp(rest)).toThrow(/DEMO_SOURCES_PUBLIC_URL/);
