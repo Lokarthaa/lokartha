@@ -1,4 +1,8 @@
-import type { ReclaimVerifierConfig } from "@lokartha/shared";
+import {
+  type JevConfig,
+  jevConfigFromEnv,
+  type ReclaimVerifierConfig,
+} from "@lokartha/shared";
 import { type Address, type Hex, isAddress } from "viem";
 import { z } from "zod";
 import { type ChainConfig, SENDERS } from "./chain/config";
@@ -54,6 +58,8 @@ export interface ApiConfig {
    * (docs/ONCHAIN.md). Off by default: nothing is queued and nothing changes.
    */
   directOnchain: boolean;
+  /** The AI feature extractor (JEV); absent or null means rules only. */
+  jev?: JevConfig | null;
   /**
    * Copy the koperasi loan cycle onto KoperasiPool through the relayer outbox,
    * with the signers' own wallet signatures (services/pool-chain.ts). Off by
@@ -437,6 +443,7 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
       values.LENDING_DEMO_TOOLS === "true" ||
       values.DEMO_INCOME_SOURCES === "true",
     directOnchain: values.DIRECT_ONCHAIN === "true",
+    jev: jevConfigFromEnv(env),
     poolOnchain: values.POOL_ONCHAIN === "true",
     chain: {
       rpcUrl: values.CHAIN_RPC_URL,

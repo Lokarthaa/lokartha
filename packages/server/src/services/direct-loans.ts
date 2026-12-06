@@ -5,7 +5,7 @@ import {
   DIRECT_RULES,
   type DirectScore,
   externalCheckOf,
-  extractHistory,
+  extractHistoryAsync,
   GRADE_APR_BPS,
   HISTORY_DAYS,
   type IdebReport,
@@ -14,7 +14,6 @@ import {
   lenderDue,
   type ProofVerifier,
   qrisMonths,
-  RuleBasedExtractor,
   SEGMENT_PARAMS,
   scoreDirect,
   scoreInvoice,
@@ -61,6 +60,7 @@ import {
   mirrorOpened,
   mirrorRepaid,
 } from "./direct-chain";
+import { jevExtractorOf } from "./jev";
 import {
   credit,
   debit,
@@ -1876,7 +1876,10 @@ export function directExpectation(
 export async function proveDirectIncome(
   deps: {
     db: Db;
-    config: Pick<ApiConfig, "devWitnesses" | "fingerprintKey" | "columnKey">;
+    config: Pick<
+      ApiConfig,
+      "devWitnesses" | "fingerprintKey" | "columnKey" | "jev"
+    >;
     nowMs: number;
     verifier: ProofVerifier;
     /** Witnesses to trust per source instead of the dev witnesses (real attestors). */
@@ -1994,7 +1997,7 @@ export async function proveDirectIncome(
         input.demo || !identity?.nameEnc
           ? statement.accountHolderName
           : decryptJson<string>(config.columnKey, identity.nameEnc);
-      const features = extractHistory(new RuleBasedExtractor(), {
+      const features = await extractHistoryAsync(jevExtractorOf(config), {
         statement,
         applicant: {
           ekycName,

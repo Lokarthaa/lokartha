@@ -130,6 +130,7 @@ export * from "./invoice";
 export {
   type AsyncFeatureExtractor,
   ChatCompletionsModel,
+  extractHistoryAsync,
   JEV_DEFAULT_BASE_URL,
   JEV_VERSION,
   type JevConfig,

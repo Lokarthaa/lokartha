@@ -14,3 +14,4 @@ export {
   type JevResult,
   jevGuard,
 } from "./extractor";
+export { extractHistoryAsync } from "./history";
