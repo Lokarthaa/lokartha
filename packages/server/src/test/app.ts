@@ -53,6 +53,7 @@ export const testConfig: ApiConfig = {
   demoTools: true,
   demoIncome: true,
   directOnchain: false,
+  poolOnchain: false,
   integrations: NO_INTEGRATIONS,
   // Inert: route tests that touch the chain override this with `testChain()`.
   chain: {
@@ -286,7 +287,12 @@ export async function seedPool(
   t: TestApp,
   koperasiId: string,
   chain?: TestChain,
-): Promise<{ poolAddress: Address; governanceAddress: Address }> {
+): Promise<{
+  poolAddress: Address;
+  governanceAddress: Address;
+  /** With `chain`: each signer's wallet key, by DID. */
+  signerKeys?: Record<string, Hex>;
+}> {
   if (!chain) {
     const pool = {
       poolAddress: randomAddress(),
@@ -309,8 +315,11 @@ export async function seedPool(
         ]),
       ),
     );
+  const signerKeys: Record<string, Hex> = {};
   for (const { did } of signers) {
-    await bindTestWallet(t, did, generatePrivateKey());
+    const walletKey = generatePrivateKey();
+    signerKeys[did] = walletKey;
+    await bindTestWallet(t, did, walletKey);
   }
   const prepared = await t.call(
     ADMIN_DID,
@@ -344,8 +353,9 @@ export async function seedPool(
     { txHash: hash },
   );
   if (confirmed.status !== 200) throw new Error("pool confirmation failed");
-  return (await confirmed.json()) as {
+  const pool = (await confirmed.json()) as {
     poolAddress: Address;
     governanceAddress: Address;
   };
+  return { ...pool, signerKeys };
 }
