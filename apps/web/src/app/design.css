@@ -1885,3 +1885,138 @@ html.tema-pindah *::after {
 .tl-salah {
   color: var(--telat-teks);
 }
+
+/* ------------------------------------------------------------ how a link travels */
+.zk-peta {
+  list-style: none;
+  display: flex;
+  align-items: flex-start;
+  margin: 0 0 18px;
+  padding: 0;
+}
+.zk-simpul {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.zk-simpul:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 21px;
+  left: calc(50% + 26px);
+  right: calc(-50% + 26px);
+  height: 3px;
+  border-radius: 2px;
+  background: repeating-linear-gradient(
+    90deg,
+    var(--garis) 0 6px,
+    transparent 6px 12px
+  );
+}
+.zk-simpul.sudah:not(:last-child)::after {
+  background: var(--rumput);
+}
+.zk-simpul.kini:not(:last-child)::after {
+  background: repeating-linear-gradient(
+    90deg,
+    var(--langit) 0 6px,
+    transparent 6px 12px
+  );
+  background-size: 12px 3px;
+  animation: zk-alir 0.6s linear infinite;
+}
+.zk-bulat {
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  background: var(--krem);
+  color: var(--redup);
+  transition:
+    background 0.3s,
+    color 0.3s,
+    transform 0.3s;
+}
+.zk-simpul.sudah .zk-bulat {
+  background: var(--rumput-muda);
+  color: var(--rumput-tua);
+}
+.zk-simpul.kini .zk-bulat {
+  background: var(--langit-muda);
+  color: var(--langit-teks);
+  transform: scale(1.12);
+  animation: zk-denyut 1.2s ease-in-out infinite;
+}
+.zk-nama {
+  font: 700 11px var(--f);
+  color: var(--redup);
+  text-align: center;
+}
+.zk-simpul.kini .zk-nama {
+  color: var(--tinta);
+}
+.zk-langkah {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.zk-langkah li {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.zk-langkah li.nanti {
+  opacity: 0.45;
+}
+.zk-tanda {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font: 800 12px var(--f);
+  background: var(--krem);
+  color: var(--redup);
+}
+.zk-langkah li.sudah .zk-tanda {
+  background: var(--rumput-muda);
+  color: var(--rumput-tua);
+}
+.zk-langkah li.kini .zk-tanda {
+  background: var(--langit-muda);
+  color: var(--langit-teks);
+}
+.zk-isi b {
+  display: block;
+  font-size: 14.5px;
+}
+.zk-isi span {
+  display: block;
+  font-size: 12.5px;
+  color: var(--redup);
+  margin-top: 2px;
+}
+@keyframes zk-alir {
+  to {
+    background-position: 12px 0;
+  }
+}
+@keyframes zk-denyut {
+  50% {
+    box-shadow: 0 0 0 6px rgba(64, 122, 221, 0.18);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .zk-simpul.kini .zk-bulat,
+  .zk-simpul.kini:not(:last-child)::after {
+    animation: none;
+  }
+}

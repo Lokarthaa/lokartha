@@ -418,7 +418,12 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
                           dataConsent: true,
                         }
                       : links.bank
-                        ? { kind: "bank", link: links.bank, dataConsent: true }
+                        ? {
+                            kind: "bank",
+                            link: links.bank,
+                            dataConsent: true,
+                            withoutQris: true,
+                          }
                         : { kind: "qris", link: links.qris, dataConsent: true },
                 });
                 // The screen moves to the offer by itself once both are in.

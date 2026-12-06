@@ -614,7 +614,11 @@ export function BankPicker({
                   ? "Membaca data…"
                   : ready("bank") && ready("qris")
                     ? "Baca kedua data"
-                    : "Kirim link"}
+                    : ready("bank")
+                      ? progress?.qris === "received"
+                        ? "Kirim link"
+                        : "Hitung dengan rekening saja"
+                      : "Kirim link QRIS"}
               </button>
             ),
           }
@@ -912,29 +916,63 @@ function useDetik(): number {
   return detik;
 }
 
+/** The stops a pasted link goes through, with when each starts (seconds). */
+function alurBaca(kind: keyof SumberData) {
+  return [
+    {
+      dari: 0,
+      ikon: kind === "bank" ? "bank" : "qris",
+      simpul: "Situs",
+      judul: "Link dibuka lewat sambungan terenkripsi",
+      ket: "Pemeriksa independen membuka link-mu seperti browser, lewat HTTPS. Kata sandimu tidak ikut.",
+    },
+    {
+      dari: 2,
+      ikon: "tameng",
+      simpul: "Pemeriksa",
+      judul: "Dibaca di ruang tertutup",
+      ket: "Pembacaan berjalan di perangkat khusus yang tidak bisa diutak-atik, jadi hasilnya tidak bisa dipalsukan.",
+    },
+    {
+      dari: 5,
+      ikon: "centang",
+      simpul: "Bukti",
+      judul: "Ditandatangani sebagai bukti",
+      ket: "Pemeriksa menandatangani bahwa data ini asli dari situsnya dan tidak diubah di jalan.",
+    },
+    {
+      dari: 8,
+      ikon: "dokumen",
+      simpul: "Lokartha",
+      judul: "Bukti kami periksa",
+      ket: "Kami cek tanda tangannya, bahwa bukti ini untuk pengajuanmu, dan masih baru.",
+    },
+    {
+      dari: 11,
+      ikon: "kirim",
+      simpul: "Catatan",
+      judul: "Hanya hasil penilaian yang disimpan",
+      ket: "Data mentahmu dibuang. Saat kamu menerima tawaran, hanya sidik jari hasil penilaian yang dicatat di buku catatan publik yang tidak bisa diubah, tanpa data pribadi.",
+    },
+  ] as const;
+}
+
 /**
- * Shown while pasted links are read. The server answers once, at the end, so
- * the steps follow the clock; the seconds are real. Several sources are read
- * at the same time, each with its own row.
+ * Shown while pasted links are read: how the link travels, step by step. The
+ * server answers once, at the end, so the stops follow the clock; the
+ * seconds are real. Several sources are read at the same time.
  */
 function MembacaLink({ kinds }: { kinds: (keyof SumberData)[] }) {
   const detik = useDetik();
-  const tahap = [
-    { dari: 0, judul: "Memeriksa link" },
-    { dari: 3, judul: "Pemeriksa independen membuka dan membaca data" },
-    { dari: 18, judul: "Memeriksa tanda tangan bukti" },
-    { dari: 30, judul: "Menyimpan dengan aman" },
-  ];
-  const aktif = tahap.reduce((a, t, i) => (detik >= t.dari ? i : a), 0);
-  // Never full: the last stretch has no known end, so it creeps toward 95%.
-  const persen = Math.min(95, Math.round(100 * (1 - 1 / (1 + detik / 15))));
+  const alur = alurBaca(kinds[0] ?? "bank");
+  const aktif = alur.reduce((a, t, i) => (detik >= t.dari ? i : a), 0);
   const nama = kinds
     .map((sumber) => (sumber === "bank" ? "rekening" : "QRIS"))
     .join(" dan ");
   return (
     <Bingkai
       judul={`Membaca data ${nama}`}
-      sub={`Sudah ${detik} detik. Biasanya 10 sampai 40 detik.`}
+      sub={`Sudah ${detik} detik. Biasanya 5 sampai 20 detik.`}
       langkah={2}
       aksi={
         <button type="button" className="button btn btn-lebar" disabled>
@@ -942,47 +980,51 @@ function MembacaLink({ kinds }: { kinds: (keyof SumberData)[] }) {
         </button>
       }
     >
-      <div className="kartu p" aria-live="polite" aria-busy="true">
-        <div
-          role="progressbar"
-          aria-label="Kemajuan membaca data"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={persen}
-          style={{
-            height: 8,
-            borderRadius: 4,
-            background: "rgba(0,0,0,.08)",
-            overflow: "hidden",
-            marginBottom: 12,
-          }}
-        >
-          <div
-            style={{
-              width: `${persen}%`,
-              height: "100%",
-              background: "currentColor",
-              transition: "width 1s linear",
-            }}
-          />
-        </div>
-        {tahap.map((item, i) => (
-          <Li
-            key={item.judul}
-            ikon={i < aktif ? "centang" : i === aktif ? <Putar /> : "jam"}
-            warna={i < aktif ? "d" : i === aktif ? "l" : ""}
-            judul={item.judul}
-            ket={
-              i < aktif
-                ? "Selesai"
-                : i === aktif
-                  ? kinds.length > 1
-                    ? "Kedua data dibaca bersamaan"
-                    : "Sedang berjalan"
-                  : "Menunggu"
-            }
-          />
-        ))}
+      <div className="kartu p zk" aria-live="polite" aria-busy="true">
+        <ol className="zk-peta" aria-hidden="true">
+          {alur.map((item, i) => (
+            <li
+              key={item.simpul}
+              className={
+                i < aktif
+                  ? "zk-simpul sudah"
+                  : i === aktif
+                    ? "zk-simpul kini"
+                    : "zk-simpul"
+              }
+            >
+              <span className="zk-bulat">
+                <Ikon nama={item.ikon} />
+              </span>
+              <span className="zk-nama">{item.simpul}</span>
+            </li>
+          ))}
+        </ol>
+        <ol className="zk-langkah">
+          {alur.map((item, i) => (
+            <li
+              key={item.judul}
+              className={i < aktif ? "sudah" : i === aktif ? "kini" : "nanti"}
+            >
+              <span className="zk-tanda" aria-hidden="true">
+                {i < aktif ? (
+                  <Ikon nama="centang" />
+                ) : i === aktif ? (
+                  <Putar />
+                ) : (
+                  i + 1
+                )}
+              </span>
+              <span className="zk-isi">
+                <b>{item.judul}</b>
+                {i <= aktif ? <span>{item.ket}</span> : null}
+              </span>
+            </li>
+          ))}
+        </ol>
+        {kinds.length > 1 ? (
+          <p className="k redup">Kedua data dibaca bersamaan.</p>
+        ) : null}
       </div>
       <p className="k redup">
         Jangan tutup halaman ini. Halaman berpindah sendiri begitu selesai, dan
