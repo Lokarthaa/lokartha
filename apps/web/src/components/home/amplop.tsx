@@ -1,6 +1,7 @@
 "use client";
 
 import { type ReactNode, useState } from "react";
+import { useBahasa, useT } from "@/components/d/bahasa";
 import { Ikon } from "@/components/d/ikon";
 import { LegendaMap, Map3D } from "@/components/d/map-3d";
 import { useToast } from "@/components/d/toast";
@@ -18,6 +19,8 @@ const awal = (n: number): Keadaan[] =>
  * to see what changes. An illustration: nothing is saved.
  */
 export function Amplop({ children }: { children?: ReactNode }) {
+  const { bahasa: bhs } = useBahasa();
+  const t = useT();
   const quote = heroQuote(
     CONTOH.jumlah,
     CONTOH.minggu,
@@ -37,13 +40,24 @@ export function Amplop({ children }: { children?: ReactNode }) {
     setKeadaan((now) => now.map((k, i) => (i === berikut ? "lunas" : k)));
     setPilih(null);
     setJatuh(Date.now());
-    toast(`Cicilan ${berikut + 1} lunas. Sekatnya jadi hijau.`);
+    toast(
+      t(
+        `Cicilan ${berikut + 1} lunas. Sekatnya jadi hijau.`,
+        `Payment ${berikut + 1} paid. Its pocket turns green.`,
+      ),
+    );
   };
   const lewat = () => {
     if (berikut < 0) return;
     setKeadaan((now) => now.map((k, i) => (i === berikut ? "telat" : k)));
     setPilih(berikut);
-    toast(`Cicilan ${berikut + 1} telat. Sekatnya jadi merah.`, "gagal");
+    toast(
+      t(
+        `Cicilan ${berikut + 1} telat. Sekatnya jadi merah.`,
+        `Payment ${berikut + 1} is late. Its pocket turns red.`,
+      ),
+      "gagal",
+    );
   };
   const ulang = () => {
     setKeadaan(awal(rows.length));
@@ -59,7 +73,7 @@ export function Amplop({ children }: { children?: ReactNode }) {
       </div>
       <div className="lp-map-3d">
         <Map3D
-          judul="Modal usaha"
+          judul={t("Modal usaha", "Working capital")}
           pilih={pilih}
           onPilih={setPilih}
           jatuh={jatuh}
@@ -68,7 +82,7 @@ export function Amplop({ children }: { children?: ReactNode }) {
             const k = keadaan[i] ?? "belum";
             return {
               seq: row.seq,
-              tanggal: formatHari(row.dueDate),
+              tanggal: formatHari(row.dueDate, bhs),
               jumlah: row.principal + row.interest,
               keadaan: k === "belum" && i === berikut ? "ini" : k,
             };
@@ -79,11 +93,11 @@ export function Amplop({ children }: { children?: ReactNode }) {
         <div className="amp-tombol">
           {berikut >= 0 ? (
             <button type="button" className="btn lp-bayar" onClick={bayar}>
-              Bayar sekat {berikut + 1}
+              {t("Bayar sekat", "Pay pocket")} {berikut + 1}
             </button>
           ) : (
             <span className="chip c-r lp-lunas">
-              <Ikon nama="centang" /> Semua lunas
+              <Ikon nama="centang" /> {t("Semua lunas", "All paid")}
             </span>
           )}
           <button
@@ -92,21 +106,23 @@ export function Amplop({ children }: { children?: ReactNode }) {
             onClick={lewat}
             disabled={berikut < 0 || telat}
           >
-            Kalau telat?
+            {t("Kalau telat?", "What if I'm late?")}
           </button>
           <button
             type="button"
             className="btn btn-garis"
             onClick={ulang}
-            aria-label="Ulang dari awal"
+            aria-label={t("Ulang dari awal", "Start over")}
           >
             <Ikon nama="ulang" />
-            <span className="lp-hp-saja">Ulangi</span>
+            <span className="lp-hp-saja">{t("Ulangi", "Start over")}</span>
           </button>
         </div>
         <p className="kk redup">
-          Contoh pinjaman {formatRupiah(CONTOH.jumlah)}, {CONTOH.minggu} minggu.
-          Geser mapnya untuk memutar. Ketuk tab angka untuk membuka sekat.
+          {t(
+            `Contoh pinjaman ${formatRupiah(CONTOH.jumlah)}, ${CONTOH.minggu} minggu. Geser mapnya untuk memutar. Ketuk tab angka untuk membuka sekat.`,
+            `Example loan of ${formatRupiah(CONTOH.jumlah)}, ${CONTOH.minggu} weeks. Drag the folder to turn it. Tap a number tab to open its pocket.`,
+          )}
         </p>
       </div>
     </>

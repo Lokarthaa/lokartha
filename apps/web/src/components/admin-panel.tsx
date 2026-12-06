@@ -2,6 +2,7 @@
 
 import { usePrivy, useWallets } from "@privy-io/react-auth";
 import { useCallback, useEffect, useState } from "react";
+import { useT } from "@/components/d/bahasa";
 import {
   ApiError,
   errorMessage,
@@ -44,6 +45,7 @@ export function AdminPanel() {
 }
 
 function AdminHome() {
+  const t = useT();
   const call = useApi();
   const [me, setMe] = useState<Me | null>(null);
   const [koperasi, setKoperasi] = useState<KoperasiSummary[]>([]);
@@ -69,16 +71,26 @@ function AdminHome() {
       </p>
     );
   }
-  if (!me) return <Loading label="Memuat akun…" lines={2} />;
+  if (!me)
+    return <Loading label={t("Memuat akun…", "Loading account…")} lines={2} />;
 
   if (!me.isAdmin) {
     return (
       <section className="panel">
-        <h2>Akses ditolak</h2>
+        <h2>{t("Akses ditolak", "Access denied")}</h2>
         <p className="muted">
-          Halaman ini khusus admin Lokartha. Tambahkan DID Privy-mu ke{" "}
-          <code>ADMIN_PRIVY_DIDS</code> di <code>.env.local</code>, lalu restart
-          aplikasi. ID akun Lokartha-mu:
+          {t(
+            <>
+              Halaman ini khusus admin Lokartha. Tambahkan DID Privy-mu ke{" "}
+              <code>ADMIN_PRIVY_DIDS</code> di <code>.env.local</code>, lalu
+              restart aplikasi. ID akun Lokartha-mu:
+            </>,
+            <>
+              This page is for Lokartha admins only. Add your Privy DID to{" "}
+              <code>ADMIN_PRIVY_DIDS</code> in <code>.env.local</code>, then
+              restart the app. Your Lokartha account ID:
+            </>,
+          )}
         </p>
         <code>{me.id}</code>
       </section>
@@ -88,9 +100,9 @@ function AdminHome() {
   return (
     <>
       <section className="panel wide">
-        <h2>Akun admin</h2>
+        <h2>{t("Akun admin", "Admin account")}</h2>
         <dl className="facts">
-          <dt>ID akun</dt>
+          <dt>{t("ID akun", "Account ID")}</dt>
           <dd>
             <code>{me.id}</code>
           </dd>
@@ -106,9 +118,11 @@ function AdminHome() {
       />
 
       <section aria-labelledby="list">
-        <h2 id="list">Koperasi</h2>
+        <h2 id="list">{t("Koperasi", "Cooperatives")}</h2>
         {koperasi.length === 0 ? (
-          <p className="muted">Belum ada koperasi.</p>
+          <p className="muted">
+            {t("Belum ada koperasi.", "No cooperatives yet.")}
+          </p>
         ) : (
           <ul className="cards">
             {koperasi.map((row) => (
@@ -122,6 +136,7 @@ function AdminHome() {
 }
 
 function CreateKoperasi({ onCreated }: { onCreated: () => void }) {
+  const t = useT();
   const call = useApi();
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
@@ -141,11 +156,20 @@ function CreateKoperasi({ onCreated }: { onCreated: () => void }) {
   const tooMany = groups.some((ids) => ids.length > 10);
   const problem =
     invalid.length > 0
-      ? `Bukan ID akun yang valid: ${invalid.join(", ")}`
+      ? t(
+          `Bukan ID akun yang valid: ${invalid.join(", ")}`,
+          `Not a valid account ID: ${invalid.join(", ")}`,
+        )
       : duplicate
-        ? "Satu akun hanya boleh memegang satu peran penanda tangan."
+        ? t(
+            "Satu akun hanya boleh memegang satu peran penanda tangan.",
+            "One account can only hold one signer role.",
+          )
         : tooMany
-          ? "Maksimal 10 penanda tangan per peran."
+          ? t(
+              "Maksimal 10 penanda tangan per peran.",
+              "At most 10 signers per role.",
+            )
           : null;
 
   const submit = async () => {
@@ -164,7 +188,12 @@ function CreateKoperasi({ onCreated }: { onCreated: () => void }) {
           },
         },
       });
-      setDone(`Koperasi “${created.name}” dibuat.`);
+      setDone(
+        t(
+          `Koperasi “${created.name}” dibuat.`,
+          `Cooperative “${created.name}” created.`,
+        ),
+      );
       setName("");
       setSlug("");
       setSlugTouched(false);
@@ -181,11 +210,12 @@ function CreateKoperasi({ onCreated }: { onCreated: () => void }) {
 
   return (
     <section className="panel wide" aria-labelledby="create">
-      <h2 id="create">Buat koperasi</h2>
+      <h2 id="create">{t("Buat koperasi", "Create a cooperative")}</h2>
       <p className="muted">
-        Penanda tangan diisi dengan ID akun Lokartha (UUID) yang terlihat di
-        halaman dashboard koperasi setelah orang itu masuk. Pisahkan dengan koma
-        atau baris baru.
+        {t(
+          "Penanda tangan diisi dengan ID akun Lokartha (UUID) yang terlihat di halaman dashboard koperasi setelah orang itu masuk. Pisahkan dengan koma atau baris baru.",
+          "Fill in signers with their Lokartha account ID (UUID), shown on the cooperative dashboard once they've signed in. Separate with commas or new lines.",
+        )}
       </p>
       <form
         className="form"
@@ -195,7 +225,7 @@ function CreateKoperasi({ onCreated }: { onCreated: () => void }) {
         }}
       >
         <label>
-          Nama koperasi
+          {t("Nama koperasi", "Cooperative name")}
           <input
             required
             maxLength={120}
@@ -221,7 +251,7 @@ function CreateKoperasi({ onCreated }: { onCreated: () => void }) {
           />
         </label>
         <label>
-          Petugas (officer)
+          {t("Petugas (officer)", "Officers")}
           <textarea
             rows={2}
             value={officers}
@@ -229,7 +259,7 @@ function CreateKoperasi({ onCreated }: { onCreated: () => void }) {
           />
         </label>
         <label>
-          Manajer
+          {t("Manajer", "Managers")}
           <textarea
             rows={2}
             value={managers}
@@ -237,7 +267,7 @@ function CreateKoperasi({ onCreated }: { onCreated: () => void }) {
           />
         </label>
         <label>
-          Pengawas (supervisor)
+          {t("Pengawas (supervisor)", "Supervisors")}
           <textarea
             rows={2}
             value={supervisors}
@@ -250,7 +280,12 @@ function CreateKoperasi({ onCreated }: { onCreated: () => void }) {
           className="button primary"
           disabled={busy || problem !== null || missingGroup || !slug}
         >
-          {busy ? "Membuat…" : "Buat koperasi"}
+          {busy
+            ? t("Membuat…", "Creating…")
+            : t(
+                t("Buat koperasi", "Create a cooperative"),
+                "Create cooperative",
+              )}
         </button>
         {error ? (
           <p className="error" role="alert">
@@ -278,6 +313,7 @@ type PoolState =
     };
 
 function PoolCard({ koperasi }: { koperasi: KoperasiSummary }) {
+  const t = useT();
   const call = useApi();
   const { wallets } = useWallets();
   const [state, setState] = useState<PoolState>({ kind: "idle" });
@@ -337,7 +373,10 @@ function PoolCard({ koperasi }: { koperasi: KoperasiSummary }) {
     run("send", async () => {
       const wallet =
         wallets.find((w) => w.walletClientType === "privy") ?? wallets[0];
-      if (!wallet) throw new Error("Tidak ada wallet yang terhubung.");
+      if (!wallet)
+        throw new Error(
+          t("Tidak ada wallet yang terhubung.", "No wallet connected."),
+        );
       await wallet.switchChain(tx.chainId);
       const provider = await wallet.getEthereumProvider();
       const txHash = (await provider.request({
@@ -361,12 +400,16 @@ function PoolCard({ koperasi }: { koperasi: KoperasiSummary }) {
           disabled={busy !== null}
           onClick={prepare}
         >
-          {busy === "prepare" ? "Menyiapkan…" : "Siapkan pool on-chain"}
+          {busy === "prepare"
+            ? t("Menyiapkan…", "Preparing…")
+            : t("Siapkan pool on-chain", "Prepare on-chain pool")}
         </button>
       ) : null}
 
       {state.kind === "exists" ? (
-        <p className="muted">✓ Pool sudah dibuat.</p>
+        <p className="muted">
+          {t("✓ Pool sudah dibuat.", "✓ Pool already created.")}
+        </p>
       ) : null}
 
       {state.kind === "created" ? (
@@ -388,7 +431,7 @@ function PoolCard({ koperasi }: { koperasi: KoperasiSummary }) {
           <dl className="facts">
             <dt>Chain</dt>
             <dd>{state.tx.chainId}</dd>
-            <dt>Kontrak</dt>
+            <dt>{t("Kontrak", "Contract")}</dt>
             <dd>
               <code>{state.tx.to}</code>
             </dd>
@@ -400,8 +443,14 @@ function PoolCard({ koperasi }: { koperasi: KoperasiSummary }) {
             onClick={() => send(state.tx)}
           >
             {busy === "send"
-              ? "Mengirim & menunggu konfirmasi…"
-              : "Kirim transaksi dari wallet"}
+              ? t(
+                  "Mengirim & menunggu konfirmasi…",
+                  "Sending & waiting for confirmation…",
+                )
+              : t(
+                  "Kirim transaksi dari wallet",
+                  "Send the transaction from your wallet",
+                )}
           </button>
           <form
             className="form"
@@ -411,7 +460,10 @@ function PoolCard({ koperasi }: { koperasi: KoperasiSummary }) {
             }}
           >
             <label>
-              Atau tempel hash transaksi yang dikirim dari wallet lain
+              {t(
+                "Atau tempel hash transaksi yang dikirim dari wallet lain",
+                "Or paste the hash of a transaction sent from another wallet",
+              )}
               <input
                 value={manualHash}
                 onChange={(event) => setManualHash(event.target.value)}
@@ -424,7 +476,9 @@ function PoolCard({ koperasi }: { koperasi: KoperasiSummary }) {
               className="button"
               disabled={busy !== null || !manualHash}
             >
-              {busy === "manual" ? "Memeriksa…" : "Konfirmasi hash"}
+              {busy === "manual"
+                ? t("Memeriksa…", "Checking…")
+                : t("Konfirmasi hash", "Confirm hash")}
             </button>
           </form>
         </>

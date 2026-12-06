@@ -1,9 +1,12 @@
 import Link from "next/link";
+import { judulHalaman, teksServer } from "@/lib/bahasa-server";
 
-export const metadata = { title: "Halaman tidak ada · Lokartha" };
+export const generateMetadata = () =>
+  judulHalaman("Halaman tidak ada", "Page not found");
 
 /** The plane took a wrong turn (design Halaman-404). */
-export default function NotFound() {
+export default async function NotFound() {
+  const t = await teksServer();
   return (
     <main id="isi" className="langit halaman-404">
       <img
@@ -33,12 +36,17 @@ export default function NotFound() {
         <p className="n angka-404" aria-hidden="true">
           404
         </p>
-        <h1 className="j">Pesawatnya nyasar.</h1>
+        <h1 className="j">
+          {t("Pesawatnya nyasar.", "The plane took a wrong turn.")}
+        </h1>
         <p className="halaman-404-sub">
-          Halaman ini tidak ada. Mungkin tautannya sudah lama atau salah ketik.
+          {t(
+            "Halaman ini tidak ada. Mungkin tautannya sudah lama atau salah ketik.",
+            "This page doesn't exist. The link may be old or mistyped.",
+          )}
         </p>
         <Link className="btn btn-krem" href="/apply">
-          Kembali ke Rak
+          {t("Kembali ke Rak", "Back to Home")}
         </Link>
       </div>
     </main>

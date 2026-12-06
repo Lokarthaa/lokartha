@@ -1,6 +1,8 @@
 import { BuyerConfirm } from "@/components/direct/confirm";
+import { judulHalaman } from "@/lib/bahasa-server";
 
-export const metadata = { title: "Konfirmasi faktur · Lokartha" };
+export const generateMetadata = () =>
+  judulHalaman("Konfirmasi faktur", "Confirm invoice");
 
 export default async function ConfirmPage({
   searchParams,

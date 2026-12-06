@@ -3,6 +3,7 @@
 import { usePrivy } from "@privy-io/react-auth";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import { useT } from "@/components/d/bahasa";
 import { Layar } from "@/components/d/layar";
 import type { LendingParams } from "@/lib/api";
 import {
@@ -38,11 +39,15 @@ export function DirectLender({
   bagian?: "rak" | "jelajah";
 }) {
   const { ready } = usePrivy();
-  const kepala = KEPALA[bagian];
+  const t = useT();
+  const kepala = {
+    judul: t(KEPALA[bagian].judul),
+    sub: t(KEPALA[bagian].sub),
+  };
   if (!ready) {
     return (
       <Layar peran="pendana" {...kepala}>
-        <Loading label="Menyiapkan…" />
+        <Loading label={t("Menyiapkan…", "Getting ready…")} />
       </Layar>
     );
   }
@@ -55,16 +60,23 @@ export function DirectLender({
 
 const KEPALA = {
   rak: {
-    judul: "Halo",
-    sub: "Usaha yang kamu danai dan uang yang sudah kembali.",
+    judul: { id: "Halo", en: "Hi" },
+    sub: {
+      id: "Usaha yang kamu danai dan uang yang sudah kembali.",
+      en: "Businesses you've funded and the money that's come back.",
+    },
   },
   jelajah: {
-    judul: "Pengajuan",
-    sub: "Pilih usaha yang mau kamu danai.",
+    judul: { id: "Pengajuan", en: "Applications" },
+    sub: {
+      id: "Pilih usaha yang mau kamu danai.",
+      en: "Pick a business to fund.",
+    },
   },
 } as const;
 
 function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
+  const t = useT();
   const router = useRouter();
   const { user } = usePrivy();
   const nama = user?.google?.name?.split(" ")[0] ?? null;
@@ -168,13 +180,17 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
 
   if (!overview) {
     return (
-      <Layar peran="pendana" {...KEPALA[bagian]}>
+      <Layar
+        peran="pendana"
+        judul={t(KEPALA[bagian].judul)}
+        sub={t(KEPALA[bagian].sub)}
+      >
         {error ? (
           <p className="notice error" role="alert">
             {error}
           </p>
         ) : (
-          <Loading label="Memuat…" />
+          <Loading label={t("Memuat…", "Loading…")} />
         )}
       </Layar>
     );
@@ -212,8 +228,12 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
   // Verified identity comes first: until then the lender sees only this screen, like a borrower.
   if (identity === null) {
     return (
-      <Layar peran="pendana" {...KEPALA[bagian]}>
-        <Loading label="Memuat…" />
+      <Layar
+        peran="pendana"
+        judul={t(KEPALA[bagian].judul)}
+        sub={t(KEPALA[bagian].sub)}
+      >
+        <Loading label={t("Memuat…", "Loading…")} />
       </Layar>
     );
   }
@@ -237,7 +257,12 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
     }
     if (sumber === "usdc") {
       if (!walletSendiri || !usdc) {
-        throw new Error("USDC di wallet-mu belum terbaca. Coba lagi.");
+        throw new Error(
+          t(
+            "USDC di wallet-mu belum terbaca. Coba lagi.",
+            "We couldn't read the USDC in your wallet yet. Try again.",
+          ),
+        );
       }
       await pastikanTerhubung(call, walletSendiri);
       try {
@@ -267,7 +292,10 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
       const masuk = await setorDariWallet(call, walletSendiri, info, amount);
       if (!masuk) {
         throw new Error(
-          "Setoran dari wallet belum terbaca. Coba lagi sebentar.",
+          t(
+            "Setoran dari wallet belum terbaca. Coba lagi sebentar.",
+            "We couldn't see the deposit from your wallet yet. Try again in a moment.",
+          ),
         );
       }
       await call(`/direct-loans/${id}/fund`, {
@@ -324,7 +352,10 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
       const masuk = await setorDariWallet(call, walletSendiri, info, kurang);
       if (!masuk)
         throw new Error(
-          "Setoran dari wallet belum terbaca. Coba lagi sebentar.",
+          t(
+            "Setoran dari wallet belum terbaca. Coba lagi sebentar.",
+            "We couldn't see the deposit from your wallet yet. Try again in a moment.",
+          ),
         );
     }
     await call(`/direct-loans/${id}/fund`, {
@@ -348,7 +379,10 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
           const loan = overview.lending.find((row) => row.id === id);
           if (!walletSendiri || !loan?.chain?.loanId || !loan.chain.bookAddress)
             throw new Error(
-              "Sambungkan wallet yang kamu pakai untuk mendanai.",
+              t(
+                "Sambungkan wallet yang kamu pakai untuk mendanai.",
+                "Connect the wallet you use to fund.",
+              ),
             );
           await pastikanTerhubung(call, walletSendiri);
           const info = await infoIdrx(walletSendiri.address);

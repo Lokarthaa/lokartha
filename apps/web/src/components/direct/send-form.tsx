@@ -6,6 +6,7 @@ import {
   type PayoutDestination,
 } from "@lokartha/shared";
 import { useState } from "react";
+import { useT } from "@/components/d/bahasa";
 import { formatRupiah } from "@/lib/loan";
 import { transferProblem } from "@/lib/wallet";
 
@@ -18,8 +19,8 @@ export interface Transfer {
 }
 
 const GROUPS = [
-  { label: "Dompet digital", wallet: true },
-  { label: "Bank", wallet: false },
+  { label: { id: "Dompet digital", en: "E-wallets" }, wallet: true },
+  { label: { id: "Bank", en: "Banks" }, wallet: false },
 ];
 
 /** Sends saldo to a supplier, or to one's own bank account or e-wallet. */
@@ -34,6 +35,7 @@ export function SendForm({
   onSend: (transfer: Transfer) => void;
   onCancel: () => void;
 }) {
+  const t = useT();
   const [bank, setBank] = useState<PayoutDestination>("BCA");
   const [raw, setRaw] = useState("");
   const [accountNumber, setAccountNumber] = useState("");
@@ -66,14 +68,16 @@ export function SendForm({
         });
       }}
     >
-      <h2 className="j4 j">Kirim uang</h2>
+      <h2 className="j4 j">{t("Kirim uang", "Send money")}</h2>
       <p className="k redup">
-        Bayar supplier, atau pindahkan ke rekening dan dompet digital kamu
-        sendiri.
+        {t(
+          "Bayar supplier, atau pindahkan ke rekening dan dompet digital kamu sendiri.",
+          "Pay a supplier, or move money to your own bank account or e-wallet.",
+        )}
       </p>
       <div>
         <label className="lbl" htmlFor="kirim-tujuan">
-          Tujuan
+          {t("Tujuan", "Send to")}
         </label>
         <select
           id="kirim-tujuan"
@@ -82,7 +86,7 @@ export function SendForm({
           onChange={(e) => setBank(e.target.value as PayoutDestination)}
         >
           {GROUPS.map((group) => (
-            <optgroup key={group.label} label={group.label}>
+            <optgroup key={group.label.id} label={t(group.label)}>
               {PAYOUT_DESTINATION_CODES.filter(
                 (code) => PAYOUT_DESTINATIONS[code].wallet === group.wallet,
               ).map((code) => (
@@ -96,7 +100,9 @@ export function SendForm({
       </div>
       <div>
         <label className="lbl" htmlFor="kirim-nomor">
-          {toWallet ? "Nomor HP penerima" : "Nomor rekening penerima"}
+          {toWallet
+            ? t("Nomor HP penerima", "Recipient's phone number")
+            : t("Nomor rekening penerima", "Recipient's account number")}
         </label>
         <input
           id="kirim-nomor"
@@ -109,7 +115,7 @@ export function SendForm({
       </div>
       <div>
         <label className="lbl" htmlFor="kirim-nama">
-          Nama penerima
+          {t("Nama penerima", "Recipient's name")}
         </label>
         <input
           id="kirim-nama"
@@ -117,7 +123,7 @@ export function SendForm({
           maxLength={120}
           value={accountHolder}
           onChange={(e) => setAccountHolder(e.target.value)}
-          placeholder="Toko Grosir Jaya"
+          placeholder={t("Toko Grosir Jaya", "Toko Grosir Jaya")}
         />
       </div>
       <div>
@@ -133,12 +139,18 @@ export function SendForm({
           onChange={(e) => setRaw(e.target.value.replace(/\D/g, ""))}
         />
         <p className="bantu">
-          Paling banyak {formatRupiah(balance)}, saldo kamu sekarang.
+          {t(
+            <>Paling banyak {formatRupiah(balance)}, saldo kamu sekarang.</>,
+            <>Up to {formatRupiah(balance)}, your current balance.</>,
+          )}
         </p>
       </div>
       <div>
         <label className="lbl" htmlFor="kirim-catatan">
-          Catatan untuk penerima (boleh dikosongkan)
+          {t(
+            "Catatan untuk penerima (boleh dikosongkan)",
+            "Note for the recipient (optional)",
+          )}
         </label>
         <input
           id="kirim-catatan"
@@ -146,7 +158,7 @@ export function SendForm({
           maxLength={60}
           value={note}
           onChange={(e) => setNote(e.target.value)}
-          placeholder="Bayar stok beras"
+          placeholder={t("Bayar stok beras", "Paying for rice stock")}
         />
       </div>
       {touched && problem ? (
@@ -159,10 +171,12 @@ export function SendForm({
         className="button primary btn btn-lebar"
         disabled={busy !== null || problem !== null}
       >
-        {busy === "withdraw" ? "Mengirim…" : `Kirim ${formatRupiah(amount)}`}
+        {busy === "withdraw"
+          ? t(t("Mengirim…", "Sending…"), "Sending…")
+          : t(`Kirim ${formatRupiah(amount)}`, `Send ${formatRupiah(amount)}`)}
       </button>
       <button type="button" className="link" onClick={onCancel}>
-        Batal
+        {t("Batal", "Cancel")}
       </button>
     </form>
   );

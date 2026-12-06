@@ -3,6 +3,7 @@
 import { usePrivy } from "@privy-io/react-auth";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { useT } from "@/components/d/bahasa";
 import {
   ApiError,
   type ApplicationView,
@@ -37,6 +38,7 @@ export function ApplicationReview({ id }: { id: string }) {
 }
 
 function Review({ id }: { id: string }) {
+  const t = useT();
   const call = useApi();
   const [application, setApplication] = useState<ApplicationView | null>(null);
   const [role, setRole] = useState<string | null>(null);
@@ -68,7 +70,13 @@ function Review({ id }: { id: string }) {
       </>
     );
   }
-  if (!application) return <Loading label="Memuat pengajuan…" lines={4} />;
+  if (!application)
+    return (
+      <Loading
+        label={t("Memuat pengajuan…", "Loading application…")}
+        lines={4}
+      />
+    );
 
   const isOfficer = role === "koperasi_officer";
 
@@ -87,16 +95,16 @@ function Review({ id }: { id: string }) {
 
       <section className="panel wide">
         <dl className="facts">
-          <dt>Ref pengajuan</dt>
+          <dt>{t("Ref pengajuan", "Application ref")}</dt>
           <dd>
             <code>{application.applicationRef}</code>
           </dd>
-          <dt>Tanggal</dt>
+          <dt>{t("Tanggal", "Date")}</dt>
           <dd>{application.applicationDate}</dd>
-          <dt>Status</dt>
-          <dd>{statusLabel(application.status)}</dd>
-          <dt>Peranmu</dt>
-          <dd>{role ? (ROLE_LABEL[role] ?? role) : "–"}</dd>
+          <dt>{t("Status", "Status")}</dt>
+          <dd>{statusLabel(application.status, t)}</dd>
+          <dt>{t("Peranmu", "Your role")}</dt>
+          <dd>{role ? t(ROLE_LABEL[role] ?? { id: role, en: role }) : "–"}</dd>
         </dl>
       </section>
 
@@ -106,8 +114,10 @@ function Review({ id }: { id: string }) {
         <OfficerReview application={application} />
       ) : (
         <p className="notice">
-          Skor kredit dan review kredit hanya dibuka untuk petugas koperasi
-          (bukan pemohonnya sendiri).
+          {t(
+            "Skor kredit dan review kredit hanya dibuka untuk petugas koperasi (bukan pemohonnya sendiri).",
+            "The credit score and credit review are only open to cooperative officers (not the applicant themselves).",
+          )}
         </p>
       )}
     </>
@@ -115,14 +125,18 @@ function Review({ id }: { id: string }) {
 }
 
 function BackLink() {
+  const t = useT();
   return (
     <p className="backlink">
-      <Link href="/koperasi">← Semua pengajuan</Link>
+      <Link href="/koperasi">
+        {t("← Semua pengajuan", "← All applications")}
+      </Link>
     </p>
   );
 }
 
 function OfficerReview({ application }: { application: ApplicationView }) {
+  const t = useT();
   const call = useApi();
   const [score, setScore] = useState<ScoreView | null>(null);
   const [review, setReview] = useState<CreditReviewView | null>(null);
@@ -185,15 +199,18 @@ function OfficerReview({ application }: { application: ApplicationView }) {
     }
   };
 
-  if (state === "loading") return <p className="muted">Memuat skor…</p>;
+  if (state === "loading")
+    return <p className="muted">{t("Memuat skor…", "Loading score…")}</p>;
 
   if (state === "unscored") {
     return (
       <section className="panel">
-        <h2>Skor kredit</h2>
+        <h2>{t("Skor kredit", "Credit score")}</h2>
         <p className="muted">
-          Pengajuan ini belum dinilai. Skor dihitung dari bukti arus kas yang
-          sudah dikirim pemohon.
+          {t(
+            "Pengajuan ini belum dinilai. Skor dihitung dari bukti arus kas yang sudah dikirim pemohon.",
+            "This application hasn't been scored. The score is worked out from the cash-flow evidence the applicant sent.",
+          )}
         </p>
         <button
           type="button"
@@ -201,7 +218,9 @@ function OfficerReview({ application }: { application: ApplicationView }) {
           disabled={busy}
           onClick={computeScore}
         >
-          {busy ? "Menghitung…" : "Hitung skor kredit"}
+          {busy
+            ? t("Menghitung…", "Calculating…")
+            : t("Hitung skor kredit", "Calculate credit score")}
         </button>
         {note ? <p className="notice">{note}</p> : null}
       </section>
@@ -223,56 +242,76 @@ function OfficerReview({ application }: { application: ApplicationView }) {
 
 /** The ICS limit and term are micro-only; a small business is sized from its invoice. */
 function ScoreSection({ score, small }: { score: ScoreView; small: boolean }) {
+  const t = useT();
   return (
     <>
       <section className="panel wide" aria-labelledby="score">
-        <h2 id="score">Skor kredit (ICS)</h2>
+        <h2 id="score">{t("Skor kredit (ICS)", "Credit score (ICS)")}</h2>
         {score.stale ? (
           <p className="notice">
-            Skor ini dihitung dengan aturan versi lama atau bukti yang berubah.
+            {t(
+              "Skor ini dihitung dengan aturan versi lama atau bukti yang berubah.",
+              "This score was calculated with an older rules version or evidence that has since changed.",
+            )}
           </p>
         ) : null}
         <dl className="facts">
-          <dt>Peringkat</dt>
+          <dt>{t("Peringkat", "Grade")}</dt>
           <dd>
             <span className={`grade grade-${score.grade}`}>{score.grade}</span>{" "}
-            · skor {score.score}
+            · {t("skor", "score")} {score.score}
           </dd>
-          <dt>Rentang keyakinan</dt>
+          <dt>{t("Rentang keyakinan", "Confidence band")}</dt>
           <dd>
             {formatRupiah(score.confidenceBand.lower)}–
             {formatRupiah(score.confidenceBand.upper)} (
             {score.confidenceBand.label})
           </dd>
-          <dt>Plafon</dt>
+          <dt>{t("Plafon", "Limit")}</dt>
           <dd>
             {small
-              ? "70% nilai faktur, lihat bagian Pembiayaan"
+              ? t(
+                  "70% nilai faktur, lihat bagian Pembiayaan",
+                  "70% of the invoice value, see Financing",
+                )
               : score.limit > 0
                 ? formatRupiah(score.limit)
-                : "Tidak ada"}
+                : t("Tidak ada", "None")}
           </dd>
           {small ? null : (
             <>
-              <dt>Tenor</dt>
-              <dd>{score.limit > 0 ? `${score.termWeeks} minggu` : "–"}</dd>
+              <dt>{t("Tenor", "Term")}</dt>
+              <dd>
+                {score.limit > 0
+                  ? t(`${score.termWeeks} minggu`, `${score.termWeeks} weeks`)
+                  : "–"}
+              </dd>
             </>
           )}
-          <dt>Rekomendasi</dt>
+          <dt>{t("Rekomendasi", "Recommendation")}</dt>
           <dd>
-            {RECOMMENDATION_LABEL[score.recommendation] ?? score.recommendation}
+            {t(
+              RECOMMENDATION_LABEL[score.recommendation] ?? {
+                id: score.recommendation,
+                en: score.recommendation,
+              },
+            )}
           </dd>
-          <dt>Review manual</dt>
-          <dd>{score.needsManualReview ? "Perlu" : "Tidak perlu"}</dd>
+          <dt>{t("Review manual", "Manual review")}</dt>
+          <dd>
+            {score.needsManualReview
+              ? t("Perlu", "Needed")
+              : t("Tidak perlu", "Not needed")}
+          </dd>
         </dl>
       </section>
 
       <section aria-labelledby="sub">
-        <h2 id="sub">Sub-skor</h2>
+        <h2 id="sub">{t("Sub-skor", "Sub-scores")}</h2>
         <ul className="bars">
           {Object.entries(score.subscores).map(([key, value]) => (
             <li key={key}>
-              <span>{SUBSCORE_LABEL[key] ?? key}</span>
+              <span>{t(SUBSCORE_LABEL[key] ?? { id: key, en: key })}</span>
               <progress max={100} value={value} />
               <span>{value}</span>
             </li>
@@ -281,9 +320,9 @@ function ScoreSection({ score, small }: { score: ScoreView; small: boolean }) {
       </section>
 
       <section aria-labelledby="why">
-        <h2 id="why">Alasan</h2>
+        <h2 id="why">{t("Alasan", "Reasons")}</h2>
         {score.reasons.length === 0 ? (
-          <p className="muted">Tidak ada catatan.</p>
+          <p className="muted">{t("Tidak ada catatan.", "No notes.")}</p>
         ) : (
           <ul className="reasons">
             {score.reasons.map((reason) => (
@@ -303,6 +342,7 @@ function CreditReviewSection({
   applicationId: string;
   review: CreditReviewView;
 }) {
+  const t = useT();
   const call = useApi();
   const [note, setNote] = useState("");
   const [overrideReason, setOverrideReason] = useState("");
@@ -340,60 +380,74 @@ function CreditReviewSection({
   return (
     <>
       <section aria-labelledby="credit">
-        <h2 id="credit">Review kredit</h2>
+        <h2 id="credit">{t("Review kredit", "Credit review")}</h2>
         <p className="muted">
-          Data iDeb dan debit cicilan hanya untuk petugas, dan tidak ikut
-          memengaruhi skor ICS. Setiap pembukaan halaman ini dicatat di audit
-          log.
+          {t(
+            "Data iDeb dan debit cicilan hanya untuk petugas, dan tidak ikut memengaruhi skor ICS. Setiap pembukaan halaman ini dicatat di audit log.",
+            "iDeb data and installment debits are for officers only and don't affect the ICS score. Every time this page is opened is recorded in the audit log.",
+          )}
         </p>
 
         <dl className="facts">
-          <dt>DSR</dt>
+          <dt>{t("DSR", "DSR")}</dt>
           <dd>
             <strong className={dsr.dsrBps > dsr.limitBps ? "error" : undefined}>
               {formatBps(dsr.dsrBps)}
             </strong>{" "}
-            (batas {formatBps(dsr.limitBps)})
+            ({t("batas", "limit")} {formatBps(dsr.limitBps)})
           </dd>
-          <dt>Cicilan lama / bulan</dt>
+          <dt>{t("Cicilan lama / bulan", "Existing installments / month")}</dt>
           <dd>{formatRupiah(dsr.existingMonthly)}</dd>
-          <dt>Cicilan baru / bulan</dt>
+          <dt>{t("Cicilan baru / bulan", "New installments / month")}</dt>
           <dd>{formatRupiah(dsr.newMonthly)}</dd>
-          <dt>Pendapatan / bulan</dt>
-          <dd>{formatRupiah(dsr.incomeMonthly)} (batas bawah)</dd>
+          <dt>{t("Pendapatan / bulan", "Income / month")}</dt>
+          <dd>
+            {formatRupiah(dsr.incomeMonthly)} ({t("batas bawah", "lower bound")}
+            )
+          </dd>
         </dl>
 
         {review.flags.length > 0 ? (
           <ul className="reasons flags">
             {review.flags.map((flag) => (
-              <li key={flag}>⚠ {FLAG_LABEL[flag] ?? flag}</li>
+              <li key={flag}>
+                ⚠ {t(FLAG_LABEL[flag] ?? { id: flag, en: flag })}
+              </li>
             ))}
           </ul>
         ) : (
-          <p className="muted">Tidak ada catatan risiko.</p>
+          <p className="muted">
+            {t("Tidak ada catatan risiko.", "No risk notes.")}
+          </p>
         )}
 
-        <h3>Laporan iDeb</h3>
+        <h3>{t("Laporan iDeb", "iDeb report")}</h3>
         {review.ideb.length === 0 ? (
-          <p className="muted">Belum ada laporan iDeb.</p>
+          <p className="muted">
+            {t("Belum ada laporan iDeb.", "No iDeb report yet.")}
+          </p>
         ) : (
           review.ideb.map((report) => (
             <div key={report.createdAt} className="table-wrap">
               <p className="muted">
-                {report.verified ? "Terverifikasi (zkTLS)" : "Unggahan"} ·{" "}
-                {formatDateIso(report.createdAt)}
+                {report.verified
+                  ? t("Terverifikasi (zkTLS)", "Verified (zkTLS)")
+                  : t("Unggahan", "Upload")}{" "}
+                · {formatDateIso(report.createdAt)}
               </p>
               {report.facilities.length === 0 ? (
-                <p className="muted">Tidak ada fasilitas kredit.</p>
+                <p className="muted">
+                  {t("Tidak ada fasilitas kredit.", "No credit facilities.")}
+                </p>
               ) : (
                 <table>
                   <thead>
                     <tr>
-                      <th>Pemberi</th>
-                      <th>Jenis</th>
-                      <th>Outstanding</th>
-                      <th>Kol.</th>
-                      <th>Tunggakan</th>
+                      <th>{t("Pemberi", "Lender")}</th>
+                      <th>{t("Jenis", "Type")}</th>
+                      <th>{t("Outstanding", "Outstanding")}</th>
+                      <th>{t("Kol.", "Coll.")}</th>
+                      <th>{t("Tunggakan", "Arrears")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -415,18 +469,28 @@ function CreditReviewSection({
           ))
         )}
 
-        <h3>Debit cicilan di mutasi bank</h3>
+        <h3>
+          {t(
+            "Debit cicilan di mutasi bank",
+            "Installment debits in the bank statement",
+          )}
+        </h3>
         {review.observations.length === 0 ? (
-          <p className="muted">Tidak ada transaksi pinjaman yang terlihat.</p>
+          <p className="muted">
+            {t(
+              "Tidak ada transaksi pinjaman yang terlihat.",
+              "No loan transactions visible.",
+            )}
+          </p>
         ) : (
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Tanggal</th>
-                  <th>Pihak</th>
-                  <th>Arah</th>
-                  <th>Jumlah</th>
+                  <th>{t("Tanggal", "Date")}</th>
+                  <th>{t("Pihak", "Party")}</th>
+                  <th>{t("Arah", "Direction")}</th>
+                  <th>{t("Jumlah", "Amount")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -436,7 +500,11 @@ function CreditReviewSection({
                   >
                     <td>{row.date}</td>
                     <td>{row.counterpartyName}</td>
-                    <td>{row.direction === "out" ? "Keluar" : "Masuk"}</td>
+                    <td>
+                      {row.direction === "out"
+                        ? t("Keluar", "Out")
+                        : t("Masuk", "In")}
+                    </td>
                     <td>{formatRupiah(row.amount)}</td>
                   </tr>
                 ))}
@@ -450,13 +518,13 @@ function CreditReviewSection({
         <h2 id="sign">Tanda tangani review</h2>
         {signed ? (
           <div className="notice" role="status">
-            Review ditandatangani.
+            {t("Review ditandatangani.", "Review signed.")}
             <dl className="facts">
-              <dt>ID review</dt>
+              <dt>{t("ID review", "Review ID")}</dt>
               <dd>
                 <code>{signed.id}</code>
               </dd>
-              <dt>Hash tanda tangan</dt>
+              <dt>{t("Hash tanda tangan", "Signature hash")}</dt>
               <dd>
                 <code>{signed.signatureHash}</code>
               </dd>
@@ -471,19 +539,22 @@ function CreditReviewSection({
             }}
           >
             <label>
-              Catatan petugas
+              {t("Catatan petugas", "Officer's notes")}
               <textarea
                 required
                 maxLength={2000}
                 rows={4}
                 value={note}
                 onChange={(event) => setNote(event.target.value)}
-                placeholder="Hasil kunjungan, kesimpulan, rekomendasi…"
+                placeholder={t(
+                  "Hasil kunjungan, kesimpulan, rekomendasi…",
+                  "Visit findings, conclusion, recommendation…",
+                )}
               />
             </label>
             {needsOverride ? (
               <label>
-                Alasan pengecualian
+                {t("Alasan pengecualian", "Reason for the exception")}
                 <textarea
                   required
                   maxLength={2000}
@@ -496,8 +567,10 @@ function CreditReviewSection({
                   id="override-hint"
                   className={overrideTooShort ? "error" : "muted"}
                 >
-                  Wajib karena ada catatan risiko di atas. Minimal{" "}
-                  {MIN_OVERRIDE_REASON} karakter.
+                  {t(
+                    `Wajib karena ada catatan risiko di atas. Minimal ${MIN_OVERRIDE_REASON} karakter.`,
+                    `Required because of the risk notes above. At least ${MIN_OVERRIDE_REASON} characters.`,
+                  )}
                 </span>
               </label>
             ) : null}
@@ -506,7 +579,9 @@ function CreditReviewSection({
               className="button primary"
               disabled={busy || note.trim().length === 0 || overrideTooShort}
             >
-              {busy ? "Menandatangani…" : "Tanda tangani review"}
+              {busy
+                ? t("Menandatangani…", "Signing…")
+                : t("Tanda tangani review", "Sign the review")}
             </button>
             {error ? (
               <p className="error" role="alert">

@@ -398,6 +398,8 @@ export function showWallet(
 
 export interface JourneyStep {
   label: string;
+  /** The same step in English. */
+  en: string;
   state: "done" | "now" | "next";
 }
 
@@ -425,8 +427,17 @@ export function journeySteps(
   const now = current[stage];
   if (!now && stage !== "repaid") return null;
   const at = now ? labels.indexOf(now) : labels.length;
+  const EN: Record<string, string> = {
+    Ajukan: "Apply",
+    Setuju: "Agree",
+    Pembeli: "Buyer",
+    Terkumpul: "Funded",
+    Cair: "Paid out",
+    Lunas: "Paid off",
+  };
   return labels.map((label, index) => ({
     label,
+    en: EN[label] ?? label,
     state: index < at ? "done" : index === at ? "now" : "next",
   }));
 }

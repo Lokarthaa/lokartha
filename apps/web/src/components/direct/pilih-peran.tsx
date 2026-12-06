@@ -3,11 +3,14 @@
 import { useLogin, usePrivy } from "@privy-io/react-auth";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
+import { useT } from "@/components/d/bahasa";
 import { Layar } from "@/components/d/layar";
+import type { Teks } from "@/lib/bahasa";
 import { MIN_CONTRIBUTION } from "@/lib/landing";
 import { formatRupiah } from "@/lib/loan";
 import {
   NAMA_PERAN,
+  NAMA_PERAN_EN,
   type PeranAkun,
   RUMAH,
   simpanPeranTunda,
@@ -19,27 +22,33 @@ import { LOGIN_METHODS } from "./sign-in";
 const PERAN = [
   {
     id: "borrower",
-    judul: "Aku mau meminjam",
-    isi: "Untuk usaha yang butuh modal",
-    label: "Usaha",
+    judul: { id: "Aku mau meminjam", en: "I want to borrow" },
+    isi: {
+      id: "Untuk usaha yang butuh modal",
+      en: "For a business that needs capital",
+    },
+    label: { id: "Usaha", en: "Business" },
     chip: "c-l",
     gambar: "/d/ilus-warung.svg",
     kelas: "pinjam",
   },
   {
     id: "lender",
-    judul: "Aku mau mendanai",
-    isi: `Danai usaha kecil, mulai ${formatRupiah(MIN_CONTRIBUTION)}`,
-    label: "Pendana",
+    judul: { id: "Aku mau mendanai", en: "I want to fund" },
+    isi: {
+      id: `Danai usaha kecil, mulai ${formatRupiah(MIN_CONTRIBUTION)}`,
+      en: `Fund small businesses, from ${formatRupiah(MIN_CONTRIBUTION)}`,
+    },
+    label: { id: "Pendana", en: "Lender" },
     chip: "c-d",
     gambar: "/d/ilus-patungan.svg",
     kelas: "danai",
   },
 ] as const satisfies readonly {
   id: PeranAkun;
-  judul: string;
-  isi: string;
-  label: string;
+  judul: Teks;
+  isi: Teks;
+  label: Teks;
   chip: string;
   gambar: string;
   kelas: string;
@@ -63,6 +72,7 @@ function Pemilih({
   masuk: boolean;
   onPilih?: (peran: PeranAkun) => void;
 }) {
+  const t = useT();
   const [pilihan, setPilihan] = useState<PeranAkun | null>(awal);
   const [gagal, setGagal] = useState(false);
   const { login } = useLogin({
@@ -84,8 +94,8 @@ function Pemilih({
     <Layar
       peran="umum"
       penuh
-      judul="Kamu mau apa?"
-      sub="Pilih satu dulu, lalu masuk."
+      judul={t("Kamu mau apa?", "What would you like to do?")}
+      sub={t("Pilih satu dulu, lalu masuk.", "Pick one, then sign in.")}
       kembali="/"
       aksi={
         <button
@@ -94,12 +104,16 @@ function Pemilih({
           disabled={pilihan === null}
           onClick={lanjut}
         >
-          {masuk ? "Pakai peran ini" : "Lanjut masuk"}
+          {masuk
+            ? t("Pakai peran ini", "Use this role")
+            : t("Lanjut masuk", "Continue to sign in")}
         </button>
       }
     >
       <fieldset className="peran-pilih">
-        <legend className="visually-hidden">Pilih satu peran</legend>
+        <legend className="visually-hidden">
+          {t("Pilih satu peran", "Pick a role")}
+        </legend>
         {PERAN.map((peran) => {
           const on = pilihan === peran.id;
           return (
@@ -128,10 +142,10 @@ function Pemilih({
               <span className="peran-baris">
                 <span className="radio" aria-hidden="true" />
                 <span className="peran-teks">
-                  <b>{peran.judul}</b>
-                  <span className="k redup">{peran.isi}</span>
+                  <b>{t(peran.judul)}</b>
+                  <span className="k redup">{t(peran.isi)}</span>
                 </span>
-                <span className={`chip ${peran.chip}`}>{peran.label}</span>
+                <span className={`chip ${peran.chip}`}>{t(peran.label)}</span>
               </span>
             </label>
           );
@@ -139,12 +153,17 @@ function Pemilih({
       </fieldset>
       {gagal ? (
         <p className="notice error" role="alert">
-          Belum bisa masuk. Coba lagi sebentar.
+          {t(
+            "Belum bisa masuk. Coba lagi sebentar.",
+            "Couldn't sign in. Try again in a moment.",
+          )}
         </p>
       ) : null}
       <p className="k redup">
-        Satu akun untuk satu peran, dan pilihan ini tidak bisa diganti. Mau
-        meminjam dan mendanai? Pakai akun lain untuk peran kedua.
+        {t(
+          "Satu akun untuk satu peran, dan pilihan ini tidak bisa diganti. Mau meminjam dan mendanai? Pakai akun lain untuk peran kedua.",
+          "One account, one role, and the choice can't be changed. Want to borrow and fund? Use another account for the second role.",
+        )}
       </p>
     </Layar>
   );
@@ -158,14 +177,21 @@ function Bentrok({
   dipilih: PeranAkun;
   terdaftar: PeranAkun;
 }) {
+  const t = useT();
   const { logout } = usePrivy();
   const router = useRouter();
   return (
     <Layar
       peran="umum"
       penuh
-      judul={`Akun ini sudah jadi ${NAMA_PERAN[terdaftar]}`}
-      sub="Satu akun hanya untuk satu peran."
+      judul={t(
+        `Akun ini sudah jadi ${NAMA_PERAN[terdaftar]}`,
+        `This account is already a ${NAMA_PERAN_EN[terdaftar]}`,
+      )}
+      sub={t(
+        "Satu akun hanya untuk satu peran.",
+        "One account is for one role only.",
+      )}
       kembali="/"
       aksi={
         <button
@@ -173,15 +199,19 @@ function Bentrok({
           className="button primary btn btn-lebar"
           onClick={() => router.replace(RUMAH[terdaftar])}
         >
-          Buka halaman {NAMA_PERAN[terdaftar]}
+          {t(
+            `Buka halaman ${NAMA_PERAN[terdaftar]}`,
+            `Open the ${NAMA_PERAN_EN[terdaftar]} page`,
+          )}
         </button>
       }
     >
       <div className="info">
         <p>
-          Kamu memilih {NAMA_PERAN[dipilih]}, tapi akun ini sudah terdaftar
-          sebagai {NAMA_PERAN[terdaftar]}. Untuk menjadi {NAMA_PERAN[dipilih]},
-          keluar lalu masuk dengan akun lain.
+          {t(
+            `Kamu memilih ${NAMA_PERAN[dipilih]}, tapi akun ini sudah terdaftar sebagai ${NAMA_PERAN[terdaftar]}. Untuk menjadi ${NAMA_PERAN[dipilih]}, keluar lalu masuk dengan akun lain.`,
+            `You chose ${NAMA_PERAN_EN[dipilih]}, but this account is already registered as a ${NAMA_PERAN_EN[terdaftar]}. To be a ${NAMA_PERAN_EN[dipilih]}, sign out and sign in with another account.`,
+          )}
         </p>
       </div>
       <button
@@ -189,17 +219,26 @@ function Bentrok({
         className="button btn btn-lebar"
         onClick={() => void logout()}
       >
-        Keluar dan pakai akun lain
+        {t("Keluar dan pakai akun lain", "Sign out and use another account")}
       </button>
     </Layar>
   );
 }
 
 function Gagal() {
+  const t = useT();
   return (
-    <Layar peran="umum" penuh judul="Belum tersambung" kembali="/">
+    <Layar
+      peran="umum"
+      penuh
+      judul={t("Belum tersambung", "Not connected yet")}
+      kembali="/"
+    >
       <p className="notice error" role="alert">
-        Data akunmu belum bisa dimuat. Muat ulang halaman ini sebentar lagi.
+        {t(
+          "Data akunmu belum bisa dimuat. Muat ulang halaman ini sebentar lagi.",
+          "Couldn't load your account. Reload this page in a moment.",
+        )}
       </p>
     </Layar>
   );
@@ -207,6 +246,7 @@ function Gagal() {
 
 /** /mulai: pick a side, sign in, then land on that side's home. */
 export function PilihPeran({ awal = null }: { awal?: PeranAkun | null }) {
+  const t = useT();
   const akun = usePeranAkun();
   const router = useRouter();
   const siap = akun.status === "siap" ? akun.peran : null;
@@ -217,7 +257,7 @@ export function PilihPeran({ awal = null }: { awal?: PeranAkun | null }) {
   switch (akun.status) {
     case "memuat":
     case "siap":
-      return <Loading label="Menyiapkan…" />;
+      return <Loading label={t("Menyiapkan…", "Getting ready…")} />;
     case "keluar":
       return <Pemilih awal={awal} masuk={false} />;
     case "belum":
@@ -247,6 +287,7 @@ export function Gerbang({
   peran: PeranAkun | "semua";
   children: ReactNode | ((peran: PeranAkun) => ReactNode);
 }) {
+  const t = useT();
   const akun = usePeranAkun();
   const router = useRouter();
   const awal = peran === "semua" ? null : peran;
@@ -260,7 +301,7 @@ export function Gerbang({
 
   switch (akun.status) {
     case "memuat":
-      return <Loading label="Menyiapkan…" />;
+      return <Loading label={t("Menyiapkan…", "Getting ready…")} />;
     case "keluar":
       return <Pemilih awal={awal} masuk={false} />;
     case "belum":
@@ -276,7 +317,10 @@ export function Gerbang({
     case "gagal":
       return <Gagal />;
     case "siap":
-      if (salah) return <Loading label="Membuka halamanmu…" />;
+      if (salah)
+        return (
+          <Loading label={t("Membuka halamanmu…", "Opening your page…")} />
+        );
       return typeof children === "function" ? children(akun.peran) : children;
   }
 }

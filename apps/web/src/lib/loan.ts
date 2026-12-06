@@ -6,6 +6,7 @@ import {
   SEGMENT_PARAMS,
   type Segment,
 } from "@lokartha/shared";
+import { type Bahasa, LOKAL } from "./bahasa";
 
 export type { PricedGrade, Segment };
 export { GRADE_APR_BPS, SEGMENT_PARAMS };
@@ -73,21 +74,27 @@ export function formatUsdc(amount: number): string {
   return `${amount.toLocaleString("id-ID", { maximumFractionDigits: 2 })} USDC`;
 }
 
-export function formatDay(iso: string): string {
-  return new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString("id-ID", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    timeZone: "UTC",
-  });
+export function formatDay(iso: string, b: Bahasa = "id"): string {
+  return new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString(
+    LOKAL[b],
+    {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      timeZone: "UTC",
+    },
+  );
 }
 
 /** "Kamis, 11 Des": the weekday matters, installments fall due on one. */
-export function formatHari(iso: string): string {
-  return new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString("id-ID", {
-    weekday: "long",
-    day: "numeric",
-    month: "short",
-    timeZone: "UTC",
-  });
+export function formatHari(iso: string, b: Bahasa = "id"): string {
+  return new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString(
+    LOKAL[b],
+    {
+      weekday: "long",
+      day: "numeric",
+      month: "short",
+      timeZone: "UTC",
+    },
+  );
 }

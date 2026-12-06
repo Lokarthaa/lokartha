@@ -2,6 +2,7 @@
 
 import { usePrivy } from "@privy-io/react-auth";
 import { useCallback, useEffect, useState } from "react";
+import { useT } from "@/components/d/bahasa";
 import { Layar } from "@/components/d/layar";
 import { borrowerErrorMessage } from "@/lib/borrower-copy";
 import { useApi } from "@/lib/use-api";
@@ -19,18 +20,25 @@ export function BuyerConfirm({
   loanId: string;
   token: string;
 }) {
+  const t = useT();
   const { ready, authenticated } = usePrivy();
   if (ready && !authenticated) return <SignIn side="buyer" />;
   return ready ? (
     <Confirming loanId={loanId} token={token} />
   ) : (
-    <Layar peran="umum" menu={false} judul="Konfirmasi faktur" hias="pesawat">
-      <Loading label="Menyiapkan…" />
+    <Layar
+      peran="umum"
+      menu={false}
+      judul={t("Konfirmasi faktur", "Confirm invoice")}
+      hias="pesawat"
+    >
+      <Loading label={t("Menyiapkan…", "Getting ready…")} />
     </Layar>
   );
 }
 
 function Confirming({ loanId, token }: { loanId: string; token: string }) {
+  const t = useT();
   const call = useApi();
   const [invoice, setInvoice] = useState<BuyerInvoice | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -87,8 +95,13 @@ function Confirming({ loanId, token }: { loanId: string; token: string }) {
       }
     />
   ) : (
-    <Layar peran="umum" menu={false} judul="Konfirmasi faktur" hias="pesawat">
-      {salah ?? <Loading label="Memuat…" />}
+    <Layar
+      peran="umum"
+      menu={false}
+      judul={t("Konfirmasi faktur", "Confirm invoice")}
+      hias="pesawat"
+    >
+      {salah ?? <Loading label={t("Memuat…", "Loading…")} />}
     </Layar>
   );
 }

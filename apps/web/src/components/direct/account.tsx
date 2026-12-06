@@ -3,6 +3,7 @@
 import { usePrivy } from "@privy-io/react-auth";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { useT } from "@/components/d/bahasa";
 import { Ikon } from "@/components/d/ikon";
 import { Layar } from "@/components/d/layar";
 import { Sakelar, useGerakKurang, useTema } from "@/components/d/tema";
@@ -13,18 +14,19 @@ import { Gerbang } from "./pilih-peran";
 import type { Status as TelegramStatus } from "./telegram-panel";
 
 const IDENTITAS = {
-  verified: "Lolos",
-  pending: "Belum selesai",
-  failed: "Perlu diulang",
+  verified: { id: "Lolos", en: "Passed" },
+  pending: { id: "Belum selesai", en: "Not finished" },
+  failed: { id: "Perlu diulang", en: "Needs another try" },
 } as const;
 
 /** Account (design Peminjam-Akun and Pendana-Akun). */
 export function Account() {
+  const t = useT();
   const { ready } = usePrivy();
   if (!ready) {
     return (
-      <Layar judul="Akun" hias="kilau">
-        <Loading label="Menyiapkan…" />
+      <Layar judul={t("Akun", "Account")} hias="kilau">
+        <Loading label={t("Menyiapkan…", "Getting ready…")} />
       </Layar>
     );
   }
@@ -36,6 +38,7 @@ export function Account() {
 }
 
 function IsiAkun({ pendana }: { pendana: boolean }) {
+  const t = useT();
   const { ready, user } = usePrivy();
   const nama = user?.google?.name ?? null;
   const surel =
@@ -44,8 +47,26 @@ function IsiAkun({ pendana }: { pendana: boolean }) {
   return (
     <Layar
       peran={pendana ? "pendana" : "peminjam"}
-      judul="Akun"
+      judul={t("Akun", "Account")}
       hias={pendana ? "pesawat" : "kilau"}
+      polos
+      railKiri
+      rail={
+        ready ? (
+          <div className="kartu dk-saja rail-profil">
+            <span className={pendana ? "akun-inisial dana" : "akun-inisial"}>
+              {huruf}
+            </span>
+            <p className="b j4">{nama ?? surel ?? "Akunmu"}</p>
+            {nama && surel ? (
+              <p className="k redup">{samarkan(surel)}</p>
+            ) : null}
+            <span className={pendana ? "chip c-d" : "chip c-l"}>
+              {pendana ? t("Pendana", "Lender") : t("Peminjam", "Borrower")}
+            </span>
+          </div>
+        ) : undefined
+      }
       atas={
         ready ? (
           <div className="akun-profil">
@@ -56,14 +77,18 @@ function IsiAkun({ pendana }: { pendana: boolean }) {
               <p className="b akun-nama">{nama ?? surel ?? "Akunmu"}</p>
               <p className="k akun-surel">
                 {nama && surel ? `${samarkan(surel)} · ` : ""}
-                {pendana ? "Pendana" : "Peminjam"}
+                {pendana ? t("Pendana", "Lender") : t("Peminjam", "Borrower")}
               </p>
             </div>
           </div>
         ) : null
       }
     >
-      {ready ? <Isi pendana={pendana} /> : <Loading label="Menyiapkan…" />}
+      {ready ? (
+        <Isi pendana={pendana} />
+      ) : (
+        <Loading label={t("Menyiapkan…", "Getting ready…")} />
+      )}
     </Layar>
   );
 }
@@ -76,6 +101,7 @@ function samarkan(surel: string): string {
 }
 
 function Isi({ pendana }: { pendana: boolean }) {
+  const t = useT();
   const { logout } = usePrivy();
   const call = useApi();
   const [tema, gantiTema] = useTema();
@@ -125,15 +151,23 @@ function Isi({ pendana }: { pendana: boolean }) {
         window.addEventListener("focus", cek);
       }
     } catch {
-      setTgGagal("Belum bisa mengubah pengingat. Coba lagi sebentar.");
+      setTgGagal(
+        t(
+          "Belum bisa mengubah pengingat. Coba lagi sebentar.",
+          "Couldn't change reminders. Try again in a moment.",
+        ),
+      );
     } finally {
       setTgSibuk(false);
     }
   };
 
   const rekeningBaris = rekening
-    ? `Rekening ••••${rekening.accountLast4} · atas nama ${rekening.accountHolder}`
-    : "Belum diisi";
+    ? t(
+        `Rekening ••••${rekening.accountLast4} · atas nama ${rekening.accountHolder}`,
+        `Account ••••${rekening.accountLast4} · in the name of ${rekening.accountHolder}`,
+      )
+    : t("Belum diisi", "Not filled in yet");
 
   const barisTelegram = (
     <div className="li">
@@ -141,19 +175,33 @@ function Isi({ pendana }: { pendana: boolean }) {
         <Ikon nama="telegram" />
       </span>
       <span className="t">
-        <b>{pendana ? "Kabar lewat Telegram" : "Pengingat Telegram"}</b>
+        <b>
+          {pendana
+            ? t("Kabar lewat Telegram", "Updates on Telegram")
+            : t("Pengingat Telegram", "Telegram reminders")}
+        </b>
         <span>
           {telegram && !telegram.available
-            ? "Belum tersedia saat ini"
+            ? t("Belum tersedia saat ini", "Not available right now")
             : pendana
-              ? "Dana terkumpul, uang kembali, telat"
-              : "Cicilan, telat, dan dana cair"}
+              ? t(
+                  "Dana terkumpul, uang kembali, telat",
+                  "Funded, money back, late payments",
+                )
+              : t(
+                  "Cicilan, telat, dan dana cair",
+                  "Payments, late payments, and payouts",
+                )}
         </span>
       </span>
       <Sakelar
         nyala={tgNyala}
         onGanti={gantiTelegram}
-        label={pendana ? "Kabar Telegram" : "Pengingat Telegram"}
+        label={
+          pendana
+            ? t("Kabar Telegram", "Telegram updates")
+            : t("Pengingat Telegram", "Telegram reminders")
+        }
         disabled={tgSibuk || !telegram?.available}
       />
     </div>
@@ -164,13 +212,18 @@ function Isi({ pendana }: { pendana: boolean }) {
         <Ikon nama="bulan" />
       </span>
       <span className="t">
-        <b>Mode gelap</b>
-        <span>Langit malam, lebih nyaman di tempat redup</span>
+        <b>{t("Mode gelap", "Dark mode")}</b>
+        <span>
+          {t(
+            "Langit malam, lebih nyaman di tempat redup",
+            "Night sky, easier in dim light",
+          )}
+        </span>
       </span>
       <Sakelar
         nyala={tema === "gelap"}
         onGanti={gantiTema}
-        label="Mode gelap"
+        label={t("Mode gelap", "Dark mode")}
       />
     </div>
   );
@@ -180,10 +233,18 @@ function Isi({ pendana }: { pendana: boolean }) {
         <Ikon nama="mata" />
       </span>
       <span className="t">
-        <b>Kurangi gerak dan hiasan</b>
-        <span>Awan dan kartu tidak bergerak</span>
+        <b>
+          {t("Kurangi gerak dan hiasan", "Fewer movements and decorations")}
+        </b>
+        <span>
+          {t("Awan dan kartu tidak bergerak", "Clouds and cards stay still")}
+        </span>
       </span>
-      <Sakelar nyala={gerakKurang} onGanti={gantiGerak} label="Kurangi gerak" />
+      <Sakelar
+        nyala={gerakKurang}
+        onGanti={gantiGerak}
+        label={t("Kurangi gerak", "Reduce motion")}
+      />
     </div>
   );
   const identitasBaris = (
@@ -192,14 +253,18 @@ function Isi({ pendana }: { pendana: boolean }) {
         <Ikon nama="tameng" />
       </span>
       <span className="t">
-        <b>Cek identitas</b>
-        <span>{identitas ? IDENTITAS[identitas] : "Memuat…"}</span>
+        <b>{t("Cek identitas", "ID check")}</b>
+        <span>
+          {identitas
+            ? t(IDENTITAS[identitas])
+            : t(t("Memuat…", "Loading…"), "Loading…")}
+        </span>
       </span>
       {identitas === "verified" ? null : (
         <Link
           className="akun-panah"
           href={pendana ? "/lend" : "/apply"}
-          aria-label="Selesaikan cek identitas"
+          aria-label={t("Selesaikan cek identitas", "Finish the ID check")}
         >
           <Ikon nama="lanjut" />
         </Link>
@@ -210,14 +275,17 @@ function Isi({ pendana }: { pendana: boolean }) {
   return (
     <>
       {pendana ? null : (
-        <section className="kartu p akun-daftar" aria-label="Data diri">
+        <section
+          className="kartu p akun-daftar"
+          aria-label={t("Data diri", "Personal details")}
+        >
           {identitasBaris}
           <div className="li">
             <span className="ico d" aria-hidden="true">
               <Ikon nama="dompet" />
             </span>
             <span className="t">
-              <b>Rekening tujuan dana</b>
+              <b>{t("Rekening tujuan dana", "Payout account")}</b>
               <span>{rekeningBaris}</span>
             </span>
           </div>
@@ -225,18 +293,27 @@ function Isi({ pendana }: { pendana: boolean }) {
       )}
 
       {pendana ? (
-        <section className="kartu p akun-daftar" aria-label="Data diri">
+        <section
+          className="kartu p akun-daftar"
+          aria-label={t("Data diri", "Personal details")}
+        >
           {identitasBaris}
           <Link className="li" href="/saldo">
             <span className="ico l" aria-hidden="true">
               <Ikon nama="bank" />
             </span>
             <span className="t">
-              <b>Rekening tarik</b>
+              <b>{t("Rekening tarik", "Withdrawal account")}</b>
               <span>
                 {rekening
-                  ? `••••${rekening.accountLast4} · atas nama ${rekening.accountHolder}`
-                  : "Diisi saat menarik saldo"}
+                  ? t(
+                      `••••${rekening.accountLast4} · atas nama ${rekening.accountHolder}`,
+                      `••••${rekening.accountLast4} · in the name of ${rekening.accountHolder}`,
+                    )
+                  : t(
+                      "Diisi saat menarik saldo",
+                      "Filled in when you withdraw",
+                    )}
               </span>
             </span>
             <Ikon nama="lanjut" />
@@ -263,7 +340,7 @@ function Isi({ pendana }: { pendana: boolean }) {
             <Ikon nama="tanya" />
           </span>
           <span className="t">
-            <b>Bantuan</b>
+            <b>{t("Bantuan", "Help")}</b>
           </span>
           <Ikon nama="lanjut" />
         </Link>
@@ -272,7 +349,7 @@ function Isi({ pendana }: { pendana: boolean }) {
             <Ikon nama="dokumen" />
           </span>
           <span className="t">
-            <b>Syarat, Privasi, Risiko</b>
+            <b>{t("Syarat, Privasi, Risiko", "Terms, Privacy, Risks")}</b>
           </span>
           <Ikon nama="lanjut" />
         </Link>
@@ -281,13 +358,16 @@ function Isi({ pendana }: { pendana: boolean }) {
             <Ikon nama="keluar" />
           </span>
           <span className="t">
-            <b>Keluar</b>
+            <b>{t("Keluar", "Sign out")}</b>
           </span>
         </button>
       </section>
       {pendana ? null : (
         <p className="k redup akun-catatan">
-          Hapus akun bisa dilakukan setelah semua pinjaman lunas.
+          {t(
+            "Hapus akun bisa dilakukan setelah semua pinjaman lunas.",
+            "You can delete your account once every loan is paid off.",
+          )}
         </p>
       )}
     </>

@@ -1,4 +1,5 @@
 import type { IcsResult, IdebFacility } from "@lokartha/shared";
+import { type Bahasa, bahasaAktif, type Teks } from "./bahasa";
 
 /** The API is served by this Next.js app under /api. */
 const API_BASE = "/api";
@@ -138,11 +139,11 @@ export const STAFF_ROLES = [
 ] as const;
 export type StaffRole = (typeof STAFF_ROLES)[number];
 
-export const ROLE_LABEL: Record<string, string> = {
-  borrower: "Anggota peminjam",
-  koperasi_officer: "Petugas",
-  koperasi_manager: "Manajer",
-  koperasi_supervisor: "Pengawas",
+export const ROLE_LABEL: Record<string, Teks> = {
+  borrower: { id: "Anggota peminjam", en: "Borrowing member" },
+  koperasi_officer: { id: "Petugas", en: "Officer" },
+  koperasi_manager: { id: "Manajer", en: "Manager" },
+  koperasi_supervisor: { id: "Pengawas", en: "Supervisor" },
 };
 
 /** A borrower membership as koperasi staff see it. */
@@ -276,13 +277,103 @@ const MESSAGES: Record<string, string> = {
   FORBIDDEN: "Kamu belum jadi anggota aktif koperasi ini.",
 };
 
-export function errorMessage(error: unknown): string {
+/** The same messages in English. */
+const MESSAGES_EN: Record<string, string> = {
+  API_UNREACHABLE:
+    "Can't reach the server. Check your connection and try again.",
+  API_NOT_CONFIGURED:
+    "The API isn't configured: check the .env variables (DATABASE_URL, PRIVY_*, etc.).",
+  UNAUTHENTICATED: "Your session isn't valid. Sign in again.",
+  NOT_FOUND: "Not found, or you don't have access.",
+  INVALID_REQUEST: "Something in the form isn't valid. Check it again.",
+  ALREADY_MEMBER: "You're already a member of this cooperative.",
+  CONSENT_ACTIVE: "This consent is already active.",
+  CONSENT_REQUIRED: "Data consent isn't complete yet.",
+  EKYC_REQUIRED: "The ID check isn't finished yet.",
+  EKYC_FAILED: "The ID check failed. Try another persona.",
+  FEATURES_REQUIRED: "The cash-flow proof hasn't been processed yet.",
+  FEATURES_CHANGED: "The proof changed after the score was worked out.",
+  INCOMPLETE_BANK_EVIDENCE: "The bank account proof isn't complete.",
+  INCOMPLETE_QRIS_EVIDENCE: "The QRIS proof isn't complete.",
+  QUOTE_USED: "This signature was already used. Tap fund again.",
+  USDC_SWAP_FAILED: "The USDC swap failed. Your USDC didn't move.",
+  USDC_KEPT_IN_SALDO:
+    "This loan filled up first. Your USDC was swapped and the Rupiah is in your balance.",
+  PROOF_REUSED: "This proof was already sent.",
+  SCORE_LOCKED: "The score is locked.",
+  SCORE_REQUIRED: "This application has no credit score yet.",
+  STALE_DATA: "The proof data has expired.",
+  MALFORMED:
+    "We don't recognise the data from this link. Get a new link and try again.",
+  MALFORMED_DATA:
+    "The data from this link is incomplete or broken. Get a new link and try again.",
+  UNKNOWN_PROVIDER:
+    "This link comes from a source we don't know yet. Use a link from the bank or QRIS site shown on this page.",
+  IDENTIFIER_MISMATCH:
+    "The data from this link doesn't match its proof. Get a new link and try again.",
+  BAD_SIGNATURE:
+    "We couldn't verify the data from this link. Get a new link and try again.",
+  UNTRUSTED_WITNESS:
+    "The checker for this data isn't registered on the server (RECLAIM_ATTESTORS doesn't match). Contact the Lokartha team.",
+  WRONG_APPLICANT:
+    "This link was made for another account. Get a new link after signing in with yours.",
+  STALE: "This link is too old. Get a new link and try again.",
+  FUTURE_TIMESTAMP:
+    "The time in this link's data looks wrong. Get a new link and try again.",
+  INCOMPLETE:
+    "The data from the links isn't complete. Make sure both the bank and QRIS links come from the sites shown.",
+  WRONG_APPLICATION: "This proof is for another application.",
+  OVERRIDE_REASON_REQUIRED:
+    "There's a risk note: give a reason for the exception (at least 20 characters).",
+  SLUG_TAKEN: "Another cooperative already uses that slug.",
+  POOL_EXISTS: "This cooperative's pool already exists.",
+  POOL_NOT_READY: "The cooperative's pool isn't ready yet.",
+  SIGNER_WALLET_MISSING:
+    "A signer hasn't linked a wallet to their account yet.",
+  NO_MATCHING_ONCHAIN_EVENT: "The transaction isn't on chain yet.",
+  WALLET_BOUND: "This account is already linked to another wallet.",
+  APPROVAL_SIGNER_MISMATCH: "The signature doesn't match the wallet.",
+  CHAIN_UNAVAILABLE: "Can't reach the chain. Try again later.",
+  CHAIN_APPLICATION_MISSING: "This application isn't in the pool yet.",
+  CHAIN_APR_MISMATCH:
+    "This cooperative's pool rate differs from the app's, so it wasn't copied.",
+  CHAIN_ATTESTATION_MISSING: "The income proof isn't valid on chain yet.",
+  CHAIN_BUSY: "A chain step is already running.",
+  CHAIN_NOTHING_TO_RETRY: "No step was rejected.",
+  CHAIN_NOTHING_TO_SIGN: "Nothing needs signing.",
+  CHAIN_NOT_LATE: "On chain this loan isn't late yet (or is past 90 days).",
+  CHAIN_POOL_CASH: "The pool doesn't have enough cash for this loan.",
+  CHAIN_POOL_CONCENTRATION: "The loan is more than 20% of the pool.",
+  CHAIN_RESTRUCTURE_LIMIT:
+    "The schedule has already been changed twice on chain.",
+  CHAIN_SIGNATURE_EXPIRED: "The signature request expired. Prepare it again.",
+  CHAIN_SIGNER_NOT_ON_POOL:
+    "This wallet isn't a signer of the cooperative's pool.",
+  CHAIN_STATE_MISMATCH: "The loan's status on chain doesn't match.",
+  RATE_LIMITED: "Too many requests. Wait a moment.",
+  DEMO_NOT_CONFIGURED:
+    "The practice proof service isn't configured (DEMO_SOURCES_URL).",
+  DEMO_LOGIN_FAILED: "Couldn't sign in to the practice proof service.",
+  DEMO_PROOF_FAILED: "The practice proof service refused the request.",
+  FORBIDDEN: "You're not an active member of this cooperative yet.",
+};
+
+export function errorMessage(
+  error: unknown,
+  b: Bahasa = bahasaAktif(),
+): string {
   if (error instanceof ApiError) {
-    const known = MESSAGES[error.code];
+    const known = (b === "en" ? MESSAGES_EN : MESSAGES)[error.code];
     // The code stays visible so a report can name it.
-    return known ? `${known} (kode: ${error.code})` : `Gagal (${error.code}).`;
+    return known
+      ? `${known} (${b === "en" ? "code" : "kode"}: ${error.code})`
+      : `${b === "en" ? "Failed" : "Gagal"} (${error.code}).`;
   }
-  return error instanceof Error ? error.message : "Terjadi kesalahan.";
+  return error instanceof Error
+    ? error.message
+    : b === "en"
+      ? "Something went wrong."
+      : "Terjadi kesalahan.";
 }
 
 // ---------------------------------------------------------------- lending (PRD)

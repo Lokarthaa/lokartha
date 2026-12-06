@@ -3,6 +3,7 @@
  * `components/borrower/screens.test.ts` checks what ends up on screen.
  */
 import { ApiError } from "./api";
+import { type Bahasa, bahasaAktif } from "./bahasa";
 
 const FALLBACK = "Ada kendala. Coba lagi sebentar lagi.";
 
@@ -66,9 +67,75 @@ const MESSAGES: Record<string, string> = {
     "Izin dari bank sudah kedaluwarsa. Pilih bank dan izinkan lagi.",
 };
 
-export function borrowerErrorMessage(error: unknown): string {
-  if (error instanceof ApiError) return MESSAGES[error.code] ?? FALLBACK;
-  return FALLBACK;
+const FALLBACK_EN = "Something went wrong. Try again in a moment.";
+const BAD_PROOF_EN = "We couldn't check the data. Try sending it again.";
+
+/** The same messages in everyday English. */
+const MESSAGES_EN: Record<string, string> = {
+  API_UNREACHABLE: "Can't connect. Check your internet and try again.",
+  API_NOT_CONFIGURED: "The service isn't ready yet. Try again later.",
+  UNAUTHENTICATED: "Your session ended. Sign out and sign in again.",
+  INVALID_REQUEST: "Something isn't filled in right. Check it again.",
+  NOT_FOUND: "Not found.",
+  FORBIDDEN: "You're not a member of this cooperative yet.",
+  RATE_LIMITED: "Too many tries. Wait a moment.",
+  PAYLOAD_TOO_LARGE: "The file is too big.",
+  UNSUPPORTED_MEDIA_TYPE: "This file type can't be used.",
+  ALREADY_MEMBER: "You're already registered with this cooperative.",
+  CONSENT_ACTIVE: "You've already given this permission.",
+  CONSENT_REQUIRED: "Permission to use your data isn't complete.",
+  EKYC_REQUIRED: "Your ID check isn't finished yet.",
+  EKYC_FAILED: "Your ID didn't match. Try again.",
+  FEATURES_REQUIRED: "Your income details aren't complete.",
+  FEATURES_CHANGED: "Your details changed. Send the application once more.",
+  SCORE_REQUIRED: "The application hasn't been assessed yet.",
+  SCORE_LOCKED: "This application has already been assessed.",
+  INCOMPLETE_BANK_EVIDENCE: "Your bank account details aren't complete.",
+  INCOMPLETE_QRIS_EVIDENCE: "Your QRIS sales details aren't complete.",
+  PROOF_REUSED: "This data was already sent.",
+  STALE_DATA: "The data is too old. Send the latest.",
+  STALE: "The data is too old. Send the latest.",
+  WRONG_APPLICATION: "This data is for another application.",
+  WRONG_APPLICANT: "This data belongs to someone else.",
+  INCOMPLETE: "The data isn't complete. Try sending it again.",
+  MALFORMED: BAD_PROOF_EN,
+  MALFORMED_DATA: BAD_PROOF_EN,
+  UNKNOWN_PROVIDER: BAD_PROOF_EN,
+  IDENTIFIER_MISMATCH: BAD_PROOF_EN,
+  BAD_SIGNATURE: BAD_PROOF_EN,
+  UNTRUSTED_WITNESS: BAD_PROOF_EN,
+  FUTURE_TIMESTAMP: BAD_PROOF_EN,
+  INSUFFICIENT_BALANCE: "Your balance isn't enough.",
+  FUNDING_EXCEEDED: "That's more than what's still needed.",
+  PAYOUT_FAILED: "Sending failed. Your balance has been put back.",
+  TRANSFER_LIMIT:
+    "That amount is outside this destination's limits. Check the minimum and maximum.",
+  LOAN_NOT_ACTIVE: "This loan isn't running right now.",
+  LOAN_ALREADY_OPEN:
+    "Your other application is still in progress. Finish or cancel it first.",
+  LOAN_NOT_OPEN: "This application was already funded by others or cancelled.",
+  OWN_LOAN: "You can't fund your own application.",
+  INVOICE_REQUIRED: "Fill in the invoice details first.",
+  INVOICE_VERIFIED: "The invoice has been checked and can't be changed.",
+  WRONG_SEGMENT: "Invoices are only for small business loans.",
+  KYC_PROVIDER_DISABLED: "Automatic ID checks aren't available right now.",
+  PROOF_PROVIDER_DISABLED: "This data source isn't available right now.",
+  PAYMENT_PROVIDER_DISABLED: "This payment method isn't available right now.",
+  DEMO_NOT_CONFIGURED: "Sample data isn't available right now.",
+  DEMO_LOGIN_FAILED: "Sample data isn't available right now.",
+  DEMO_PROOF_FAILED: "Couldn't get the sample data. Try again.",
+  BANK_CODE_EXPIRED:
+    "The bank's permission expired. Pick your bank and allow it again.",
+};
+
+export function borrowerErrorMessage(
+  error: unknown,
+  b: Bahasa = bahasaAktif(),
+): string {
+  const [pesan, cadangan] =
+    b === "en" ? [MESSAGES_EN, FALLBACK_EN] : [MESSAGES, FALLBACK];
+  if (error instanceof ApiError) return pesan[error.code] ?? cadangan;
+  return cadangan;
 }
 
 /** The notes the API writes when it rejects by itself (`ensureLoan`). */

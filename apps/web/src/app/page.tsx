@@ -9,6 +9,8 @@ import { LandingAtas } from "@/components/home/landing-atas";
 import { LangsungMasuk } from "@/components/home/langsung-masuk";
 import { Muncul } from "@/components/home/muncul";
 import { Taman } from "@/components/home/taman";
+import { penerjemah, type Teks } from "@/lib/bahasa";
+import { bahasaServer, teksServer } from "@/lib/bahasa-server";
 import {
   AMOUNT,
   DEFAULT_DAYS,
@@ -22,48 +24,95 @@ import {
 import { formatBps, formatHari, formatRupiah } from "@/lib/loan";
 import { persen } from "@/lib/tanya";
 
-export const metadata = {
-  title: "Lokartha: pinjaman usaha kecil, cicilan mingguan",
-  description:
-    "Pinjam untuk usahamu dan cicil tiap minggu. Hitung sendiri cicilanmu, risiko dan biayanya ditulis jujur.",
-};
+export async function generateMetadata() {
+  const t = await teksServer();
+  return {
+    title: t(
+      "Lokartha: pinjaman usaha kecil, cicilan mingguan",
+      "Lokartha: small business loans, paid back weekly",
+    ),
+    description: t(
+      "Pinjam untuk usahamu dan cicil tiap minggu. Hitung sendiri cicilanmu, risiko dan biayanya ditulis jujur.",
+      "Borrow for your business and pay back every week. Work out your payments yourself; the risks and costs are written plainly.",
+    ),
+  };
+}
 
 /** The phone in the hero shows this loan, worked out by the system's own math. */
 const CONTOH = heroQuote(3_000_000, 8, new Date().toISOString().slice(0, 10));
 
-const SYARAT = [
-  `QRIS dipakai minimal ${QRIS_MONTHS} bulan`,
-  "Rekening usaha terpisah",
-  "Lolos cek identitas",
+const SYARAT: Teks[] = [
+  {
+    id: `QRIS dipakai minimal ${QRIS_MONTHS} bulan`,
+    en: `QRIS used for at least ${QRIS_MONTHS} months`,
+  },
+  { id: "Rekening usaha terpisah", en: "A separate business account" },
+  { id: "Lolos cek identitas", en: "Pass the ID check" },
 ];
 
-const RISIKO: Array<[string, string]> = [
-  ["Biaya pinjam", "Tampil di hitungan, sesuai jumlah dan lama"],
+const RISIKO: Array<[Teks, Teks]> = [
   [
-    "Denda telat",
-    `${formatBps(LATE_FEE.perDayBps)} per hari, maks ${persen(LATE_FEE.capBps)} pinjaman`,
+    { id: "Biaya pinjam", en: "Borrowing cost" },
+    {
+      id: "Tampil di hitungan, sesuai jumlah dan lama",
+      en: "Shown in the calculator, by amount and term",
+    },
   ],
-  ["Kalau telat", "Pengajuan berikutnya ditunda"],
-  [`Lewat ${DEFAULT_DAYS} hari`, "Pinjaman ditandai macet"],
-  ["Bagi pendana", "Uang bisa berkurang"],
+  [
+    { id: "Denda telat", en: "Late fee" },
+    {
+      id: `${formatBps(LATE_FEE.perDayBps)} per hari, maks ${persen(LATE_FEE.capBps)} pinjaman`,
+      en: `${formatBps(LATE_FEE.perDayBps)} a day, at most ${persen(LATE_FEE.capBps)} of the loan`,
+    },
+  ],
+  [
+    { id: "Kalau telat", en: "If you pay late" },
+    { id: "Pengajuan berikutnya ditunda", en: "Your next application waits" },
+  ],
+  [
+    { id: `Lewat ${DEFAULT_DAYS} hari`, en: `After ${DEFAULT_DAYS} days` },
+    { id: "Pinjaman ditandai macet", en: "The loan is marked as defaulted" },
+  ],
+  [
+    { id: "Bagi pendana", en: "For lenders" },
+    { id: "Uang bisa berkurang", en: "You can lose money" },
+  ],
 ];
 
-const TANYA: Array<[string, string]> = [
+const TANYA: Array<[Teks, Teks]> = [
   [
-    "Lokartha itu apa?",
-    "Tempat usaha kecil meminjam dengan cicilan mingguan, dan pendana ikut mendanai sebagian pinjamannya.",
+    { id: "Lokartha itu apa?", en: "What is Lokartha?" },
+    {
+      id: "Tempat usaha kecil meminjam dengan cicilan mingguan, dan pendana ikut mendanai sebagian pinjamannya.",
+      en: "A place where small businesses borrow with weekly payments, and lenders each fund part of a loan.",
+    },
   ],
   [
-    "Kenapa rekening usaha dihubungkan?",
-    "Mutasi dipakai untuk menghitung berapa yang bisa kamu pinjam. Kata sandimu tidak dibaca dan kamu bisa memutus kapan saja.",
+    {
+      id: "Kenapa rekening usaha dihubungkan?",
+      en: "Why connect a business account?",
+    },
+    {
+      id: "Mutasi dipakai untuk menghitung berapa yang bisa kamu pinjam. Kata sandimu tidak dibaca dan kamu bisa memutus kapan saja.",
+      en: "Your statement is used to work out how much you can borrow. Your password is never read, and you can disconnect any time.",
+    },
   ],
   [
-    "Bagaimana cara bayar cicilan?",
-    "Lewat halaman bayar, tiap minggu. Pengingat Telegram tersedia kalau kamu mau.",
+    {
+      id: "Bagaimana cara bayar cicilan?",
+      en: "How do I make payments?",
+    },
+    {
+      id: "Lewat halaman bayar, tiap minggu. Pengingat Telegram tersedia kalau kamu mau.",
+      en: "On the payment page, every week. Telegram reminders are there if you want them.",
+    },
   ],
   [
-    "Apakah pendana bisa rugi?",
-    "Bisa. Tidak ada agunan dan belum ada dana cadangan.",
+    { id: "Apakah pendana bisa rugi?", en: "Can lenders lose money?" },
+    {
+      id: "Bisa. Tidak ada agunan dan belum ada dana cadangan.",
+      en: "Yes. There's no collateral and no reserve fund yet.",
+    },
   ],
 ];
 
@@ -73,27 +122,36 @@ const FITUR = [
     latar: "var(--langit-muda)",
     awan: { right: -40, top: 10 },
     gambar: "/d/ilus-warung.svg",
-    judul: "Pinjaman kebutuhan usaha",
-    isi: "Beli stok atau tambah modal. Batasnya dihitung dari mutasi rekening usaha dan QRIS.",
-    aksi: "Hitung cicilannya",
+    judul: { id: "Pinjaman kebutuhan usaha", en: "Working capital loans" },
+    isi: {
+      id: "Beli stok atau tambah modal. Batasnya dihitung dari mutasi rekening usaha dan QRIS.",
+      en: "Buy stock or add capital. The limit is worked out from your business account and QRIS history.",
+    },
+    aksi: { id: "Hitung cicilannya", en: "Work out the payments" },
   },
   {
     href: "/mulai",
     latar: "var(--daisy-muda)",
     awan: { left: -40, top: 14 },
     gambar: "/d/ilus-faktur.svg",
-    judul: "Dari tagihan pembeli",
-    isi: "Fakturmu belum dibayar? Dapat dananya dulu, pembeli yang melunasi saat jatuh tempo.",
-    aksi: "Ajukan dari faktur",
+    judul: { id: "Dari tagihan pembeli", en: "From a buyer's invoice" },
+    isi: {
+      id: "Fakturmu belum dibayar? Dapat dananya dulu, pembeli yang melunasi saat jatuh tempo.",
+      en: "Invoice not paid yet? Get the money now; the buyer pays it off when it's due.",
+    },
+    aksi: { id: "Ajukan dari faktur", en: "Apply with an invoice" },
   },
   {
     href: "#pendana",
     latar: "linear-gradient(160deg,#EEE8FC,#FCE6F2)",
     awan: { right: -30, top: 6 },
     gambar: "/d/ilus-patungan.svg",
-    judul: "Danai bersama-sama",
-    isi: `Pendana ikut mendanai sebagian, mulai ${formatRupiah(MIN_CONTRIBUTION)}. Uang kembali tiap cicilan masuk.`,
-    aksi: "Lihat cara mendanai",
+    judul: { id: "Danai bersama-sama", en: "Fund together" },
+    isi: {
+      id: `Pendana ikut mendanai sebagian, mulai ${formatRupiah(MIN_CONTRIBUTION)}. Uang kembali tiap cicilan masuk.`,
+      en: `Each lender funds a part, from ${formatRupiah(MIN_CONTRIBUTION)}. Money comes back with every payment.`,
+    },
+    aksi: { id: "Lihat cara mendanai", en: "See how funding works" },
   },
 ];
 
@@ -112,7 +170,9 @@ const logo = (
   </span>
 );
 
-export default function Home() {
+export default async function Home() {
+  const bahasa = await bahasaServer();
+  const t = penerjemah(bahasa);
   const berikut = CONTOH?.rows[3] ?? CONTOH?.rows[0];
   const sisa = CONTOH
     ? CONTOH.rows.slice(3).reduce((n, r) => n + r.principal + r.interest, 0)
@@ -142,24 +202,34 @@ export default function Home() {
           <span className="chip c-kaca lp-chip">
             <span className="dot" aria-hidden="true" />
             <span className="lp-chip-panjang">
-              Pinjaman usaha kecil · cicilan mingguan
+              {t(
+                "Pinjaman usaha kecil · cicilan mingguan",
+                "Small business loans · weekly payments",
+              )}
             </span>
-            <span className="lp-chip-pendek">Pinjaman usaha kecil</span>
+            <span className="lp-chip-pendek">
+              {t("Pinjaman usaha kecil", "Small business loans")}
+            </span>
           </span>
           <h1 id="judul" className="j j1">
-            Modal usaha, dicicil tiap minggu.
+            {t(
+              "Modal usaha, dicicil tiap minggu.",
+              "Working capital, paid back weekly.",
+            )}
           </h1>
           <p className="lp-lead">
-            Dihitung dari penjualanmu sendiri. Semua dalam Rupiah, semua
-            kelihatan sebelum kamu setuju.
+            {t(
+              "Dihitung dari penjualanmu sendiri. Semua dalam Rupiah, semua kelihatan sebelum kamu setuju.",
+              "Worked out from your own sales. All in Rupiah, all shown before you agree.",
+            )}
           </p>
           <div className="lp-tombol">
             <a className="btn btn-krem lp-tombol-utama" href="#hitung">
-              Hitung pinjamanku
+              {t("Hitung pinjamanku", "Work out my loan")}
               {panah}
             </a>
             <a className="btn btn-kaca" href="#pendana">
-              Aku mau mendanai
+              {t("Aku mau mendanai", "I want to fund")}
             </a>
           </div>
         </div>
@@ -167,7 +237,7 @@ export default function Home() {
         {CONTOH && berikut ? (
           <HeroHp
             cicilan={formatRupiah(CONTOH.weekly)}
-            tanggal={formatHari(berikut.dueDate)}
+            tanggal={formatHari(berikut.dueDate, bahasa)}
             sisa={formatRupiah(sisa)}
           >
             <div className="melayang kartu lp-apung lp-apung-1">
@@ -175,25 +245,34 @@ export default function Home() {
                 <Ikon nama="centang" />
               </span>
               <div>
-                <b className="lp-k">Cicilan 3 lunas</b>
-                <p className="kk redup lp-lebar">Dibayar tepat waktu</p>
+                <b className="lp-k">{t("Cicilan 3 lunas", "Payment 3 paid")}</b>
+                <p className="kk redup lp-lebar">
+                  {t("Dibayar tepat waktu", "Paid on time")}
+                </p>
               </div>
             </div>
             <div className="melayang lp-apung lp-apung-2 lp-lebar">
-              <p className="kk">Kalau telat 3 hari</p>
+              <p className="kk">{t("Kalau telat 3 hari", "If 3 days late")}</p>
               <p className="n">+{formatRupiah(CONTOH.feePerDay * 3)}</p>
-              <p className="kk">denda, maks {persen(LATE_FEE.capBps)}</p>
+              <p className="kk">
+                {t("denda, maks", "late fee, at most")}{" "}
+                {persen(LATE_FEE.capBps)}
+              </p>
             </div>
             <div className="melayang kartu lp-apung lp-apung-3 lp-lebar">
-              <p className="kk redup">Porsimu</p>
+              <p className="kk redup">{t("Porsimu", "Your share")}</p>
               <p className="n">{formatRupiah(500_000)}</p>
               <div className="prog">
                 <i style={{ width: "60%" }} />
               </div>
-              <p className="kk redup">Terkumpul 60% · sisa 3 hari</p>
+              <p className="kk redup">
+                {t("Terkumpul 60% · sisa 3 hari", "60% raised · 3 days left")}
+              </p>
             </div>
             <div className="melayang lp-apung lp-apung-4">
-              <p className="b">Faktur dikonfirmasi pembeli</p>
+              <p className="b">
+                {t("Faktur dikonfirmasi pembeli", "Invoice confirmed by buyer")}
+              </p>
               <p className="kk lp-lebar">
                 INV-0412 · {formatRupiah(5_000_000)}
               </p>
@@ -202,7 +281,10 @@ export default function Home() {
         ) : null}
       </section>
       <p className="kk redup lp-catatan">
-        Tampilan di atas contoh. Angka sebenarnya dihitung dari data usahamu.
+        {t(
+          "Tampilan di atas contoh. Angka sebenarnya dihitung dari data usahamu.",
+          "The screens above are examples. Real numbers are worked out from your business data.",
+        )}
       </p>
 
       <section
@@ -211,14 +293,19 @@ export default function Home() {
         aria-labelledby="judul-fitur"
       >
         <div className="lp-fitur-judul">
-          <span className="chip c-l">Yang bisa kamu lakukan</span>
+          <span className="chip c-l">
+            {t("Yang bisa kamu lakukan", "What you can do")}
+          </span>
           <h2 id="judul-fitur" className="j j2">
-            Satu tempat untuk usaha kecil dan pendananya.
+            {t(
+              "Satu tempat untuk usaha kecil dan pendananya.",
+              "One place for small businesses and their lenders.",
+            )}
           </h2>
         </div>
         <div className="lp-fitur-daftar">
           {FITUR.map((f) => (
-            <a key={f.judul} href={f.href} className="kartu fitur">
+            <a key={f.judul.id} href={f.href} className="kartu fitur">
               <span className="fitur-gambar" style={{ background: f.latar }}>
                 <img
                   src="/d/awan-3.svg"
@@ -229,10 +316,10 @@ export default function Home() {
                 <img className="ilus fitur-ilus" src={f.gambar} alt="" />
               </span>
               <span className="fitur-teks">
-                <b className="j j4">{f.judul}</b>
-                <span className="redup">{f.isi}</span>
+                <b className="j j4">{t(f.judul)}</b>
+                <span className="redup">{t(f.isi)}</span>
                 <span className="b fitur-aksi">
-                  {f.aksi} <Ikon nama="kanan" />
+                  {t(f.aksi)} <Ikon nama="kanan" />
                 </span>
               </span>
             </a>
@@ -248,13 +335,23 @@ export default function Home() {
         <div className="berbutir lp-map-panel">
           <img className="awan pelan lp-map-awan" src="/d/awan-2.svg" alt="" />
           <Amplop>
-            <span className="chip c-p">Cara Lokartha menyimpan cicilanmu</span>
+            <span className="chip c-p">
+              {t(
+                "Cara Lokartha menyimpan cicilanmu",
+                "How Lokartha keeps your payments",
+              )}
+            </span>
             <h2 id="judul-map" className="j j2">
-              Satu pinjaman, satu map. Satu cicilan, satu sekat.
+              {t(
+                "Satu pinjaman, satu map. Satu cicilan, satu sekat.",
+                "One loan, one folder. One payment, one pocket.",
+              )}
             </h2>
             <p className="redup lp-map-lead">
-              Seperti map amplop di meja kasir. Tiap kali kamu bayar, slip masuk
-              ke sekatnya dan tabnya jadi hijau. Coba sendiri.
+              {t(
+                "Seperti map amplop di meja kasir. Tiap kali kamu bayar, slip masuk ke sekatnya dan tabnya jadi hijau. Coba sendiri.",
+                "Like an envelope folder at the till. Each time you pay, a slip goes into its pocket and the tab turns green. Try it.",
+              )}
             </p>
           </Amplop>
         </div>
@@ -267,30 +364,36 @@ export default function Home() {
       >
         <div className="wrap lp-hitung-wrap">
           <div className="lp-hitung-kiri">
-            <span className="chip c-p">Tanpa daftar dulu</span>
+            <span className="chip c-p">
+              {t("Tanpa daftar dulu", "No sign-up needed")}
+            </span>
             <h2 id="judul-hitung" className="j j2">
-              Hitung dulu, baru putuskan.
+              {t("Hitung dulu, baru putuskan.", "Do the maths, then decide.")}
             </h2>
             <p className="redup lp-hitung-lead">
-              Ketik jumlahnya dan pilih lama cicilan. Tanggal bayar, total, dan
-              denda langsung tampil.
+              {t(
+                "Ketik jumlahnya dan pilih lama cicilan. Tanggal bayar, total, dan denda langsung tampil.",
+                "Type the amount and pick a term. Payment dates, the total, and late fees show up straight away.",
+              )}
             </p>
             <div className="kartu p lp-hitung-fakta">
               <div className="bar">
-                <span>Pinjaman</span>
+                <span>{t("Pinjaman", "Loan")}</span>
                 <span>
                   {formatRupiah(AMOUNT.min)} – {formatRupiah(AMOUNT.max)}
                 </span>
               </div>
               <div className="bar">
-                <span>Cicilan</span>
+                <span>{t("Cicilan", "Payments")}</span>
                 <span>
-                  {WEEKS.min}–{WEEKS.max} minggu
+                  {WEEKS.min}–{WEEKS.max} {t("minggu", "weeks")}
                 </span>
               </div>
               <div className="bar">
-                <span>Bayar lewat</span>
-                <span>QRIS atau virtual account</span>
+                <span>{t("Bayar lewat", "Pay with")}</span>
+                <span>
+                  {t("QRIS atau virtual account", "QRIS or virtual account")}
+                </span>
               </div>
             </div>
           </div>
@@ -298,64 +401,104 @@ export default function Home() {
         </div>
       </section>
 
-      <section className="wrap lp-aturan" aria-labelledby="judul-aturan">
+      <section
+        id="aturan"
+        className="wrap lp-aturan"
+        aria-labelledby="judul-aturan"
+      >
         <div className="lp-aturan-atas">
           <h2 id="judul-aturan" className="j j2">
-            Aturannya jelas dari awal.
+            {t(
+              "Aturannya jelas dari awal.",
+              "The rules are clear from the start.",
+            )}
           </h2>
           <p className="redup">
-            Angka-angka ini berlaku untuk semua pinjaman, tertulis sebelum kamu
-            setuju.
+            {t(
+              "Angka-angka ini berlaku untuk semua pinjaman, tertulis sebelum kamu setuju.",
+              "These numbers apply to every loan, written down before you agree.",
+            )}
           </p>
         </div>
         <div className="lp-tile-daftar">
           <div className="tile lp-tile-biru">
             <img className="awan lp-tile-awan-a" src="/d/awan-2.svg" alt="" />
-            <p className="b lp-tile-label">Lama cicilan</p>
+            <p className="b lp-tile-label">{t("Lama cicilan", "Loan term")}</p>
             <div className="lp-tile-isi">
               <p className="n">
                 {WEEKS.min}–{WEEKS.max}
               </p>
-              <p>minggu, bayar tiap minggu.</p>
+              <p>
+                {t("minggu, bayar tiap minggu.", "weeks, paid every week.")}
+              </p>
             </div>
           </div>
           <div className="tile lp-tile-krem">
-            <p className="b redup">Mulai mendanai dari</p>
+            <p className="b redup">
+              {t("Mulai mendanai dari", "Start funding from")}
+            </p>
             <div>
-              <p className="n">Rp{MIN_CONTRIBUTION / 1000}rb</p>
+              <p className="n">
+                Rp{MIN_CONTRIBUTION / 1000}
+                {t("rb", "k")}
+              </p>
               <p className="redup">
-                Satu pinjaman didanai beberapa pendana bersama.
+                {t(
+                  "Satu pinjaman didanai beberapa pendana bersama.",
+                  "Each loan is funded by several lenders together.",
+                )}
               </p>
             </div>
           </div>
           <div className="tile senja langit lp-tile-senja">
             <img className="awan lp-tile-awan-b" src="/d/awan-3.svg" alt="" />
-            <p className="b lp-tile-label">Waktu mengumpulkan dana</p>
+            <p className="b lp-tile-label">
+              {t("Waktu mengumpulkan dana", "Time to raise funds")}
+            </p>
             <div className="lp-tile-isi">
-              <p className="n">{FUNDING_DAYS} hari</p>
-              <p>Tidak penuh? Uang pendana kembali otomatis.</p>
+              <p className="n">
+                {FUNDING_DAYS} {t("hari", "days")}
+              </p>
+              <p>
+                {t(
+                  "Tidak penuh? Uang pendana kembali otomatis.",
+                  "Not filled? Lenders get their money back automatically.",
+                )}
+              </p>
             </div>
           </div>
           <div className="tile lp-tile-gelap">
-            <p className="b lp-tile-label">Denda telat</p>
+            <p className="b lp-tile-label">{t("Denda telat", "Late fee")}</p>
             <div>
               <p className="n">{formatBps(LATE_FEE.perDayBps)}</p>
-              <p>per hari, maksimal {persen(LATE_FEE.capBps)} dari pinjaman.</p>
+              <p>
+                {t(
+                  `per hari, maksimal ${persen(LATE_FEE.capBps)} dari pinjaman.`,
+                  `a day, at most ${persen(LATE_FEE.capBps)} of the loan.`,
+                )}
+              </p>
             </div>
           </div>
         </div>
         <div className="lp-siapa">
           <div className="lp-siapa-teks">
-            <h3 className="j j3">Siapa yang bisa mengajukan?</h3>
-            <p>Kalau belum memenuhi, kami beri tahu apa yang kurang.</p>
+            <h3 className="j j3">
+              {t("Siapa yang bisa mengajukan?", "Who can apply?")}
+            </h3>
+            <p>
+              {t(
+                "Kalau belum memenuhi, kami beri tahu apa yang kurang.",
+                "If you don't qualify yet, we tell you what's missing.",
+              )}
+            </p>
           </div>
           <ol className="lp-siapa-daftar">
             {SYARAT.map((item, i) => (
-              <li key={item} className="kartu">
+              <li key={item.id} className="kartu">
                 <span className="bul" aria-hidden="true">
                   {i + 1}
                 </span>
-                {item}
+                {t(item)}
               </li>
             ))}
           </ol>
@@ -380,17 +523,24 @@ export default function Home() {
           />
           <div className="lp-pendana-kiri">
             <div className="kartu lp-pendana-kartu">
-              <span className="chip c-d">Untuk pendana</span>
+              <span className="chip c-d">
+                {t("Untuk pendana", "For lenders")}
+              </span>
               <h2 id="judul-pendana" className="j j2">
-                Danai usaha kecil, sebagian-sebagian.
+                {t(
+                  "Danai usaha kecil, sebagian-sebagian.",
+                  "Fund small businesses, a part at a time.",
+                )}
               </h2>
               <p className="lp-pendana-lead">
-                Kamu mendanai bersama pendana lain. Uang kembali ke saldo setiap
-                cicilan masuk.
+                {t(
+                  "Kamu mendanai bersama pendana lain. Uang kembali ke saldo setiap cicilan masuk.",
+                  "You fund alongside other lenders. Money comes back to your balance with every payment.",
+                )}
               </p>
               <div>
                 <Link className="btn btn-pink lp-tombol-utama" href="/lend">
-                  Daftar sebagai pendana
+                  {t("Daftar sebagai pendana", "Sign up as a lender")}
                   <span className="panah p" aria-hidden="true">
                     <Ikon nama="serong" />
                   </span>
@@ -400,8 +550,10 @@ export default function Home() {
             <p className="catatan-risiko lp-risiko">
               <Ikon nama="awas" />
               <span>
-                Uangmu bisa berkurang. Tidak ada agunan dan belum ada dana
-                cadangan. Kalau pinjaman macet, kerugian dibagi sesuai porsimu.
+                {t(
+                  "Uangmu bisa berkurang. Tidak ada agunan dan belum ada dana cadangan. Kalau pinjaman macet, kerugian dibagi sesuai porsimu.",
+                  "You can lose money. There's no collateral and no reserve fund yet. If a loan defaults, the loss is shared by your portion.",
+                )}
               </span>
             </p>
           </div>
@@ -422,16 +574,24 @@ export default function Home() {
               <img className="ilus" src="/d/ilus-patungan.svg" alt="" />
             </div>
             <div className="melayang lp-gelembung lp-gelembung-1">
-              Mulai {formatRupiah(MIN_CONTRIBUTION)}
+              {t("Mulai", "From")} {formatRupiah(MIN_CONTRIBUTION)}
             </div>
             <div className="melayang lp-gelembung lp-gelembung-2">
               <span className="lp-meja-saja">
-                Dana {FUNDING_DAYS} hari, semua atau tidak sama sekali
+                {t(
+                  `Dana ${FUNDING_DAYS} hari, semua atau tidak sama sekali`,
+                  `${FUNDING_DAYS}-day funding, all or nothing`,
+                )}
               </span>
-              <span className="lp-hp-saja">Kumpul {FUNDING_DAYS} hari</span>
+              <span className="lp-hp-saja">
+                {t(
+                  `Kumpul ${FUNDING_DAYS} hari`,
+                  `${FUNDING_DAYS}-day funding`,
+                )}
+              </span>
             </div>
             <div className="melayang lp-gelembung lp-gelembung-3">
-              Uang kembali tiap cicilan
+              {t("Uang kembali tiap cicilan", "Money back with every payment")}
             </div>
           </div>
         </div>
@@ -444,28 +604,30 @@ export default function Home() {
       >
         <div>
           <h2 id="judul-risiko" className="j j2">
-            Risiko dan biaya
+            {t("Risiko dan biaya", "Risks and costs")}
           </h2>
           <div className="kartu lp-risiko-kartu">
             {RISIKO.map(([judul, isi]) => (
-              <div key={judul} className="bar">
-                <span>{judul}</span>
-                <span>{isi}</span>
+              <div key={judul.id} className="bar">
+                <span>{t(judul)}</span>
+                <span>{t(isi)}</span>
               </div>
             ))}
           </div>
         </div>
         <div>
-          <h2 className="j j2 lp-faq-judul">Pertanyaan umum</h2>
+          <h2 className="j j2 lp-faq-judul">
+            {t("Pertanyaan umum", "Common questions")}
+          </h2>
           {TANYA.map(([tanya, jawab], i) => (
-            <details key={tanya} className="tanya-j" open={i === 0}>
-              <summary>{tanya}</summary>
-              <p>{jawab}</p>
+            <details key={tanya.id} className="tanya-j" open={i === 0}>
+              <summary>{t(tanya)}</summary>
+              <p>{t(jawab)}</p>
             </details>
           ))}
           <p className="lp-faq-lagi">
             <Link className="fl" href="/bantuan">
-              Pertanyaan lain di Bantuan
+              {t("Pertanyaan lain di Bantuan", "More questions in Help")}
             </Link>
           </p>
         </div>
@@ -482,30 +644,35 @@ export default function Home() {
           <img src="/d/pesawat.svg" alt="" />
         </div>
         <div className="lp-penutup-isi">
-          <h2 className="j j2">Cek dulu berapa yang bisa kamu pinjam.</h2>
+          <h2 className="j j2">
+            {t(
+              "Cek dulu berapa yang bisa kamu pinjam.",
+              "See how much you can borrow first.",
+            )}
+          </h2>
           <Link className="btn btn-krem lp-tombol-utama" href="/mulai">
-            Cek apakah usahamu bisa
+            {t("Cek apakah usahamu bisa", "Check if your business qualifies")}
             {panah}
           </Link>
         </div>
       </section>
       <footer className="wrap lp-kaki">
         {logo}
-        <nav aria-label="Tautan bawah">
+        <nav aria-label={t("Tautan bawah", "Footer links")}>
           <Link className="fl" href="/bantuan">
-            Bantuan
+            {t("Bantuan", "Help")}
           </Link>
           <Link className="fl" href="/bantuan">
-            Syarat
+            {t("Syarat", "Terms")}
           </Link>
           <Link className="fl" href="/bantuan">
-            Privasi
+            {t("Privasi", "Privacy")}
           </Link>
           <a className="fl" href="#risiko">
-            Risiko
+            {t("Risiko", "Risks")}
           </a>
           <Link className="fl" href="/transparansi">
-            Transparansi
+            {t("Transparansi", "Transparency")}
           </Link>
         </nav>
       </footer>

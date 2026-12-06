@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useBahasa, useT } from "@/components/d/bahasa";
 import { Ikon } from "@/components/d/ikon";
 import { formatDay, formatRupiah } from "@/lib/loan";
 import { useApi } from "@/lib/use-api";
@@ -25,7 +26,7 @@ export function WalletPanel({
   run,
   demoTools = false,
   kepala = true,
-  tarikLabel = "Tarik ke bank",
+  tarikLabel,
 }: {
   wallet: WalletView | null;
   busy: string | null;
@@ -36,6 +37,8 @@ export function WalletPanel({
   kepala?: boolean;
   tarikLabel?: string;
 }) {
+  const { bahasa: bhs } = useBahasa();
+  const t = useT();
   const call = useApi();
   const [mode, setMode] = useState<"isi" | "tarik">("isi");
   const [amount, setAmount] = useState(String(500_000));
@@ -51,13 +54,13 @@ export function WalletPanel({
       {kepala ? (
         <div className="kartu p dompet-kepala">
           <h2 id="saldo" className="kk b redup">
-            Saldo kamu
+            {t("Saldo kamu", "Your balance")}
           </h2>
           <p className="n">{formatRupiah(balance)}</p>
         </div>
       ) : (
         <h2 id="saldo" className="visually-hidden">
-          Isi atau tarik saldo
+          {t("Isi atau tarik saldo", "Top up or withdraw")}
         </h2>
       )}
 
@@ -68,7 +71,7 @@ export function WalletPanel({
           aria-pressed={mode === "isi"}
           onClick={() => setMode("isi")}
         >
-          Isi saldo
+          {t("Isi saldo", "Top up")}
         </button>
         <button
           type="button"
@@ -76,7 +79,7 @@ export function WalletPanel({
           aria-pressed={mode === "tarik"}
           onClick={() => setMode("tarik")}
         >
-          {tarikLabel}
+          {tarikLabel ?? t("Tarik ke bank", "Withdraw to bank")}
         </button>
       </div>
 
@@ -84,9 +87,18 @@ export function WalletPanel({
         <div className="info">
           <Ikon nama="info" />
           <p>
-            Pembayaran {formatRupiah(unpaid.amount)} belum diselesaikan.{" "}
-            <a href={unpaid.paymentUrl as string}>Lanjutkan bayar</a>. Kalau
-            sudah bayar, saldo masuk sendiri.
+            {t(
+              <>
+                Pembayaran {formatRupiah(unpaid.amount)} belum diselesaikan.{" "}
+                <a href={unpaid.paymentUrl as string}>Lanjutkan bayar</a>. Kalau
+                sudah bayar, saldo masuk sendiri.
+              </>,
+              <>
+                The {formatRupiah(unpaid.amount)} payment isn't finished.{" "}
+                <a href={unpaid.paymentUrl as string}>Continue paying</a>. Once
+                you've paid, your balance updates by itself.
+              </>,
+            )}
           </p>
         </div>
       ) : null}
@@ -96,7 +108,7 @@ export function WalletPanel({
           <div className="dompet-isi">
             <div className="kartu p">
               <label className="lbl" htmlFor="isi-saldo">
-                Nominal
+                {t("Nominal", "Amount")}
               </label>
               <input
                 id="isi-saldo"
@@ -122,13 +134,23 @@ export function WalletPanel({
                 ))}
               </div>
               <p className="bantu" id="isi-saldo-bantu">
-                {formatRupiah(TOPUP.min)} sampai {formatRupiah(TOPUP.max)}. Di
-                halaman berikutnya kamu pilih sendiri cara bayarnya.
+                {t(
+                  <>
+                    {formatRupiah(TOPUP.min)} sampai {formatRupiah(TOPUP.max)}.
+                    Di halaman berikutnya kamu pilih sendiri cara bayarnya.
+                  </>,
+                  <>
+                    {formatRupiah(TOPUP.min)} to {formatRupiah(TOPUP.max)}. On
+                    the next page you choose how to pay.
+                  </>,
+                )}
               </p>
               {demoTools ? (
                 <p className="bantu">
-                  Mode tes: di halaman bayar ada tombol untuk pura-pura
-                  membayar.
+                  {t(
+                    "Mode tes: di halaman bayar ada tombol untuk pura-pura membayar.",
+                    "Test mode: the payment page has a button to pretend to pay.",
+                  )}
                 </p>
               ) : null}
             </div>
@@ -152,11 +174,18 @@ export function WalletPanel({
                 })
               }
             >
-              {busy === "topup" ? "Membuka…" : `Isi ${formatRupiah(topup)}`}
+              {busy === "topup"
+                ? t("Membuka…", "Opening…")
+                : t(
+                    `Isi ${formatRupiah(topup)}`,
+                    `Top up ${formatRupiah(topup)}`,
+                  )}
             </button>
           </div>
         ) : (
-          <p className="info">Isi saldo belum tersedia.</p>
+          <p className="info">
+            {t("Isi saldo belum tersedia.", "Top-ups aren't available yet.")}
+          </p>
         )
       ) : (
         <div className="kartu p">
@@ -175,9 +204,9 @@ export function WalletPanel({
       )}
 
       {wallet && wallet.transfers.length > 0 ? (
-        <>
+        <div className="riwayat-transfer">
           <div className="bag">
-            <h2>Riwayat</h2>
+            <h2>{t("Riwayat", "History")}</h2>
           </div>
           <div className="kartu p akun-daftar">
             {wallet.transfers.slice(0, 8).map((row) => {
@@ -188,14 +217,14 @@ export function WalletPanel({
                     <Ikon nama={masuk ? "unduh" : "kirim"} />
                   </span>
                   <span className="t">
-                    <b>{transferTitle(row)}</b>
+                    <b>{transferTitle(row, bhs)}</b>
                     <span>
                       {row.status === "succeeded"
                         ? ""
                         : row.status === "failed"
-                          ? "Gagal · "
-                          : "Menunggu · "}
-                      {formatDay(row.createdAt)}
+                          ? t("Gagal · ", "Failed · ")
+                          : t("Menunggu · ", "Pending · ")}
+                      {formatDay(row.createdAt, bhs)}
                     </span>
                   </span>
                   <span
@@ -213,7 +242,7 @@ export function WalletPanel({
               );
             })}
           </div>
-        </>
+        </div>
       ) : null}
     </section>
   );

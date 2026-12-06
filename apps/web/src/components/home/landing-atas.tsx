@@ -2,6 +2,7 @@
 
 import { LayoutGroup, motion } from "motion/react";
 import { type MouseEvent, useEffect, useState } from "react";
+import { TombolBahasa, useT } from "@/components/d/bahasa";
 import { Ikon } from "@/components/d/ikon";
 import { Logo } from "@/components/d/logo";
 import { TombolTema } from "@/components/d/tema";
@@ -10,11 +11,11 @@ import { gerakDikurangi, gulirKe } from "./gulir";
 import { TombolMasuk } from "./tombol-masuk";
 
 const TAUTAN = [
-  { href: "#atas", label: "Beranda" },
-  { href: "#fitur", label: "Pinjaman" },
-  { href: "#hitung", label: "Hitung" },
-  { href: "#pendana", label: "Pendana" },
-  { href: "#risiko", label: "Risiko" },
+  { href: "#atas", label: "Beranda", en: "Home" },
+  { href: "#fitur", label: "Pinjaman", en: "Loans" },
+  { href: "#hitung", label: "Hitung", en: "Calculator" },
+  { href: "#pendana", label: "Pendana", en: "Lenders" },
+  { href: "#risiko", label: "Risiko", en: "Risks" },
 ];
 
 /** Which section is under the middle of the screen. */
@@ -57,6 +58,7 @@ function useMelayang(): boolean {
  * the page as a frosted strip.
  */
 export function LandingAtas() {
+  const t = useT();
   const [buka, setBuka] = useState(false);
   const aktif = useBagianAktif();
   const melayang = useMelayang();
@@ -75,7 +77,10 @@ export function LandingAtas() {
     >
       <Logo besar />
       <LayoutGroup id="lp-nav">
-        <nav className="landing-nav lp-nav" aria-label="Bagian halaman">
+        <nav
+          className="landing-nav lp-nav"
+          aria-label={t("Bagian halaman", "Page sections")}
+        >
           {TAUTAN.map((tautan) => {
             const on = aktif === tautan.href.slice(1);
             return (
@@ -97,19 +102,20 @@ export function LandingAtas() {
                     }
                   />
                 ) : null}
-                <span className="navl-kata">{tautan.label}</span>
+                <span className="navl-kata">{t(tautan.label, tautan.en)}</span>
               </a>
             );
           })}
         </nav>
       </LayoutGroup>
       <div className="landing-kanan">
+        <TombolBahasa />
         <TombolTema />
         <TombolMasuk className="btn btn-krem btn-k landing-masuk" />
         <button
           type="button"
           className="bk landing-menu"
-          aria-label="Buka menu"
+          aria-label={t("Buka menu", "Open menu")}
           aria-expanded={buka}
           onClick={() => setBuka(true)}
         >
@@ -117,20 +123,31 @@ export function LandingAtas() {
         </button>
       </div>
       <BottomSheet open={buka} onOpenChange={setBuka} title="Menu">
-        <nav aria-label="Bagian halaman" className="menu-daftar">
+        <nav
+          aria-label={t("Bagian halaman", "Page sections")}
+          className="menu-daftar"
+        >
           {[
-            { href: "#hitung", label: "Hitung pinjaman", ikon: "jam" as const },
+            {
+              href: "#hitung",
+              label: t("Hitung pinjaman", "Work out a loan"),
+              ikon: "jam" as const,
+            },
             {
               href: "#pendana",
-              label: "Untuk pendana",
+              label: t("Untuk pendana", "For lenders"),
               ikon: "dompet" as const,
             },
             {
               href: "#risiko",
-              label: "Risiko dan biaya",
+              label: t("Risiko dan biaya", "Risks and costs"),
               ikon: "awas" as const,
             },
-            { href: "/bantuan", label: "Bantuan", ikon: "tanya" as const },
+            {
+              href: "/bantuan",
+              label: t("Bantuan", "Help"),
+              ikon: "tanya" as const,
+            },
           ].map((tautan) => (
             <a
               key={tautan.href}

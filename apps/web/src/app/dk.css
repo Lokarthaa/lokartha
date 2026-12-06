@@ -1,0 +1,1007 @@
+/*
+ * The desktop frame, copied from the design's desktop boards ("dk-"): a
+ * floating pill bar, the sky as a rounded banner with its buttons on the
+ * right, and the page beside a sticky right column. Below 1024px the phone
+ * frame in layar.css takes over.
+ */
+
+.dk-top {
+  display: none;
+}
+.layar-kolom,
+.layar-rail {
+  display: contents;
+}
+.layar-chip,
+.layar-atas-aksi,
+.dk-balik,
+.lk-rute.dk-saja {
+  display: none;
+}
+
+@media (min-width: 1024px) {
+  .layar {
+    min-height: 100vh;
+    background: var(--meja);
+  }
+
+  /* -------------------------------------------------------- top bar */
+  .dk-wrap {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 0 32px;
+    box-sizing: border-box;
+  }
+  .dk-top {
+    display: block;
+    position: sticky;
+    top: 0;
+    z-index: 60;
+    padding: 14px 0 10px;
+  }
+  .dk-bar {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    background: var(--kartu);
+    border-radius: 999px;
+    padding: 8px 8px 8px 18px;
+    box-shadow:
+      0 10px 30px -18px rgba(0, 20, 70, 0.45),
+      inset 0 0 0 1px var(--garis);
+  }
+  .dk-bar .logo {
+    font-size: 22px;
+  }
+  .dk-nav {
+    display: flex;
+    gap: 4px;
+    margin-left: 12px;
+  }
+  .dk-nav a {
+    position: relative;
+    padding: 10px 16px;
+    border-radius: 999px;
+    color: var(--tinta);
+    font-weight: 700;
+    font-size: 14px;
+    text-decoration: none;
+    transition: background 0.2s;
+  }
+  .dk-nav a:hover {
+    background: var(--meja);
+  }
+  .dk-nav a.on {
+    color: var(--aksi-teks);
+  }
+  .dk-nav a.on:hover {
+    background: none;
+  }
+  .dk-pil {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    background: var(--aksi);
+  }
+  .dk-kata {
+    position: relative;
+    z-index: 1;
+  }
+  .dk-kanan {
+    margin-left: auto;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .dk-bar .bk.dk-tm {
+    background: var(--meja);
+    color: var(--tinta);
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+  .dk-ikon {
+    position: relative;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--meja);
+    color: var(--tinta);
+    text-decoration: none;
+    border: 0;
+    cursor: pointer;
+    font: inherit;
+    transition: background 0.2s;
+  }
+  .dk-ikon:hover,
+  .dk-ikon[aria-current="page"] {
+    background: var(--krem);
+  }
+  .dk-ikon .tt {
+    position: absolute;
+    top: 10px;
+    right: 11px;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #dd88c1;
+    box-shadow: 0 0 0 2px var(--kartu);
+  }
+  .dk-avt {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 14px 4px 4px;
+    border-radius: 999px;
+    background: var(--meja);
+    text-decoration: none;
+    color: var(--tinta);
+    font-weight: 700;
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  .dk-avt span {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--langit-muda);
+    font-weight: 800;
+  }
+  .layar[data-peran="pendana"] .dk-avt span {
+    background: var(--rumput-muda);
+  }
+  .dk-avt[aria-current="page"] {
+    box-shadow: inset 0 0 0 2px var(--aksi);
+  }
+  .dk-steps {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    margin: 0 auto;
+  }
+  .dk-steps span {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px 8px 8px;
+    border-radius: 999px;
+    font-weight: 700;
+    font-size: 13px;
+    color: var(--redup);
+  }
+  .dk-steps span i {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-style: normal;
+    background: var(--meja);
+    color: var(--tinta);
+    font-size: 12px;
+    transition: background 0.3s;
+  }
+  .dk-steps span.on {
+    color: var(--tinta);
+    background: var(--meja);
+  }
+  .dk-steps span.on i {
+    background: var(--aksi);
+    color: var(--aksi-teks);
+  }
+  .dk-steps span.ok i {
+    background: #89bc62;
+    color: #0f1e3d;
+  }
+  .dk-steps b {
+    width: 22px;
+    height: 2px;
+    background: var(--garis);
+    border-radius: 2px;
+  }
+
+  /* -------------------------------------------------------- the page */
+  .layar-utama {
+    min-width: 0;
+    max-width: 1264px;
+    margin: 0 auto;
+    padding: 18px 32px 64px;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+  .dk-balik {
+    display: inline-flex;
+    align-self: flex-start;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: -6px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--link);
+    font: inherit;
+    font-weight: 700;
+    font-size: 14px;
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .dk-balik .ik {
+    width: 18px;
+    height: 18px;
+  }
+
+  /* The sky as a banner: words bottom left, buttons bottom right. */
+  .layar-atas {
+    position: relative;
+    overflow: hidden;
+    border-radius: 32px;
+    padding: 36px 40px;
+    min-height: 170px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 24px;
+    flex-wrap: wrap;
+    animation: lkNaik 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+  .layar-atas > .atas,
+  .layar-atas > .lgk,
+  .layar-atas .layar-pesawat {
+    display: none;
+  }
+  .layar-atas-isi {
+    position: relative;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-width: 640px;
+    flex: 1 1 360px;
+  }
+  .layar-chip {
+    display: inline-flex;
+    align-self: flex-start;
+  }
+  .layar-atas .tj {
+    margin-top: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .layar-atas h1 {
+    margin: 0;
+    font-size: 38px;
+    line-height: 1.08;
+    letter-spacing: -0.03em;
+  }
+  .layar-atas .sub {
+    margin: 0;
+    opacity: 0.92;
+    font-size: 16px;
+  }
+  .layar-atas-tambah {
+    margin-top: 6px;
+    max-width: 560px;
+  }
+  .layar-atas-aksi {
+    position: relative;
+    z-index: 3;
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .lk-rute.dk-saja {
+    display: block;
+  }
+
+  .layar-isi {
+    margin-top: 0;
+    min-height: 0;
+    background: none;
+    border-radius: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .layar[data-aksi] .layar-isi {
+    padding-bottom: 0;
+  }
+  .layar-isi[data-rail] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 360px;
+    gap: 24px;
+    align-items: start;
+  }
+  .layar-kolom {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+  }
+  .layar-rail {
+    position: sticky;
+    top: 100px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+  }
+  .layar-kolom > *,
+  .layar-rail > * {
+    animation: lkNaik 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+  .layar-kolom > :nth-child(2),
+  .layar-rail > :nth-child(2) {
+    animation-delay: 0.08s;
+  }
+  .layar-kolom > :nth-child(3),
+  .layar-rail > :nth-child(3) {
+    animation-delay: 0.16s;
+  }
+  .layar-kolom > :nth-child(n + 4),
+  .layar-rail > :nth-child(n + 4) {
+    animation-delay: 0.24s;
+  }
+
+  .layar-aksi {
+    position: static;
+    background: none;
+    backdrop-filter: none;
+    box-shadow: none;
+    padding: 0;
+    align-items: flex-start;
+  }
+  .layar-aksi > * {
+    width: 100%;
+    max-width: 420px;
+  }
+  .layar-aksi.layar-aksi-rail {
+    margin: 0;
+    gap: 10px;
+  }
+  .layar-aksi.layar-aksi-rail > * {
+    max-width: none;
+  }
+  .nav {
+    display: none;
+  }
+  .kolom2 {
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    align-items: start;
+  }
+
+  /* A task step: no sky, a big plain title, a narrower page. */
+  .layar[data-fokus] .layar-utama {
+    max-width: 1080px;
+    padding-top: 34px;
+  }
+  .layar:is([data-fokus], [data-polos]) .layar-atas {
+    background: none;
+    color: var(--tinta);
+    min-height: 0;
+    padding: 0;
+    border-radius: 0;
+    overflow: visible;
+  }
+  .layar:is([data-fokus], [data-polos]) .layar-atas::before,
+  .layar:is([data-fokus], [data-polos]) .layar-atas::after,
+  .layar:is([data-fokus], [data-polos])
+    .layar-atas
+    > :not(.layar-atas-isi, .layar-atas-aksi) {
+    display: none;
+  }
+  .layar:is([data-fokus], [data-polos]) .layar-atas h1 {
+    font-size: 52px;
+    letter-spacing: -0.04em;
+    text-shadow: none;
+  }
+  .layar:is([data-fokus], [data-polos]) .layar-atas .sub {
+    color: var(--redup);
+    opacity: 1;
+    font-size: 18px;
+    text-shadow: none;
+  }
+  .layar:is([data-fokus], [data-polos]) .layar-chip {
+    background: var(--langit-muda);
+    color: var(--langit-teks);
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+  /* With a right column, the column starts level with the title. */
+  .layar[data-fokus][data-rail] .layar-utama {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 360px;
+    column-gap: 24px;
+    row-gap: 20px;
+    align-items: start;
+  }
+  .layar[data-fokus][data-rail] .layar-isi {
+    display: contents;
+  }
+  .layar[data-fokus][data-rail] .layar-atas {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .layar[data-fokus][data-rail] .layar-kolom {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .layar[data-fokus][data-rail] .layar-rail {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    top: 100px;
+  }
+
+  /* Choosing a side, getting verified: the choice centred under the title. */
+  .layar[data-penuh] .layar-atas {
+    text-align: center;
+    justify-content: center;
+  }
+  .layar[data-penuh] .layar-atas-isi {
+    align-items: center;
+    max-width: none;
+  }
+  .layar[data-penuh] .layar-chip {
+    align-self: center;
+  }
+
+  /* Small parts of the desktop boards that cards inside the page use. */
+  .dk-kartu {
+    background: var(--kartu);
+    border-radius: 28px;
+    padding: 24px;
+    box-shadow: var(--b1);
+    position: relative;
+  }
+  .dk-h {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+  }
+  .dk-h h2 {
+    margin: 0;
+    font-size: 20px;
+    letter-spacing: -0.02em;
+  }
+  .dk-h a {
+    color: var(--link);
+    font-weight: 700;
+    text-decoration: none;
+    font-size: 14px;
+  }
+  .dk-tabel {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+  }
+  .dk-tabel th {
+    text-align: left;
+    font-size: 12px;
+    color: var(--redup);
+    font-weight: 700;
+    padding: 0 0 10px;
+  }
+  .dk-tabel td {
+    padding: 14px 0;
+    border-top: 1px solid var(--garis);
+    vertical-align: middle;
+  }
+  .dk-tabel tr {
+    transition: background 0.2s;
+  }
+  .dk-tabel tbody tr:hover {
+    background: rgba(64, 122, 221, 0.05);
+  }
+  .dk-baris {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 0;
+    border-top: 1px solid var(--garis);
+    font-size: 14px;
+  }
+  .dk-baris:first-child {
+    border-top: 0;
+  }
+  .dk-baris span:first-child {
+    color: var(--redup);
+  }
+  .dk-baris span:last-child {
+    font-weight: 700;
+    text-align: right;
+  }
+  .dk-angkat {
+    transition:
+      transform 0.25s,
+      box-shadow 0.25s;
+  }
+  .dk-angkat:hover {
+    transform: translateY(-4px);
+    box-shadow: var(--b2);
+  }
+  .btn {
+    transition:
+      transform 0.2s,
+      box-shadow 0.2s,
+      background 0.2s;
+  }
+  .btn:hover:not(:disabled) {
+    transform: translateY(-2px);
+  }
+}
+
+/* Only on a desktop / only on a phone, for parts each frame draws apart. */
+@media (max-width: 1023.98px) {
+  .dk-saja {
+    display: none !important;
+  }
+}
+@media (min-width: 1024px) {
+  .hp-saja {
+    display: none !important;
+  }
+}
+
+/* -------------------------------------------------------- screen parts */
+.rail-sisa,
+.rail-daftar,
+.rail-bantuan {
+  border-radius: 28px;
+}
+.rail-sisa {
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rail-angka {
+  font-size: 32px;
+}
+.rail-prog {
+  margin: 6px 0 2px;
+}
+.rail-prog i {
+  background: var(--rumput);
+}
+.rail-daftar {
+  padding: 8px 20px;
+}
+.rail-daftar .li > .ik:last-child {
+  color: var(--redup);
+}
+.rail-bantuan {
+  padding: 24px;
+  background: var(--daisy-muda);
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: flex-start;
+}
+.rail-bantuan .btn {
+  margin-top: 4px;
+}
+.baris-cicilan {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 16px;
+}
+.baris-cicilan-ubin {
+  padding: 16px;
+  border-radius: 22px;
+  background: var(--krem);
+  box-shadow: inset 0 0 0 1px var(--garis);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.baris-cicilan-ubin[data-depan] {
+  background: var(--kartu);
+}
+.baris-cicilan-ubin .tab {
+  display: block;
+  height: 5px;
+  width: 44px;
+  border-radius: 5px;
+  background: #c9d3e6;
+  margin-bottom: 8px;
+}
+.baris-cicilan-ubin[data-depan] .tab {
+  background: #407add;
+}
+.baris-cicilan-ubin .kk:last-child {
+  margin-top: 4px;
+}
+.dk-h .tautan {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--link);
+  font: inherit;
+  font-weight: 700;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+@media (min-width: 1024px) {
+  /* The next payment: a wide dark card, the button on its right. */
+  .rak-utama {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 20px;
+    align-items: end;
+    border-radius: 28px;
+    padding: 28px;
+  }
+  .rak-utama > * {
+    grid-column: 1;
+  }
+  .rak-utama > .button,
+  .rak-utama > .btn {
+    grid-column: 2;
+    grid-row: 1 / span 6;
+    align-self: end;
+    min-width: 180px;
+    width: auto;
+    margin-top: 0;
+  }
+  .rak-utama-atas {
+    justify-content: flex-start;
+    gap: 12px;
+  }
+  .rak-angka {
+    font-size: 52px;
+  }
+  .rak-awan {
+    width: 200px;
+    left: 0;
+    right: auto;
+    top: 0;
+    opacity: 0.18;
+  }
+  .isi-tumpuk.borrower {
+    gap: 16px;
+  }
+}
+
+@media (min-width: 1024px) {
+  /* Lender home: the weekly chart with the coin stack beside it. */
+  .rak-grafik {
+    display: grid;
+    grid-template-columns: 150px minmax(0, 1fr);
+    gap: 20px;
+    align-items: end;
+    padding: 24px;
+    border-radius: 28px;
+  }
+  .rak-grafik .rak-grafik-koin {
+    position: relative;
+    height: 150px;
+    display: block;
+  }
+  .rak-grafik .rak-grafik-koin .koin-tumpuk {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    transform: scale(0.85);
+    transform-origin: left bottom;
+  }
+  .rak-grafik-isi {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+  }
+  .rak-grafik .grafik-wadah {
+    height: 120px;
+  }
+  .rak-didanai-meja {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .grid-didanai {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+    gap: 16px;
+    align-items: start;
+  }
+  .rail-saldo {
+    position: relative;
+    overflow: hidden;
+    border-radius: 28px;
+    padding: 28px 24px 24px;
+  }
+  .rail-saldo > :not(.lk-awan) {
+    position: relative;
+    z-index: 2;
+  }
+  .rail-saldo .k {
+    opacity: 0.85;
+  }
+  .rail-saldo-angka {
+    font-size: 40px;
+    margin-top: 6px;
+  }
+  .rail-saldo-tombol {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-top: 18px;
+  }
+  .rail-angka4 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 18px 16px;
+    padding: 24px;
+    border-radius: 28px;
+  }
+  .rail-angka4 .n {
+    font-size: 22px;
+    margin-top: 4px;
+  }
+  .rail-risiko {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    padding: 16px 18px;
+    border-radius: 22px;
+    border: 1.5px dashed var(--garis);
+    color: var(--tinta);
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .rail-risiko .ik {
+    flex: none;
+  }
+}
+
+@media (min-width: 1024px) {
+  /* Lender Jelajah: filters on the left, the requests three across. */
+  .jelajah-meja {
+    display: grid;
+    grid-template-columns: 260px minmax(0, 1fr);
+    gap: 24px;
+    align-items: start;
+  }
+  .jelajah-kiri {
+    position: sticky;
+    top: 100px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .jelajah-saring-meja {
+    border: 0;
+    margin: 0;
+    padding: 20px 16px;
+    border-radius: 28px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .jelajah-saring-meja legend {
+    float: left;
+    padding: 0 12px 8px;
+  }
+  .saring-baris {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: 16px;
+    font-weight: 600;
+    font-size: 15px;
+    cursor: pointer;
+    transition: background 0.2s;
+  }
+  .saring-baris:hover,
+  .saring-baris.on {
+    background: var(--meja);
+  }
+  .saring-baris:has(input:focus-visible) {
+    outline: 3px solid #dd88c1;
+    outline-offset: 2px;
+  }
+  .jelajah-urut {
+    padding: 10px 12px 0;
+  }
+  .jelajah-kiri .info {
+    border-radius: 20px;
+  }
+  .jelajah-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 16px;
+    align-items: start;
+  }
+}
+
+.rail-tanya {
+  border-radius: 28px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: flex-start;
+}
+.rail-tanya-ico {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.12);
+}
+.rail-tanya .btn {
+  margin-top: 8px;
+}
+@media (min-width: 1024px) {
+  .topik-petak {
+    flex-direction: row !important;
+    justify-content: flex-start !important;
+    gap: 12px;
+    padding: 18px !important;
+    font-size: 15px;
+  }
+}
+.layar-isi .rail-tanya h3 {
+  color: #fff;
+}
+@media (min-width: 1024px) {
+  .dk-kartu .riwayat-pil {
+    width: 360px;
+  }
+}
+.riwayat-transfer {
+  display: contents;
+}
+@media (min-width: 1024px) {
+  .saldo-halaman .riwayat-transfer {
+    display: none;
+  }
+}
+.rail-aktivitas {
+  border-radius: 28px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+}
+.rail-aktivitas h2 {
+  margin-bottom: 6px;
+}
+
+@media (min-width: 1024px) {
+  /* A plain title over the page keeps the page's own width. */
+  .layar[data-polos] .layar-atas {
+    min-height: 0;
+  }
+  /* The column on the left (Akun: the profile beside the settings). */
+  .layar[data-rail-kiri] .layar-isi[data-rail] {
+    grid-template-columns: 300px minmax(0, 1fr);
+  }
+  .layar[data-rail-kiri] .layar-rail {
+    order: -1;
+  }
+  .layar[data-rail-kiri][data-polos] .layar-utama {
+    display: grid;
+    grid-template-columns: 300px minmax(0, 1fr);
+    column-gap: 24px;
+    row-gap: 16px;
+    align-items: start;
+  }
+  .layar[data-rail-kiri][data-polos] .layar-isi {
+    display: contents;
+  }
+  .layar[data-rail-kiri][data-polos] .layar-atas {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .layar[data-rail-kiri][data-polos] .layar-kolom {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .layar[data-rail-kiri][data-polos] .layar-rail {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+  .layar[data-polos] .akun-profil {
+    display: none;
+  }
+}
+.rail-profil {
+  border-radius: 28px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+}
+.rail-profil .akun-inisial {
+  width: 84px;
+  height: 84px;
+  font-size: 30px;
+  margin-bottom: 8px;
+}
+.rail-saring {
+  border-radius: 28px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rail-saring button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 18px;
+  background: none;
+  color: var(--tinta);
+  font: inherit;
+  font-weight: 700;
+  font-size: 15px;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+.rail-saring button:hover {
+  background: var(--meja);
+}
+.rail-saring button.on {
+  background: var(--aksi);
+  color: var(--aksi-teks);
+}
+.rail-saring button span {
+  font-size: 12px;
+}
+@media (min-width: 1024px) {
+  .layar[data-polos] .layar-atas-aksi {
+    align-self: flex-start;
+    margin-top: 8px;
+  }
+}
+.dk-steps {
+  list-style: none;
+  padding: 0;
+}
+
+/* On a phone the rail's button still sits pinned at the bottom of the sheet. */
+@media (max-width: 1023.98px) {
+  .layar-aksi.layar-aksi-rail {
+    margin: 0 -18px -24px;
+  }
+}
+
+/* The folder page: the folder sits in its own card on desktop. */
+.peta-ulang {
+  border: 1px solid var(--garis);
+  background: var(--kartu);
+  cursor: pointer;
+}
+@media (min-width: 1024px) {
+  .peta-kartu {
+    background: var(--kartu);
+    border: 1px solid var(--garis);
+    border-radius: 28px;
+    padding: 24px 24px 28px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .peta-kartu .peta-wadah {
+    height: 400px;
+  }
+}

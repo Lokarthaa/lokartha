@@ -2,6 +2,7 @@
 
 import { useWallets } from "@privy-io/react-auth";
 import { useCallback, useEffect, useState } from "react";
+import { useT } from "@/components/d/bahasa";
 import { formatRupiah } from "@/lib/loan";
 import { useApi } from "@/lib/use-api";
 import {
@@ -42,6 +43,7 @@ export function UsdcTopupView({
   onQuote: () => void;
   onSwap: () => void;
 }) {
+  const t = useT();
   const units = usdcUnits(raw);
   const problem = info
     ? swapProblem({
@@ -53,11 +55,11 @@ export function UsdcTopupView({
   const estimate = info ? usdcEstimate(raw, info.idrPerUsdc) : null;
   return (
     <details className="fold usdc">
-      <summary>Isi saldo pakai USDC</summary>
+      <summary>{t("Isi saldo pakai USDC", "Top up with USDC")}</summary>
       <div className="form">
         {wallets.length > 1 ? (
           <label>
-            Bayar dari
+            {t("Bayar dari", "Pay from")}
             <select value={from ?? ""} onChange={(e) => onFrom(e.target.value)}>
               {wallets.map((address) => (
                 <option key={address} value={address}>
@@ -68,22 +70,31 @@ export function UsdcTopupView({
           </label>
         ) : null}
         {from ? (
-          <p className="muted address">Alamat dompetmu: {from}</p>
+          <p className="muted address">
+            {t("Alamat dompetmu", "Your wallet address")}: {from}
+          </p>
         ) : (
-          <p className="notice">Dompet belum siap. Muat ulang halaman.</p>
+          <p className="notice">
+            {t(
+              "Dompet belum siap. Muat ulang halaman.",
+              "Your wallet isn't ready. Reload the page.",
+            )}
+          </p>
         )}
         <p className="muted">
-          Ini jaringan uji Base Sepolia, jadi USDC-nya tidak bernilai uang.
-          Ambil gratis di{" "}
+          {t(
+            "Ini jaringan uji Base Sepolia, jadi USDC-nya tidak bernilai uang. Ambil gratis di",
+            "This is the Base Sepolia test network, so its USDC has no real value. Get some free at",
+          )}{" "}
           <a href={FAUCET} target="_blank" rel="noreferrer">
             faucet.circle.com
           </a>{" "}
-          ke alamat di atas.
+          {t("ke alamat di atas.", "to the address above.")}
         </p>
         {info ? (
           <>
             <label>
-              Jumlah USDC
+              {t("Jumlah USDC", "USDC amount")}
               <input
                 inputMode="decimal"
                 value={raw}
@@ -92,24 +103,32 @@ export function UsdcTopupView({
               />
               <span className="muted">
                 {info.balance !== null
-                  ? `Punyamu ${(Number(info.balance) / 1_000_000).toLocaleString("id-ID", { maximumFractionDigits: 6 })} USDC. `
+                  ? t(
+                      `Punyamu ${(Number(info.balance) / 1_000_000).toLocaleString("id-ID", { maximumFractionDigits: 6 })} USDC. `,
+                      `You have ${(Number(info.balance) / 1_000_000).toLocaleString("en-GB", { maximumFractionDigits: 6 })} USDC. `,
+                    )
                   : ""}
-                Kurs {formatRupiah(Math.floor(info.idrPerUsdc))}
+                {t("Kurs", "Rate")} {formatRupiah(Math.floor(info.idrPerUsdc))}
                 {" ("}
-                {info.idrPerUsdc.toLocaleString("id-ID")} per USDC, dari
-                CoinGecko).
+                {info.idrPerUsdc.toLocaleString("id-ID")}{" "}
+                {t("per USDC, dari CoinGecko).", "per USDC, from CoinGecko).")}
               </span>
             </label>
             {quote ? (
               <div className="estimate">
                 <span className="muted">
-                  Masuk saldo (harga berlaku 10 menit)
+                  {t(
+                    "Masuk saldo (harga berlaku 10 menit)",
+                    "Into your balance (price holds for 10 minutes)",
+                  )}
                 </span>
                 <strong>{formatRupiah(quote.idr)}</strong>
               </div>
             ) : estimate !== null ? (
               <div className="estimate">
-                <span className="muted">Perkiraan masuk saldo</span>
+                <span className="muted">
+                  {t("Perkiraan masuk saldo", "Estimated into your balance")}
+                </span>
                 <strong>{formatRupiah(estimate)}</strong>
               </div>
             ) : null}
@@ -121,13 +140,16 @@ export function UsdcTopupView({
               onClick={quote ? onSwap : onQuote}
             >
               {busy
-                ? "Memproses…"
+                ? t("Memproses…", "Processing…")
                 : quote
-                  ? "Tanda tangani dan tukar"
-                  : "Lihat harga"}
+                  ? t("Tanda tangani dan tukar", "Sign and swap")
+                  : t("Lihat harga", "See the price")}
             </button>
             <span className="muted">
-              Kamu cukup tanda tangan. Biaya jaringan kami yang bayar.
+              {t(
+                "Kamu cukup tanda tangan. Biaya jaringan kami yang bayar.",
+                "You only sign. We pay the network fee.",
+              )}
             </span>
           </>
         ) : null}
@@ -157,6 +179,7 @@ export function UsdcTopup({
   /** The wallet to pay from when the lender signed in with one; otherwise the first. */
   dari?: string;
 }) {
+  const t = useT();
   const call = useApi();
   const { wallets } = useWallets();
   const [chosen, setChosen] = useState<string | null>(dari ?? null);
@@ -239,10 +262,19 @@ export function UsdcTopup({
           setRaw("");
           setMessage(
             result.status === "succeeded"
-              ? `Berhasil. ${formatRupiah(quote.idr)} masuk saldo.`
+              ? t(
+                  `Berhasil. ${formatRupiah(quote.idr)} masuk saldo.`,
+                  `Done. ${formatRupiah(quote.idr)} went into your balance.`,
+                )
               : result.status === "failed"
-                ? "Penukaran gagal. USDC kamu tidak berpindah."
-                : "Sedang diproses. Saldo masuk sendiri setelah selesai.",
+                ? t(
+                    "Penukaran gagal. USDC kamu tidak berpindah.",
+                    "The swap failed. Your USDC didn't move.",
+                  )
+                : t(
+                    "Sedang diproses. Saldo masuk sendiri setelah selesai.",
+                    "Processing. Your balance updates once it's done.",
+                  ),
           );
           onDone();
           await load();

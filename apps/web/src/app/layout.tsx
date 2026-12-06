@@ -1,14 +1,20 @@
 import type { Metadata, Viewport } from "next";
 import { Plus_Jakarta_Sans } from "next/font/google";
+import { cookies } from "next/headers";
 import type { ReactNode } from "react";
+import { BahasaProvider } from "@/components/d/bahasa";
 import { SKRIP_TEMA } from "@/components/d/tema";
 import { ToastProvider } from "@/components/d/toast";
 import { Providers } from "@/components/providers";
+import { bacaBahasa, KUNCI_BAHASA } from "@/lib/bahasa";
+import { teksServer } from "@/lib/bahasa-server";
 import "./tokens.css";
 import "./globals.css";
 import "./design.css";
 import "./layar.css";
 import "./beranda.css";
+import "./dk.css";
+import "./gerak.css";
 
 // One family for everything: titles, text, buttons and figures.
 const sans = Plus_Jakarta_Sans({
@@ -18,11 +24,19 @@ const sans = Plus_Jakarta_Sans({
   display: "swap",
 });
 
-export const metadata: Metadata = {
-  title: "Lokartha — pinjaman usaha kecil, cicilan mingguan",
-  description:
-    "Pinjaman untuk usaha kecil dengan cicilan tiap minggu. Hitung sendiri berapa cicilanmu, risikonya ditulis jujur.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await teksServer();
+  return {
+    title: t(
+      "Lokartha — pinjaman usaha kecil, cicilan mingguan",
+      "Lokartha — small business loans, paid back weekly",
+    ),
+    description: t(
+      "Pinjaman untuk usaha kecil dengan cicilan tiap minggu. Hitung sendiri berapa cicilanmu, risikonya ditulis jujur.",
+      "Loans for small businesses with weekly payments. Work out your payments yourself; the risks are written plainly.",
+    ),
+  };
+}
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -34,10 +48,15 @@ export const viewport: Viewport = {
   ],
 };
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+export default async function RootLayout({
+  children,
+}: {
+  children: ReactNode;
+}) {
+  const bahasa = bacaBahasa((await cookies()).get(KUNCI_BAHASA)?.value);
   return (
     // The theme script sets data-tema before React loads.
-    <html lang="id" className={sans.variable} suppressHydrationWarning>
+    <html lang={bahasa} className={sans.variable} suppressHydrationWarning>
       <head>
         <script
           // biome-ignore lint/security/noDangerouslySetInnerHtml: a fixed string of our own, run before paint.
@@ -45,9 +64,11 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         />
       </head>
       <body>
-        <ToastProvider>
-          <Providers>{children}</Providers>
-        </ToastProvider>
+        <BahasaProvider awal={bahasa}>
+          <ToastProvider>
+            <Providers>{children}</Providers>
+          </ToastProvider>
+        </BahasaProvider>
       </body>
     </html>
   );

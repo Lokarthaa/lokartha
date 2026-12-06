@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useT } from "@/components/d/bahasa";
 import { Ikon } from "@/components/d/ikon";
 import { useApi } from "@/lib/use-api";
 
@@ -22,6 +23,7 @@ export function TelegramPanel({
   /** Tells the page whether reminders exist and are linked. */
   onStatus?: (status: Status | null) => void;
 }) {
+  const t = useT();
   const call = useApi();
   const [status, setStatus] = useState<Status | null>(null);
   const [busy, setBusy] = useState(false);
@@ -50,8 +52,15 @@ export function TelegramPanel({
   if (status && !status.available && explainMissing) {
     return (
       <section className="task" aria-labelledby="telegram">
-        <h2 id="telegram">Pengingat lewat Telegram</h2>
-        <p className="muted">Pengingat Telegram belum tersedia saat ini.</p>
+        <h2 id="telegram">
+          {t("Pengingat lewat Telegram", "Reminders on Telegram")}
+        </h2>
+        <p className="muted">
+          {t(
+            "Pengingat Telegram belum tersedia saat ini.",
+            "Telegram reminders aren't available right now.",
+          )}
+        </p>
       </section>
     );
   }
@@ -63,7 +72,11 @@ export function TelegramPanel({
     try {
       await action();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Gagal. Coba lagi.");
+      setError(
+        e instanceof Error
+          ? e.message
+          : t("Gagal. Coba lagi.", "Failed. Try again."),
+      );
     } finally {
       setBusy(false);
     }
@@ -81,10 +94,10 @@ export function TelegramPanel({
     <section className="task telegram" aria-labelledby="telegram">
       <div className="bag">
         <h2 id="telegram" className="j4 j">
-          Pengingat lewat Telegram
+          {t("Pengingat lewat Telegram", "Reminders on Telegram")}
         </h2>
         <span className={status.linked ? "chip c-r" : "chip"}>
-          {status.linked ? "Aktif" : "Boleh dilewati"}
+          {status.linked ? t("Aktif", "On") : t("Boleh dilewati", "Optional")}
         </span>
       </div>
       <div className="tg-pratinjau" aria-hidden="true">
@@ -92,24 +105,35 @@ export function TelegramPanel({
           <Ikon nama="telegram" />
         </span>
         <p className="tg-gelembung">
-          Halo, pinjaman usahamu sudah telat 1 hari. Bayar sekarang supaya denda
-          tidak terus bertambah.
+          {t(
+            "Halo, pinjaman usahamu sudah telat 1 hari. Bayar sekarang supaya denda tidak terus bertambah.",
+            "Hi, your business loan payment is 1 day late. Pay now so the late fee stops growing.",
+          )}
         </p>
       </div>
       <ul className="tg-aturan">
         <li>
           <Ikon nama="lonceng" />
-          Kalau cicilan telat: satu pesan tiap hari, selama 7 hari pertama.
+          {t(
+            "Kalau cicilan telat: satu pesan tiap hari, selama 7 hari pertama.",
+            "If a payment is late: one message a day, for the first 7 days.",
+          )}
         </li>
         <li>
           <Ikon nama="tameng" />
-          Hanya pengingat. Lokartha tidak bisa membaca chat Telegram-mu.
+          {t(
+            "Hanya pengingat. Lokartha tidak bisa membaca chat Telegram-mu.",
+            "Reminders only. Lokartha can't read your Telegram chats.",
+          )}
         </li>
       </ul>
       {status.linked ? (
         <>
           <p className="muted">
-            Aktif. Kamu dapat pesan di Telegram kalau ada cicilan yang telat.
+            {t(
+              "Aktif. Kamu dapat pesan di Telegram kalau ada cicilan yang telat.",
+              "On. You'll get a Telegram message if a payment is late.",
+            )}
           </p>
           <button
             type="button"
@@ -122,14 +146,16 @@ export function TelegramPanel({
               })
             }
           >
-            Matikan pengingat
+            {t("Matikan pengingat", "Turn off reminders")}
           </button>
         </>
       ) : (
         <>
           <p className="muted">
-            Kami kirim pesan Telegram kalau ada cicilan yang telat, supaya denda
-            tidak terus bertambah.
+            {t(
+              "Kami kirim pesan Telegram kalau ada cicilan yang telat, supaya denda tidak terus bertambah.",
+              "We send a Telegram message if a payment is late, so the late fee doesn't keep growing.",
+            )}
           </p>
           <button
             type="button"
@@ -137,15 +163,17 @@ export function TelegramPanel({
             disabled={busy}
             onClick={sambung}
           >
-            Hubungkan Telegram
+            {t("Hubungkan Telegram", "Connect Telegram")}
           </button>
           <p className="muted small">
-            Telegram akan terbuka. Tekan Start di sana, lalu kembali ke halaman
-            ini.
+            {t(
+              "Telegram akan terbuka. Tekan Start di sana, lalu kembali ke halaman ini.",
+              "Telegram will open. Tap Start there, then come back to this page.",
+            )}
           </p>
           {onLewati ? (
             <button type="button" className="link" onClick={onLewati}>
-              Lewati
+              {t("Lewati", "Skip")}
             </button>
           ) : null}
         </>

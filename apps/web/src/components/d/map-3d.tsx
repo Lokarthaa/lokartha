@@ -1,6 +1,8 @@
 "use client";
 
 import { type PointerEvent, useRef, useState } from "react";
+import { useT } from "@/components/d/bahasa";
+import type { Teks } from "@/lib/bahasa";
 import { formatRupiah } from "@/lib/loan";
 
 export type KeadaanSekat = "lunas" | "telat" | "ini" | "belum";
@@ -14,11 +16,11 @@ export interface BarisMap {
 }
 
 const LEBAR_TAB = 34;
-const KATA: Record<KeadaanSekat, string> = {
-  lunas: "Sudah lunas",
-  telat: "Telat, kena denda harian",
-  ini: "Berikutnya",
-  belum: "Belum jatuh tempo",
+const KATA: Record<KeadaanSekat, Teks> = {
+  lunas: { id: "Sudah lunas", en: "Paid" },
+  telat: { id: "Telat, kena denda harian", en: "Late, with a daily fee" },
+  ini: { id: "Berikutnya", en: "Next" },
+  belum: { id: "Belum jatuh tempo", en: "Not due yet" },
 };
 
 /**
@@ -47,6 +49,7 @@ export function Map3D({
   /** What the dropping slip says. */
   slip?: { jumlah: number };
 }) {
+  const t = useT();
   const [putar, setPutar] = useState({ x: -8, y: -18 });
   const tarik = useRef<{ x: number; y: number; px: number; py: number } | null>(
     null,
@@ -123,17 +126,17 @@ export function Map3D({
                   className={`amp-tab ${kelas}`}
                   style={{ left: 8 + i * jarak }}
                   aria-pressed={naik}
-                  aria-label={`Cicilan ${row.seq}, ${KATA[row.keadaan]}`}
+                  aria-label={`${t("Cicilan", "Payment")} ${row.seq}, ${t(KATA[row.keadaan])}`}
                   onClick={() => onPilih(naik ? null : i)}
                 >
                   {row.seq}
                 </button>
                 <div className="amp-isi" aria-hidden={!naik}>
                   <span className="ket">
-                    Cicilan {row.seq} · {row.tanggal}
+                    {t("Cicilan", "Payment")} {row.seq} · {row.tanggal}
                   </span>
                   <b>{formatRupiah(row.jumlah)}</b>
-                  <span className="ket">{KATA[row.keadaan]}</span>
+                  <span className="ket">{t(KATA[row.keadaan])}</span>
                 </div>
               </div>
             );
@@ -144,16 +147,19 @@ export function Map3D({
               className={jatuh ? "amp-slip jatuh" : "amp-slip"}
               aria-hidden="true"
             >
-              <span>Bukti bayar</span>
+              <span>{t("Bukti bayar", "Receipt")}</span>
               <b>{formatRupiah(slip.jumlah)}</b>
-              <span className="hijau">Lunas</span>
+              <span className="hijau">{t("Lunas", "Paid")}</span>
             </div>
           ) : null}
           <div className="amp-sisi ka" />
           <div className="amp-dpn">
             <b>{judul}</b>
             <span>
-              {lunas} dari {n} cicilan lunas
+              {t(
+                `${lunas} dari ${n} cicilan lunas`,
+                `${lunas} of ${n} payments made`,
+              )}
             </span>
             <i>
               <em style={{ width: `${(lunas / n) * 100}%` }} />
@@ -163,7 +169,7 @@ export function Map3D({
       </div>
       <p className="visually-hidden" aria-live="polite">
         {dipilih
-          ? `Cicilan ${dipilih.seq}, ${formatRupiah(dipilih.jumlah)}, ${KATA[dipilih.keadaan]}`
+          ? `${t("Cicilan", "Payment")} ${dipilih.seq}, ${formatRupiah(dipilih.jumlah)}, ${t(KATA[dipilih.keadaan])}`
           : ""}
       </p>
     </div>
@@ -172,19 +178,23 @@ export function Map3D({
 
 /** What the folder's colors mean, in words. */
 export function LegendaMap() {
+  const t = useT();
   return (
-    <ul className="amp-legenda" aria-label="Arti warna sekat">
+    <ul
+      className="amp-legenda"
+      aria-label={t("Arti warna sekat", "What the colours mean")}
+    >
       <li>
-        <i className="l" /> Lunas
+        <i className="l" /> {t("Lunas", "Paid")}
       </li>
       <li>
-        <i className="i" /> Berikutnya
+        <i className="i" /> {t("Berikutnya", "Next")}
       </li>
       <li>
-        <i className="t" /> Telat
+        <i className="t" /> {t("Telat", "Late")}
       </li>
       <li>
-        <i /> Belum
+        <i /> {t("Belum", "Not yet")}
       </li>
     </ul>
   );

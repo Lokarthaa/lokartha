@@ -5,7 +5,11 @@ import {
   validPayoutNumber,
 } from "@lokartha/shared";
 import { ApiError } from "./api";
+import { type Bahasa, bahasaAktif, pilih } from "./bahasa";
 import { formatRupiah } from "./loan";
+
+/** Words in the language in use (these run outside React). */
+const k = (id: string, en: string): string => pilih(bahasaAktif(), id, en);
 
 /** Saldo and money movements the API reports for one account. */
 export interface WalletEntry {
@@ -55,21 +59,36 @@ export function transferProblem(input: {
   balance: number;
 }): string | null {
   const { channel, amount } = input;
-  if (input.accountHolder.trim() === "") return "Isi nama penerima.";
+  if (input.accountHolder.trim() === "")
+    return k("Isi nama penerima.", "Fill in the recipient's name.");
   if (!validPayoutNumber(channel, input.accountNumber)) {
     return PAYOUT_DESTINATIONS[channel].wallet
-      ? "Isi nomor HP penerima, diawali 08."
-      : "Isi nomor rekening penerima.";
+      ? k(
+          "Isi nomor HP penerima, diawali 08.",
+          "Fill in the recipient's phone number, starting with 08.",
+        )
+      : k(
+          "Isi nomor rekening penerima.",
+          "Fill in the recipient's account number.",
+        );
   }
-  if (amount <= 0) return "Isi nominal.";
+  if (amount <= 0) return k("Isi nominal.", "Fill in the amount.");
   const limit = payoutLimit(channel, amount);
   if (limit) {
     const name = PAYOUT_DESTINATIONS[channel].name;
     return "min" in limit
-      ? `Ke ${name} paling sedikit ${formatRupiah(limit.min)}.`
-      : `Ke ${name} paling banyak ${formatRupiah(limit.max)}.`;
+      ? k(
+          `Ke ${name} paling sedikit ${formatRupiah(limit.min)}.`,
+          `To ${name}, at least ${formatRupiah(limit.min)}.`,
+        )
+      : k(
+          `Ke ${name} paling banyak ${formatRupiah(limit.max)}.`,
+          `To ${name}, at most ${formatRupiah(limit.max)}.`,
+        );
   }
-  return amount > input.balance ? "Saldo kamu tidak cukup." : null;
+  return amount > input.balance
+    ? k("Saldo kamu tidak cukup.", "Your balance isn't enough.")
+    : null;
 }
 
 /** One line of saldo history. */
@@ -78,21 +97,32 @@ export function transferTitle(
     WalletTransfer,
     "kind" | "forLoan" | "bank" | "accountHolder" | "accountLast4"
   >,
+  bahasa: Bahasa = bahasaAktif(),
 ): string {
-  if (row.forLoan) return "Bayar pinjaman lewat QRIS";
+  const k = (id: string, en: string): string => pilih(bahasa, id, en);
+  if (row.forLoan)
+    return k("Bayar pinjaman lewat QRIS", "Loan payment by QRIS");
   if (row.bank === "IDRX") {
     return row.kind === "topup"
-      ? "Setor dari wallet"
-      : `Tarik ke wallet •••• ${row.accountLast4 ?? ""}`;
+      ? k("Setor dari wallet", "Deposit from wallet")
+      : k(
+          `Tarik ke wallet •••• ${row.accountLast4 ?? ""}`,
+          `Withdraw to wallet •••• ${row.accountLast4 ?? ""}`,
+        );
   }
   if (row.kind === "topup") {
-    return row.bank === "USDC" ? "Isi saldo dari USDC" : "Isi saldo";
+    return row.bank === "USDC"
+      ? k("Isi saldo dari USDC", "Top up from USDC")
+      : k("Isi saldo", "Top up");
   }
   const name =
     PAYOUT_DESTINATIONS[row.bank as PayoutDestination]?.name ?? row.bank;
   // The API masks short numbers with stars; keep only the digits to show.
   const tail = row.accountLast4?.replace(/\D/g, "") ?? "";
-  return `Kirim ke ${row.accountHolder} · ${name} •••• ${tail}`;
+  return k(
+    `Kirim ke ${row.accountHolder} · ${name} •••• ${tail}`,
+    `Sent to ${row.accountHolder} · ${name} •••• ${tail}`,
+  );
 }
 
 /** Whole Rupiah an amount of USDC would be worth at a rate; null when unreadable. */
@@ -127,18 +157,40 @@ export function swapProblem(input: {
   balance: string | null;
   idrPerUsdc: number;
 }): string | null {
-  if (input.units === null) return "Isi jumlah USDC.";
+  if (input.units === null)
+    return k("Isi jumlah USDC.", "Fill in the USDC amount.");
   const idr = Math.floor((input.units / 1_000_000) * input.idrPerUsdc);
   if (idr < TOPUP.min) {
-    return `Paling sedikit senilai ${formatRupiah(TOPUP.min)}.`;
+    return k(
+      `Paling sedikit senilai ${formatRupiah(TOPUP.min)}.`,
+      `At least ${formatRupiah(TOPUP.min)} worth.`,
+    );
   }
   if (idr > TOPUP.swapMax) {
-    return `Paling banyak senilai ${formatRupiah(TOPUP.swapMax)} sekali tukar.`;
+    return k(
+      `Paling banyak senilai ${formatRupiah(TOPUP.swapMax)} sekali tukar.`,
+      `At most ${formatRupiah(TOPUP.swapMax)} worth per swap.`,
+    );
   }
   return input.balance !== null && input.units > Number(input.balance)
-    ? "USDC di dompet ini tidak cukup."
+    ? k(
+        "USDC di dompet ini tidak cukup.",
+        "There isn't enough USDC in this wallet.",
+      )
     : null;
 }
+
+const SWAP_MESSAGES_EN: Record<string, string> = {
+  QUOTE_EXPIRED: "The price expired. Ask for a new one.",
+  RATE_UNAVAILABLE: "Can't get the rate yet. Try again in a moment.",
+  USDC_UNAVAILABLE: "USDC swaps aren't available yet.",
+  INSUFFICIENT_USDC: "There isn't enough USDC in this wallet.",
+  INVALID_SIGNATURE: "The signature doesn't match. Ask for a new price.",
+  USDC_TRANSFER_FAILED:
+    "The USDC couldn't be moved. Your wallet balance didn't change.",
+  TRANSFER_LIMIT: "That amount is outside the per-swap limit.",
+  RATE_LIMITED: "Too many tries. Wait a moment.",
+};
 
 const SWAP_MESSAGES: Record<string, string> = {
   QUOTE_EXPIRED: "Harga sudah kedaluwarsa. Minta harga lagi.",
@@ -155,10 +207,14 @@ const SWAP_MESSAGES: Record<string, string> = {
 export function swapErrorMessage(error: unknown): string {
   // 4001: the wallet's own "rejected by user".
   if ((error as { code?: unknown } | null)?.code === 4001) {
-    return "Tanda tangan dibatalkan.";
+    return k("Tanda tangan dibatalkan.", "Signature cancelled.");
   }
+  const pesan = bahasaAktif() === "en" ? SWAP_MESSAGES_EN : SWAP_MESSAGES;
   return (
-    (error instanceof ApiError ? SWAP_MESSAGES[error.code] : undefined) ??
-    "Penukaran gagal. Coba lagi sebentar."
+    (error instanceof ApiError ? pesan[error.code] : undefined) ??
+    k(
+      "Penukaran gagal. Coba lagi sebentar.",
+      "The swap failed. Try again in a moment.",
+    )
   );
 }

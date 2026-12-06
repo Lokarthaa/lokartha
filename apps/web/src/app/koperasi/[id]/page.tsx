@@ -1,7 +1,9 @@
 import { ApplicationReview } from "@/components/application-review";
 import { HalamanPolos } from "@/components/d/polos";
+import { judulHalaman } from "@/lib/bahasa-server";
 
-export const metadata = { title: "Review pengajuan · Lokartha" };
+export const generateMetadata = () =>
+  judulHalaman("Review pengajuan", "Review application");
 
 export default async function ApplicationPage({
   params,
@@ -10,7 +12,10 @@ export default async function ApplicationPage({
 }) {
   const { id } = await params;
   return (
-    <HalamanPolos judul="Review pengajuan" lebar>
+    <HalamanPolos
+      judul={{ id: "Review pengajuan", en: "Review application" }}
+      lebar
+    >
       <ApplicationReview id={id} />
     </HalamanPolos>
   );

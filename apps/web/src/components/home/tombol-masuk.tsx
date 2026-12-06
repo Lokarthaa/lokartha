@@ -2,6 +2,7 @@
 
 import { useLogin, usePrivy } from "@privy-io/react-auth";
 import { useEffect, useRef, useState } from "react";
+import { useT } from "@/components/d/bahasa";
 import { LOGIN_METHODS } from "@/components/direct/sign-in";
 
 /** Privy reports a closed window with this code; it is not an error. */
@@ -37,6 +38,7 @@ export function TombolMasuk(props: Props) {
 }
 
 function TombolPrivy({ className, onSebelum }: Props) {
+  const t = useT();
   const { ready, authenticated } = usePrivy();
   const diminta = useRef(false);
   const [buka, setBuka] = useState(false);
@@ -73,7 +75,11 @@ function TombolPrivy({ className, onSebelum }: Props) {
       disabled={!ready || buka}
       aria-busy={buka}
     >
-      {authenticated ? "Buka akun" : buka ? "Membuka…" : "Masuk"}
+      {authenticated
+        ? t("Buka akun", "Open account")
+        : buka
+          ? t("Membuka…", "Opening…")
+          : t("Masuk", "Sign in")}
     </button>
   );
 }

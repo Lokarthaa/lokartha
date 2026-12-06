@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useT } from "@/components/d/bahasa";
 import { Ikon } from "./ikon";
 
 export type Tema = "terang" | "gelap";
@@ -145,13 +146,17 @@ export function useGerakKurang(): [boolean, () => void] {
 
 /** The round glass button in sky headers: moon in light mode, sun in dark. */
 export function TombolTema({ className = "bk tm" }: { className?: string }) {
+  const t = useT();
   const [tema, ganti] = useTema();
   return (
     <button
       type="button"
       className={className}
       onClick={ganti}
-      aria-label="Ganti mode terang atau gelap"
+      aria-label={t(
+        "Ganti mode terang atau gelap",
+        "Switch light or dark mode",
+      )}
       aria-pressed={tema === "gelap"}
     >
       <Ikon nama={tema === "gelap" ? "matahari" : "bulan"} />
