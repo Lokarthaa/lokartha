@@ -173,6 +173,45 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
     );
   }
 
+  const kartuIdentitas = (
+    <IdentityCard
+      side="lender"
+      status={identity ?? "pending"}
+      busy={busy}
+      onStart={() =>
+        run("identity", async () => {
+          const here = window.location.origin;
+          const session = await call<{ url: string }>("/identity/session", {
+            body: here.startsWith("https://")
+              ? { returnUrl: `${here}/lend` }
+              : {},
+          });
+          window.location.assign(session.url);
+        })
+      }
+      onRefresh={() => run("refresh-identity", loadIdentity)}
+      {...(demoTools
+        ? {
+            onDemo: () =>
+              run("identity-demo", async () => {
+                await call("/identity/demo", { body: {} });
+                await loadIdentity();
+              }),
+          }
+        : {})}
+    />
+  );
+
+  // Verified identity comes first: until then the lender sees only this screen, like a borrower.
+  if (identity === null) {
+    return (
+      <Layar peran="pendana" {...KEPALA[bagian]}>
+        <Loading label="Memuat…" />
+      </Layar>
+    );
+  }
+  if (identity !== "verified") return kartuIdentitas;
+
   return (
     <LenderHome
       nama={nama}
@@ -225,41 +264,6 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
       atas={<DompetRingkas />}
       busy={busy}
       verified={identity === "verified"}
-      identity={
-        identity !== null && identity !== "verified" ? (
-          <div id="identitas">
-            <IdentityCard
-              side="lender"
-              status={identity}
-              busy={busy}
-              onStart={() =>
-                run("identity", async () => {
-                  const here = window.location.origin;
-                  const session = await call<{ url: string }>(
-                    "/identity/session",
-                    {
-                      body: here.startsWith("https://")
-                        ? { returnUrl: `${here}/lend` }
-                        : {},
-                    },
-                  );
-                  window.location.assign(session.url);
-                })
-              }
-              onRefresh={() => run("refresh-identity", loadIdentity)}
-              {...(demoTools
-                ? {
-                    onDemo: () =>
-                      run("identity-demo", async () => {
-                        await call("/identity/demo", { body: {} });
-                        await loadIdentity();
-                      }),
-                  }
-                : {})}
-            />
-          </div>
-        ) : null
-      }
       bagian={bagian}
       onTopUp={() => router.push("/saldo")}
       onFund={(id, amount) =>
