@@ -2215,3 +2215,9 @@ html.tema-pindah *::after {
   border-radius: 50%;
   box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.12);
 }
+
+/* Home while a request is unfinished */
+.ringkas-proses {
+  display: grid;
+  gap: 8px;
+}

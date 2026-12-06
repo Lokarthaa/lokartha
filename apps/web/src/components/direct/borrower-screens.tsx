@@ -4288,6 +4288,94 @@ export function RepaidCard({
 }
 
 /** Loans that are over, kept on the shelf as closed folders. */
+/** Home while a request is unfinished: where it stands, and a button to go on. */
+export function RingkasProses({
+  loan,
+  stage,
+  onLanjut,
+}: {
+  loan: DirectLoan;
+  stage: "verify" | "offer" | "confirm" | "waiting";
+  onLanjut: () => void;
+}) {
+  const t = useT();
+  const jumlah = loan.amount || loan.requested;
+  const [judul, ket] = {
+    verify: [
+      t("Data usahamu belum terhubung", "Your business data isn't connected"),
+      loan.product === "invoice"
+        ? t(
+            "Hubungkan rekening usahamu dan faktur dari e-Faktur supaya pengajuan bisa dinilai.",
+            "Connect your business account and your e-Faktur invoice so the request can be checked.",
+          )
+        : t(
+            "Hubungkan rekening usahamu supaya pengajuan bisa dinilai.",
+            "Connect your business account so the request can be checked.",
+          ),
+    ],
+    offer: [
+      t("Ada penawaran untukmu", "An offer is waiting for you"),
+      t("Baca dulu, lalu putuskan.", "Read it, then decide."),
+    ],
+    confirm: [
+      t("Menunggu konfirmasi pembeli", "Waiting for your buyer to confirm"),
+      t(
+        "Kirim tautan ke pembelimu supaya pengajuan bisa dibuka ke pendana.",
+        "Send the link to your buyer so lenders can see the request.",
+      ),
+    ],
+    waiting: [
+      t("Dana sedang dikumpulkan", "Money is being collected"),
+      t(
+        `Terkumpul ${formatRupiah(loan.funded)} dari ${formatRupiah(loan.amount)}.`,
+        `${formatRupiah(loan.funded)} of ${formatRupiah(loan.amount)} collected.`,
+      ),
+    ],
+  }[stage];
+  return (
+    <Bingkai
+      judul={`${t("Halo", "Hi")}, ${loan.businessName}`}
+      sub={t("Pengajuanmu belum selesai.", "Your request isn't finished yet.")}
+    >
+      <div className="kartu p ringkas-proses">
+        <div className="bag">
+          <p className="kk redup">{t("Pengajuanmu", "Your request")}</p>
+          <span
+            className={
+              loan.invoice || loan.product === "invoice"
+                ? "chip c-d"
+                : "chip c-l"
+            }
+          >
+            {loan.product === "invoice"
+              ? t("Tagihan pembeli", "Buyer invoice")
+              : t("Kebutuhan usaha", "Working capital")}
+          </span>
+        </div>
+        {jumlah > 0 ? <p className="n">{formatRupiah(jumlah)}</p> : null}
+        {stage === "waiting" && loan.amount > 0 ? (
+          <div className="prog" aria-hidden="true">
+            <i
+              style={{
+                width: `${Math.min(100, (loan.funded / loan.amount) * 100)}%`,
+              }}
+            />
+          </div>
+        ) : null}
+        <p className="b">{judul}</p>
+        <p className="kk redup">{ket}</p>
+        <button
+          type="button"
+          className="button primary btn btn-lebar"
+          onClick={onLanjut}
+        >
+          {t("Lanjutkan", "Continue")}
+        </button>
+      </div>
+    </Bingkai>
+  );
+}
+
 export function RakSelesai({ loans }: { loans: DirectLoan[] }) {
   const { bahasa: bhs } = useBahasa();
   const t = useT();

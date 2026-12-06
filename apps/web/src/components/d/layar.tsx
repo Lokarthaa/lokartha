@@ -85,6 +85,10 @@ function useNamaPendek(): { nama: string; huruf: string } | null {
   };
 }
 
+/** Told when a menu item is pressed, even the page already open (e.g. Home). */
+export const MENU_DITEKAN = "lokartha-menu";
+const kabarMenu = () => window.dispatchEvent(new Event(MENU_DITEKAN));
+
 /** Remembers which side the visitor last used, for shared pages like Akun. */
 export function usePeran(peran: Peran | "otomatis"): Peran {
   const [dipakai, setDipakai] = useState<Peran>(
@@ -271,6 +275,7 @@ export function Layar({
                     <Link
                       key={tautan.href}
                       href={tautan.href}
+                      onClick={kabarMenu}
                       className={on ? "on" : undefined}
                       aria-current={on ? "page" : undefined}
                     >
@@ -452,6 +457,7 @@ export function Layar({
                 transition={pegas}
                 key={tautan.href}
                 href={tautan.href}
+                onClick={kabarMenu}
                 className={on ? "on" : undefined}
                 aria-current={on ? "page" : undefined}
                 aria-label={t(tautan.label, tautan.en)}

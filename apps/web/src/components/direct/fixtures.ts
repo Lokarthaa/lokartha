@@ -14,6 +14,7 @@ import {
   RejectedCard,
   RepaidCard,
   RepayingCard,
+  RingkasProses,
   ScoringCard,
   VerifyCard,
   WaitingCard,
@@ -396,6 +397,24 @@ export const borrowerFixtures: Fixture[] = [
     name: "scoring",
     element: createElement(ScoringCard),
     primary: 0,
+  },
+  {
+    name: "home-unfinished",
+    element: createElement(RingkasProses, {
+      loan: loan({ funded: 2_000_000 }),
+      stage: "waiting",
+      onLanjut: noop,
+    }),
+    primary: 1,
+  },
+  {
+    name: "home-unfinished-offer",
+    element: createElement(RingkasProses, {
+      loan: loan({ status: "offered" }),
+      stage: "offer",
+      onLanjut: noop,
+    }),
+    primary: 1,
   },
   {
     name: "waiting",
