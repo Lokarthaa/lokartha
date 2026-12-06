@@ -9,6 +9,7 @@ import { chainClients } from "../chain/clients";
 import { systemClock } from "../clock";
 import { logger } from "../logger";
 import { createHandlerRegistry } from "../relayer/handlers";
+import { reconcilePoolsSafely } from "../relayer/pool-reconciliation";
 import { registerJobHandlers } from "../relayer/register";
 import { startRelayerWorker } from "../relayer/worker";
 import { runtime } from "../runtime";
@@ -65,9 +66,22 @@ const reconciler = directChain
     }, RECONCILE_MS)
   : undefined;
 
+// Koperasi pools against the book: asked every minute, recorded when due.
+let checkingPools = false;
+const poolCheck = setInterval(() => {
+  if (checkingPools) return;
+  checkingPools = true;
+  void reconcilePoolsSafely(db, config.chain, systemClock.nowMs()).finally(
+    () => {
+      checkingPools = false;
+    },
+  );
+}, RECONCILE_MS);
+
 // Let a drain in progress finish before the process goes away.
 const shutdown = (): void => {
   if (reconciler) clearInterval(reconciler);
+  clearInterval(poolCheck);
   void worker.stop().finally(() => process.exit(0));
 };
 process.once("SIGTERM", shutdown);

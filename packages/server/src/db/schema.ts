@@ -1376,3 +1376,57 @@ export const reclaimSessions = pgTable(
     index("reclaim_sessions_target_idx").on(t.purpose, t.targetId),
   ],
 );
+
+export const POOL_RECONCILIATION_STATUSES = [
+  "matched",
+  "mismatched",
+  // The chain could not be read, so nothing was compared.
+  "unavailable",
+] as const;
+export type PoolReconciliationStatus =
+  (typeof POOL_RECONCILIATION_STATUSES)[number];
+export type PoolReconciliationReason =
+  | "pool_empty_on_chain"
+  | "book_differs"
+  | "escrow_internal_differs"
+  | "chain_unreachable";
+
+/** One compared figure, in token units as decimal strings. */
+export interface PoolReconciliationCheck {
+  key: "cash" | "outstanding" | "escrow_internal";
+  actualUnits: string;
+  expectedUnits: string;
+  differenceUnits: string;
+  matched: boolean;
+}
+
+/**
+ * The record of each check of a koperasi pool against the database's book,
+ * published as it is. The app may only add rows.
+ */
+export const poolReconciliations = pgTable(
+  "pool_reconciliations",
+  {
+    id: id(),
+    koperasiId: uuid("koperasi_id")
+      .notNull()
+      .references(() => koperasi.id),
+    poolAddress: text("pool_address").notNull(),
+    status: text("status").notNull(),
+    reason: text("reason"),
+    blockNumber: text("block_number"),
+    checks: jsonb("checks")
+      .$type<PoolReconciliationCheck[]>()
+      .notNull()
+      .default([]),
+    checkedAt: timestamp("checked_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    check(
+      "pool_reconciliations_status_check",
+      inList("status", POOL_RECONCILIATION_STATUSES),
+    ),
+    index("pool_reconciliations_koperasi_idx").on(t.koperasiId, t.checkedAt),
+    index("pool_reconciliations_checked_idx").on(t.checkedAt),
+  ],
+);
