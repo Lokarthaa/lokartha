@@ -27,6 +27,8 @@ export interface DemoSourcesConfig {
    * the sample data has fixed dates. The running server sets it.
    */
   rollToToday?: boolean;
+  /** Serve six months of history instead of the 120-day sample. */
+  sixMonths?: boolean;
 }
 
 export const DEFAULT_PORT = 4100;

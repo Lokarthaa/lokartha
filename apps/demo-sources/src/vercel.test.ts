@@ -90,9 +90,15 @@ describe("vercel entry", () => {
       }),
     );
     expect(response.status).toBe(200);
-    const { periodEnd } = (await response.json()) as { periodEnd: string };
+    const { periodStart, periodEnd } = (await response.json()) as {
+      periodStart: string;
+      periodEnd: string;
+    };
     const ageDays = (Date.now() - Date.parse(periodEnd)) / 86_400_000;
     expect(ageDays).toBeLessThan(14);
+    const days = (Date.parse(periodEnd) - Date.parse(periodStart)) / 86_400_000;
+    // Six months of history: a shorter statement is refused as incomplete.
+    expect(days + 1).toBeGreaterThanOrEqual(182);
   });
 
   it("fails loudly without the public url", () => {

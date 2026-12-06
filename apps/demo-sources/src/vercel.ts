@@ -21,5 +21,6 @@ export function createServerlessApp(
   return createApp({
     ...loadConfig({ ...env, NODE_ENV: "production" }),
     rollToToday: true,
+    sixMonths: true,
   });
 }

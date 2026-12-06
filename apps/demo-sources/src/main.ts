@@ -12,7 +12,7 @@ function start(): void {
   const server = Bun.serve({
     hostname: config.host,
     port: config.port,
-    fetch: createApp({ ...config, rollToToday: true }).fetch,
+    fetch: createApp({ ...config, rollToToday: true, sixMonths: true }).fetch,
   });
   console.log(`demo-sources listening on ${server.url}`);
 }
