@@ -10,13 +10,14 @@ import {
 } from "../services/direct-chain";
 import { drain, type RelayerDeps } from "./drain";
 import { createHandlerRegistry } from "./handlers";
+import { reconcilePoolsSafely } from "./pool-reconciliation";
 import { registerJobHandlers } from "./register";
 
 /**
  * One relayer pass inside a serverless function, for hosts without a
  * long-lived worker (Vercel): send what is queued, then line the mirror up
- * with the book. It stops between jobs once `budgetMs` is spent; a drain
- * already running elsewhere makes it a no-op.
+ * with the book and, when due, check the koperasi pools. It stops between jobs
+ * once `budgetMs` is spent; a drain already running elsewhere makes it a no-op.
  */
 export async function relayOnce(budgetMs: number): Promise<void> {
   const { config, db } = await runtime();
@@ -52,4 +53,5 @@ export async function relayOnce(budgetMs: number): Promise<void> {
       errorName: error instanceof Error ? error.name : "unknown",
     });
   }
+  await reconcilePoolsSafely(db, config.chain, systemClock.nowMs());
 }

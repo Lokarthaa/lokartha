@@ -502,6 +502,9 @@ export default function Home() {
           <a className="fl" href="#risiko">
             Risiko
           </a>
+          <Link className="fl" href="/transparansi">
+            Transparansi
+          </Link>
         </nav>
       </footer>
     </main>

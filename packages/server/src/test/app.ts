@@ -129,7 +129,13 @@ export async function testApp(
   deps: Partial<
     Pick<
       AppDeps,
-      "usdc" | "idrx" | "directBook" | "zkFetch" | "relay" | "reclaim"
+      | "usdc"
+      | "idrx"
+      | "directBook"
+      | "zkFetch"
+      | "relay"
+      | "reclaim"
+      | "poolReader"
     >
   > = {},
 ): Promise<TestApp> {
