@@ -1,3 +1,4 @@
+import { addDays } from "@lokartha/shared";
 import { eq } from "drizzle-orm";
 import { generatePrivateKey } from "viem/accounts";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -126,6 +127,44 @@ describe("POST /direct-loans/:id/source-link", () => {
       status: "waiting",
       missing: "bank",
     });
+  });
+
+  it("lets the borrower send the links again after a refused score", async () => {
+    const id = await apply();
+    const { statement, ...rest } = sample();
+    const { accountOpenedAt: _opened, ...base } = statement;
+    const old = {
+      ...rest,
+      statement: {
+        ...base,
+        periodStart: addDays(base.periodStart, -40),
+        periodEnd: addDays(base.periodEnd, -40),
+        transactions: base.transactions.map((row) => ({
+          ...row,
+          date: addDays(row.date, -40),
+        })),
+      },
+    };
+    prove = (kind, url, binding) =>
+      signZkFetchProof(
+        old as ReturnType<typeof sample>,
+        kind,
+        url.toString(),
+        binding,
+      );
+    await post(id, { kind: "bank", link: BANK_LINK, dataConsent: true });
+    const refused = await post(id, {
+      kind: "qris",
+      link: QRIS_LINK,
+      dataConsent: true,
+    });
+    expect(refused.status).toBe(422);
+    expect(((await refused.json()) as { error: string }).error).toBe(
+      "STALE_DATA",
+    );
+    // Nothing is kept, so neither source may show as "in".
+    const after = await t.call(WARUNG, "GET", `/direct-loans/${id}/reclaim`);
+    expect(await after.json()).toEqual({ bank: "none", qris: "none" });
   });
 
   it("refuses a bank link sent as the QRIS one", async () => {

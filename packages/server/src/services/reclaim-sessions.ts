@@ -292,6 +292,11 @@ export async function takeLinkProof(
         withoutQris: alone,
       },
     );
+  } catch (error) {
+    console.warn(
+      `direct scoring refused after link proofs: ${error instanceof ApiError ? error.code : error instanceof Error ? error.name : "error"}`,
+    );
+    throw error;
   } finally {
     await dropKeptProofs(db, loanId);
   }
@@ -305,7 +310,12 @@ export async function directSourceProgress(
   loanId: string,
 ): Promise<Record<DirectKind, SourceProgress>> {
   const rows = await db
-    .select({ kind: reclaimSessions.kind, status: reclaimSessions.status })
+    .select({
+      id: reclaimSessions.id,
+      kind: reclaimSessions.kind,
+      status: reclaimSessions.status,
+      kept: isNotNull(reclaimSessions.proofEnc),
+    })
     .from(reclaimSessions)
     .where(
       and(
@@ -314,11 +324,20 @@ export async function directSourceProgress(
       ),
     )
     .orderBy(desc(reclaimSessions.createdAt));
+  const [loan] = await db
+    .select({ incomeClaimId: directLoans.incomeClaimId })
+    .from(directLoans)
+    .where(eq(directLoans.id, loanId));
+  const scored = loan?.incomeClaimId != null;
   const progress = (kind: DirectKind): SourceProgress => {
-    const status = rows.find((row) => row.kind === kind)?.status;
-    if (status === undefined) return "none";
-    if (status === "pending") return "waiting";
-    return status === "success" ? "received" : "failed";
+    const row = rows.find((item) => item.kind === kind);
+    if (row === undefined) return "none";
+    if (row.status === "pending") return "waiting";
+    if (row.status !== "success") return "failed";
+    // A pasted link whose proof was dropped without scoring (the check
+    // failed) is not "in": it has to be sent again.
+    if (row.id.startsWith("link-") && !row.kept && !scored) return "none";
+    return "received";
   };
   return { bank: progress("bank"), qris: progress("qris") };
 }
