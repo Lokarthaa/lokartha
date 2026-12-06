@@ -127,6 +127,20 @@ export {
   scoreInvoice,
 } from "./ics/invoice";
 export * from "./invoice";
+export {
+  type AsyncFeatureExtractor,
+  ChatCompletionsModel,
+  JEV_DEFAULT_BASE_URL,
+  JEV_VERSION,
+  type JevConfig,
+  JevExtractor,
+  type JevFallback,
+  type JevMessage,
+  type JevModel,
+  type JevResult,
+  jevConfigFromEnv,
+  jevGuard,
+} from "./jev";
 export * from "./lending";
 export { fromUnits, isoDate, rupiah, toUnits, UNITS_PER_RUPIAH } from "./money";
 export {

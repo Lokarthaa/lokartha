@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": { "types": ["node"] },
-  "include": ["src/imports.test.ts"]
+  "include": ["src/imports.test.ts", "src/jev/cli.ts"]
 }

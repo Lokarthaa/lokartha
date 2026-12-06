@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.base.json",
   "include": ["src"],
-  "exclude": ["src/imports.test.ts"]
+  "exclude": ["src/imports.test.ts", "src/jev/cli.ts"]
 }
