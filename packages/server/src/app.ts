@@ -21,6 +21,7 @@ import { kycRoutes } from "./routes/kyc";
 import { lendingRoutes } from "./routes/lending";
 import { meRoutes } from "./routes/me";
 import { membershipRoutes } from "./routes/memberships";
+import { poolChainRoutes } from "./routes/pool-chain";
 import { proofRoutes } from "./routes/proofs";
 import { relayerJobRoutes } from "./routes/relayer-jobs";
 import { telegramRoutes, telegramWebhooks } from "./routes/telegram";
@@ -120,6 +121,14 @@ export function createApp(deps: AppDeps): App {
   app.route("/", assessmentRoutes(deps));
   app.route("/", creditReviewRoutes(deps));
   app.route("/", relayerJobRoutes);
+  app.route(
+    "/",
+    poolChainRoutes({
+      clock: deps.clock,
+      config: deps.config,
+      client: chainClients(deps.config.chain).public,
+    }),
+  );
   app.route("/", lendingRoutes({ clock: deps.clock, config: deps.config }));
   app.route(
     "/",

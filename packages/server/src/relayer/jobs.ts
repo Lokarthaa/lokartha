@@ -35,6 +35,8 @@ export const JOB_KINDS = [
   "directCreate",
   "directCancel",
   "directStep",
+  // The koperasi loan cycle on KoperasiPool (services/pool-chain.ts).
+  "poolStep",
 ] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 

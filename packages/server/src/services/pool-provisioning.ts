@@ -1,5 +1,6 @@
 import {
   canonicalJson,
+  GRADE_APR_BPS,
   koperasiPoolFactoryAbi,
   toUnits,
 } from "@lokartha/shared";
@@ -44,6 +45,18 @@ export const DEFAULT_POOL_PARAMS = {
   withdrawDelay: 172_800,
   serviceFeeBps: 0,
 } as const;
+
+/**
+ * The parameters of a new pool. With POOL_ONCHAIN the pool lends at the rates
+ * the application charges (PRD §4.2), so both sides can owe the same.
+ */
+export const poolParamsFor = (config: Pick<ApiConfig, "poolOnchain">) =>
+  config.poolOnchain
+    ? {
+        ...DEFAULT_POOL_PARAMS,
+        aprBps: [GRADE_APR_BPS.A, GRADE_APR_BPS.B, GRADE_APR_BPS.C] as const,
+      }
+    : DEFAULT_POOL_PARAMS;
 
 const WITHDRAWAL_ACCOUNT = "withdrawal_account";
 
@@ -170,7 +183,7 @@ export async function preparePoolTransaction(
     args: [
       koperasiRef,
       signers,
-      DEFAULT_POOL_PARAMS,
+      poolParamsFor(config),
       privateKeyToAccount(config.chain.keys.bridge).address,
       config.chain.feeRecipient,
       await withdrawalAccountRef(db, config, target.id),

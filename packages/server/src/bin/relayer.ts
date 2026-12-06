@@ -17,9 +17,12 @@ import {
   directChainOf,
   reconcileDirectChain,
 } from "../services/direct-chain";
+import { poolChainOf, syncPoolLoans } from "../services/pool-chain";
 
 /** How often the level 1 mirror is checked against the contract. */
 const RECONCILE_MS = 60_000;
+/** How often new koperasi repayments are queued for their pool. */
+const POOL_SYNC_MS = 10_000;
 
 const { config, db } = await runtime();
 const clients = chainClients(config.chain);
@@ -65,9 +68,29 @@ const reconciler = directChain
     }, RECONCILE_MS)
   : undefined;
 
+// POOL_ONCHAIN: queue the repayments the ledger took since the last pass.
+const poolChain = poolChainOf(config);
+let syncing = false;
+const poolSync = poolChain
+  ? setInterval(() => {
+      if (syncing) return;
+      syncing = true;
+      syncPoolLoans(db, poolChain)
+        .catch((error: unknown) => {
+          logger.error("pool_chain_sync_failed", {
+            errorName: error instanceof Error ? error.name : "unknown",
+          });
+        })
+        .finally(() => {
+          syncing = false;
+        });
+    }, POOL_SYNC_MS)
+  : undefined;
+
 // Let a drain in progress finish before the process goes away.
 const shutdown = (): void => {
   if (reconciler) clearInterval(reconciler);
+  if (poolSync) clearInterval(poolSync);
   void worker.stop().finally(() => process.exit(0));
 };
 process.once("SIGTERM", shutdown);

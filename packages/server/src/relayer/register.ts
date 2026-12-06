@@ -3,6 +3,7 @@ import type { Deployments } from "../chain/deployments";
 import { submitConfirmed } from "../services/applications";
 import { recordConfirmed } from "../services/attestations";
 import { directChainHandlers } from "../services/direct-chain";
+import { poolStepConfirmed } from "../services/pool-chain";
 import { type HandlerRegistry, registerHandler } from "./handlers";
 
 /**
@@ -23,6 +24,12 @@ export function registerJobHandlers(
     registry,
     "record",
     recordConfirmed(deployments.attestationRegistry),
+  );
+  // Always there, so steps queued before POOL_ONCHAIN was turned off finish.
+  registerHandler(
+    registry,
+    "poolStep",
+    poolStepConfirmed(deployments.mockIdrx),
   );
   if (custody) {
     const direct = directChainHandlers({

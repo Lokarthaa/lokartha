@@ -8,6 +8,7 @@ import {
   directChainOf,
   reconcileDirectChain,
 } from "../services/direct-chain";
+import { poolChainOf, syncPoolLoans } from "../services/pool-chain";
 import { drain, type RelayerDeps } from "./drain";
 import { createHandlerRegistry } from "./handlers";
 import { registerJobHandlers } from "./register";
@@ -35,6 +36,9 @@ export async function relayOnce(budgetMs: number): Promise<void> {
     signal: AbortSignal.timeout(budgetMs),
   };
   try {
+    // POOL_ONCHAIN: queue what the ledger did since the last pass.
+    const poolChain = poolChainOf(config);
+    if (poolChain) await syncPoolLoans(db, poolChain);
     const result = await drain(deps);
     const total = Object.values(result).reduce((a, b) => a + b, 0);
     if (total > 0) logger.info("relayer_drained", { ...result });
