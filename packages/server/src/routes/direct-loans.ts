@@ -303,17 +303,19 @@ export const directLoanRoutes = ({
               ),
             );
           }
-          const proof = await proveSourceLink(
-            { config, zkFetch },
-            { kind: "bank", link, binding },
-          );
-          const qrisProof =
+          // Both attestor fetches run at once: the wait is the slower one, not the sum.
+          const [proof, qrisProof] = await Promise.all([
+            proveSourceLink(
+              { config, zkFetch },
+              { kind: "bank", link, binding },
+            ),
             qrisLink === undefined
-              ? undefined
-              : await proveSourceLink(
+              ? Promise.resolve(undefined)
+              : proveSourceLink(
                   { config, zkFetch },
                   { kind: "qris", link: qrisLink, binding },
-                );
+                ),
+          ]);
           await recordDataConsent(c.var.db, {
             loanId: id,
             userId: c.var.user.id,

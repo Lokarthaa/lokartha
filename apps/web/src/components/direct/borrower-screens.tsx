@@ -567,7 +567,7 @@ export function BankPicker({
   connect: boolean;
   busy: string | null;
   onSimulate: (bank: string) => void;
-  onConnect: (input: { kind: keyof SumberData; link: string }) => void;
+  onConnect: (links: { bank: string; qris: string }) => void;
   onBack: () => void;
   /** Where the borrower copies the data links from; shown when `connect`. */
   sites?: { bank: string; qris: string } | null;
@@ -580,12 +580,14 @@ export function BankPicker({
   };
 }) {
   const [agreed, setAgreed] = useState(false);
-  const [link, setLink] = useState("");
-  const [kind, setKind] = useState<keyof SumberData>("bank");
+  const [links, setLinks] = useState({ bank: "", qris: "" });
+  const [sending, setSending] = useState<(keyof SumberData)[]>(["bank"]);
   const locked = busy !== null || !agreed;
+  const ready = (sumber: keyof SumberData) =>
+    links[sumber].trim() !== "" && progress?.[sumber] !== "received";
   const next: keyof SumberData =
     progress?.bank === "received" ? "qris" : "bank";
-  if (connect && busy === "connect") return <MembacaLink kind={kind} />;
+  if (connect && busy === "connect") return <MembacaLink kinds={sending} />;
   return (
     <Bingkai
       judul="Hubungkan data usahamu"
@@ -597,13 +599,22 @@ export function BankPicker({
               <button
                 type="button"
                 className="button primary btn btn-lebar"
-                disabled={locked || link.trim() === ""}
+                disabled={locked || !(ready("bank") || ready("qris"))}
                 onClick={() => {
-                  onConnect({ kind, link: link.trim() });
-                  setLink("");
+                  const kirim = (["bank", "qris"] as const).filter(ready);
+                  setSending(kirim);
+                  onConnect({
+                    bank: ready("bank") ? links.bank.trim() : "",
+                    qris: ready("qris") ? links.qris.trim() : "",
+                  });
+                  setLinks({ bank: "", qris: "" });
                 }}
               >
-                {busy === "connect" ? "Membaca data…" : "Kirim link"}
+                {busy === "connect"
+                  ? "Membaca data…"
+                  : ready("bank") && ready("qris")
+                    ? "Baca kedua data"
+                    : "Kirim link"}
               </button>
             ),
           }
@@ -637,21 +648,21 @@ export function BankPicker({
         <>
           <TempelLink
             sites={sites ?? null}
-            kind={kind}
-            onKind={setKind}
             progress={progress ?? null}
-            link={link}
+            links={links}
             disabled={busy !== null}
-            onLink={setLink}
+            onLink={(sumber, nilai) =>
+              setLinks((lama) => ({ ...lama, [sumber]: nilai }))
+            }
           />
           {portal ? (
             <button
               type="button"
               className="link k redup"
               disabled={locked}
-              onClick={() => portal.onOpen(kind)}
+              onClick={() => portal.onOpen(next)}
             >
-              Atau sambungkan lewat halaman {kind === "bank" ? "bank" : "QRIS"}
+              Atau sambungkan lewat halaman {next === "bank" ? "bank" : "QRIS"}
             </button>
           ) : null}
         </>
@@ -767,78 +778,64 @@ export interface DataLinks {
 }
 
 /**
- * The borrower picks bank or QRIS, opens that site, copies the link it offers
- * for sharing, and pastes it here. Each source is sent on its own.
+ * The borrower opens each site, copies the link it offers for sharing and
+ * pastes it here. Both can go together; they are read at the same time.
  */
 function TempelLink({
   sites,
-  kind,
-  onKind,
   progress,
-  link,
+  links,
   disabled,
   onLink,
 }: {
   sites: { bank: string; qris: string } | null;
-  kind: keyof SumberData;
-  onKind: (kind: keyof SumberData) => void;
   progress: SumberData | null;
-  link: string;
+  links: Record<keyof SumberData, string>;
   disabled: boolean;
-  onLink: (link: string) => void;
+  onLink: (kind: keyof SumberData, link: string) => void;
 }) {
-  const site = sites?.[kind];
   return (
     <div className="kartu p">
       <h2>Tempel link datamu</h2>
       <p className="k redup">
-        Pilih data yang mau dikirim, masuk ke situsnya, salin “Link untuk
-        dibagikan”, lalu tempel di bawah. Link berlaku 15 menit.
+        Masuk ke situsnya, salin “Link untuk dibagikan”, lalu tempel di sini.
+        Tempel keduanya sekaligus supaya dibaca bersamaan. Link berlaku 15
+        menit.
       </p>
-      <div role="radiogroup" aria-label="Data yang dikirim">
-        {(["bank", "qris"] as const).map((sumber) => (
-          <label key={sumber} className="cek">
+      {(["bank", "qris"] as const).map((sumber) => {
+        const site = sites?.[sumber];
+        const masuk = progress?.[sumber] === "received";
+        return (
+          <div key={sumber}>
+            <label className="lbl" htmlFor={`tempel-${sumber}`}>
+              {NAMA_SUMBER[sumber]}{" "}
+              {progress ? (
+                <span className={masuk ? "chip c-r" : "chip"}>
+                  {STATUS_SUMBER[progress[sumber]]}
+                </span>
+              ) : null}
+            </label>
             <input
-              type="radio"
-              name="sumber-data"
-              checked={kind === sumber}
-              disabled={disabled}
-              onChange={() => onKind(sumber)}
+              id={`tempel-${sumber}`}
+              className="inp"
+              type="url"
+              inputMode="url"
+              autoComplete="off"
+              placeholder="https://…"
+              value={links[sumber]}
+              disabled={disabled || masuk}
+              onChange={(event) => onLink(sumber, event.target.value)}
             />
-            <b>{NAMA_SUMBER[sumber]}</b>
-            {progress ? (
-              <span
-                className={
-                  progress[sumber] === "received" ? "chip c-r" : "chip"
-                }
-              >
-                {STATUS_SUMBER[progress[sumber]]}
-              </span>
+            {site ? (
+              <p className="bantu">
+                <a href={site} target="_blank" rel="noopener noreferrer">
+                  {sumber === "bank" ? "Buka situs bank" : "Buka situs QRIS"}
+                </a>
+              </p>
             ) : null}
-          </label>
-        ))}
-      </div>
-      <label className="lbl" htmlFor="tempel-link">
-        Link data {kind === "bank" ? "rekening" : "penjualan QRIS"}
-      </label>
-      <input
-        id="tempel-link"
-        className="inp"
-        type="url"
-        inputMode="url"
-        autoComplete="off"
-        placeholder="https://…"
-        value={link}
-        disabled={disabled}
-        onChange={(event) => onLink(event.target.value)}
-      />
-      {site ? (
-        <p className="bantu">
-          <a href={site} target="_blank" rel="noopener noreferrer">
-            {kind === "bank" ? "Buka situs bank" : "Buka situs QRIS"}
-          </a>
-        </p>
-      ) : null}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -858,33 +855,27 @@ function useDetik(): number {
 }
 
 /**
- * Shown while a pasted link is being read. The server answers once, at the
- * end, so the steps follow the clock; the seconds are real.
+ * Shown while pasted links are read. The server answers once, at the end, so
+ * the steps follow the clock; the seconds are real. Several sources are read
+ * at the same time, each with its own row.
  */
-function MembacaLink({ kind }: { kind: keyof SumberData }) {
+function MembacaLink({ kinds }: { kinds: (keyof SumberData)[] }) {
   const detik = useDetik();
   const tahap = [
-    { dari: 0, judul: "Memeriksa link", ket: "Link dicek di server kami" },
-    {
-      dari: 2,
-      judul: `Mengambil data ${kind === "bank" ? "rekening" : "penjualan QRIS"}`,
-      ket: "Pemeriksa independen membuka link-nya dan membaca datanya",
-    },
-    {
-      dari: 15,
-      judul: "Memeriksa tanda tangan bukti",
-      ket: "Memastikan datanya asli dan belum diubah",
-    },
-    {
-      dari: 25,
-      judul: "Menyimpan dengan aman",
-      ket: "Hampir selesai, jangan tutup halaman ini",
-    },
+    { dari: 0, judul: "Memeriksa link" },
+    { dari: 3, judul: "Pemeriksa independen membuka dan membaca data" },
+    { dari: 18, judul: "Memeriksa tanda tangan bukti" },
+    { dari: 30, judul: "Menyimpan dengan aman" },
   ];
   const aktif = tahap.reduce((a, t, i) => (detik >= t.dari ? i : a), 0);
+  // Never full: the last stretch has no known end, so it creeps toward 95%.
+  const persen = Math.min(95, Math.round(100 * (1 - 1 / (1 + detik / 15))));
+  const nama = kinds
+    .map((sumber) => (sumber === "bank" ? "rekening" : "QRIS"))
+    .join(" dan ");
   return (
     <Bingkai
-      judul={`Membaca data ${kind === "bank" ? "rekening" : "QRIS"}`}
+      judul={`Membaca data ${nama}`}
       sub={`Sudah ${detik} detik. Biasanya 10 sampai 40 detik.`}
       langkah={2}
       aksi={
@@ -894,19 +885,50 @@ function MembacaLink({ kind }: { kind: keyof SumberData }) {
       }
     >
       <div className="kartu p" aria-live="polite" aria-busy="true">
+        <div
+          role="progressbar"
+          aria-label="Kemajuan membaca data"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={persen}
+          style={{
+            height: 8,
+            borderRadius: 4,
+            background: "rgba(0,0,0,.08)",
+            overflow: "hidden",
+            marginBottom: 12,
+          }}
+        >
+          <div
+            style={{
+              width: `${persen}%`,
+              height: "100%",
+              background: "currentColor",
+              transition: "width 1s linear",
+            }}
+          />
+        </div>
         {tahap.map((item, i) => (
           <Li
             key={item.judul}
             ikon={i < aktif ? "centang" : i === aktif ? <Putar /> : "jam"}
             warna={i < aktif ? "d" : i === aktif ? "l" : ""}
             judul={item.judul}
-            ket={i < aktif ? "Selesai" : i === aktif ? item.ket : "Menunggu"}
+            ket={
+              i < aktif
+                ? "Selesai"
+                : i === aktif
+                  ? kinds.length > 1
+                    ? "Kedua data dibaca bersamaan"
+                    : "Sedang berjalan"
+                  : "Menunggu"
+            }
           />
         ))}
       </div>
       <p className="k redup">
-        Halaman ini berpindah sendiri begitu selesai. Kalau gagal, alasannya
-        ditampilkan di sini.
+        Jangan tutup halaman ini. Halaman berpindah sendiri begitu selesai, dan
+        kalau gagal, alasannya ditampilkan di sini.
       </p>
     </Bingkai>
   );

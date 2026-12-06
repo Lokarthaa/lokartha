@@ -407,10 +407,19 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
               )
             }
             sites={sourceSites}
-            onConnect={({ kind, link }) =>
+            onConnect={(links) =>
               run("connect", async () => {
                 await call(`/direct-loans/${id}/source-link`, {
-                  body: { kind, link, dataConsent: true },
+                  body:
+                    links.bank && links.qris
+                      ? {
+                          link: links.bank,
+                          qrisLink: links.qris,
+                          dataConsent: true,
+                        }
+                      : links.bank
+                        ? { kind: "bank", link: links.bank, dataConsent: true }
+                        : { kind: "qris", link: links.qris, dataConsent: true },
                 });
                 // The screen moves to the offer by itself once both are in.
                 await loadSumber();
