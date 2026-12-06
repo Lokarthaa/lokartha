@@ -67,7 +67,15 @@ export async function proveSourceLink(
     ]);
     if (proof === undefined || proof === null) throw new Error("no proof");
     return proof;
-  } catch {
+  } catch (error) {
+    // The reason, with any link or token cut out of it.
+    const reason = (error instanceof Error ? error.message : String(error))
+      .replace(/https?:\/\/\S+/g, "<link>")
+      .replace(/[A-Za-z0-9_-]{40,}/g, "<redacted>")
+      .slice(0, 300);
+    console.warn(
+      `source link fetch failed for ${input.kind} (${error instanceof Error ? error.name : "error"}): ${reason}`,
+    );
     throw new ApiError(502, "SOURCE_FETCH_FAILED");
   }
 }
