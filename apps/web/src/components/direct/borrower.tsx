@@ -52,7 +52,7 @@ export function DirectBorrower({ ajukan = false }: { ajukan?: boolean }) {
     return (
       <Layar
         peran="peminjam"
-        judul={ajukan ? t("Ajukan", "Apply") : t("Pinjaman", "Loan")}
+        judul={ajukan ? t("Ajukan", "Apply") : t("Home", "Home")}
       >
         <Loading label={t("Menyiapkan…", "Getting ready…")} />
       </Layar>
@@ -224,7 +224,7 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
     return (
       <Layar
         peran="peminjam"
-        judul={ajukan ? t("Ajukan", "Apply") : t("Pinjaman", "Loan")}
+        judul={ajukan ? t("Ajukan", "Apply") : t("Home", "Home")}
       >
         {error ? (
           <p className="notice error" role="alert">
@@ -295,12 +295,9 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
             }}
           />
         );
-      } else if (
-        !ajukan &&
-        pertama &&
-        identity !== "verified" &&
-        !bukaIdentitas
-      ) {
+      } else if (!ajukan && pertama && !bukaIdentitas) {
+        // Home for someone with no loan yet (design New user home): the steps
+        // stay here, and applying itself lives on the Ajukan tab.
         screen = (
           <MulaiLangkah
             identitas={identity}
@@ -308,6 +305,10 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
             onPilih={(langkah) => {
               if (langkah === "identitas") setBukaIdentitas(true);
               if (langkah === "pengingat") setBukaTg(true);
+              // Whatever the landing carried (amount, weeks) goes along.
+              if (langkah === "rekening") {
+                router.push(`/ajukan${window.location.search}`);
+              }
             }}
           />
         );
@@ -655,7 +656,7 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
       ) : identity === null && current.stage === "apply" ? (
         <Layar
           peran="peminjam"
-          judul={ajukan ? t("Ajukan", "Apply") : t("Pinjaman", "Loan")}
+          judul={ajukan ? t("Ajukan", "Apply") : t("Home", "Home")}
         >
           {atas}
           <Loading label={t("Memuat…", "Loading…")} />

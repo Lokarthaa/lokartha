@@ -263,7 +263,7 @@ function Isi({ pendana }: { pendana: boolean }) {
       {identitas === "verified" ? null : (
         <Link
           className="akun-panah"
-          href={pendana ? "/lend" : "/beranda"}
+          href={pendana ? "/lend" : "/apply"}
           aria-label={t("Selesaikan cek identitas", "Finish the ID check")}
         >
           <Ikon nama="lanjut" />

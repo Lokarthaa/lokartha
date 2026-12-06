@@ -25,7 +25,7 @@ interface Tautan {
 
 export const MENU: Record<Peran, Tautan[]> = {
   peminjam: [
-    { href: "/beranda", label: "Home", en: "Home", ikon: "rak" },
+    { href: "/apply", label: "Home", en: "Home", ikon: "rak" },
     { href: "/ajukan", label: "Ajukan", en: "Apply", ikon: "tambah" },
     { href: "/bayar", label: "Bayar", en: "Pay", ikon: "dompet" },
     { href: "/riwayat", label: "Riwayat", en: "History", ikon: "jam" },
@@ -50,7 +50,7 @@ export const MENU: Record<Peran, Tautan[]> = {
  */
 export const MENU_LEBAR: Record<Peran, Tautan[]> = {
   peminjam: [
-    { href: "/beranda", label: "Home", en: "Home", ikon: "rak" },
+    { href: "/apply", label: "Home", en: "Home", ikon: "rak" },
     { href: "/ajukan", label: "Ajukan", en: "Apply", ikon: "tambah" },
     { href: "/bayar", label: "Bayar", en: "Pay", ikon: "dompet" },
     { href: "/riwayat", label: "Riwayat", en: "History", ikon: "jam" },
@@ -137,8 +137,6 @@ const MotionLink = motion.create(Link);
 const aktif = (pathname: string | null, href: string): boolean =>
   !!pathname &&
   (pathname === href ||
-    // The loan's own screens belong to the borrower's home.
-    (href === "/beranda" && pathname === "/apply") ||
     // "/lend" is not active on "/lend/jelajah", which has its own tab.
     (href !== "/lend" && href !== "/" && pathname.startsWith(`${href}/`)));
 

@@ -45,7 +45,7 @@ export default async function NotFound() {
             "This page doesn't exist. The link may be old or mistyped.",
           )}
         </p>
-        <Link className="btn btn-krem" href="/beranda">
+        <Link className="btn btn-krem" href="/apply">
           {t("Kembali ke Rak", "Back to Home")}
         </Link>
       </div>
