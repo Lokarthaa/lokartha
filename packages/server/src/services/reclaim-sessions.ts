@@ -220,7 +220,13 @@ async function takeDirectProof(
  */
 export async function takeLinkProof(
   deps: { db: Db; config: ApiConfig; nowMs: number },
-  input: { loanId: string; kind: DirectKind; proof: unknown },
+  input: {
+    loanId: string;
+    kind: DirectKind;
+    proof: unknown;
+    /** Score from the bank alone instead of waiting for QRIS. */
+    withoutQris?: boolean;
+  },
 ): Promise<
   | { status: "waiting"; missing: DirectKind }
   | Awaited<ReturnType<typeof proveDirectIncome>>
@@ -270,14 +276,20 @@ export async function takeLinkProof(
     bank: await keptProof(db, loanId, "bank"),
     qris: await keptProof(db, loanId, "qris"),
   };
-  if (!kept[other] || !kept[kind]) return { status: "waiting", missing: other };
+  const alone = input.withoutQris === true && kind === "bank";
+  if (!kept[kind] || (!kept[other] && !alone)) {
+    return { status: "waiting", missing: other };
+  }
   try {
     return await proveDirectIncome(
       { db, config, nowMs, verifier, trustedWitnesses },
       {
         loanId,
         proof: decryptJson(config.columnKey, kept.bank as string),
-        qrisProof: decryptJson(config.columnKey, kept.qris as string),
+        qrisProof: kept.qris
+          ? decryptJson(config.columnKey, kept.qris)
+          : undefined,
+        withoutQris: alone,
       },
     );
   } finally {

@@ -98,6 +98,8 @@ const SourceLink = z.strictObject({
   /** The link to the QRIS sales; without it the request cannot be scored. */
   qrisLink: z.string().min(1).max(2048).optional(),
   dataConsent: z.boolean().optional(),
+  /** With `kind: "bank"`: score from the bank alone instead of waiting for QRIS. */
+  withoutQris: z.boolean().optional(),
 });
 const Acceptance = z.strictObject({ accept: z.literal(true) });
 const Repayment = z.strictObject({
@@ -281,10 +283,8 @@ export const directLoanRoutes = ({
             loanId: id,
             userId: c.var.user.id,
           });
-          const { kind, link, qrisLink, dataConsent } = await parseBody(
-            c,
-            SourceLink,
-          );
+          const { kind, link, qrisLink, dataConsent, withoutQris } =
+            await parseBody(c, SourceLink);
           if (!dataConsent) throw new ApiError(409, "CONSENT_REQUIRED");
           if (kind !== undefined) {
             const proven = await proveSourceLink(
@@ -299,7 +299,7 @@ export const directLoanRoutes = ({
             return c.json(
               await takeLinkProof(
                 { db: c.var.db, config, nowMs: clock.nowMs() },
-                { loanId: id, kind, proof: proven },
+                { loanId: id, kind, proof: proven, withoutQris },
               ),
             );
           }

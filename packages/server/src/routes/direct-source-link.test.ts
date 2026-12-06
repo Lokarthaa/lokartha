@@ -93,6 +93,41 @@ describe("POST /direct-loans/:id/source-link", () => {
     expect(row?.incomeClaimId).not.toBeNull();
   });
 
+  it("scores from the bank alone when the borrower goes on without QRIS", async () => {
+    const id = await apply();
+    prove = (kind, url, binding) =>
+      signZkFetchProof(sample(), kind, url.toString(), binding);
+    const response = await post(id, {
+      kind: "bank",
+      link: BANK_LINK,
+      dataConsent: true,
+      withoutQris: true,
+    });
+    expect(response.status).toBe(200);
+    const [row] = await t.db
+      .select()
+      .from(directLoans)
+      .where(eq(directLoans.id, id));
+    expect(row?.incomeClaimId).not.toBeNull();
+  });
+
+  it("still waits for the bank when only the QRIS link comes", async () => {
+    const id = await apply();
+    prove = (kind, url, binding) =>
+      signZkFetchProof(sample(), kind, url.toString(), binding);
+    const response = await post(id, {
+      kind: "qris",
+      link: QRIS_LINK,
+      dataConsent: true,
+      withoutQris: true,
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      status: "waiting",
+      missing: "bank",
+    });
+  });
+
   it("refuses a bank link sent as the QRIS one", async () => {
     const id = await apply();
     prove = (kind, url, binding) =>

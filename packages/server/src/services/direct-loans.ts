@@ -1896,6 +1896,8 @@ export async function proveDirectIncome(
     invoiceProof?: unknown;
     /** QRIS sales, the extra evidence grade B needs. */
     qrisProof?: unknown;
+    /** The borrower chose to go on without QRIS: scored from the bank alone. */
+    withoutQris?: boolean;
     demo?: boolean;
   },
 ): Promise<DirectLoanView> {
@@ -1954,7 +1956,7 @@ export async function proveDirectIncome(
           throw new ApiError(422, "INCOMPLETE");
         }
         sales = shown.source.data.settlements;
-      } else if (!input.demo) {
+      } else if (!input.demo && !input.withoutQris) {
         // A real connection may deliver QRIS later; a demo one shares all it has.
         throw new ApiError(422, "INCOMPLETE_QRIS_EVIDENCE");
       }
