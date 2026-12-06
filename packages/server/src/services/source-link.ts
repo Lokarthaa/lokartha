@@ -76,6 +76,10 @@ export async function proveSourceLink(
     console.warn(
       `source link fetch failed for ${input.kind} (${error instanceof Error ? error.name : "error"}): ${reason}`,
     );
+    // The site itself refused the link: its token is old or not valid.
+    if (/\b40[13]\b/.test(reason)) {
+      throw new ApiError(422, "SOURCE_LINK_EXPIRED");
+    }
     throw new ApiError(502, "SOURCE_FETCH_FAILED");
   }
 }

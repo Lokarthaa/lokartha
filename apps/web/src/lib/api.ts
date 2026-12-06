@@ -491,6 +491,8 @@ Object.assign(MESSAGES, {
     "Link terpotong: bagian akhirnya (kode setelah “t=”) hilang. Salin lagi seluruh link.",
   SOURCE_LINK_INVALID:
     "Link tidak dikenali. Salin lagi “Link untuk dibagikan” dari situs bank atau QRIS-mu.",
+  SOURCE_LINK_EXPIRED:
+    "Link ini sudah kedaluwarsa (berlaku 15 menit). Buka situsnya, salin “Link untuk dibagikan” yang baru, lalu kirim lagi.",
   SOURCE_FETCH_FAILED:
     "Data dari link belum terbaca. Link mungkin sudah lewat 15 menit; ambil link baru lalu coba lagi.",
   PAYMENT_PROVIDER_DISABLED: "Pembayaran Xendit belum dikonfigurasi.",

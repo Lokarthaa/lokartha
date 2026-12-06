@@ -1301,6 +1301,20 @@ describe("POST /applications/:id/source-link", () => {
     expect(await errorOf(response)).toBe("SOURCE_FETCH_FAILED");
   });
 
+  it("answers 422 SOURCE_LINK_EXPIRED when the site itself answers 401", async () => {
+    const enrolled = await warung();
+    linkProof = () =>
+      Promise.reject(
+        new Error("HTTP response status 401 is not a success status"),
+      );
+    const response = await post(enrolled, {
+      kind: "bank",
+      link: link("/bank/api/statement"),
+    });
+    expect(response.status).toBe(422);
+    expect(await errorOf(response)).toBe("SOURCE_LINK_EXPIRED");
+  });
+
   it("answers 422 UNTRUSTED_WITNESS for a proof from an attestor we do not trust", async () => {
     const enrolled = await warung();
     linkProof = (kind, url, binding) =>
