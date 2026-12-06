@@ -59,7 +59,8 @@ const { minPrincipal, maxPrincipal, minTenorDays, maxTenorDays } =
 
 const Business = {
   businessName: z.string().trim().min(1).max(120),
-  purpose: z.string().trim().min(1).max(300),
+  // One labelled line per answer of the business story (see the web form).
+  purpose: z.string().trim().min(1).max(1200),
 };
 
 const NewLoan = z.union([

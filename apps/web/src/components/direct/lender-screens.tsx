@@ -4,6 +4,7 @@ import Link from "next/link";
 import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import { Ikon } from "@/components/d/ikon";
 import { Layar } from "@/components/d/layar";
+import { bacaCerita } from "@/lib/cerita-usaha";
 import {
   contributionProblem,
   type DirectLoan,
@@ -231,6 +232,10 @@ function RequestDetail({
           ? `Minimal ${formatRupiah(MIN_CONTRIBUTION)}.`
           : `Mulai ${formatRupiah(MIN_CONTRIBUTION)}, paling banyak ${formatRupiah(remaining)}. ${dariWallet ? "Isi wallet-mu" : "Saldomu"} ${formatRupiah(saldo)}.`;
 
+  const cerita = bacaCerita(loan.purpose);
+  const ceritaFakta: Array<[string, string]> = [];
+  if (cerita.jenis) ceritaFakta.push(["Jenis usaha", cerita.jenis]);
+  if (cerita.lama) ceritaFakta.push(["Lama usaha", cerita.lama]);
   const fakta: Array<[string, string]> = loan.invoice
     ? [
         ["Faktur ke", loan.invoice.buyerName],
@@ -246,7 +251,8 @@ function RequestDetail({
             : "Belum dibaca",
         ],
         ["Data dibaca", loan.monthlyIncome !== null ? "6 bulan" : "–"],
-        ["Untuk", loan.purpose],
+        ["Untuk", cerita.rencana ?? loan.purpose],
+        ...ceritaFakta,
         ["Lama pinjaman", lamaPinjaman(loan)],
       ];
 
@@ -283,6 +289,12 @@ function RequestDetail({
           </div>
         ))}
       </div>
+      {cerita.tentang ? (
+        <div className="kartu p">
+          <p className="kk redup">Tentang usaha</p>
+          <p>{cerita.tentang}</p>
+        </div>
+      ) : null}
       <div className="kartu p fakta-bunga">
         <div className="bar">
           <span>Bunga untuk pendana</span>
@@ -435,7 +447,9 @@ function KartuPengajuan({
         <span className={`chip ${jenis.chip}`}>{jenis.kata}</span>
         <b className="pengajuan-nama">{loan.businessName}</b>
         <span className="kk redup pengajuan-info">
-          {loan.invoice ? `Faktur ke ${loan.invoice.buyerName}` : loan.purpose}
+          {loan.invoice
+            ? `Faktur ke ${loan.invoice.buyerName}`
+            : bacaCerita(loan.purpose).ringkas}
         </span>
         <span className="pengajuan-baris">
           <span className="n">{formatRupiah(loan.amount)}</span>

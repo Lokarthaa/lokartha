@@ -24,6 +24,7 @@ import {
 } from "@/components/d/map-3d";
 import { useToast } from "@/components/d/toast";
 import { nextInstallment } from "@/lib/borrower";
+import { buatCerita, JENIS_USAHA, LAMA_USAHA } from "@/lib/cerita-usaha";
 import {
   AMOUNT,
   type DirectLoan,
@@ -1291,6 +1292,9 @@ const angka = (n: number): string =>
   n.toLocaleString("id-ID", { maximumFractionDigits: 0 });
 
 /** Step 1 of asking (design Peminjam-Penawaran, "Mau pinjam berapa?"). */
+/** The shortest story of a business that is worth a lender reading. */
+const TENTANG_MIN = 30;
+
 export function ApplyForm({
   busy,
   onSubmit,
@@ -1304,7 +1308,10 @@ export function ApplyForm({
   }) => void;
 }) {
   const [businessName, setBusinessName] = useState("");
-  const [purpose, setPurpose] = useState("Tambah stok dagangan");
+  const [jenis, setJenis] = useState("");
+  const [lama, setLama] = useState("");
+  const [tentang, setTentang] = useState("");
+  const [rencana, setRencana] = useState("");
   const [amount, setAmount] = useState(0);
   const [weeks, setWeeks] = useState(PILIHAN_MINGGU[0] ?? WEEKS.min);
   // What was typed on the landing page, if the visitor came from there.
@@ -1315,6 +1322,13 @@ export function ApplyForm({
     setWeeks(carried.weeks);
   }, []);
   const amountOk = amount >= AMOUNT.min && amount <= AMOUNT.max;
+  const lengkap =
+    amountOk &&
+    businessName.trim() !== "" &&
+    jenis !== "" &&
+    lama !== "" &&
+    tentang.trim().length >= TENTANG_MIN &&
+    rencana.trim() !== "";
   const geser = Math.min(Math.max(amount, AMOUNT.min), AMOUNT.max);
   const quote = heroQuote(amount, weeks, todayIso());
   const pilihanMinggu = PILIHAN_MINGGU.includes(weeks)
@@ -1330,7 +1344,7 @@ export function ApplyForm({
           type="submit"
           form="form-ajukan"
           className="button primary btn btn-lebar"
-          disabled={busy !== null || businessName.trim() === "" || !amountOk}
+          disabled={busy !== null || !lengkap}
         >
           {busy === "apply" ? "Mengirim…" : "Ajukan"}
         </button>
@@ -1341,10 +1355,10 @@ export function ApplyForm({
         className="isi-tumpuk"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!amountOk) return;
+          if (!lengkap) return;
           onSubmit({
             businessName: businessName.trim(),
-            purpose: purpose.trim(),
+            purpose: buatCerita({ jenis, lama, tentang, rencana }),
             amount,
             tenorDays: weeks * 7,
           });
@@ -1466,19 +1480,76 @@ export function ApplyForm({
               placeholder="Warung Bu Sari"
             />
           </div>
+          <fieldset className="kelompok">
+            <legend className="lbl">Jenis usahamu</legend>
+            <div className="chip-baris">
+              {JENIS_USAHA.map((nama) => (
+                <button
+                  key={nama}
+                  type="button"
+                  className={nama === jenis ? "chip on" : "chip"}
+                  aria-pressed={nama === jenis}
+                  onClick={() => setJenis(nama)}
+                >
+                  {nama}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+          <fieldset className="kelompok">
+            <legend className="lbl">Sudah berapa lama usaha berjalan?</legend>
+            <div className="chip-baris">
+              {LAMA_USAHA.map((nama) => (
+                <button
+                  key={nama}
+                  type="button"
+                  className={nama === lama ? "chip on" : "chip"}
+                  aria-pressed={nama === lama}
+                  onClick={() => setLama(nama)}
+                >
+                  {nama}
+                </button>
+              ))}
+            </div>
+          </fieldset>
           <div>
-            <label className="lbl" htmlFor="untuk-apa">
-              Untuk apa?
+            <label className="lbl" htmlFor="tentang-usaha">
+              Ceritakan usahamu
             </label>
-            <input
-              id="untuk-apa"
-              className="inp s"
+            <textarea
+              id="tentang-usaha"
+              className="inp s area"
               required
-              maxLength={300}
-              value={purpose}
-              onChange={(e) => setPurpose(e.target.value)}
+              rows={4}
+              minLength={TENTANG_MIN}
+              maxLength={500}
+              value={tentang}
+              onChange={(e) => setTentang(e.target.value)}
+              placeholder="Apa yang dijual, siapa pelanggannya, dan seperti apa hari-harimu berjualan."
             />
-            <p className="bantu">Dilihat pendana saat memilih.</p>
+            <p className="bantu">
+              {tentang.trim().length < TENTANG_MIN
+                ? `Tulis sedikitnya ${TENTANG_MIN} huruf. Dilihat pendana saat memilih.`
+                : "Dilihat pendana saat memilih."}
+            </p>
+          </div>
+          <div>
+            <label className="lbl" htmlFor="rencana-dana">
+              Uang pinjaman ini mau dipakai untuk apa?
+            </label>
+            <textarea
+              id="rencana-dana"
+              className="inp s area"
+              required
+              rows={3}
+              maxLength={300}
+              value={rencana}
+              onChange={(e) => setRencana(e.target.value)}
+              placeholder="Misalnya: beli stok beras dan minyak untuk dua bulan, supaya bisa melayani pesanan katering."
+            />
+            <p className="bantu">
+              Sebut apa yang dibeli dan hasil yang kamu harapkan.
+            </p>
           </div>
         </div>
       </form>
