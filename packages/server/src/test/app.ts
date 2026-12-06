@@ -137,6 +137,7 @@ export async function testApp(
       | "relay"
       | "reclaim"
       | "poolReader"
+      | "rate"
     >
   > = {},
 ): Promise<TestApp> {
@@ -150,6 +151,11 @@ export async function testApp(
     ...(icsDb ? { icsDb } : {}),
     auth: new PrivyAuthVerifier(TEST_APP_ID, testVerificationKeyPem, clock),
     ekyc: new FixtureEkyc(),
+    // The fixed rate the tests count in, so none of them reaches CoinGecko.
+    rate: async () => ({
+      idrPerUsdc: 16_000,
+      updatedAt: new Date(nowMs).toISOString(),
+    }),
     ...deps,
   });
 

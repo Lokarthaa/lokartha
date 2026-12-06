@@ -41,6 +41,7 @@ import {
 } from "../db/schema";
 import { ApiError, NotFound } from "../errors";
 import { limitBody, parseBody, rateLimit } from "../http";
+import { type RateSource, usdcRateSource } from "../integrations/rates";
 import {
   PAYOUT_BANKS,
   type PayoutBank,
@@ -229,8 +230,17 @@ function demoOnly(c: Context<AppEnv>, enabled: boolean): void {
 export function lendingRoutes(deps: {
   clock: Clock;
   config: ApiConfig;
+  /** The live USDC/IDR rate; CoinGecko when left out. */
+  rate?: RateSource;
 }): Router {
   const { clock, config } = deps;
+  const market = deps.rate ?? usdcRateSource(clock);
+  // Shown on screen: the live rate, or the fixed one while CoinGecko cannot be reached.
+  const shownRate = async (): Promise<number> =>
+    market().then(
+      (live) => live.idrPerUsdc,
+      () => IDR_PER_USDC,
+    );
   const { demoTools, integrations } = config;
   const funding: FundingOptions = {
     xendit: integrations.xendit
@@ -249,13 +259,13 @@ export function lendingRoutes(deps: {
 
   return (
     new Router()
-      .get("/lending/params", (c) =>
+      .get("/lending/params", async (c) =>
         c.json({
           segments: SEGMENT_PARAMS,
           gradeAprBps: GRADE_APR_BPS,
           gradeLimitBps: GRADE_LIMIT_BPS,
           seniorRateBps: SENIOR_RATE_BPS,
-          idrPerUsdc: IDR_PER_USDC,
+          idrPerUsdc: await shownRate(),
           qrisInstallmentBps: QRIS_INSTALLMENT_BPS,
           guarantors: { min: GUARANTORS_MIN, max: GUARANTORS_MAX },
           demoTools,
@@ -772,7 +782,7 @@ export function lendingRoutes(deps: {
         const koperasiCount = new Set(active.map((row) => row.koperasiId)).size;
         return c.json({
           seniorRateBps: SENIOR_RATE_BPS,
-          idrPerUsdc: IDR_PER_USDC,
+          idrPerUsdc: await shownRate(),
           cash: state.cash,
           outstanding: state.outstanding,
           nav: state.nav,
@@ -812,7 +822,9 @@ export function lendingRoutes(deps: {
         const kind = c.req.param("kind");
         if (kind !== "deposit" && kind !== "withdraw") throw new NotFound();
         const { amountUsdc } = await parseBody(c, UsdcAmount);
-        const amount = Math.round(amountUsdc * IDR_PER_USDC);
+        // Money moves at the live rate only: no CoinGecko answer, no deposit or withdrawal.
+        const { idrPerUsdc } = await market();
+        const amount = Math.round(amountUsdc * idrPerUsdc);
         if (kind === "deposit") {
           await seniorDeposit(c.var.db, c.var.user.id, amount);
           await fundWaiting(c.var.db, clock.nowMs(), undefined, funding);

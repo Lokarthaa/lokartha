@@ -8,6 +8,7 @@ import type { ApiConfig } from "./config";
 import type { Db } from "./db/client";
 import { handleError } from "./http";
 import { chainIdrx, type IdrxGateway } from "./integrations/idrx";
+import type { RateSource } from "./integrations/rates";
 import type { ReclaimGateway, ZkFetcher } from "./integrations/reclaim";
 import { chainUsdc, type UsdcGateway } from "./integrations/usdc";
 import { App } from "./router";
@@ -53,6 +54,8 @@ export interface AppDeps {
   zkFetch?: ZkFetcher | null;
   /** One relayer pass for the scheduler; the real relayer when left out. */
   relay?: () => Promise<void>;
+  /** The live USDC/IDR rate for the Senior Pool; CoinGecko when left out. */
+  rate?: RateSource;
   /** Reclaim Builder; the SDK client when left out. */
   reclaim?: ReclaimGateway;
   /** Koperasi pool figures; read from the configured chain when left out. */
@@ -142,7 +145,10 @@ export function createApp(deps: AppDeps): App {
       client: chainClients(deps.config.chain).public,
     }),
   );
-  app.route("/", lendingRoutes({ clock: deps.clock, config: deps.config }));
+  app.route(
+    "/",
+    lendingRoutes({ clock: deps.clock, config: deps.config, rate: deps.rate }),
+  );
   app.route(
     "/",
     directLoanRoutes({
