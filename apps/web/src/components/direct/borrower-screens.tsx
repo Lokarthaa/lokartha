@@ -777,9 +777,13 @@ export interface DataLinks {
   qrisLink: string;
 }
 
+/** A pasted value that looks like a web link. */
+const tampakLink = (nilai: string): boolean =>
+  /^https:\/\/\S+$/i.test(nilai.trim());
+
 /**
- * The borrower opens each site, copies the link it offers for sharing and
- * pastes it here. Both can go together; they are read at the same time.
+ * One card per data source: three short steps (open, copy, paste) and the
+ * field to paste into. Both can be filled; they are read at the same time.
  */
 function TempelLink({
   sites,
@@ -794,46 +798,100 @@ function TempelLink({
   disabled: boolean;
   onLink: (kind: keyof SumberData, link: string) => void;
 }) {
+  const tempel = async (sumber: keyof SumberData) => {
+    try {
+      onLink(sumber, (await navigator.clipboard.readText()).trim());
+    } catch {
+      document.getElementById(`tempel-${sumber}`)?.focus();
+    }
+  };
   return (
-    <div className="kartu p">
-      <h2>Tempel link datamu</h2>
+    <div className="tl">
       <p className="k redup">
-        Masuk ke situsnya, salin “Link untuk dibagikan”, lalu tempel di sini.
-        Tempel keduanya sekaligus supaya dibaca bersamaan. Link berlaku 15
-        menit.
+        Tempel keduanya sekaligus supaya dibaca bersamaan. Link berlaku 15 menit
+        sejak dibuat.
       </p>
       {(["bank", "qris"] as const).map((sumber) => {
         const site = sites?.[sumber];
         const masuk = progress?.[sumber] === "received";
+        const nilai = links[sumber];
+        const terisi = nilai.trim() !== "";
+        const wajar = tampakLink(nilai);
         return (
-          <div key={sumber}>
-            <label className="lbl" htmlFor={`tempel-${sumber}`}>
-              {NAMA_SUMBER[sumber]}{" "}
-              {progress ? (
-                <span className={masuk ? "chip c-r" : "chip"}>
-                  {STATUS_SUMBER[progress[sumber]]}
+          <section
+            key={sumber}
+            className={`kartu tl-kartu${masuk ? " tl-selesai" : ""}`}
+            aria-labelledby={`tl-judul-${sumber}`}
+          >
+            <header className="tl-kepala">
+              <span className={masuk ? "ico r" : "ico l"} aria-hidden="true">
+                <Ikon nama={masuk ? "centang" : sumber} />
+              </span>
+              <span className="t">
+                <b id={`tl-judul-${sumber}`}>{NAMA_SUMBER[sumber]}</b>
+                <span>
+                  {sumber === "bank"
+                    ? "Mutasi rekening usahamu"
+                    : "Penjualan lewat QRIS"}
                 </span>
-              ) : null}
-            </label>
-            <input
-              id={`tempel-${sumber}`}
-              className="inp"
-              type="url"
-              inputMode="url"
-              autoComplete="off"
-              placeholder="https://…"
-              value={links[sumber]}
-              disabled={disabled || masuk}
-              onChange={(event) => onLink(sumber, event.target.value)}
-            />
-            {site ? (
-              <p className="bantu">
-                <a href={site} target="_blank" rel="noopener noreferrer">
-                  {sumber === "bank" ? "Buka situs bank" : "Buka situs QRIS"}
-                </a>
-              </p>
-            ) : null}
-          </div>
+              </span>
+              <span
+                className={masuk ? "chip c-r" : wajar ? "chip c-l" : "chip"}
+              >
+                {masuk ? "Sudah masuk" : wajar ? "Siap dikirim" : "Belum diisi"}
+              </span>
+            </header>
+            {masuk ? null : (
+              <>
+                <ol className="tl-langkah">
+                  <li>
+                    {site ? (
+                      <a href={site} target="_blank" rel="noopener noreferrer">
+                        Buka situs {sumber === "bank" ? "bank" : "QRIS"}
+                      </a>
+                    ) : (
+                      "Buka situsnya"
+                    )}{" "}
+                    dan masuk
+                  </li>
+                  <li>Salin “Link untuk dibagikan”</li>
+                  <li>Tempel di kolom ini</li>
+                </ol>
+                <div className="tl-isian">
+                  <input
+                    id={`tempel-${sumber}`}
+                    className="inp s"
+                    type="url"
+                    inputMode="url"
+                    autoComplete="off"
+                    spellCheck={false}
+                    aria-label={`Link data ${NAMA_SUMBER[sumber].toLowerCase()}`}
+                    aria-invalid={terisi && !wajar}
+                    placeholder="https://…"
+                    value={nilai}
+                    disabled={disabled}
+                    onChange={(event) => onLink(sumber, event.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="tl-aksi"
+                    disabled={disabled}
+                    onClick={() =>
+                      terisi ? onLink(sumber, "") : tempel(sumber)
+                    }
+                  >
+                    <Ikon nama={terisi ? "tutup" : "salin"} />
+                    {terisi ? "Hapus" : "Tempel"}
+                  </button>
+                </div>
+                {terisi && !wajar ? (
+                  <p className="bantu tl-salah" role="alert">
+                    Ini belum terlihat seperti link. Linknya diawali https://
+                  </p>
+                ) : null}
+              </>
+            )}
+          </section>
         );
       })}
     </div>
