@@ -15,6 +15,7 @@ import {
   useState,
 } from "react";
 import { type Terjemah, useBahasa, useT } from "@/components/d/bahasa";
+import { TransaksiBerhasil } from "@/components/d/berhasil";
 import { Ikon, type NamaIkon } from "@/components/d/ikon";
 import { Layar } from "@/components/d/layar";
 import {
@@ -2868,6 +2869,7 @@ function BayarLayar({
     cukup ? "saldo" : "halaman",
   );
   const [lunas, setLunas] = useState(false);
+  const [bukti, setBukti] = useState(false);
   const invoice = loan.invoice !== null;
   const nama = invoice
     ? t("Tagihan", "Invoice")
@@ -2896,6 +2898,24 @@ function BayarLayar({
           </button>
         }
       >
+        {bukti ? (
+          <TransaksiBerhasil
+            judul={t("Pembayaran berhasil", "Payment successful")}
+            jumlah={amount}
+            pesan={t(
+              "Terima kasih. Uangnya sudah diteruskan ke pendanamu.",
+              "Thank you. The money has gone on to your lenders.",
+            )}
+            rincian={[
+              [t("Jenis", "Type"), nama],
+              [t("Usaha", "Business"), loan.businessName],
+              [t("Dari", "From"), t("Saldo Lokartha", "Lokartha balance")],
+            ]}
+            nomor={loan.id}
+            tombol={t("Selesai", "Done")}
+            onTutup={() => setBukti(false)}
+          />
+        ) : null}
         <div className="kartu p bayar-sukses">
           <span className="cincin-sukses bayar-cincin" aria-hidden="true">
             <Ikon nama="centang" />
@@ -3001,6 +3021,7 @@ function BayarLayar({
                   body: { amount },
                 });
                 setLunas(true);
+                setBukti(true);
               })
             }
           >
@@ -3098,6 +3119,7 @@ function PayForm({
   const t = useT();
   const call = useApi();
   const [amount, setAmount] = useState(suggested);
+  const [dibayar, setDibayar] = useState<number | null>(null);
   return (
     <form
       className="kartu p pay"
@@ -3107,10 +3129,30 @@ function PayForm({
           await call(`/direct-loans/${loan.id}/payments`, {
             body: { amount },
           });
-          onDone();
+          setDibayar(amount);
         });
       }}
     >
+      {dibayar !== null ? (
+        <TransaksiBerhasil
+          judul={t("Pembayaran berhasil", "Payment successful")}
+          jumlah={dibayar}
+          pesan={t(
+            "Terima kasih. Uangnya sudah diteruskan ke pendanamu.",
+            "Thank you. The money has gone on to your lenders.",
+          )}
+          rincian={[
+            [t("Usaha", "Business"), loan.businessName],
+            [t("Dari", "From"), t("Saldo Lokartha", "Lokartha balance")],
+          ]}
+          nomor={loan.id}
+          tombol={t("Selesai", "Done")}
+          onTutup={() => {
+            setDibayar(null);
+            onDone();
+          }}
+        />
+      ) : null}
       <label className="lbl" htmlFor="jumlah-bayar">
         {t("Jumlah bayar dari saldo", "Amount to pay from balance")}
       </label>

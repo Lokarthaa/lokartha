@@ -128,6 +128,7 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
   const [berhasil, setBerhasil] = useState<{
     usaha: string;
     jumlah: number;
+    sumber: SumberDana;
   } | null>(null);
   const [klaim, setKlaim] = useState<Record<string, WalletClaimable>>({});
   // What each wallet-funded loan can hand back now, read from the book.
@@ -426,7 +427,7 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
           const usaha =
             overview.open.find((row) => row.id === id)?.businessName ?? "";
           await danai(id, amount, sumber);
-          setBerhasil({ usaha, jumlah: amount });
+          setBerhasil({ usaha, jumlah: amount, sumber: sumber ?? "saldo" });
         })
       }
     >
@@ -434,6 +435,7 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
         <DanaBerhasil
           usaha={berhasil.usaha}
           jumlah={berhasil.jumlah}
+          sumber={berhasil.sumber}
           onTutup={() => setBerhasil(null)}
         />
       ) : null}

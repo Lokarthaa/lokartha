@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import { type Terjemah, useBahasa, useT } from "@/components/d/bahasa";
+import { type BarisBukti, TransaksiBerhasil } from "@/components/d/berhasil";
 import { Ikon } from "@/components/d/ikon";
 import { Layar } from "@/components/d/layar";
 import { type Bahasa, LOKAL, type Teks } from "@/lib/bahasa";
@@ -1811,77 +1812,58 @@ export function LenderHome({
   );
 }
 
-const PERCIK = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+const KATA_SUMBER: Record<SumberDana, Teks> = {
+  saldo: { id: "Saldo Lokartha", en: "Lokartha balance" },
+  idrx: { id: "IDRX di wallet", en: "IDRX in your wallet" },
+  usdc: { id: "USDC di wallet", en: "USDC in your wallet" },
+};
 
-/** Shown right after a share went in: a check mark, a thank-you and what happens next. */
+/** After a share went in: the shared success moment with a receipt. */
 export function DanaBerhasil({
   usaha,
   jumlah,
+  sumber = "saldo",
   onTutup,
 }: {
   usaha: string;
   jumlah: number;
+  sumber?: SumberDana;
   onTutup: () => void;
 }) {
   const t = useT();
+  const { bahasa } = useBahasa();
   return (
-    <div
-      className="berhasil-latar"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="berhasil-judul"
-    >
-      <div className="berhasil-kartu">
-        <svg
-          className="berhasil-centang"
-          viewBox="0 0 52 52"
-          aria-hidden="true"
-          focusable="false"
-        >
-          <circle className="lingkar" cx="26" cy="26" r="24" />
-          <path className="tanda" d="M14 27l8 8 16-17" />
-        </svg>
-        <div className="berhasil-percik" aria-hidden="true">
-          {PERCIK.map((i) => (
-            <i key={`percik-${i}`} style={{ "--i": i } as CSSProperties} />
-          ))}
-        </div>
-        <h2 id="berhasil-judul">{t("Transaksi berhasil", "Done")}</h2>
-        <p className="berhasil-angka">{formatRupiah(jumlah)}</p>
-        <p>
-          {t(
-            <>
-              Terima kasih sudah mendanai{usaha ? ` ${usaha}` : ""}. Uangmu
-              sudah masuk ke kumpulan dana.
-            </>,
-            <>
-              Thanks for funding{usaha ? ` ${usaha}` : ""}. Your money is in the
-              pool.
-            </>,
-          )}
-        </p>
-        <p className="kk redup">
-          {t(
-            <>
-              Begitu dana penuh, uang cair ke usaha, dan cicilan mulai kembali
-              ke kamu. Kalau tidak penuh dalam {FUNDING_DAYS} hari, uangmu
-              kembali otomatis.
-            </>,
-            <>
-              Once it's full, the money goes to the business and payments start
-              coming back to you. If it isn't full within {FUNDING_DAYS} days,
-              your money comes back automatically.
-            </>,
-          )}
-        </p>
-        <button
-          type="button"
-          className="button primary btn btn-lebar"
-          onClick={onTutup}
-        >
-          {t("Lihat rak saya", "See my shelf")}
-        </button>
-      </div>
-    </div>
+    <TransaksiBerhasil
+      jumlah={jumlah}
+      pesan={t(
+        <>
+          Terima kasih sudah mendanai{usaha ? ` ${usaha}` : ""}. Uangmu sudah
+          masuk ke kumpulan dana.
+        </>,
+        <>
+          Thanks for funding{usaha ? ` ${usaha}` : ""}. Your money is in the
+          pool.
+        </>,
+      )}
+      rincian={[
+        [t("Jenis", "Type"), t("Mendanai usaha", "Funding a business")],
+        ...(usaha ? ([[t("Usaha", "Business"), usaha]] as BarisBukti[]) : []),
+        [t("Dari", "From"), KATA_SUMBER[sumber][bahasa]],
+      ]}
+      catatan={t(
+        <>
+          Begitu dana penuh, uang cair ke usaha, dan cicilan mulai kembali ke
+          kamu. Kalau tidak penuh dalam {FUNDING_DAYS} hari, uangmu kembali
+          otomatis.
+        </>,
+        <>
+          Once it's full, the money goes to the business and payments start
+          coming back to you. If it isn't full within {FUNDING_DAYS} days, your
+          money comes back automatically.
+        </>,
+      )}
+      tombol={t("Lihat rak saya", "See my shelf")}
+      onTutup={onTutup}
+    />
   );
 }

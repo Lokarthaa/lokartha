@@ -2140,6 +2140,62 @@ html.tema-pindah *::after {
   animation: berhasil-percik 0.9s 0.6s ease-out forwards;
   transform: rotate(calc(var(--i) * 36deg)) translateY(0);
 }
+.berhasil-kartu {
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
+}
+.berhasil-kartu.proses {
+  padding-block: 40px;
+}
+.berhasil-putar {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  border: 5px solid color-mix(in srgb, var(--aksi, #1a7f4b) 18%, transparent);
+  border-top-color: var(--aksi, #1a7f4b);
+  animation: berhasil-putar 0.8s linear infinite;
+}
+.berhasil-bukti {
+  width: 100%;
+  margin: 4px 0 0;
+  padding: 4px 14px;
+  border-radius: 16px;
+  background: var(--latar-2, #f3f5f9);
+  text-align: left;
+}
+.berhasil-bukti div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  font-size: 14px;
+}
+.berhasil-bukti div + div {
+  border-top: 1px dashed color-mix(in srgb, currentColor 15%, transparent);
+}
+.berhasil-bukti dt {
+  color: var(--redup, #6b7280);
+}
+.berhasil-bukti dd {
+  margin: 0;
+  font-weight: 600;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.berhasil-aksi {
+  width: 100%;
+  display: grid;
+  gap: 8px;
+}
+.berhasil-aksi .btn-garis {
+  justify-content: center;
+  gap: 8px;
+}
+@keyframes berhasil-putar {
+  to {
+    transform: rotate(360deg);
+  }
+}
 @keyframes berhasil-gambar {
   to {
     stroke-dashoffset: 0;
@@ -2169,7 +2225,8 @@ html.tema-pindah *::after {
 @media (prefers-reduced-motion: reduce) {
   .berhasil-latar,
   .berhasil-kartu,
-  .berhasil-percik i {
+  .berhasil-percik i,
+  .berhasil-putar {
     animation: none;
   }
   .berhasil-centang .lingkar,
