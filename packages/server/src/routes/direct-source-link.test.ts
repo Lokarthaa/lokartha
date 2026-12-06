@@ -34,8 +34,8 @@ beforeEach(async () => {
   await t.reset();
 });
 
-async function apply(): Promise<string> {
-  await verifyIdentity(t, WARUNG);
+async function apply(ekycName?: string): Promise<string> {
+  await verifyIdentity(t, WARUNG, ekycName);
   const response = await t.call(WARUNG, "POST", "/direct-loans", {
     businessName: "Warung Bu Sari",
     purpose: "Tambah stok dagangan",
@@ -65,6 +65,23 @@ describe("POST /direct-loans/:id/source-link", () => {
       .from(directLoans)
       .where(eq(directLoans.id, id));
     expect(row?.incomeClaimId).not.toBeNull();
+  });
+
+  it("does not hold the sample account's made-up owner name against the borrower", async () => {
+    const id = await apply("Budi Santoso");
+    prove = (kind, url, binding) =>
+      signZkFetchProof(sample(), kind, url.toString(), binding);
+    const response = await post(id, {
+      link: BANK_LINK,
+      qrisLink: QRIS_LINK,
+      dataConsent: true,
+    });
+    expect(response.status).toBe(200);
+    const [row] = await t.db
+      .select()
+      .from(directLoans)
+      .where(eq(directLoans.id, id));
+    expect(row?.rejectReason).not.toBe("ANOMALY");
   });
 
   it("takes the two links one at a time and scores after the second", async () => {

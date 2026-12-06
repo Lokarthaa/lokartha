@@ -1898,6 +1898,12 @@ export async function proveDirectIncome(
     qrisProof?: unknown;
     /** The borrower chose to go on without QRIS: scored from the bank alone. */
     withoutQris?: boolean;
+    /**
+     * The sample sources: their account holder is a made-up name and every
+     * borrower shares the same sample accounts, so the owner-name and
+     * account-reuse checks are left out.
+     */
+    sampleAccount?: boolean;
     demo?: boolean;
   },
 ): Promise<DirectLoanView> {
@@ -1996,7 +2002,7 @@ export async function proveDirectIncome(
         .from(directIdentities)
         .where(eq(directIdentities.userId, loan.borrowerUserId));
       const ekycName =
-        input.demo || !identity?.nameEnc
+        input.demo || input.sampleAccount || !identity?.nameEnc
           ? statement.accountHolderName
           : decryptJson<string>(config.columnKey, identity.nameEnc);
       const features = await extractHistoryAsync(jevExtractorOf(config), {
@@ -2004,7 +2010,8 @@ export async function proveDirectIncome(
         applicant: {
           ekycName,
           applicationDate: addDays(statement.periodEnd, 1),
-          accountReusedByOtherApplicant: !input.demo && elsewhere !== undefined,
+          accountReusedByOtherApplicant:
+            !input.demo && !input.sampleAccount && elsewhere !== undefined,
         },
       });
       const [defaulted] = await tx

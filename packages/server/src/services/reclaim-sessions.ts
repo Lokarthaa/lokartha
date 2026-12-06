@@ -290,6 +290,7 @@ export async function takeLinkProof(
           ? decryptJson(config.columnKey, kept.qris)
           : undefined,
         withoutQris: alone,
+        sampleAccount: true,
       },
     );
   } catch (error) {
