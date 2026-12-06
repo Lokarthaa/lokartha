@@ -17,6 +17,7 @@ import {
   received,
   showWallet,
   simulateLoan,
+  stillLent,
   WEEKS,
 } from "./direct";
 
@@ -233,6 +234,28 @@ describe("what a lender sees", () => {
         loan({ status: "open", myShare: 500_000 }),
       ]),
     ).toEqual({ lent: 1_500_000, back: 200_000 });
+  });
+
+  it("counts only what is still out, so a repaid share is not counted again", () => {
+    const base = { amount: 10_000_000, lenderDue: 10_800_000 };
+    expect(
+      stillLent([
+        loan({
+          ...base,
+          status: "repaid",
+          myShare: 10_000_000,
+          received: 10_800_000,
+        }),
+        loan({
+          ...base,
+          status: "active",
+          myShare: 10_000_000,
+          received: 5_400_000,
+        }),
+        loan({ ...base, status: "open", myShare: 500_000 }),
+        loan({ ...base, status: "cancelled", myShare: 3_000_000 }),
+      ]),
+    ).toBe(5_500_000);
   });
 
   it.each([

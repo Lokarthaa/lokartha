@@ -317,6 +317,22 @@ export function lendingTotals(loans: DirectLoan[]): {
   };
 }
 
+/**
+ * What is still out with borrowers: the part of each share not yet paid back.
+ * A repaid loan counts for nothing, and a loan paid back in part counts for
+ * what is left of it, so the saldo plus this never counts the same money twice.
+ */
+export function stillLent(loans: DirectLoan[]): number {
+  return loans.reduce((sum, loan) => {
+    if (loan.status === "open") return sum + loan.myShare;
+    if (loan.status !== "active" && loan.status !== "defaulted") return sum;
+    const due = expectedBack(loan);
+    if (due <= 0) return sum;
+    const left = Math.max(0, due - loan.received) / due;
+    return sum + Math.round(loan.myShare * left);
+  }, 0);
+}
+
 /** How a funded loan's state is marked: a stamp once money has moved. */
 export function fundedBadge(
   status: DirectLoan["status"],
