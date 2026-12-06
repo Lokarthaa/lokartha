@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { ProofVerifier, SourceKind } from "@lokartha/shared";
 import type { ResultProofOutcome } from "@reclaimprotocol/client";
 import { and, desc, eq, isNotNull, ne } from "drizzle-orm";
@@ -16,7 +17,7 @@ import { ApiError } from "../errors";
 import type { IntegrationsConfig } from "../integrations/config";
 import { ReclaimProofVerifier } from "../integrations/reclaim";
 import { directExpectation, proveDirectIncome } from "./direct-loans";
-import { intakeProof } from "./proof-intake";
+import { intakeProof, reclaimVerifier } from "./proof-intake";
 
 type ReclaimConfig = NonNullable<IntegrationsConfig["reclaim"]>;
 export type ReclaimSession = typeof reclaimSessions.$inferSelect;
@@ -206,6 +207,67 @@ async function takeDirectProof(
   }
   await dropKeptProofs(db, loanId);
   return { status: "success", reason: null };
+}
+
+/**
+ * One pasted link of a direct request, already fetched and proven. It is
+ * checked now and kept encrypted; the request is scored once the other
+ * source is in too. Returns the scored request, or what is still missing.
+ */
+export async function takeLinkProof(
+  deps: { db: Db; config: ApiConfig; nowMs: number },
+  input: { loanId: string; kind: DirectKind; proof: unknown },
+): Promise<
+  | { status: "waiting"; missing: DirectKind }
+  | Awaited<ReturnType<typeof proveDirectIncome>>
+> {
+  const { db, config, nowMs } = deps;
+  const { loanId, kind, proof } = input;
+  const reclaim = config.reclaim;
+  if (!reclaim) throw new ApiError(409, "PROOF_PROVIDER_DISABLED");
+  const [loan] = await db
+    .select()
+    .from(directLoans)
+    .where(eq(directLoans.id, loanId));
+  if (!loan) throw new ApiError(404, "NOT_FOUND");
+  if (loan.status !== "verifying" || loan.incomeClaimId !== null) {
+    throw new ApiError(409, "LOAN_NOT_OPEN");
+  }
+  const attestors = reclaim.attestors;
+  const trustedWitnesses = { bank: attestors, qris: attestors };
+  const verifier = reclaimVerifier(reclaim, proof);
+  const checked = await verifier.verify(
+    proof,
+    directExpectation(loan, config, nowMs, trustedWitnesses),
+  );
+  if (!checked.ok) throw new ApiError(422, checked.reason);
+  if (checked.source.kind !== kind) throw new ApiError(422, "UNKNOWN_PROVIDER");
+  await db.insert(reclaimSessions).values({
+    id: `link-${randomUUID()}`,
+    purpose: "direct",
+    targetId: loanId,
+    kind,
+    status: "success",
+    proofEnc: encryptJson(config.columnKey, proof),
+  });
+  const other: DirectKind = kind === "bank" ? "qris" : "bank";
+  const kept = {
+    bank: await keptProof(db, loanId, "bank"),
+    qris: await keptProof(db, loanId, "qris"),
+  };
+  if (!kept[other] || !kept[kind]) return { status: "waiting", missing: other };
+  try {
+    return await proveDirectIncome(
+      { db, config, nowMs, verifier, trustedWitnesses },
+      {
+        loanId,
+        proof: decryptJson(config.columnKey, kept.bank as string),
+        qrisProof: decryptJson(config.columnKey, kept.qris as string),
+      },
+    );
+  } finally {
+    await dropKeptProofs(db, loanId);
+  }
 }
 
 export type SourceProgress = "none" | "waiting" | "received" | "failed";

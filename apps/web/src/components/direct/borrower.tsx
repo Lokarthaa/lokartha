@@ -129,9 +129,9 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
   )?.id;
 
   const loadSumber = useCallback(async () => {
-    if (!portal || !verifyingId) return;
+    if (!(portal || connect) || !verifyingId) return;
     setSumber(await call<SumberData>(`/direct-loans/${verifyingId}/reclaim`));
-  }, [call, portal, verifyingId]);
+  }, [call, portal, connect, verifyingId]);
   useEffect(() => {
     if (bankStep === "pick") loadSumber().catch(() => {});
   }, [bankStep, loadSumber]);
@@ -365,11 +365,11 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
           <BankPicker
             product={current.loan.product}
             demo={demoIncome}
-            connect={!portal && connect && !invoice}
+            connect={connect && !invoice}
+            progress={sumber}
             {...(portal && !invoice
               ? {
                   portal: {
-                    progress: sumber,
                     onOpen: (kind: keyof SumberData) => {
                       // Opened on the press itself, or the browser blocks it.
                       const tab = window.open("", "_blank");
@@ -407,12 +407,13 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
               )
             }
             sites={sourceSites}
-            onConnect={(links) =>
+            onConnect={({ kind, link }) =>
               run("connect", async () => {
                 await call(`/direct-loans/${id}/source-link`, {
-                  body: { ...links, dataConsent: true },
+                  body: { kind, link, dataConsent: true },
                 });
-                setBankStep(null);
+                // The screen moves to the offer by itself once both are in.
+                await loadSumber();
               })
             }
             onBack={() => setBankStep(null)}

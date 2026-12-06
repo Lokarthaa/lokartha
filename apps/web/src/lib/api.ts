@@ -222,6 +222,25 @@ const MESSAGES: Record<string, string> = {
   SCORE_LOCKED: "Skor sudah dikunci.",
   SCORE_REQUIRED: "Pengajuan ini belum punya skor kredit.",
   STALE_DATA: "Data bukti sudah kedaluwarsa.",
+  MALFORMED:
+    "Data dari link bentuknya tidak dikenali. Ambil link baru lalu coba lagi.",
+  MALFORMED_DATA:
+    "Isi data dari link tidak lengkap atau rusak. Ambil link baru lalu coba lagi.",
+  UNKNOWN_PROVIDER:
+    "Link ini dari sumber yang belum kami kenali. Pakai link dari situs bank atau QRIS yang disediakan di halaman ini.",
+  IDENTIFIER_MISMATCH:
+    "Data dari link tidak cocok dengan tanda keasliannya. Ambil link baru lalu coba lagi.",
+  BAD_SIGNATURE:
+    "Data dari link gagal diperiksa keasliannya. Ambil link baru lalu coba lagi.",
+  UNTRUSTED_WITNESS:
+    "Pemeriksa keaslian data ini belum terdaftar di server (RECLAIM_ATTESTORS belum cocok). Hubungi tim Lokartha.",
+  WRONG_APPLICANT:
+    "Link ini dibuat untuk akun lain. Ambil link baru setelah masuk dengan akunmu.",
+  STALE: "Link sudah terlalu lama. Ambil link baru lalu coba lagi.",
+  FUTURE_TIMESTAMP:
+    "Jam di data dari link tidak wajar. Ambil link baru lalu coba lagi.",
+  INCOMPLETE:
+    "Data dari link belum lengkap. Pastikan link bank dan link QRIS sama-sama dari situs yang disediakan.",
   WRONG_APPLICATION: "Bukti ini untuk pengajuan lain.",
   OVERRIDE_REASON_REQUIRED:
     "Ada catatan risiko: isi alasan pengecualian (minimal 20 karakter).",
@@ -259,7 +278,9 @@ const MESSAGES: Record<string, string> = {
 
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
-    return MESSAGES[error.code] ?? `Gagal (${error.code}).`;
+    const known = MESSAGES[error.code];
+    // The code stays visible so a report can name it.
+    return known ? `${known} (kode: ${error.code})` : `Gagal (${error.code}).`;
   }
   return error instanceof Error ? error.message : "Terjadi kesalahan.";
 }

@@ -50,6 +50,7 @@ import { reclaimVerifier } from "../services/proof-intake";
 import {
   directSourceProgress,
   recordReclaimSession,
+  takeLinkProof,
 } from "../services/reclaim-sessions";
 import { proveSourceLink } from "../services/source-link";
 
@@ -90,6 +91,8 @@ const ReclaimStart = z.strictObject({
   kind: z.enum(["bank", "qris"]).default("bank"),
 });
 const SourceLink = z.strictObject({
+  /** Which source the one link is for; without it `link` is the bank and `qrisLink` the QRIS. */
+  kind: z.enum(["bank", "qris"]).optional(),
   /** The link to the bank statement. */
   link: z.string().min(1).max(2048),
   /** The link to the QRIS sales; without it the request cannot be scored. */
@@ -278,11 +281,28 @@ export const directLoanRoutes = ({
             loanId: id,
             userId: c.var.user.id,
           });
-          const { link, qrisLink, dataConsent } = await parseBody(
+          const { kind, link, qrisLink, dataConsent } = await parseBody(
             c,
             SourceLink,
           );
           if (!dataConsent) throw new ApiError(409, "CONSENT_REQUIRED");
+          if (kind !== undefined) {
+            const proven = await proveSourceLink(
+              { config, zkFetch },
+              { kind, link, binding },
+            );
+            await recordDataConsent(c.var.db, {
+              loanId: id,
+              userId: c.var.user.id,
+              sources: [kind],
+            });
+            return c.json(
+              await takeLinkProof(
+                { db: c.var.db, config, nowMs: clock.nowMs() },
+                { loanId: id, kind, proof: proven },
+              ),
+            );
+          }
           const proof = await proveSourceLink(
             { config, zkFetch },
             { kind: "bank", link, binding },

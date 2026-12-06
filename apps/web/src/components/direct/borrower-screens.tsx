@@ -559,6 +559,7 @@ export function BankPicker({
   onConnect,
   onBack,
   sites,
+  progress,
   portal,
 }: {
   product: DirectLoan["product"];
@@ -566,56 +567,55 @@ export function BankPicker({
   connect: boolean;
   busy: string | null;
   onSimulate: (bank: string) => void;
-  onConnect: (links: DataLinks) => void;
+  onConnect: (input: { kind: keyof SumberData; link: string }) => void;
   onBack: () => void;
   /** Where the borrower copies the data links from; shown when `connect`. */
   sites?: { bank: string; qris: string } | null;
-  /** The verification portal, which proves each source on its own page; replaces pasted links. */
+  /** Which of the two sources have arrived. */
+  progress?: SumberData;
+  /** The verification portal: the main way without links, a small option beside them. */
   portal?: {
-    progress: SumberData;
     onOpen: (kind: keyof SumberData) => void;
     onCheck: () => void;
   };
 }) {
   const [agreed, setAgreed] = useState(false);
-  const [links, setLinks] = useState<DataLinks>({ link: "", qrisLink: "" });
+  const [link, setLink] = useState("");
+  const [kind, setKind] = useState<keyof SumberData>("bank");
   const locked = busy !== null || !agreed;
-  const filled = links.link.trim() !== "" && links.qrisLink.trim() !== "";
   const next: keyof SumberData =
-    portal?.progress.bank === "received" ? "qris" : "bank";
+    progress?.bank === "received" ? "qris" : "bank";
   return (
     <Bingkai
-      judul="Pilih rekening bank"
-      sub="Rekening tempat uang usahamu masuk."
+      judul="Hubungkan data usahamu"
+      sub="Rekening bank dan penjualan QRIS, satu per satu."
       langkah={2}
-      {...(portal
+      {...(connect
         ? {
             aksi: (
               <button
                 type="button"
                 className="button primary btn btn-lebar"
-                disabled={locked}
-                onClick={() => portal.onOpen(next)}
+                disabled={locked || link.trim() === ""}
+                onClick={() => {
+                  onConnect({ kind, link: link.trim() });
+                  setLink("");
+                }}
               >
-                {busy === "connect" ? "Membuka…" : TOMBOL_SUMBER[next]}
+                {busy === "connect" ? "Membaca data…" : "Kirim link"}
               </button>
             ),
           }
-        : connect
+        : portal
           ? {
               aksi: (
                 <button
                   type="button"
                   className="button primary btn btn-lebar"
-                  disabled={locked || !filled}
-                  onClick={() =>
-                    onConnect({
-                      link: links.link.trim(),
-                      qrisLink: links.qrisLink.trim(),
-                    })
-                  }
+                  disabled={locked}
+                  onClick={() => portal.onOpen(next)}
                 >
-                  {busy === "connect" ? "Membaca data…" : "Kirim data"}
+                  {busy === "connect" ? "Membuka…" : TOMBOL_SUMBER[next]}
                 </button>
               ),
             }
@@ -632,14 +632,36 @@ export function BankPicker({
         {product === "invoice" ? ", faktur," : ""} dan riwayat pinjaman saya,
         hanya untuk menilai pengajuan ini.
       </label>
-      {portal ? (
+      {connect ? (
+        <>
+          <TempelLink
+            sites={sites ?? null}
+            kind={kind}
+            onKind={setKind}
+            progress={progress ?? null}
+            link={link}
+            disabled={busy !== null}
+            onLink={setLink}
+          />
+          {portal ? (
+            <button
+              type="button"
+              className="link k redup"
+              disabled={locked}
+              onClick={() => portal.onOpen(kind)}
+            >
+              Atau sambungkan lewat halaman {kind === "bank" ? "bank" : "QRIS"}
+            </button>
+          ) : null}
+        </>
+      ) : portal ? (
         <div className="kartu p">
           <h2>Dua data yang dibaca</h2>
           <ul>
-            {(["bank", "qris"] as const).map((kind) => (
-              <li key={kind}>
-                <b>{NAMA_SUMBER[kind]}</b>:{" "}
-                {STATUS_SUMBER[portal.progress[kind]]}
+            {(["bank", "qris"] as const).map((sumber) => (
+              <li key={sumber}>
+                <b>{NAMA_SUMBER[sumber]}</b>:{" "}
+                {STATUS_SUMBER[progress?.[sumber] ?? "none"]}
               </li>
             ))}
           </ul>
@@ -656,15 +678,8 @@ export function BankPicker({
             Periksa lagi
           </button>
         </div>
-      ) : connect ? (
-        <TempelLink
-          sites={sites ?? null}
-          links={links}
-          disabled={busy !== null}
-          onChange={setLinks}
-        />
       ) : null}
-      {(connect || portal) && !demo ? null : (
+      {connect || portal ? null : (
         <>
           <div className="bag">
             <h2>Pilih sumber data</h2>
@@ -704,7 +719,7 @@ export function BankPicker({
           </ul>
         </>
       )}
-      {demo ? (
+      {demo && !connect && !portal ? (
         <p className="k redup">
           Pilihan bertanda simulasi membuka bank tiruan: kamu masuk di situs
           bank itu, mengatur datanya, lalu mengizinkan Lokartha membacanya.
@@ -751,68 +766,78 @@ export interface DataLinks {
 }
 
 /**
- * The borrower opens their bank and QRIS sites, copies the link each one
- * offers for sharing, and pastes it here.
+ * The borrower picks bank or QRIS, opens that site, copies the link it offers
+ * for sharing, and pastes it here. Each source is sent on its own.
  */
 function TempelLink({
   sites,
-  links,
+  kind,
+  onKind,
+  progress,
+  link,
   disabled,
-  onChange,
+  onLink,
 }: {
   sites: { bank: string; qris: string } | null;
-  links: DataLinks;
+  kind: keyof SumberData;
+  onKind: (kind: keyof SumberData) => void;
+  progress: SumberData | null;
+  link: string;
   disabled: boolean;
-  onChange: (links: DataLinks) => void;
+  onLink: (link: string) => void;
 }) {
-  const rows = [
-    {
-      key: "link",
-      label: "Link data rekening",
-      site: sites?.bank,
-      open: "Buka situs bank",
-    },
-    {
-      key: "qrisLink",
-      label: "Link data penjualan QRIS",
-      site: sites?.qris,
-      open: "Buka situs QRIS",
-    },
-  ] as const;
+  const site = sites?.[kind];
   return (
     <div className="kartu p">
       <h2>Tempel link datamu</h2>
       <p className="k redup">
-        Masuk ke situs bank dan QRIS-mu, salin “Link untuk dibagikan”, lalu
-        tempel di bawah. Link berlaku 15 menit.
+        Pilih data yang mau dikirim, masuk ke situsnya, salin “Link untuk
+        dibagikan”, lalu tempel di bawah. Link berlaku 15 menit.
       </p>
-      {rows.map((row) => (
-        <div key={row.key}>
-          <label className="lbl" htmlFor={`tempel-${row.key}`}>
-            {row.label}
+      <div role="radiogroup" aria-label="Data yang dikirim">
+        {(["bank", "qris"] as const).map((sumber) => (
+          <label key={sumber} className="cek">
+            <input
+              type="radio"
+              name="sumber-data"
+              checked={kind === sumber}
+              disabled={disabled}
+              onChange={() => onKind(sumber)}
+            />
+            <b>{NAMA_SUMBER[sumber]}</b>
+            {progress ? (
+              <span
+                className={
+                  progress[sumber] === "received" ? "chip c-r" : "chip"
+                }
+              >
+                {STATUS_SUMBER[progress[sumber]]}
+              </span>
+            ) : null}
           </label>
-          <input
-            id={`tempel-${row.key}`}
-            className="inp"
-            type="url"
-            inputMode="url"
-            autoComplete="off"
-            placeholder="https://…"
-            value={links[row.key]}
-            disabled={disabled}
-            onChange={(event) =>
-              onChange({ ...links, [row.key]: event.target.value })
-            }
-          />
-          {row.site ? (
-            <p className="bantu">
-              <a href={row.site} target="_blank" rel="noopener noreferrer">
-                {row.open}
-              </a>
-            </p>
-          ) : null}
-        </div>
-      ))}
+        ))}
+      </div>
+      <label className="lbl" htmlFor="tempel-link">
+        Link data {kind === "bank" ? "rekening" : "penjualan QRIS"}
+      </label>
+      <input
+        id="tempel-link"
+        className="inp"
+        type="url"
+        inputMode="url"
+        autoComplete="off"
+        placeholder="https://…"
+        value={link}
+        disabled={disabled}
+        onChange={(event) => onLink(event.target.value)}
+      />
+      {site ? (
+        <p className="bantu">
+          <a href={site} target="_blank" rel="noopener noreferrer">
+            {kind === "bank" ? "Buka situs bank" : "Buka situs QRIS"}
+          </a>
+        </p>
+      ) : null}
     </div>
   );
 }
