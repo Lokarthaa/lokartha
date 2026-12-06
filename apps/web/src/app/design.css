@@ -2178,3 +2178,13 @@ html.tema-pindah *::after {
     stroke-dashoffset: 0;
   }
 }
+
+/* ------------------------------------------------------------ borrower Bayar tab */
+.bayar-saldo {
+  display: grid;
+  gap: 4px;
+}
+.bayar-angka {
+  font-size: 30px;
+  font-weight: 700;
+}
