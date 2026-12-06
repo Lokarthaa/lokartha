@@ -233,6 +233,22 @@ const MESSAGES: Record<string, string> = {
   NO_MATCHING_ONCHAIN_EVENT: "Transaksi belum ditemukan di chain.",
   WALLET_BOUND: "Akun ini sudah terhubung ke wallet lain.",
   APPROVAL_SIGNER_MISMATCH: "Tanda tangan tidak cocok dengan wallet.",
+  CHAIN_UNAVAILABLE: "Chain tidak bisa dihubungi. Coba lagi nanti.",
+  CHAIN_APPLICATION_MISSING: "Pengajuan ini belum ada di pool.",
+  CHAIN_APR_MISMATCH:
+    "Bunga pool koperasi ini beda dari aplikasi, jadi tidak disalin.",
+  CHAIN_ATTESTATION_MISSING: "Bukti penghasilan belum sah di chain.",
+  CHAIN_BUSY: "Ada langkah chain yang sedang berjalan.",
+  CHAIN_NOTHING_TO_RETRY: "Tidak ada langkah yang ditolak.",
+  CHAIN_NOTHING_TO_SIGN: "Tidak ada yang perlu ditandatangani.",
+  CHAIN_NOT_LATE:
+    "Di chain pinjaman ini belum terlambat (atau sudah lewat 90 hari).",
+  CHAIN_POOL_CASH: "Kas pool kurang untuk pinjaman ini.",
+  CHAIN_POOL_CONCENTRATION: "Pinjaman melebihi 20% nilai pool.",
+  CHAIN_RESTRUCTURE_LIMIT: "Jadwal ulang di chain sudah dua kali.",
+  CHAIN_SIGNATURE_EXPIRED: "Permintaan tanda tangan kedaluwarsa. Siapkan lagi.",
+  CHAIN_SIGNER_NOT_ON_POOL: "Wallet ini bukan penanda tangan pool koperasi.",
+  CHAIN_STATE_MISMATCH: "Status pinjaman di chain tidak cocok.",
   RATE_LIMITED: "Terlalu banyak permintaan. Tunggu sebentar.",
   DEMO_NOT_CONFIGURED:
     "Layanan bukti tiruan belum dikonfigurasi (DEMO_SOURCES_URL).",

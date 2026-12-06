@@ -10,6 +10,7 @@ import { ESCALATION_LABEL } from "@/lib/labels";
 import { formatRupiah } from "@/lib/loan";
 import { useApi } from "@/lib/use-api";
 import { LoanDetail } from "./loan-detail";
+import { PoolChainPanel } from "./pool-chain-panel";
 
 /**
  * The koperasi side of one financing: the decision on grade B and C
@@ -89,6 +90,7 @@ export function FinancingActions({
       ) : (
         <LoanDetail loan={loan} />
       )}
+      {loan && role ? <PoolChainPanel loanId={loan.id} /> : null}
 
       {error ? (
         <p className="notice error" role="alert">
