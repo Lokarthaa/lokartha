@@ -38,14 +38,17 @@ export function IncomeScreen({
   invoice,
   persona,
   reclaim,
+  sites,
   busy,
   run,
 }: {
   application: ApplicationView;
   invoice: FinancingView["invoice"];
   persona: PersonaId;
-  /** Which sources connect to the real account; the others use demo data. */
+  /** Which sources connect on the verification portal. */
   reclaim: LendingParams["integrations"]["reclaim"];
+  /** Where data links come from; used for bank and QRIS when the portal is not set up. */
+  sites: LendingParams["sourceSites"];
   busy: string | null;
   run: Run;
 }) {
@@ -54,8 +57,36 @@ export function IncomeScreen({
   const [sent, setSent] = useState<Record<string, boolean>>({});
   const small = application.segment === "small";
   const needsInvoice = small && !invoice?.verified;
+  const pastes = (kind: string): boolean =>
+    sites !== null && (kind === "bank" || kind === "qris") && !reclaim[kind];
   const connects = SOURCES.some((source) => reclaim[source.kind]);
-  const usesDemo = SOURCES.some((source) => !reclaim[source.kind]);
+  const pasting = SOURCES.some((source) => pastes(source.kind));
+  const usesDemo = SOURCES.some(
+    (source) => !reclaim[source.kind] && !pastes(source.kind),
+  );
+
+  /** Opens the verification portal for one source. */
+  const open = (kind: string) => {
+    // Opened on the press itself, or the browser blocks it.
+    const tab = window.open("", "_blank");
+    run(`connect:${kind}`, async () => {
+      try {
+        const session = await call<{ requestUrl: string }>(
+          `/applications/${application.id}/reclaim`,
+          { body: { kind } },
+        );
+        if (tab) {
+          tab.opener = null;
+          tab.location.href = session.requestUrl;
+        } else {
+          window.location.assign(session.requestUrl);
+        }
+      } catch (cause) {
+        tab?.close();
+        throw cause;
+      }
+    });
+  };
 
   const [links, setLinks] = useState<Record<string, string>>({});
   /** Proves a pasted data link; the server fetches and checks it. */
@@ -123,6 +154,15 @@ export function IncomeScreen({
               </span>
             </span>
             {reclaim[source.kind] ? (
+              <button
+                type="button"
+                className="button small"
+                disabled={busy !== null}
+                onClick={() => open(source.kind)}
+              >
+                Hubungkan
+              </button>
+            ) : pastes(source.kind) ? (
               <span className="paste-link">
                 <input
                   type="url"
@@ -166,6 +206,22 @@ export function IncomeScreen({
       </ul>
 
       {connects ? (
+        <div className="followup">
+          <p className="muted">
+            Halaman verifikasi terbuka di tab baru. Kalau sudah selesai, kembali
+            ke sini.
+          </p>
+          <button
+            type="button"
+            className="button small"
+            disabled={busy !== null}
+            onClick={() => run("refresh", async () => {})}
+          >
+            {busy === "refresh" ? "Memeriksa…" : "Periksa lagi"}
+          </button>
+        </div>
+      ) : null}
+      {pasting ? (
         <p className="muted small">
           Masuk ke situs bank atau QRIS-mu, salin “Link untuk dibagikan”, lalu
           tempel di sini. Link berlaku 15 menit.

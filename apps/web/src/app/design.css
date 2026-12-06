@@ -1795,3 +1795,403 @@ html.tema-pindah *::after {
     stroke 0.5s ease,
     box-shadow 0.5s ease !important;
 }
+
+/* ------------------------------------------------------------ tempel link data */
+.tl {
+  display: grid;
+  gap: 12px;
+}
+.tl-kartu {
+  padding: 16px;
+}
+.tl-kepala {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.tl-kepala .t {
+  flex: 1;
+  min-width: 0;
+}
+.tl-kepala .t b {
+  display: block;
+  font-size: 15px;
+}
+.tl-kepala .t span {
+  display: block;
+  font-size: 12.5px;
+  color: var(--redup);
+}
+.tl-selesai {
+  box-shadow: inset 0 0 0 1.5px var(--rumput);
+}
+.tl-langkah {
+  list-style: none;
+  counter-reset: tl;
+  display: grid;
+  gap: 8px;
+  margin: 14px 0;
+  padding: 0;
+  font-size: 13.5px;
+}
+.tl-langkah li {
+  counter-increment: tl;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.tl-langkah li::before {
+  content: counter(tl);
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font: 800 12px var(--f);
+  background: var(--langit-muda);
+  color: var(--langit-teks);
+}
+.tl-langkah a {
+  font-weight: 700;
+  color: var(--langit-teks);
+}
+.tl-isian {
+  display: flex;
+  gap: 8px;
+}
+.tl-isian .inp {
+  flex: 1;
+  min-width: 0;
+}
+.tl-aksi {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 52px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--krem);
+  color: var(--tinta);
+  font: 700 14px var(--f);
+  cursor: pointer;
+}
+.tl-aksi:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.tl-salah {
+  color: var(--telat-teks);
+}
+
+/* ------------------------------------------------------------ how a link travels */
+.zk-peta {
+  list-style: none;
+  display: flex;
+  align-items: flex-start;
+  margin: 0 0 18px;
+  padding: 0;
+}
+.zk-simpul {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.zk-simpul:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 21px;
+  left: calc(50% + 26px);
+  right: calc(-50% + 26px);
+  height: 3px;
+  border-radius: 2px;
+  background: repeating-linear-gradient(
+    90deg,
+    var(--garis) 0 6px,
+    transparent 6px 12px
+  );
+}
+.zk-simpul.sudah:not(:last-child)::after {
+  background: var(--rumput);
+}
+.zk-simpul.kini:not(:last-child)::after {
+  background: repeating-linear-gradient(
+    90deg,
+    var(--langit) 0 6px,
+    transparent 6px 12px
+  );
+  background-size: 12px 3px;
+  animation: zk-alir 0.6s linear infinite;
+}
+.zk-bulat {
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  background: var(--krem);
+  color: var(--redup);
+  transition:
+    background 0.3s,
+    color 0.3s,
+    transform 0.3s;
+}
+.zk-simpul.sudah .zk-bulat {
+  background: var(--rumput-muda);
+  color: var(--rumput-tua);
+}
+.zk-simpul.kini .zk-bulat {
+  background: var(--langit-muda);
+  color: var(--langit-teks);
+  transform: scale(1.12);
+  animation: zk-denyut 1.2s ease-in-out infinite;
+}
+.zk-nama {
+  font: 700 11px var(--f);
+  color: var(--redup);
+  text-align: center;
+}
+.zk-simpul.kini .zk-nama {
+  color: var(--tinta);
+}
+.zk-langkah {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.zk-langkah li {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.zk-langkah li.nanti {
+  opacity: 0.45;
+}
+.zk-tanda {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font: 800 12px var(--f);
+  background: var(--krem);
+  color: var(--redup);
+}
+.zk-langkah li.sudah .zk-tanda {
+  background: var(--rumput-muda);
+  color: var(--rumput-tua);
+}
+.zk-langkah li.kini .zk-tanda {
+  background: var(--langit-muda);
+  color: var(--langit-teks);
+}
+.zk-isi b {
+  display: block;
+  font-size: 14.5px;
+}
+.zk-isi span {
+  display: block;
+  font-size: 12.5px;
+  color: var(--redup);
+  margin-top: 2px;
+}
+@keyframes zk-alir {
+  to {
+    background-position: 12px 0;
+  }
+}
+@keyframes zk-denyut {
+  50% {
+    box-shadow: 0 0 0 6px rgba(64, 122, 221, 0.18);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .zk-simpul.kini .zk-bulat,
+  .zk-simpul.kini:not(:last-child)::after {
+    animation: none;
+  }
+}
+
+/* ------------------------------------------------------------ apply form: longer answers */
+.inp.area {
+  height: auto;
+  min-height: 96px;
+  padding: 12px 16px;
+  line-height: 1.45;
+  resize: vertical;
+  font-family: var(--f);
+}
+.kelompok {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.kelompok legend {
+  padding: 0;
+}
+.kelompok .chip-baris.cepat {
+  margin-top: 0;
+}
+.kelompok .chip-baris.cepat .chip {
+  min-height: 40px;
+  font-size: 13.5px;
+}
+
+/* ------------------------------------------------------------ pick one funding source */
+.sumber-dana {
+  display: grid;
+  gap: 8px;
+}
+.sumber-opsi {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--kartu);
+  box-shadow: inset 0 0 0 1.5px var(--garis);
+  cursor: pointer;
+}
+.sumber-opsi.on {
+  box-shadow: inset 0 0 0 2px var(--aksi);
+}
+.sumber-opsi .t {
+  flex: 1;
+  min-width: 0;
+}
+.sumber-opsi .t b {
+  display: block;
+  font-size: 14.5px;
+}
+.sumber-opsi .t span {
+  display: block;
+  font-size: 12.5px;
+  color: var(--redup);
+}
+
+/* ------------------------------------------------------------ funding done */
+.berhasil-latar {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgb(20 24 30 / 0.55);
+  animation: berhasil-masuk 0.25s ease-out;
+}
+.berhasil-kartu {
+  position: relative;
+  width: min(420px, 100%);
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+  text-align: center;
+  padding: 28px 22px 22px;
+  border-radius: 24px;
+  background: var(--kartu, #fff);
+  animation: berhasil-naik 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+.berhasil-centang {
+  width: 84px;
+  height: 84px;
+}
+.berhasil-centang .lingkar {
+  fill: none;
+  stroke: var(--aksi, #1a7f4b);
+  stroke-width: 3;
+  stroke-dasharray: 151;
+  stroke-dashoffset: 151;
+  animation: berhasil-gambar 0.6s ease-out forwards;
+}
+.berhasil-centang .tanda {
+  fill: none;
+  stroke: var(--aksi, #1a7f4b);
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 40;
+  stroke-dashoffset: 40;
+  animation: berhasil-gambar 0.4s 0.5s ease-out forwards;
+}
+.berhasil-angka {
+  font-size: 28px;
+  font-weight: 700;
+}
+.berhasil-percik i {
+  position: absolute;
+  top: 70px;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--aksi, #1a7f4b);
+  opacity: 0;
+  animation: berhasil-percik 0.9s 0.6s ease-out forwards;
+  transform: rotate(calc(var(--i) * 36deg)) translateY(0);
+}
+@keyframes berhasil-gambar {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes berhasil-masuk {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes berhasil-naik {
+  from {
+    opacity: 0;
+    transform: translateY(24px) scale(0.96);
+  }
+}
+@keyframes berhasil-percik {
+  0% {
+    opacity: 1;
+    transform: rotate(calc(var(--i) * 36deg)) translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: rotate(calc(var(--i) * 36deg)) translateY(-70px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .berhasil-latar,
+  .berhasil-kartu,
+  .berhasil-percik i {
+    animation: none;
+  }
+  .berhasil-centang .lingkar,
+  .berhasil-centang .tanda {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+}
+
+/* ------------------------------------------------------------ borrower Bayar tab */
+.bayar-saldo {
+  display: grid;
+  gap: 4px;
+}
+.bayar-angka {
+  font-size: 30px;
+  font-weight: 700;
+}
+
+.lain-jalan {
+  display: grid;
+  gap: 2px;
+  text-decoration: none;
+  color: inherit;
+}

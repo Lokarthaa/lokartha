@@ -1,0 +1,1 @@
+ALTER TABLE "reclaim_sessions" ADD COLUMN "proof_enc" text;

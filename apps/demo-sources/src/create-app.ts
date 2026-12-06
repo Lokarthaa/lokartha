@@ -1,5 +1,10 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { generatePersona, PERSONA_IDS, type PersonaId } from "@lokartha/shared";
+import {
+  generatePersona,
+  PERSONA_IDS,
+  type PersonaId,
+  sixMonthHistory,
+} from "@lokartha/shared";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getCookie, setCookie } from "hono/cookie";
@@ -118,6 +123,10 @@ export function createApp(
     const today = new Date(now()).toISOString().slice(0, 10);
     return rollPersona(data, today);
   };
+
+  /** What the sources serve: six months of history when configured, as a lender needs. */
+  const shown = (data: ReturnType<typeof generatePersona>) =>
+    config.sixMonths ? sixMonthHistory(data) : data;
 
   const app = new Hono({ strict: false });
   app.use(async (c, next) => {
@@ -329,7 +338,7 @@ export function createApp(
             bankStatementPage(
               service,
               variant,
-              personaData(variant, seed).statement,
+              shown(personaData(variant, seed)).statement,
               { seed, anyLogin: config.anyLogin === true, shareUrl },
             ),
           )
@@ -352,7 +361,7 @@ export function createApp(
         const seed = seedOf(c.req.query("seed")) ?? config.personaSeed;
         const result = payloadFor(
           service.kind,
-          personaData(variant, seed),
+          shown(personaData(variant, seed)),
           c.req.query("month"),
         );
         if (!result.ok) {

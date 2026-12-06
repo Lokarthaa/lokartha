@@ -47,7 +47,11 @@ import {
   walletClaimable,
 } from "../services/direct-loans";
 import { reclaimVerifier } from "../services/proof-intake";
-import { recordReclaimSession } from "../services/reclaim-sessions";
+import {
+  directSourceProgress,
+  recordReclaimSession,
+  takeLinkProof,
+} from "../services/reclaim-sessions";
 import { proveSourceLink } from "../services/source-link";
 
 const { minPrincipal, maxPrincipal, minTenorDays, maxTenorDays } =
@@ -55,7 +59,8 @@ const { minPrincipal, maxPrincipal, minTenorDays, maxTenorDays } =
 
 const Business = {
   businessName: z.string().trim().min(1).max(120),
-  purpose: z.string().trim().min(1).max(300),
+  // One labelled line per answer of the business story (see the web form).
+  purpose: z.string().trim().min(1).max(1200),
 };
 
 const NewLoan = z.union([
@@ -81,13 +86,21 @@ const Proof = z.strictObject({
   /** The borrower agreed to have this data read (UU PDP). */
   dataConsent: z.boolean().optional(),
 });
-const DataConsent = z.strictObject({ dataConsent: z.boolean().optional() });
+const ReclaimStart = z.strictObject({
+  dataConsent: z.boolean().optional(),
+  /** Which source to prove; a request needs both. */
+  kind: z.enum(["bank", "qris"]).default("bank"),
+});
 const SourceLink = z.strictObject({
+  /** Which source the one link is for; without it `link` is the bank and `qrisLink` the QRIS. */
+  kind: z.enum(["bank", "qris"]).optional(),
   /** The link to the bank statement. */
   link: z.string().min(1).max(2048),
   /** The link to the QRIS sales; without it the request cannot be scored. */
   qrisLink: z.string().min(1).max(2048).optional(),
   dataConsent: z.boolean().optional(),
+  /** With `kind: "bank"`: score from the bank alone instead of waiting for QRIS. */
+  withoutQris: z.boolean().optional(),
 });
 const Acceptance = z.strictObject({ accept: z.literal(true) });
 const Repayment = z.strictObject({
@@ -271,22 +284,39 @@ export const directLoanRoutes = ({
             loanId: id,
             userId: c.var.user.id,
           });
-          const { link, qrisLink, dataConsent } = await parseBody(
-            c,
-            SourceLink,
-          );
+          const { kind, link, qrisLink, dataConsent, withoutQris } =
+            await parseBody(c, SourceLink);
           if (!dataConsent) throw new ApiError(409, "CONSENT_REQUIRED");
-          const proof = await proveSourceLink(
-            { config, zkFetch },
-            { kind: "bank", link, binding },
-          );
-          const qrisProof =
+          if (kind !== undefined) {
+            const proven = await proveSourceLink(
+              { config, zkFetch },
+              { kind, link, binding },
+            );
+            await recordDataConsent(c.var.db, {
+              loanId: id,
+              userId: c.var.user.id,
+              sources: [kind],
+            });
+            return c.json(
+              await takeLinkProof(
+                { db: c.var.db, config, nowMs: clock.nowMs() },
+                { loanId: id, kind, proof: proven, withoutQris },
+              ),
+            );
+          }
+          // Both attestor fetches run at once: the wait is the slower one, not the sum.
+          const [proof, qrisProof] = await Promise.all([
+            proveSourceLink(
+              { config, zkFetch },
+              { kind: "bank", link, binding },
+            ),
             qrisLink === undefined
-              ? undefined
-              : await proveSourceLink(
+              ? Promise.resolve(undefined)
+              : proveSourceLink(
                   { config, zkFetch },
                   { kind: "qris", link: qrisLink, binding },
-                );
+                ),
+          ]);
           await recordDataConsent(c.var.db, {
             loanId: id,
             userId: c.var.user.id,
@@ -305,12 +335,23 @@ export const directLoanRoutes = ({
                 ),
                 trustedWitnesses: { bank: attestors, qris: attestors },
               },
-              { loanId: id, proof, qrisProof },
+              {
+                loanId: id,
+                proof,
+                qrisProof,
+                sampleAccount: config.demoIncome,
+              },
             ),
           );
         },
       )
-      /** Starts a zkTLS check of the borrower's bank account; the proof arrives at the webhook. */
+      /** Which of the two sources of a request have arrived through Reclaim. */
+      .get("/direct-loans/:id/reclaim", async (c) => {
+        const id = loanId(c.req.param("id"));
+        await directBinding(c.var.db, { loanId: id, userId: c.var.user.id });
+        return c.json(await directSourceProgress(c.var.db, id));
+      })
+      /** Starts a zkTLS check of one source of the borrower's income; the proof arrives at the webhook. */
       .post("/direct-loans/:id/reclaim", limitBody(), limiter, async (c) => {
         const id = loanId(c.req.param("id"));
         const binding = await directBinding(c.var.db, {
@@ -318,25 +359,26 @@ export const directLoanRoutes = ({
           userId: c.var.user.id,
         });
         const { reclaim } = config.integrations;
-        if (!reclaim?.providers.bank) {
+        const { dataConsent, kind } = await parseBody(c, ReclaimStart);
+        // Both providers, or the request could never be scored.
+        if (!reclaim?.providers.bank || !reclaim.providers.qris) {
           throw new ApiError(409, "PROOF_PROVIDER_DISABLED");
         }
-        const { dataConsent } = await parseBody(c, DataConsent);
         if (!dataConsent) throw new ApiError(409, "CONSENT_REQUIRED");
         await recordDataConsent(c.var.db, {
           loanId: id,
           userId: c.var.user.id,
-          sources: ["bank"],
+          sources: [kind],
         });
         const session = await gateway.start(reclaim, {
-          kind: "bank",
+          kind,
           ...binding,
         });
         await recordReclaimSession(c.var.db, {
           id: session.sessionId,
           purpose: "direct",
           targetId: id,
-          kind: "bank",
+          kind,
         });
         return c.json(session, 201);
       })

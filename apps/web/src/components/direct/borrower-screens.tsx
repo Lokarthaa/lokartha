@@ -24,6 +24,7 @@ import {
 } from "@/components/d/map-3d";
 import { useToast } from "@/components/d/toast";
 import { nextInstallment } from "@/lib/borrower";
+import { buatCerita, JENIS_USAHA, LAMA_USAHA } from "@/lib/cerita-usaha";
 import {
   AMOUNT,
   type DirectLoan,
@@ -559,25 +560,39 @@ export function BankPicker({
   onConnect,
   onBack,
   sites,
+  progress,
+  portal,
 }: {
   product: DirectLoan["product"];
   demo: boolean;
   connect: boolean;
   busy: string | null;
   onSimulate: (bank: string) => void;
-  onConnect: (links: DataLinks) => void;
+  onConnect: (links: { bank: string; qris: string }) => void;
   onBack: () => void;
   /** Where the borrower copies the data links from; shown when `connect`. */
   sites?: { bank: string; qris: string } | null;
+  /** Which of the two sources have arrived. */
+  progress?: SumberData;
+  /** The verification portal: the main way without links, a small option beside them. */
+  portal?: {
+    onOpen: (kind: keyof SumberData) => void;
+    onCheck: () => void;
+  };
 }) {
   const [agreed, setAgreed] = useState(false);
-  const [links, setLinks] = useState<DataLinks>({ link: "", qrisLink: "" });
+  const [links, setLinks] = useState({ bank: "", qris: "" });
+  const [sending, setSending] = useState<(keyof SumberData)[]>(["bank"]);
   const locked = busy !== null || !agreed;
-  const filled = links.link.trim() !== "" && links.qrisLink.trim() !== "";
+  const ready = (sumber: keyof SumberData) =>
+    links[sumber].trim() !== "" && progress?.[sumber] !== "received";
+  const next: keyof SumberData =
+    progress?.bank === "received" ? "qris" : "bank";
+  if (connect && busy === "connect") return <MembacaLink kinds={sending} />;
   return (
     <Bingkai
-      judul="Pilih rekening bank"
-      sub="Rekening tempat uang usahamu masuk."
+      judul="Hubungkan data usahamu"
+      sub="Rekening bank dan penjualan QRIS, satu per satu."
       langkah={2}
       {...(connect
         ? {
@@ -585,19 +600,43 @@ export function BankPicker({
               <button
                 type="button"
                 className="button primary btn btn-lebar"
-                disabled={locked || !filled}
-                onClick={() =>
+                disabled={locked || !(ready("bank") || ready("qris"))}
+                onClick={() => {
+                  const kirim = (["bank", "qris"] as const).filter(ready);
+                  setSending(kirim);
                   onConnect({
-                    link: links.link.trim(),
-                    qrisLink: links.qrisLink.trim(),
-                  })
-                }
+                    bank: ready("bank") ? links.bank.trim() : "",
+                    qris: ready("qris") ? links.qris.trim() : "",
+                  });
+                  setLinks({ bank: "", qris: "" });
+                }}
               >
-                {busy === "connect" ? "Membaca data…" : "Kirim data"}
+                {busy === "connect"
+                  ? "Membaca data…"
+                  : ready("bank") && ready("qris")
+                    ? "Baca kedua data"
+                    : ready("bank")
+                      ? progress?.qris === "received"
+                        ? "Kirim link"
+                        : "Hitung dengan rekening saja"
+                      : "Kirim link QRIS"}
               </button>
             ),
           }
-        : {})}
+        : portal
+          ? {
+              aksi: (
+                <button
+                  type="button"
+                  className="button primary btn btn-lebar"
+                  disabled={locked}
+                  onClick={() => portal.onOpen(next)}
+                >
+                  {busy === "connect" ? "Membuka…" : TOMBOL_SUMBER[next]}
+                </button>
+              ),
+            }
+          : {})}
     >
       <YangDibaca invoice={product === "invoice"} />
       <label className="cek">
@@ -611,14 +650,53 @@ export function BankPicker({
         hanya untuk menilai pengajuan ini.
       </label>
       {connect ? (
-        <TempelLink
-          sites={sites ?? null}
-          links={links}
-          disabled={busy !== null}
-          onChange={setLinks}
-        />
+        <>
+          <TempelLink
+            sites={sites ?? null}
+            progress={progress ?? null}
+            links={links}
+            disabled={busy !== null}
+            onLink={(sumber, nilai) =>
+              setLinks((lama) => ({ ...lama, [sumber]: nilai }))
+            }
+          />
+          {portal ? (
+            <button
+              type="button"
+              className="link k redup"
+              disabled={locked}
+              onClick={() => portal.onOpen(next)}
+            >
+              Atau sambungkan lewat halaman {next === "bank" ? "bank" : "QRIS"}
+            </button>
+          ) : null}
+        </>
+      ) : portal ? (
+        <div className="kartu p">
+          <h2>Dua data yang dibaca</h2>
+          <ul>
+            {(["bank", "qris"] as const).map((sumber) => (
+              <li key={sumber}>
+                <b>{NAMA_SUMBER[sumber]}</b>:{" "}
+                {STATUS_SUMBER[progress?.[sumber] ?? "none"]}
+              </li>
+            ))}
+          </ul>
+          <p className="k redup">
+            Halaman bank terbuka di tab baru. Kata sandimu tidak pernah sampai
+            ke kami. Setelah selesai, kembali ke sini.
+          </p>
+          <button
+            type="button"
+            className="link"
+            disabled={busy !== null}
+            onClick={portal.onCheck}
+          >
+            Periksa lagi
+          </button>
+        </div>
       ) : null}
-      {connect && !demo ? null : (
+      {connect || portal ? null : (
         <>
           <div className="bag">
             <h2>Pilih sumber data</h2>
@@ -658,7 +736,7 @@ export function BankPicker({
           </ul>
         </>
       )}
-      {demo ? (
+      {demo && !connect && !portal ? (
         <p className="k redup">
           Pilihan bertanda simulasi membuka bank tiruan: kamu masuk di situs
           bank itu, mengatur datanya, lalu mengizinkan Lokartha membacanya.
@@ -680,76 +758,280 @@ export function BankPicker({
   );
 }
 
+/** Where each source proven on the portal stands. */
+export type SumberData = Record<
+  "bank" | "qris",
+  "none" | "waiting" | "received" | "failed"
+>;
+
+const NAMA_SUMBER = { bank: "Rekening bank", qris: "Penjualan QRIS" } as const;
+const TOMBOL_SUMBER = {
+  bank: "Hubungkan rekening bank",
+  qris: "Hubungkan data QRIS",
+} as const;
+const STATUS_SUMBER = {
+  none: "belum dihubungkan",
+  waiting: "menunggu hasil",
+  received: "sudah diterima",
+  failed: "belum berhasil, coba lagi",
+} as const;
+
 /** The two links a borrower pastes: the bank statement and the QRIS sales. */
 export interface DataLinks {
   link: string;
   qrisLink: string;
 }
 
+/** A pasted value that looks like a web link. */
+const tampakLink = (nilai: string): boolean =>
+  /^https:\/\/\S+$/i.test(nilai.trim());
+
 /**
- * The borrower opens their bank and QRIS sites, copies the link each one
- * offers for sharing, and pastes it here.
+ * One card per data source: three short steps (open, copy, paste) and the
+ * field to paste into. Both can be filled; they are read at the same time.
  */
 function TempelLink({
   sites,
+  progress,
   links,
   disabled,
-  onChange,
+  onLink,
 }: {
   sites: { bank: string; qris: string } | null;
-  links: DataLinks;
+  progress: SumberData | null;
+  links: Record<keyof SumberData, string>;
   disabled: boolean;
-  onChange: (links: DataLinks) => void;
+  onLink: (kind: keyof SumberData, link: string) => void;
 }) {
-  const rows = [
+  const tempel = async (sumber: keyof SumberData) => {
+    try {
+      onLink(sumber, (await navigator.clipboard.readText()).trim());
+    } catch {
+      document.getElementById(`tempel-${sumber}`)?.focus();
+    }
+  };
+  return (
+    <div className="tl">
+      <p className="k redup">
+        Tempel keduanya sekaligus supaya dibaca bersamaan. Link berlaku 15 menit
+        sejak dibuat.
+      </p>
+      {(["bank", "qris"] as const).map((sumber) => {
+        const site = sites?.[sumber];
+        const masuk = progress?.[sumber] === "received";
+        const nilai = links[sumber];
+        const terisi = nilai.trim() !== "";
+        const wajar = tampakLink(nilai);
+        return (
+          <section
+            key={sumber}
+            className={`kartu tl-kartu${masuk ? " tl-selesai" : ""}`}
+            aria-labelledby={`tl-judul-${sumber}`}
+          >
+            <header className="tl-kepala">
+              <span className={masuk ? "ico r" : "ico l"} aria-hidden="true">
+                <Ikon nama={masuk ? "centang" : sumber} />
+              </span>
+              <span className="t">
+                <b id={`tl-judul-${sumber}`}>{NAMA_SUMBER[sumber]}</b>
+                <span>
+                  {sumber === "bank"
+                    ? "Mutasi rekening usahamu"
+                    : "Penjualan lewat QRIS"}
+                </span>
+              </span>
+              <span
+                className={masuk ? "chip c-r" : wajar ? "chip c-l" : "chip"}
+              >
+                {masuk ? "Sudah masuk" : wajar ? "Siap dikirim" : "Belum diisi"}
+              </span>
+            </header>
+            {masuk ? null : (
+              <>
+                <ol className="tl-langkah">
+                  <li>
+                    {site ? (
+                      <a href={site} target="_blank" rel="noopener noreferrer">
+                        Buka situs {sumber === "bank" ? "bank" : "QRIS"}
+                      </a>
+                    ) : (
+                      "Buka situsnya"
+                    )}{" "}
+                    dan masuk
+                  </li>
+                  <li>Salin “Link untuk dibagikan”</li>
+                  <li>Tempel di kolom ini</li>
+                </ol>
+                <div className="tl-isian">
+                  <input
+                    id={`tempel-${sumber}`}
+                    className="inp s"
+                    type="url"
+                    inputMode="url"
+                    autoComplete="off"
+                    spellCheck={false}
+                    aria-label={`Link data ${NAMA_SUMBER[sumber].toLowerCase()}`}
+                    aria-invalid={terisi && !wajar}
+                    placeholder="https://…"
+                    value={nilai}
+                    disabled={disabled}
+                    onChange={(event) => onLink(sumber, event.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="tl-aksi"
+                    disabled={disabled}
+                    onClick={() =>
+                      terisi ? onLink(sumber, "") : tempel(sumber)
+                    }
+                  >
+                    <Ikon nama={terisi ? "tutup" : "salin"} />
+                    {terisi ? "Hapus" : "Tempel"}
+                  </button>
+                </div>
+                {terisi && !wajar ? (
+                  <p className="bantu tl-salah" role="alert">
+                    Ini belum terlihat seperti link. Linknya diawali https://
+                  </p>
+                ) : null}
+              </>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Seconds since it first showed, ticking every second. */
+function useDetik(): number {
+  const [detik, setDetik] = useState(0);
+  useEffect(() => {
+    const mulai = Date.now();
+    const id = window.setInterval(
+      () => setDetik(Math.floor((Date.now() - mulai) / 1000)),
+      1000,
+    );
+    return () => window.clearInterval(id);
+  }, []);
+  return detik;
+}
+
+/** The stops a pasted link goes through, with when each starts (seconds). */
+function alurBaca(kind: keyof SumberData) {
+  return [
     {
-      key: "link",
-      label: "Link data rekening",
-      site: sites?.bank,
-      open: "Buka situs bank",
+      dari: 0,
+      ikon: kind === "bank" ? "bank" : "qris",
+      simpul: "Situs",
+      judul: "Link dibuka lewat sambungan terenkripsi",
+      ket: "Pemeriksa independen membuka link-mu seperti browser, lewat HTTPS. Kata sandimu tidak ikut.",
     },
     {
-      key: "qrisLink",
-      label: "Link data penjualan QRIS",
-      site: sites?.qris,
-      open: "Buka situs QRIS",
+      dari: 2,
+      ikon: "tameng",
+      simpul: "Pemeriksa",
+      judul: "Dibaca di ruang tertutup",
+      ket: "Pembacaan berjalan di perangkat khusus yang tidak bisa diutak-atik, jadi hasilnya tidak bisa dipalsukan.",
+    },
+    {
+      dari: 5,
+      ikon: "centang",
+      simpul: "Bukti",
+      judul: "Ditandatangani sebagai bukti",
+      ket: "Pemeriksa menandatangani bahwa data ini asli dari situsnya dan tidak diubah di jalan.",
+    },
+    {
+      dari: 8,
+      ikon: "dokumen",
+      simpul: "Lokartha",
+      judul: "Bukti kami periksa",
+      ket: "Kami cek tanda tangannya, bahwa bukti ini untuk pengajuanmu, dan masih baru.",
+    },
+    {
+      dari: 11,
+      ikon: "kirim",
+      simpul: "Catatan",
+      judul: "Hanya hasil penilaian yang disimpan",
+      ket: "Data mentahmu dibuang. Saat kamu menerima tawaran, hanya sidik jari hasil penilaian yang dicatat di buku catatan publik yang tidak bisa diubah, tanpa data pribadi.",
     },
   ] as const;
+}
+
+/**
+ * Shown while pasted links are read: how the link travels, step by step. The
+ * server answers once, at the end, so the stops follow the clock; the
+ * seconds are real. Several sources are read at the same time.
+ */
+function MembacaLink({ kinds }: { kinds: (keyof SumberData)[] }) {
+  const detik = useDetik();
+  const alur = alurBaca(kinds[0] ?? "bank");
+  const aktif = alur.reduce((a, t, i) => (detik >= t.dari ? i : a), 0);
+  const nama = kinds
+    .map((sumber) => (sumber === "bank" ? "rekening" : "QRIS"))
+    .join(" dan ");
   return (
-    <div className="kartu p">
-      <h2>Tempel link datamu</h2>
+    <Bingkai
+      judul={`Membaca data ${nama}`}
+      sub={`Sudah ${detik} detik. Biasanya 5 sampai 20 detik.`}
+      langkah={2}
+      aksi={
+        <button type="button" className="button btn btn-lebar" disabled>
+          Sedang membaca data…
+        </button>
+      }
+    >
+      <div className="kartu p zk" aria-live="polite" aria-busy="true">
+        <ol className="zk-peta" aria-hidden="true">
+          {alur.map((item, i) => (
+            <li
+              key={item.simpul}
+              className={
+                i < aktif
+                  ? "zk-simpul sudah"
+                  : i === aktif
+                    ? "zk-simpul kini"
+                    : "zk-simpul"
+              }
+            >
+              <span className="zk-bulat">
+                <Ikon nama={item.ikon} />
+              </span>
+              <span className="zk-nama">{item.simpul}</span>
+            </li>
+          ))}
+        </ol>
+        <ol className="zk-langkah">
+          {alur.map((item, i) => (
+            <li
+              key={item.judul}
+              className={i < aktif ? "sudah" : i === aktif ? "kini" : "nanti"}
+            >
+              <span className="zk-tanda" aria-hidden="true">
+                {i < aktif ? (
+                  <Ikon nama="centang" />
+                ) : i === aktif ? (
+                  <Putar />
+                ) : (
+                  i + 1
+                )}
+              </span>
+              <span className="zk-isi">
+                <b>{item.judul}</b>
+                {i <= aktif ? <span>{item.ket}</span> : null}
+              </span>
+            </li>
+          ))}
+        </ol>
+        {kinds.length > 1 ? (
+          <p className="k redup">Kedua data dibaca bersamaan.</p>
+        ) : null}
+      </div>
       <p className="k redup">
-        Masuk ke situs bank dan QRIS-mu, salin “Link untuk dibagikan”, lalu
-        tempel di bawah. Link berlaku 15 menit.
+        Jangan tutup halaman ini. Halaman berpindah sendiri begitu selesai, dan
+        kalau gagal, alasannya ditampilkan di sini.
       </p>
-      {rows.map((row) => (
-        <div key={row.key}>
-          <label className="lbl" htmlFor={`tempel-${row.key}`}>
-            {row.label}
-          </label>
-          <input
-            id={`tempel-${row.key}`}
-            className="inp"
-            type="url"
-            inputMode="url"
-            autoComplete="off"
-            placeholder="https://…"
-            value={links[row.key]}
-            disabled={disabled}
-            onChange={(event) =>
-              onChange({ ...links, [row.key]: event.target.value })
-            }
-          />
-          {row.site ? (
-            <p className="bantu">
-              <a href={row.site} target="_blank" rel="noopener noreferrer">
-                {row.open}
-              </a>
-            </p>
-          ) : null}
-        </div>
-      ))}
-    </div>
+    </Bingkai>
   );
 }
 
@@ -1010,6 +1292,9 @@ const angka = (n: number): string =>
   n.toLocaleString("id-ID", { maximumFractionDigits: 0 });
 
 /** Step 1 of asking (design Peminjam-Penawaran, "Mau pinjam berapa?"). */
+/** The shortest story of a business that is worth a lender reading. */
+const TENTANG_MIN = 30;
+
 export function ApplyForm({
   busy,
   onSubmit,
@@ -1023,7 +1308,10 @@ export function ApplyForm({
   }) => void;
 }) {
   const [businessName, setBusinessName] = useState("");
-  const [purpose, setPurpose] = useState("Tambah stok dagangan");
+  const [jenis, setJenis] = useState("");
+  const [lama, setLama] = useState("");
+  const [tentang, setTentang] = useState("");
+  const [rencana, setRencana] = useState("");
   const [amount, setAmount] = useState(0);
   const [weeks, setWeeks] = useState(PILIHAN_MINGGU[0] ?? WEEKS.min);
   // What was typed on the landing page, if the visitor came from there.
@@ -1034,6 +1322,24 @@ export function ApplyForm({
     setWeeks(carried.weeks);
   }, []);
   const amountOk = amount >= AMOUNT.min && amount <= AMOUNT.max;
+  const lengkap =
+    amountOk &&
+    businessName.trim() !== "" &&
+    jenis !== "" &&
+    lama !== "" &&
+    tentang.trim().length >= TENTANG_MIN &&
+    rencana.trim() !== "";
+  // What still blocks the button, in the order it appears on the form.
+  const kurang = [
+    amountOk ? null : "jumlah pinjaman",
+    businessName.trim() !== "" ? null : "nama usaha",
+    jenis !== "" ? null : "jenis usaha",
+    lama !== "" ? null : "lama usaha",
+    tentang.trim().length >= TENTANG_MIN
+      ? null
+      : `cerita usaha (${tentang.trim().length} dari ${TENTANG_MIN} huruf)`,
+    rencana.trim() !== "" ? null : "rencana pakai uang",
+  ].filter((item): item is string => item !== null);
   const geser = Math.min(Math.max(amount, AMOUNT.min), AMOUNT.max);
   const quote = heroQuote(amount, weeks, todayIso());
   const pilihanMinggu = PILIHAN_MINGGU.includes(weeks)
@@ -1045,14 +1351,21 @@ export function ApplyForm({
       judul="Mau pinjam berapa?"
       sub={`Mulai ${formatRupiah(AMOUNT.min)}, paling banyak ${formatRupiah(AMOUNT.max)}.`}
       aksi={
-        <button
-          type="submit"
-          form="form-ajukan"
-          className="button primary btn btn-lebar"
-          disabled={busy !== null || businessName.trim() === "" || !amountOk}
-        >
-          {busy === "apply" ? "Mengirim…" : "Ajukan"}
-        </button>
+        <>
+          {kurang.length > 0 ? (
+            <p className="kk redup" role="status">
+              Masih perlu diisi: {kurang.join(", ")}.
+            </p>
+          ) : null}
+          <button
+            type="submit"
+            form="form-ajukan"
+            className="button primary btn btn-lebar"
+            disabled={busy !== null || !lengkap}
+          >
+            {busy === "apply" ? "Mengirim…" : "Ajukan"}
+          </button>
+        </>
       }
     >
       <form
@@ -1060,10 +1373,10 @@ export function ApplyForm({
         className="isi-tumpuk"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!amountOk) return;
+          if (!lengkap) return;
           onSubmit({
             businessName: businessName.trim(),
-            purpose: purpose.trim(),
+            purpose: buatCerita({ jenis, lama, tentang, rencana }),
             amount,
             tenorDays: weeks * 7,
           });
@@ -1185,19 +1498,76 @@ export function ApplyForm({
               placeholder="Warung Bu Sari"
             />
           </div>
+          <fieldset className="kelompok">
+            <legend className="lbl">Jenis usahamu</legend>
+            <div className="chip-baris cepat">
+              {JENIS_USAHA.map((nama) => (
+                <button
+                  key={nama}
+                  type="button"
+                  className={nama === jenis ? "chip on" : "chip"}
+                  aria-pressed={nama === jenis}
+                  onClick={() => setJenis(nama)}
+                >
+                  {nama}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+          <fieldset className="kelompok">
+            <legend className="lbl">Sudah berapa lama usaha berjalan?</legend>
+            <div className="chip-baris cepat">
+              {LAMA_USAHA.map((nama) => (
+                <button
+                  key={nama}
+                  type="button"
+                  className={nama === lama ? "chip on" : "chip"}
+                  aria-pressed={nama === lama}
+                  onClick={() => setLama(nama)}
+                >
+                  {nama}
+                </button>
+              ))}
+            </div>
+          </fieldset>
           <div>
-            <label className="lbl" htmlFor="untuk-apa">
-              Untuk apa?
+            <label className="lbl" htmlFor="tentang-usaha">
+              Ceritakan usahamu
             </label>
-            <input
-              id="untuk-apa"
-              className="inp s"
+            <textarea
+              id="tentang-usaha"
+              className="inp s area"
               required
-              maxLength={300}
-              value={purpose}
-              onChange={(e) => setPurpose(e.target.value)}
+              rows={4}
+              minLength={TENTANG_MIN}
+              maxLength={500}
+              value={tentang}
+              onChange={(e) => setTentang(e.target.value)}
+              placeholder="Apa yang dijual, siapa pelanggannya, dan seperti apa hari-harimu berjualan."
             />
-            <p className="bantu">Dilihat pendana saat memilih.</p>
+            <p className="bantu">
+              {tentang.trim().length < TENTANG_MIN
+                ? `Tulis sedikitnya ${TENTANG_MIN} huruf. Dilihat pendana saat memilih.`
+                : "Dilihat pendana saat memilih."}
+            </p>
+          </div>
+          <div>
+            <label className="lbl" htmlFor="rencana-dana">
+              Uang pinjaman ini mau dipakai untuk apa?
+            </label>
+            <textarea
+              id="rencana-dana"
+              className="inp s area"
+              required
+              rows={3}
+              maxLength={300}
+              value={rencana}
+              onChange={(e) => setRencana(e.target.value)}
+              placeholder="Misalnya: beli stok beras dan minyak untuk dua bulan, supaya bisa melayani pesanan katering."
+            />
+            <p className="bantu">
+              Sebut apa yang dibeli dan hasil yang kamu harapkan.
+            </p>
           </div>
         </div>
       </form>
@@ -2562,12 +2932,15 @@ export function RepayingCard({
   run,
   balance = null,
   onTopUp,
+  kepala,
 }: {
   loan: DirectLoan;
   busy: string | null;
   run: Run;
   balance?: number | null;
   onTopUp?: () => void;
+  /** Another title for the main screen, e.g. on the Bayar tab. */
+  kepala?: { judul: string; sub: string };
 }) {
   const [paying, setPaying] = useState(false);
   const [peta, setPeta] = useState(false);
@@ -2648,11 +3021,12 @@ export function RepayingCard({
   }
   return (
     <Bingkai
-      judul={`Halo, ${loan.businessName}`}
+      judul={kepala?.judul ?? `Halo, ${loan.businessName}`}
       sub={
-        invoice
+        kepala?.sub ??
+        (invoice
           ? `Tagihan ke ${invoice.buyerName}`
-          : `Pinjaman ${formatRupiah(loan.amount)}`
+          : `Pinjaman ${formatRupiah(loan.amount)}`)
       }
     >
       {justPaidOut ? (

@@ -135,8 +135,8 @@ function Pool() {
             </button>
           </div>
           <p className="muted">
-            Kurs tiruan 1 USDC = {formatRupiah(pool.idrPerUsdc)}. Penarikan
-            dibatasi kas pool yang belum tersalurkan.
+            Kurs 1 USDC = {formatRupiah(pool.idrPerUsdc)}, dari CoinGecko.
+            Penarikan dibatasi kas pool yang belum tersalurkan.
           </p>
         </section>
 

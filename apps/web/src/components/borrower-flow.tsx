@@ -254,6 +254,7 @@ function BorrowerJourney() {
           invoice={financing?.invoice ?? null}
           persona={persona}
           reclaim={integrations.reclaim}
+          sites={params.sourceSites}
           busy={busy}
           run={run}
         />

@@ -5,7 +5,7 @@ import {
   DIRECT_RULES,
   type DirectScore,
   externalCheckOf,
-  extractHistory,
+  extractHistoryAsync,
   GRADE_APR_BPS,
   HISTORY_DAYS,
   type IdebReport,
@@ -14,7 +14,6 @@ import {
   lenderDue,
   type ProofVerifier,
   qrisMonths,
-  RuleBasedExtractor,
   SEGMENT_PARAMS,
   scoreDirect,
   scoreInvoice,
@@ -61,6 +60,7 @@ import {
   mirrorOpened,
   mirrorRepaid,
 } from "./direct-chain";
+import { jevExtractorOf } from "./jev";
 import {
   credit,
   debit,
@@ -138,6 +138,16 @@ export interface DirectLoanView {
   myWalletShare: number;
   /** What the caller's wallet already took out of the book (claims and refund). */
   walletTaken: number;
+  /**
+   * The borrower's other funded loans, as counts and sums only, so lenders can
+   * weigh them. Nothing here says who the borrower is.
+   */
+  otherLoans: {
+    running: number;
+    runningAmount: number;
+    defaulted: number;
+    repaid: number;
+  };
   daysLate: number;
   /**
    * The loan's mirror on DirectLoanBook, when it has one (DIRECT_ONCHAIN). It
@@ -310,6 +320,7 @@ function view(
   today: string,
   invoice: InvoiceRow | undefined,
   repayments: Repayment[],
+  others: Array<{ status: string; principal: number }>,
 ): DirectLoanView {
   // A scored request waits for the borrower's yes, and an invoice then for its
   // buyer's, before lenders see it.
@@ -404,6 +415,16 @@ function view(
         .map((row) => row.amount),
     ),
     walletTaken,
+    otherLoans: {
+      running: others.filter((row) => row.status === "active").length,
+      runningAmount: sum(
+        others
+          .filter((row) => row.status === "active")
+          .map((row) => row.principal),
+      ),
+      defaulted: others.filter((row) => row.status === "defaulted").length,
+      repaid: others.filter((row) => row.status === "repaid").length,
+    },
     daysLate,
     chain:
       loan.chainStatus === "none"
@@ -486,6 +507,22 @@ async function views(
       ),
     );
   const repayments = await repaymentsOf(db, ids);
+  // What else each borrower has funded, for lenders to weigh.
+  const borrowerIds = [...new Set(loans.map((loan) => loan.borrowerUserId))];
+  const funded = await db
+    .select({
+      id: directLoans.id,
+      borrowerUserId: directLoans.borrowerUserId,
+      status: directLoans.status,
+      principal: directLoans.principal,
+    })
+    .from(directLoans)
+    .where(
+      and(
+        inArray(directLoans.borrowerUserId, borrowerIds),
+        inArray(directLoans.status, ["active", "defaulted", "repaid"]),
+      ),
+    );
   // A wallet share's returns are owed in the book, not paid into the saldo.
   const book = await db
     .select({
@@ -521,6 +558,10 @@ async function views(
       today,
       invoices.find((row) => row.loanId === loan.id),
       repayments.filter((row) => row.loanId === loan.id),
+      funded.filter(
+        (row) =>
+          row.borrowerUserId === loan.borrowerUserId && row.id !== loan.id,
+      ),
     ),
   );
 }
@@ -1842,6 +1883,32 @@ export async function directBinding(
   };
 }
 
+/** What a proof for this request must be bound to. */
+export function directExpectation(
+  loan: { applicationRef: string; applicantRef: string },
+  config: Pick<ApiConfig, "devWitnesses">,
+  nowMs: number,
+  trustedWitnesses?: Partial<
+    Record<"bank" | "qris" | "payroll" | "ideb", Address[]>
+  >,
+) {
+  // Every demo source is trusted, so a proof of the wrong source is named as such.
+  const trusted = config.devWitnesses;
+  return {
+    applicationRef: loan.applicationRef,
+    applicantRef: loan.applicantRef,
+    nowS: Math.floor(nowMs / 1000),
+    maxAgeS: PROOF_MAX_AGE_S,
+    trustedWitnesses: {
+      bank: trusted.bank ? [trusted.bank] : [],
+      qris: trusted.qris ? [trusted.qris] : [],
+      payroll: trusted.payroll ? [trusted.payroll] : [],
+      ideb: trusted.ideb ? [trusted.ideb] : [],
+      ...trustedWitnesses,
+    },
+  };
+}
+
 /**
  * Checks a bank-statement proof for a request and, if it holds, lists the
  * request for lenders with the PRD §4 score. Only the score, never the
@@ -1850,7 +1917,10 @@ export async function directBinding(
 export async function proveDirectIncome(
   deps: {
     db: Db;
-    config: Pick<ApiConfig, "devWitnesses" | "fingerprintKey" | "columnKey">;
+    config: Pick<
+      ApiConfig,
+      "devWitnesses" | "fingerprintKey" | "columnKey" | "jev"
+    >;
     nowMs: number;
     verifier: ProofVerifier;
     /** Witnesses to trust per source instead of the dev witnesses (real attestors). */
@@ -1867,6 +1937,14 @@ export async function proveDirectIncome(
     invoiceProof?: unknown;
     /** QRIS sales, the extra evidence grade B needs. */
     qrisProof?: unknown;
+    /** The borrower chose to go on without QRIS: scored from the bank alone. */
+    withoutQris?: boolean;
+    /**
+     * The sample sources: their account holder is a made-up name and every
+     * borrower shares the same sample accounts, so the owner-name and
+     * account-reuse checks are left out.
+     */
+    sampleAccount?: boolean;
     demo?: boolean;
   },
 ): Promise<DirectLoanView> {
@@ -1879,21 +1957,12 @@ export async function proveDirectIncome(
       }
       if (loan.status !== "verifying") throw new ApiError(409, "LOAN_NOT_OPEN");
 
-      // Every demo source is trusted, so a proof of the wrong source is named as such.
-      const trusted = config.devWitnesses;
-      const expected = {
-        applicationRef: loan.applicationRef,
-        applicantRef: loan.applicantRef,
-        nowS: Math.floor(nowMs / 1000),
-        maxAgeS: PROOF_MAX_AGE_S,
-        trustedWitnesses: {
-          bank: trusted.bank ? [trusted.bank] : [],
-          qris: trusted.qris ? [trusted.qris] : [],
-          payroll: trusted.payroll ? [trusted.payroll] : [],
-          ideb: trusted.ideb ? [trusted.ideb] : [],
-          ...deps.trustedWitnesses,
-        },
-      };
+      const expected = directExpectation(
+        loan,
+        config,
+        nowMs,
+        deps.trustedWitnesses,
+      );
       const result = await verifier.verify(input.proof, expected);
       if (!result.ok) {
         // The verifier requires the statement to cover at least 91 days.
@@ -1921,7 +1990,7 @@ export async function proveDirectIncome(
               loanId: loan.id,
               proof: input.invoiceProof,
               expected,
-              witness: trusted.bank,
+              witness: config.devWitnesses.bank,
               key: config.fingerprintKey,
             })
           : null;
@@ -1934,7 +2003,7 @@ export async function proveDirectIncome(
           throw new ApiError(422, "INCOMPLETE");
         }
         sales = shown.source.data.settlements;
-      } else if (!input.demo) {
+      } else if (!input.demo && !input.withoutQris) {
         // A real connection may deliver QRIS later; a demo one shares all it has.
         throw new ApiError(422, "INCOMPLETE_QRIS_EVIDENCE");
       }
@@ -1974,15 +2043,16 @@ export async function proveDirectIncome(
         .from(directIdentities)
         .where(eq(directIdentities.userId, loan.borrowerUserId));
       const ekycName =
-        input.demo || !identity?.nameEnc
+        input.demo || input.sampleAccount || !identity?.nameEnc
           ? statement.accountHolderName
           : decryptJson<string>(config.columnKey, identity.nameEnc);
-      const features = extractHistory(new RuleBasedExtractor(), {
+      const features = await extractHistoryAsync(jevExtractorOf(config), {
         statement,
         applicant: {
           ekycName,
           applicationDate: addDays(statement.periodEnd, 1),
-          accountReusedByOtherApplicant: !input.demo && elsewhere !== undefined,
+          accountReusedByOtherApplicant:
+            !input.demo && !input.sampleAccount && elsewhere !== undefined,
         },
       });
       const [defaulted] = await tx
@@ -2005,7 +2075,10 @@ export async function proveDirectIncome(
         statement,
         features,
         defaultedBefore: defaulted !== undefined || banned !== undefined,
-        qrisMonths: qrisMonths(sales ?? [], features.window),
+        // Skipping QRIS leaves the QRIS gate out instead of counting zero months.
+        ...(sales === undefined && input.withoutQris
+          ? {}
+          : { qrisMonths: qrisMonths(sales ?? [], features.window) }),
         ...(credit ? { externalCheck: externalCheckOf(credit) } : {}),
       };
       let score: DirectScore | InvoiceScore;

@@ -23,6 +23,7 @@ export const MENU: Record<Peran, Tautan[]> = {
   peminjam: [
     { href: "/apply", label: "Rak", ikon: "rak" },
     { href: "/ajukan", label: "Ajukan", ikon: "tambah" },
+    { href: "/bayar", label: "Bayar", ikon: "dompet" },
     { href: "/riwayat", label: "Riwayat", ikon: "jam" },
     { href: "/akun", label: "Akun", ikon: "orang" },
   ],

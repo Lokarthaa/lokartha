@@ -57,6 +57,13 @@ export interface DirectLoan {
   myWalletShare?: number;
   /** What the lender's wallet already took out of the book. */
   walletTaken?: number;
+  /** The borrower's other funded loans, for lenders to weigh. */
+  otherLoans?: {
+    running: number;
+    runningAmount: number;
+    defaulted: number;
+    repaid: number;
+  };
   /** What the caller has been paid back so far. */
   received: number;
   grade: "A" | "B" | "C" | "D" | null;
@@ -131,6 +138,18 @@ export type BorrowerStage =
     };
 
 /** What the borrower sees: their unfinished loan, a finished one to close, or the form. */
+/** Requests still being prepared or collecting money; a funded loan is not one. */
+export const inProcess = (loans: DirectLoan[]): DirectLoan[] =>
+  loans.filter((loan) =>
+    ["verifying", "offered", "confirming", "open"].includes(loan.status),
+  );
+
+/** Loans that are paid out and not yet repaid. */
+export const running = (loans: DirectLoan[]): DirectLoan[] =>
+  loans.filter(
+    (loan) => loan.status === "active" || loan.status === "defaulted",
+  );
+
 export function borrowerStage(
   loans: DirectLoan[],
   dismissedId: string | null,
@@ -315,6 +334,22 @@ export function lendingTotals(loans: DirectLoan[]): {
     lent: live.reduce((sum, loan) => sum + loan.myShare, 0),
     back: live.reduce((sum, loan) => sum + loan.received, 0),
   };
+}
+
+/**
+ * What is still out with borrowers: the part of each share not yet paid back.
+ * A repaid loan counts for nothing, and a loan paid back in part counts for
+ * what is left of it, so the saldo plus this never counts the same money twice.
+ */
+export function stillLent(loans: DirectLoan[]): number {
+  return loans.reduce((sum, loan) => {
+    if (loan.status === "open") return sum + loan.myShare;
+    if (loan.status !== "active" && loan.status !== "defaulted") return sum;
+    const due = expectedBack(loan);
+    if (due <= 0) return sum;
+    const left = Math.max(0, due - loan.received) / due;
+    return sum + Math.round(loan.myShare * left);
+  }, 0);
 }
 
 /** How a funded loan's state is marked: a stamp once money has moved. */

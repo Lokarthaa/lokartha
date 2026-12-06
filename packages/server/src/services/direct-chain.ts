@@ -362,7 +362,7 @@ async function loanRow(tx: Db, loanId: string): Promise<LoanRow | undefined> {
  * job is therefore moved just after every other job of its sender. A job that
  * already existed (same key) is left where it is.
  */
-async function queue(tx: Db, job: NewJob): Promise<JobRow> {
+export async function queue(tx: Db, job: NewJob): Promise<JobRow> {
   const [existing] = await tx
     .select({ id: relayerJobs.id })
     .from(relayerJobs)

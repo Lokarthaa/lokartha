@@ -1,4 +1,8 @@
-import type { ReclaimVerifierConfig } from "@lokartha/shared";
+import {
+  type JevConfig,
+  jevConfigFromEnv,
+  type ReclaimVerifierConfig,
+} from "@lokartha/shared";
 import { type Address, type Hex, isAddress } from "viem";
 import { z } from "zod";
 import { type ChainConfig, SENDERS } from "./chain/config";
@@ -54,6 +58,14 @@ export interface ApiConfig {
    * (docs/ONCHAIN.md). Off by default: nothing is queued and nothing changes.
    */
   directOnchain: boolean;
+  /** The AI feature extractor (JEV); absent or null means rules only. */
+  jev?: JevConfig | null;
+  /**
+   * Copy the koperasi loan cycle onto KoperasiPool through the relayer outbox,
+   * with the signers' own wallet signatures (services/pool-chain.ts). Off by
+   * default: nothing is queued and nothing changes.
+   */
+  poolOnchain: boolean;
   integrations: IntegrationsConfig;
   chain: ChainConfig;
   /** How often the relayer looks for queued jobs, in milliseconds. */
@@ -218,6 +230,7 @@ const EnvSchema = z.object({
   LENDING_DEMO_TOOLS: z.string().optional(),
   DEMO_INCOME_SOURCES: z.string().optional(),
   DIRECT_ONCHAIN: z.string().optional(),
+  POOL_ONCHAIN: z.string().optional(),
   CHAIN_RPC_URL: z.url({ message: "must be a URL" }),
   CHAIN_ID: z.coerce
     .number({ message: "must be a positive integer" })
@@ -324,6 +337,7 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
     ALLOW_UNSAFE_DB_LOGIN: present(env.ALLOW_UNSAFE_DB_LOGIN),
     LENDING_DEMO_TOOLS: present(env.LENDING_DEMO_TOOLS),
     DEMO_INCOME_SOURCES: present(env.DEMO_INCOME_SOURCES),
+    POOL_ONCHAIN: present(env.POOL_ONCHAIN),
     CHAIN_RPC_URL: present(env.CHAIN_RPC_URL),
     CHAIN_ID: present(env.CHAIN_ID),
     DEPLOYMENTS_FILE: present(env.DEPLOYMENTS_FILE),
@@ -429,6 +443,8 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
       values.LENDING_DEMO_TOOLS === "true" ||
       values.DEMO_INCOME_SOURCES === "true",
     directOnchain: values.DIRECT_ONCHAIN === "true",
+    jev: jevConfigFromEnv(env),
+    poolOnchain: values.POOL_ONCHAIN === "true",
     chain: {
       rpcUrl: values.CHAIN_RPC_URL,
       chainId: values.CHAIN_ID,

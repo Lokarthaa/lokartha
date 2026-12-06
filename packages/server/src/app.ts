@@ -2,11 +2,13 @@ import type { Ekyc } from "./adapters/ekyc";
 import { requireAuth } from "./auth/middleware";
 import type { AuthVerifier } from "./auth/verifier";
 import { chainClients } from "./chain/clients";
+import { type PoolReader, rpcPoolReader } from "./chain/pool-reader";
 import type { Clock } from "./clock";
 import type { ApiConfig } from "./config";
 import type { Db } from "./db/client";
 import { handleError } from "./http";
 import { chainIdrx, type IdrxGateway } from "./integrations/idrx";
+import type { RateSource } from "./integrations/rates";
 import type { ReclaimGateway, ZkFetcher } from "./integrations/reclaim";
 import { chainUsdc, type UsdcGateway } from "./integrations/usdc";
 import { App } from "./router";
@@ -21,7 +23,9 @@ import { kycRoutes } from "./routes/kyc";
 import { lendingRoutes } from "./routes/lending";
 import { meRoutes } from "./routes/me";
 import { membershipRoutes } from "./routes/memberships";
+import { poolChainRoutes } from "./routes/pool-chain";
 import { proofRoutes } from "./routes/proofs";
+import { publicPoolRoutes } from "./routes/public-pools";
 import { relayerJobRoutes } from "./routes/relayer-jobs";
 import { telegramRoutes, telegramWebhooks } from "./routes/telegram";
 import { walletRoutes } from "./routes/wallet";
@@ -50,8 +54,12 @@ export interface AppDeps {
   zkFetch?: ZkFetcher | null;
   /** One relayer pass for the scheduler; the real relayer when left out. */
   relay?: () => Promise<void>;
+  /** The live USDC/IDR rate for the Senior Pool; CoinGecko when left out. */
+  rate?: RateSource;
   /** Reclaim Builder; the SDK client when left out. */
   reclaim?: ReclaimGateway;
+  /** Koperasi pool figures; read from the configured chain when left out. */
+  poolReader?: PoolReader;
 }
 
 export function createApp(deps: AppDeps): App {
@@ -91,6 +99,15 @@ export function createApp(deps: AppDeps): App {
       ...(deps.relay ? { relay: deps.relay } : {}),
     }),
   );
+  // Open to anyone: organisations, addresses and totals only.
+  app.route(
+    "/",
+    publicPoolRoutes({
+      config: deps.config,
+      clock: deps.clock,
+      reader: deps.poolReader ?? rpcPoolReader(deps.config.chain),
+    }),
+  );
   app.use(requireAuth(deps));
 
   app.route("/", meRoutes({ clock: deps.clock }));
@@ -120,7 +137,18 @@ export function createApp(deps: AppDeps): App {
   app.route("/", assessmentRoutes(deps));
   app.route("/", creditReviewRoutes(deps));
   app.route("/", relayerJobRoutes);
-  app.route("/", lendingRoutes({ clock: deps.clock, config: deps.config }));
+  app.route(
+    "/",
+    poolChainRoutes({
+      clock: deps.clock,
+      config: deps.config,
+      client: chainClients(deps.config.chain).public,
+    }),
+  );
+  app.route(
+    "/",
+    lendingRoutes({ clock: deps.clock, config: deps.config, rate: deps.rate }),
+  );
   app.route(
     "/",
     directLoanRoutes({

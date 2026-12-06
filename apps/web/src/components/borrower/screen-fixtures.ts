@@ -141,6 +141,7 @@ const income = {
   invoice: null,
   persona: "warung_qris_lancar" as const,
   busy: null,
+  sites: null,
   run,
 };
 const noReclaim = { bank: false, qris: false, payroll: false, ideb: false };

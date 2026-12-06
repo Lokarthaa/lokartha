@@ -182,13 +182,33 @@ describe("asking for a loan", () => {
     );
   });
 
-  it("allows one unfinished loan at a time", async () => {
+  it("allows one request being prepared or collecting at a time", async () => {
     await apply();
     await expectError(
       await t.call(WARUNG, "POST", "/direct-loans", request),
       409,
       "LOAN_ALREADY_OPEN",
     );
+  });
+
+  it("lets a borrower ask again once the first loan is funded, and tells lenders", async () => {
+    const first = await listed();
+    await giveMoney(t, LENDER, 5_000_000);
+    expect(await json<Loan>(await fund(first.id, 5_000_000))).toMatchObject({
+      status: "active",
+    });
+
+    // Funded loans no longer block a new request.
+    const second = await listed();
+    const seen = (await overview(LENDER)).open.find(
+      (row) => row.id === second.id,
+    ) as (Loan & { otherLoans: object }) | undefined;
+    expect(seen?.otherLoans).toEqual({
+      running: 1,
+      runningAmount: 5_000_000,
+      defaulted: 0,
+      repaid: 0,
+    });
   });
 
   it("shows lenders nothing that identifies the borrower", async () => {

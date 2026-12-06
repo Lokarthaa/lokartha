@@ -6,7 +6,7 @@ import type {
   QrisSettlements,
 } from "../evidence";
 import { type Anomaly, detectAnomalies, partyKey } from "./anomalies";
-import { categorize, isCashDeposit } from "./categorize";
+import { type CategoryResult, categorize, isCashDeposit } from "./categorize";
 import { roundConfidence } from "./confidence";
 import {
   EXTRACTOR_RULES_HASH,
@@ -113,10 +113,30 @@ function payrollInWindow(
   );
 }
 
+/**
+ * Refinements a non-rule source (the JEV model) may apply on top of the rules. Only the
+ * categorisation of single transactions (keyed by statement index) can change. Anomalies are
+ * always taken from `anomalies`, the rule-based result for the same input, never recomputed.
+ */
+export interface Refinement {
+  overrides: ReadonlyMap<number, CategoryResult>;
+  anomalies: readonly Anomaly[];
+  modelVersion: string;
+  modelHash: `0x${string}`;
+}
+
 export class RuleBasedExtractor implements FeatureExtractor {
   readonly modelVersion = EXTRACTOR_RULES_VERSION;
 
   extract(input: ExtractorInput): ExtractedFeatures {
+    return this.extractRefined(input);
+  }
+
+  /** Same pipeline as `extract`, with optional per-transaction category refinements. */
+  extractRefined(
+    input: ExtractorInput,
+    refinement?: Refinement,
+  ): ExtractedFeatures {
     const { statement, qris, payroll, applicant } = input;
     const window = windowOf(applicant.applicationDate);
     const startDay = dayNumber(window.start);
@@ -125,10 +145,12 @@ export class RuleBasedExtractor implements FeatureExtractor {
     const categorized: CategorizedTx[] = [];
     statement.transactions.forEach((tx, index) => {
       if (tx.date < window.start || tx.date > window.end) return;
-      const result = categorize(tx, {
-        holderName: statement.accountHolderName,
-        ...(payroll ? { employerName: payroll.employerName } : {}),
-      });
+      const result =
+        refinement?.overrides.get(index) ??
+        categorize(tx, {
+          holderName: statement.accountHolderName,
+          ...(payroll ? { employerName: payroll.employerName } : {}),
+        });
       categorized.push({ ...tx, ...result, index });
     });
 
@@ -224,20 +246,22 @@ export class RuleBasedExtractor implements FeatureExtractor {
         ? median(payerCounts) * X.uniquePayers.dailyMedianToMonthly
         : salePayers.size / MONTHS;
 
-    const anomalies = detectAnomalies({
-      statement,
-      ...(qris ? { qris } : {}),
-      applicant,
-      window,
-      creditFree: view,
-      coverageDays,
-      activeDaysPerWeek,
-      avgIncomingConfidence,
-    });
+    const anomalies = refinement
+      ? [...refinement.anomalies]
+      : detectAnomalies({
+          statement,
+          ...(qris ? { qris } : {}),
+          applicant,
+          window,
+          creditFree: view,
+          coverageDays,
+          activeDaysPerWeek,
+          avgIncomingConfidence,
+        });
 
     const body = {
-      modelVersion: this.modelVersion,
-      modelHash: EXTRACTOR_RULES_HASH,
+      modelVersion: refinement?.modelVersion ?? this.modelVersion,
+      modelHash: refinement?.modelHash ?? EXTRACTOR_RULES_HASH,
       window,
       observed: {
         weeklyIn,

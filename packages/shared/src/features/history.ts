@@ -19,14 +19,28 @@ export function extractHistory(
   extractor: FeatureExtractor,
   input: ExtractorInput,
 ): ExtractedFeatures {
-  const recent = extractor.extract(input);
-  const older = extractor.extract({
+  return combineHistory(
+    extractor.extract(input),
+    extractor.extract(olderInput(input)),
+  );
+}
+
+/** The input for the 91 days before the recent window. */
+export function olderInput(input: ExtractorInput): ExtractorInput {
+  return {
     ...input,
     applicant: {
       ...input.applicant,
       applicationDate: addDays(input.applicant.applicationDate, -WINDOW_DAYS),
     },
-  });
+  };
+}
+
+/** Joins the features of two back-to-back windows into six months of history. */
+export function combineHistory(
+  recent: ExtractedFeatures,
+  older: ExtractedFeatures,
+): ExtractedFeatures {
   const both = <T>(pick: (f: ExtractedFeatures) => readonly T[]): T[] => [
     ...pick(older),
     ...pick(recent),

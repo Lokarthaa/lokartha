@@ -1004,10 +1004,12 @@ export const directLoans = pgTable(
       inList("chain_status", DIRECT_CHAIN_STATUSES),
     ),
     check("direct_loans_product_check", inList("product", DIRECT_PRODUCTS)),
-    // One unfinished loan per borrower, even under concurrent requests.
+    // One request being prepared or collecting money per borrower, even under
+    // concurrent requests. Loans already funded do not count: a borrower may ask
+    // again, and the lenders weigh the loans still running.
     uniqueIndex("direct_loans_one_unfinished")
       .on(t.borrowerUserId)
-      .where(sql`"status" in ('verifying', 'open', 'active', 'defaulted')`),
+      .where(sql`"status" in ('verifying', 'open')`),
     index("direct_loans_status_idx").on(t.status),
     index("direct_loans_account_idx").on(t.accountHmac),
   ],
@@ -1358,6 +1360,8 @@ export const reclaimSessions = pgTable(
     kind: text("kind").notNull(),
     status: text("status").notNull().default("pending"),
     failureReason: text("failure_reason"),
+    /** A direct request's verified proof, encrypted, while the other source is still missing. */
+    proofEnc: text("proof_enc"),
     createdAt: createdAt(),
     updatedAt: at("updated_at").notNull().defaultNow(),
   },
@@ -1372,5 +1376,150 @@ export const reclaimSessions = pgTable(
       inList("status", RECLAIM_SESSION_STATUSES),
     ),
     index("reclaim_sessions_target_idx").on(t.purpose, t.targetId),
+  ],
+);
+
+export const POOL_RECONCILIATION_STATUSES = [
+  "matched",
+  "mismatched",
+  // The chain could not be read, so nothing was compared.
+  "unavailable",
+] as const;
+export type PoolReconciliationStatus =
+  (typeof POOL_RECONCILIATION_STATUSES)[number];
+export type PoolReconciliationReason =
+  | "pool_empty_on_chain"
+  | "book_differs"
+  | "escrow_internal_differs"
+  | "chain_unreachable";
+
+/** One compared figure, in token units as decimal strings. */
+export interface PoolReconciliationCheck {
+  key: "cash" | "outstanding" | "escrow_internal";
+  actualUnits: string;
+  expectedUnits: string;
+  differenceUnits: string;
+  matched: boolean;
+}
+
+/**
+ * The record of each check of a koperasi pool against the database's book,
+ * published as it is. The app may only add rows.
+ */
+export const poolReconciliations = pgTable(
+  "pool_reconciliations",
+  {
+    id: id(),
+    koperasiId: uuid("koperasi_id")
+      .notNull()
+      .references(() => koperasi.id),
+    poolAddress: text("pool_address").notNull(),
+    status: text("status").notNull(),
+    reason: text("reason"),
+    blockNumber: text("block_number"),
+    checks: jsonb("checks")
+      .$type<PoolReconciliationCheck[]>()
+      .notNull()
+      .default([]),
+    checkedAt: timestamp("checked_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    check(
+      "pool_reconciliations_status_check",
+      inList("status", POOL_RECONCILIATION_STATUSES),
+    ),
+    index("pool_reconciliations_koperasi_idx").on(t.koperasiId, t.checkedAt),
+    index("pool_reconciliations_checked_idx").on(t.checkedAt),
+  ],
+);
+
+/** Where the on-chain copy of a koperasi loan stands (services/pool-chain.ts). */
+export const POOL_LOAN_STAGES = [
+  // startReview queued.
+  "review",
+  // The pool's deposits queued.
+  "funding",
+  "approving",
+  "disbursing",
+  "active",
+  "repaid",
+  "defaulted",
+  "written_off",
+] as const;
+export const POOL_REQUEST_KINDS = [
+  "approve",
+  "restructure",
+  "default",
+] as const;
+export const POOL_REQUEST_STATUSES = [
+  "collecting",
+  "submitted",
+  "done",
+  // Dropped after a refusal or expiry; its jobs no longer count.
+  "replaced",
+] as const;
+
+/**
+ * The on-chain copy of a koperasi loan on its `KoperasiPool` (POOL_ONCHAIN).
+ * The `loans` row stays the record; this one only says how far the copy got.
+ * `total_due_units` is what the contract will owe, in token units.
+ */
+export const poolLoans = pgTable(
+  "pool_loans",
+  {
+    loanId: uuid("loan_id")
+      .primaryKey()
+      .references(() => loans.id),
+    poolAddress: text("pool_address").notNull(),
+    governanceAddress: text("governance_address").notNull(),
+    chainLoanId: text("chain_loan_id").notNull(),
+    stage: text("stage").notNull(),
+    termWeeks: integer("term_weeks").notNull(),
+    totalDueUnits: text("total_due_units").notNull(),
+    createdAt: createdAt(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (_t) => [check("pool_loans_stage_check", inList("stage", POOL_LOAN_STAGES))],
+);
+
+/**
+ * One on-chain step of a koperasi loan that needs the signers' wallets. The
+ * messages to sign and the call's arguments are fixed when it is made, so an
+ * officer and a manager sign the very same thing.
+ */
+export const poolSignatureRequests = pgTable(
+  "pool_signature_requests",
+  {
+    id: id(),
+    loanId: uuid("loan_id")
+      .notNull()
+      .references(() => loans.id),
+    kind: text("kind").notNull(),
+    // The reschedule (loan_events) a restructure request copies.
+    loanEventId: uuid("loan_event_id").references(() => loanEvents.id),
+    status: text("status").notNull().default("collecting"),
+    payload: jsonb("payload").notNull(),
+    signatures: jsonb("signatures").notNull().default({}),
+    // Epoch seconds, the deadline inside every message.
+    deadline: money("deadline").notNull(),
+    createdBy: uuid("created_by")
+      .notNull()
+      .references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check(
+      "pool_signature_requests_kind_check",
+      inList("kind", POOL_REQUEST_KINDS),
+    ),
+    check(
+      "pool_signature_requests_status_check",
+      inList("status", POOL_REQUEST_STATUSES),
+    ),
+    index("pool_signature_requests_loan_idx").on(t.loanId, t.createdAt),
+    // One open request per loan.
+    uniqueIndex("pool_signature_requests_open_key")
+      .on(t.loanId)
+      .where(sql`status = 'collecting'`),
   ],
 );

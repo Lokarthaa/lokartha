@@ -137,14 +137,27 @@ function isReclaimProof(proof: unknown): boolean {
   );
 }
 
-/** Whether the signed context names a provider: a proof of a pasted link names none. */
-function namesProvider(proof: unknown): boolean {
+/**
+ * Whether the signed context names one of our configured providers. A proof of
+ * a pasted link may carry a provider hash too (the attestor adds its own), but
+ * never one of ours.
+ */
+function namesProvider(
+  proof: unknown,
+  known: Partial<Record<string, { providerHashes: readonly string[] }>>,
+): boolean {
   if (!isRecord(proof) || !isRecord(proof.claimData)) return false;
   const { context } = proof.claimData;
   if (typeof context !== "string") return false;
   try {
     const parsed: unknown = JSON.parse(context);
-    return isRecord(parsed) && typeof parsed.providerHash === "string";
+    if (!isRecord(parsed) || typeof parsed.providerHash !== "string") {
+      return false;
+    }
+    const hash = parsed.providerHash.toLowerCase();
+    return Object.values(known).some((provider) =>
+      provider?.providerHashes.some((item) => item.toLowerCase() === hash),
+    );
   } catch {
     return false;
   }
@@ -159,7 +172,7 @@ export function reclaimVerifier(
   reclaim: NonNullable<IntakeDeps["config"]["reclaim"]>,
   proof: unknown,
 ): ProofVerifier {
-  if (namesProvider(proof)) {
+  if (namesProvider(proof, reclaim.providers)) {
     return new ReclaimProofVerifier({ providers: reclaim.providers });
   }
   return new ZkFetchProofVerifier({

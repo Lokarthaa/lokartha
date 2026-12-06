@@ -1,3 +1,4 @@
+import { addDays } from "@lokartha/shared";
 import { eq } from "drizzle-orm";
 import { generatePrivateKey } from "viem/accounts";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -33,8 +34,8 @@ beforeEach(async () => {
   await t.reset();
 });
 
-async function apply(): Promise<string> {
-  await verifyIdentity(t, WARUNG);
+async function apply(ekycName?: string): Promise<string> {
+  await verifyIdentity(t, WARUNG, ekycName);
   const response = await t.call(WARUNG, "POST", "/direct-loans", {
     businessName: "Warung Bu Sari",
     purpose: "Tambah stok dagangan",
@@ -64,6 +65,137 @@ describe("POST /direct-loans/:id/source-link", () => {
       .from(directLoans)
       .where(eq(directLoans.id, id));
     expect(row?.incomeClaimId).not.toBeNull();
+  });
+
+  it("does not hold the sample account's made-up owner name against the borrower", async () => {
+    const id = await apply("Budi Santoso");
+    prove = (kind, url, binding) =>
+      signZkFetchProof(sample(), kind, url.toString(), binding);
+    const response = await post(id, {
+      link: BANK_LINK,
+      qrisLink: QRIS_LINK,
+      dataConsent: true,
+    });
+    expect(response.status).toBe(200);
+    const [row] = await t.db
+      .select()
+      .from(directLoans)
+      .where(eq(directLoans.id, id));
+    expect(row?.rejectReason).not.toBe("ANOMALY");
+  });
+
+  it("takes the two links one at a time and scores after the second", async () => {
+    const id = await apply();
+    prove = (kind, url, binding) =>
+      signZkFetchProof(sample(), kind, url.toString(), binding);
+    const first = await post(id, {
+      kind: "bank",
+      link: BANK_LINK,
+      dataConsent: true,
+    });
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ status: "waiting", missing: "qris" });
+    const mid = await t.call(WARUNG, "GET", `/direct-loans/${id}/reclaim`);
+    expect(await mid.json()).toEqual({ bank: "received", qris: "none" });
+
+    const second = await post(id, {
+      kind: "qris",
+      link: QRIS_LINK,
+      dataConsent: true,
+    });
+    expect(second.status).toBe(200);
+    const [row] = await t.db
+      .select()
+      .from(directLoans)
+      .where(eq(directLoans.id, id));
+    expect(row?.incomeClaimId).not.toBeNull();
+  });
+
+  it("scores from the bank alone when the borrower goes on without QRIS", async () => {
+    const id = await apply();
+    prove = (kind, url, binding) =>
+      signZkFetchProof(sample(), kind, url.toString(), binding);
+    const response = await post(id, {
+      kind: "bank",
+      link: BANK_LINK,
+      dataConsent: true,
+      withoutQris: true,
+    });
+    expect(response.status).toBe(200);
+    const [row] = await t.db
+      .select()
+      .from(directLoans)
+      .where(eq(directLoans.id, id));
+    expect(row?.incomeClaimId).not.toBeNull();
+    // Skipping QRIS is allowed, so it is not the reason for a refusal.
+    expect(row?.rejectReason).not.toBe("QRIS_REQUIRED");
+  });
+
+  it("still waits for the bank when only the QRIS link comes", async () => {
+    const id = await apply();
+    prove = (kind, url, binding) =>
+      signZkFetchProof(sample(), kind, url.toString(), binding);
+    const response = await post(id, {
+      kind: "qris",
+      link: QRIS_LINK,
+      dataConsent: true,
+      withoutQris: true,
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      status: "waiting",
+      missing: "bank",
+    });
+  });
+
+  it("lets the borrower send the links again after a refused score", async () => {
+    const id = await apply();
+    const { statement, ...rest } = sample();
+    const { accountOpenedAt: _opened, ...base } = statement;
+    const old = {
+      ...rest,
+      statement: {
+        ...base,
+        periodStart: addDays(base.periodStart, -40),
+        periodEnd: addDays(base.periodEnd, -40),
+        transactions: base.transactions.map((row) => ({
+          ...row,
+          date: addDays(row.date, -40),
+        })),
+      },
+    };
+    prove = (kind, url, binding) =>
+      signZkFetchProof(
+        old as ReturnType<typeof sample>,
+        kind,
+        url.toString(),
+        binding,
+      );
+    await post(id, { kind: "bank", link: BANK_LINK, dataConsent: true });
+    const refused = await post(id, {
+      kind: "qris",
+      link: QRIS_LINK,
+      dataConsent: true,
+    });
+    expect(refused.status).toBe(422);
+    expect(((await refused.json()) as { error: string }).error).toBe(
+      "STALE_DATA",
+    );
+    // Nothing is kept, so neither source may show as "in".
+    const after = await t.call(WARUNG, "GET", `/direct-loans/${id}/reclaim`);
+    expect(await after.json()).toEqual({ bank: "none", qris: "none" });
+  });
+
+  it("refuses a bank link sent as the QRIS one", async () => {
+    const id = await apply();
+    prove = (kind, url, binding) =>
+      signZkFetchProof(sample(), kind, url.toString(), binding);
+    const response = await post(id, {
+      kind: "qris",
+      link: BANK_LINK,
+      dataConsent: true,
+    });
+    expect(response.status).toBe(422);
   });
 
   it("cannot score a request without the QRIS link", async () => {

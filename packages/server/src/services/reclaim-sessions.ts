@@ -1,20 +1,27 @@
-import type { SourceKind } from "@lokartha/shared";
+import { randomUUID } from "node:crypto";
+import {
+  type ProofVerifier,
+  ReclaimProofSchema,
+  type SourceKind,
+} from "@lokartha/shared";
 import type { ResultProofOutcome } from "@reclaimprotocol/client";
-import { and, eq, ne } from "drizzle-orm";
+import { and, desc, eq, isNotNull, ne } from "drizzle-orm";
 import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
+import { decryptJson, encryptJson } from "../crypto";
 import type { Db } from "../db/client";
 import {
   applications,
   borrowers,
+  directLoans,
   type RECLAIM_SESSION_STATUSES,
   reclaimSessions,
 } from "../db/schema";
 import { ApiError } from "../errors";
 import type { IntegrationsConfig } from "../integrations/config";
 import { ReclaimProofVerifier } from "../integrations/reclaim";
-import { proveDirectIncome } from "./direct-loans";
-import { intakeProof } from "./proof-intake";
+import { directExpectation, proveDirectIncome } from "./direct-loans";
+import { intakeProof, reclaimVerifier } from "./proof-intake";
 
 type ReclaimConfig = NonNullable<IntegrationsConfig["reclaim"]>;
 export type ReclaimSession = typeof reclaimSessions.$inferSelect;
@@ -80,6 +87,263 @@ export interface ReclaimIntakeDeps {
   reclaim: ReclaimConfig;
 }
 
+/** The two sources a direct request is scored from. */
+const DIRECT_KINDS = ["bank", "qris"] as const;
+type DirectKind = (typeof DIRECT_KINDS)[number];
+
+const isDirectKind = (kind: string): kind is DirectKind =>
+  (DIRECT_KINDS as readonly string[]).includes(kind);
+
+/** Checks each proof of a direct request with the verifier of its own provider. */
+function directVerifier(reclaim: ReclaimConfig): ProofVerifier {
+  return {
+    verify(proof, expect) {
+      const providerId = (proof as Partial<ResultProofOutcome> | null)
+        ?.providerId;
+      const kind = providerId === reclaim.providers.qris ? "qris" : "bank";
+      return new ReclaimProofVerifier(reclaim, kind).verify(proof, expect);
+    },
+  };
+}
+
+/** The newest proof kept for one source of a direct request. */
+async function keptProof(
+  db: Db,
+  loanId: string,
+  kind: DirectKind,
+): Promise<string | null> {
+  const [row] = await db
+    .select({ proofEnc: reclaimSessions.proofEnc })
+    .from(reclaimSessions)
+    .where(
+      and(
+        eq(reclaimSessions.purpose, "direct"),
+        eq(reclaimSessions.targetId, loanId),
+        eq(reclaimSessions.kind, kind),
+        isNotNull(reclaimSessions.proofEnc),
+      ),
+    )
+    .orderBy(desc(reclaimSessions.createdAt))
+    .limit(1);
+  return row?.proofEnc ?? null;
+}
+
+const dropKeptProofs = (db: Db, loanId: string) =>
+  db
+    .update(reclaimSessions)
+    .set({ proofEnc: null })
+    .where(
+      and(
+        eq(reclaimSessions.purpose, "direct"),
+        eq(reclaimSessions.targetId, loanId),
+      ),
+    );
+
+/**
+ * A direct request is scored from the bank statement and the QRIS sales
+ * together, and each comes from its own session. The first to arrive is kept,
+ * encrypted; the second scores the request, and both are then dropped.
+ */
+async function takeDirectProof(
+  deps: ReclaimIntakeDeps,
+  session: ReclaimSession,
+  proofs: readonly ResultProofOutcome[],
+): Promise<{ status: "success" | "invalid"; reason: string | null }> {
+  const { db, config, clock, reclaim } = deps;
+  const { targetId: loanId, kind } = session;
+  if (!isDirectKind(kind)) return { status: "invalid", reason: "NO_PROOF" };
+  const proof = proofs.find(
+    (entry) => entry.providerId === reclaim.providers[kind],
+  );
+  if (!proof) {
+    return {
+      status: "invalid",
+      reason: proofs.length ? "UNKNOWN_PROVIDER" : "NO_PROOF",
+    };
+  }
+  if (proof.proofValid !== true) {
+    return { status: "invalid", reason: "BAD_SIGNATURE" };
+  }
+  // Checked now, so a wrong proof is named at once and never kept.
+  const [loan] = await db
+    .select()
+    .from(directLoans)
+    .where(eq(directLoans.id, loanId));
+  if (!loan) return { status: "invalid", reason: "TARGET_NOT_FOUND" };
+  if (loan.status !== "verifying" || loan.incomeClaimId !== null) {
+    return { status: "invalid", reason: "LOAN_NOT_OPEN" };
+  }
+  const checked = await new ReclaimProofVerifier(reclaim, kind).verify(
+    proof,
+    directExpectation(loan, config, clock.nowMs()),
+  );
+  if (!checked.ok) return { status: "invalid", reason: checked.reason };
+  // Kept before looking for the other one, so of two deliveries at once at least one sees both.
+  await db
+    .update(reclaimSessions)
+    .set({ proofEnc: encryptJson(config.columnKey, proof) })
+    .where(eq(reclaimSessions.id, session.id));
+  const kept = {
+    bank: await keptProof(db, loanId, "bank"),
+    qris: await keptProof(db, loanId, "qris"),
+  };
+  if (!kept.bank || !kept.qris) return { status: "success", reason: null };
+  try {
+    await proveDirectIncome(
+      { db, config, nowMs: clock.nowMs(), verifier: directVerifier(reclaim) },
+      {
+        loanId,
+        proof: decryptJson(config.columnKey, kept.bank),
+        qrisProof: decryptJson(config.columnKey, kept.qris),
+      },
+    );
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status >= 500) throw error;
+    const [now] = await db
+      .select({ incomeClaimId: directLoans.incomeClaimId })
+      .from(directLoans)
+      .where(eq(directLoans.id, loanId));
+    await dropKeptProofs(db, loanId);
+    // A twin delivery may have scored it a moment ago.
+    return now?.incomeClaimId
+      ? { status: "success", reason: null }
+      : { status: "invalid", reason: error.code };
+  }
+  await dropKeptProofs(db, loanId);
+  return { status: "success", reason: null };
+}
+
+/**
+ * One pasted link of a direct request, already fetched and proven. It is
+ * checked now and kept encrypted; the request is scored once the other
+ * source is in too. Returns the scored request, or what is still missing.
+ */
+export async function takeLinkProof(
+  deps: { db: Db; config: ApiConfig; nowMs: number },
+  input: {
+    loanId: string;
+    kind: DirectKind;
+    proof: unknown;
+    /** Score from the bank alone instead of waiting for QRIS. */
+    withoutQris?: boolean;
+  },
+): Promise<
+  | { status: "waiting"; missing: DirectKind }
+  | Awaited<ReturnType<typeof proveDirectIncome>>
+> {
+  const { db, config, nowMs } = deps;
+  const { loanId, kind, proof } = input;
+  const reclaim = config.reclaim;
+  if (!reclaim) throw new ApiError(409, "PROOF_PROVIDER_DISABLED");
+  const [loan] = await db
+    .select()
+    .from(directLoans)
+    .where(eq(directLoans.id, loanId));
+  if (!loan) throw new ApiError(404, "NOT_FOUND");
+  if (loan.status !== "verifying" || loan.incomeClaimId !== null) {
+    throw new ApiError(409, "LOAN_NOT_OPEN");
+  }
+  const attestors = reclaim.attestors;
+  const trustedWitnesses = { bank: attestors, qris: attestors };
+  const verifier = reclaimVerifier(reclaim, proof);
+  const checked = await verifier.verify(
+    proof,
+    directExpectation(loan, config, nowMs, trustedWitnesses),
+  );
+  if (!checked.ok) {
+    // Field paths only, never values: enough to see which part of the proof was off.
+    const shape = ReclaimProofSchema.safeParse(proof);
+    console.warn(
+      `link proof refused (${checked.reason}) for ${kind}${
+        shape.success
+          ? ""
+          : `: ${shape.error.issues.map((issue) => `${issue.path.join(".")} ${issue.message}`).join("; ")}`
+      }`,
+    );
+    throw new ApiError(422, checked.reason);
+  }
+  if (checked.source.kind !== kind) throw new ApiError(422, "UNKNOWN_PROVIDER");
+  await db.insert(reclaimSessions).values({
+    id: `link-${randomUUID()}`,
+    purpose: "direct",
+    targetId: loanId,
+    kind,
+    status: "success",
+    proofEnc: encryptJson(config.columnKey, proof),
+  });
+  const other: DirectKind = kind === "bank" ? "qris" : "bank";
+  const kept = {
+    bank: await keptProof(db, loanId, "bank"),
+    qris: await keptProof(db, loanId, "qris"),
+  };
+  const alone = input.withoutQris === true && kind === "bank";
+  if (!kept[kind] || (!kept[other] && !alone)) {
+    return { status: "waiting", missing: other };
+  }
+  try {
+    return await proveDirectIncome(
+      { db, config, nowMs, verifier, trustedWitnesses },
+      {
+        loanId,
+        proof: decryptJson(config.columnKey, kept.bank as string),
+        qrisProof: kept.qris
+          ? decryptJson(config.columnKey, kept.qris)
+          : undefined,
+        withoutQris: alone,
+        // Only in demo mode: the sample sources have made-up owners.
+        sampleAccount: config.demoIncome,
+      },
+    );
+  } catch (error) {
+    console.warn(
+      `direct scoring refused after link proofs: ${error instanceof ApiError ? error.code : error instanceof Error ? error.name : "error"}`,
+    );
+    throw error;
+  } finally {
+    await dropKeptProofs(db, loanId);
+  }
+}
+
+export type SourceProgress = "none" | "waiting" | "received" | "failed";
+
+/** Where each source of a direct request stands, from its newest session. */
+export async function directSourceProgress(
+  db: Db,
+  loanId: string,
+): Promise<Record<DirectKind, SourceProgress>> {
+  const rows = await db
+    .select({
+      id: reclaimSessions.id,
+      kind: reclaimSessions.kind,
+      status: reclaimSessions.status,
+      kept: isNotNull(reclaimSessions.proofEnc),
+    })
+    .from(reclaimSessions)
+    .where(
+      and(
+        eq(reclaimSessions.purpose, "direct"),
+        eq(reclaimSessions.targetId, loanId),
+      ),
+    )
+    .orderBy(desc(reclaimSessions.createdAt));
+  const [loan] = await db
+    .select({ incomeClaimId: directLoans.incomeClaimId })
+    .from(directLoans)
+    .where(eq(directLoans.id, loanId));
+  const scored = loan?.incomeClaimId != null;
+  const progress = (kind: DirectKind): SourceProgress => {
+    const row = rows.find((item) => item.kind === kind);
+    if (row === undefined) return "none";
+    if (row.status === "pending") return "waiting";
+    if (row.status !== "success") return "failed";
+    // A pasted link whose proof was dropped without scoring (the check
+    // failed) is not "in": it has to be sent again.
+    if (row.id.startsWith("link-") && !row.kept && !scored) return "none";
+    return "received";
+  };
+  return { bank: progress("bank"), qris: progress("qris") };
+}
+
 /**
  * Takes the proofs of a verified Builder result into the application or loan
  * the session was started for, through the same intake as the demo proofs.
@@ -93,41 +357,34 @@ export async function takeReclaimProofs(
   session: ReclaimSession,
   proofs: readonly ResultProofOutcome[],
 ): Promise<{ status: "success" | "invalid"; reason: string | null }> {
+  if (session.purpose === "direct") {
+    return takeDirectProof(deps, session, proofs);
+  }
   const { db, config, clock, reclaim } = deps;
   const kind = session.kind as SourceKind;
   const verifier = new ReclaimProofVerifier(reclaim, kind);
 
-  let take: (proof: ResultProofOutcome) => Promise<void>;
-  if (session.purpose === "application") {
-    const [row] = await db
-      .select({ application: applications, borrower: borrowers })
-      .from(applications)
-      .innerJoin(borrowers, eq(borrowers.id, applications.borrowerId))
-      .where(eq(applications.id, session.targetId));
-    if (!row) return { status: "invalid", reason: "TARGET_NOT_FOUND" };
-    take = async (proof) => {
-      try {
-        await intakeProof(
-          { db, config, clock, verifier },
-          row.application,
-          row.borrower,
-          { proof },
-        );
-      } catch (error) {
-        // A proof already taken is done.
-        if (!(error instanceof ApiError) || error.code !== "PROOF_REUSED") {
-          throw error;
-        }
-      }
-    };
-  } else {
-    take = async (proof) => {
-      await proveDirectIncome(
-        { db, config, nowMs: clock.nowMs(), verifier },
-        { loanId: session.targetId, proof },
+  const [row] = await db
+    .select({ application: applications, borrower: borrowers })
+    .from(applications)
+    .innerJoin(borrowers, eq(borrowers.id, applications.borrowerId))
+    .where(eq(applications.id, session.targetId));
+  if (!row) return { status: "invalid", reason: "TARGET_NOT_FOUND" };
+  const take = async (proof: ResultProofOutcome): Promise<void> => {
+    try {
+      await intakeProof(
+        { db, config, clock, verifier },
+        row.application,
+        row.borrower,
+        { proof },
       );
-    };
-  }
+    } catch (error) {
+      // A proof already taken is done.
+      if (!(error instanceof ApiError) || error.code !== "PROOF_REUSED") {
+        throw error;
+      }
+    }
+  };
 
   let reason: string | null = null;
   let taken = false;
@@ -135,8 +392,6 @@ export async function takeReclaimProofs(
     try {
       await take(proof);
       taken = true;
-      // A loan takes one bank statement.
-      if (session.purpose === "direct") break;
     } catch (error) {
       if (!(error instanceof ApiError) || error.status >= 500) throw error;
       reason ??= error.code;

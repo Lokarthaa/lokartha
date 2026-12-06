@@ -1,7 +1,7 @@
 "use client";
 
 import { type ConnectedWallet, useWallets } from "@privy-io/react-auth";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { type Address, encodeFunctionData, type Hex, parseAbi } from "viem";
 import { Ikon } from "@/components/d/ikon";
 import { errorMessage } from "@/lib/api";
@@ -108,6 +108,28 @@ export async function pastikanTerhubung(
     params: [message, wallet.address],
   });
   await call("/me/wallet", { body: { address: wallet.address, signature } });
+}
+
+/**
+ * Binds the wallet a lender signed in with to their account as soon as they
+ * arrive, once per page, so no one is asked to "connect" by hand. A refused
+ * signature or a wallet bound elsewhere is left to the button and its message.
+ */
+export function useIkatOtomatis(
+  call: ApiCall,
+  wallet: ConnectedWallet | null,
+  onDone?: () => void,
+): void {
+  const dicoba = useRef<string | null>(null);
+  const address = wallet?.address ?? null;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per wallet address
+  useEffect(() => {
+    if (!wallet || dicoba.current === wallet.address) return;
+    dicoba.current = wallet.address;
+    pastikanTerhubung(call, wallet)
+      .then(() => onDone?.())
+      .catch(() => {});
+  }, [address]);
 }
 
 /** The wallet the lender signed in with: Privy's own embedded wallet is not one of theirs. */

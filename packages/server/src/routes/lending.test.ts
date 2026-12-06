@@ -2,6 +2,7 @@ import type { IcsResult } from "@lokartha/shared";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { applications, blacklist } from "../db/schema";
+import { ApiError } from "../errors";
 import { ensureLoan } from "../services/lending";
 import {
   type SeededKoperasi,
@@ -382,5 +383,64 @@ describe("senior pool", () => {
       amountUsdc: 100,
     });
     expect(ok.status).toBe(201);
+  });
+
+  it("counts a deposit at the live rate, not a fixed one", async () => {
+    const live = await testApp(
+      { devWitnesses: DEV_WITNESSES },
+      undefined,
+      undefined,
+      {
+        rate: async () => ({
+          idrPerUsdc: 17_250,
+          updatedAt: "2026-12-07T00:00:00Z",
+        }),
+      },
+    );
+    try {
+      const done = await live.call(INVESTOR, "POST", "/senior-pool/deposit", {
+        amountUsdc: 100,
+      });
+      expect(done.status).toBe(201);
+      expect(await json<{ amount: number }>(done)).toEqual({
+        amount: 1_725_000,
+      });
+      const view = await json<{ idrPerUsdc: number }>(
+        await live.call(INVESTOR, "GET", "/senior-pool"),
+      );
+      expect(view.idrPerUsdc).toBe(17_250);
+    } finally {
+      await live.close();
+    }
+  });
+
+  it("refuses to move money when the live rate cannot be read", async () => {
+    const down = await testApp(
+      { devWitnesses: DEV_WITNESSES },
+      undefined,
+      undefined,
+      {
+        rate: async () => {
+          throw new ApiError(503, "RATE_UNAVAILABLE");
+        },
+      },
+    );
+    try {
+      const refused = await down.call(
+        INVESTOR,
+        "POST",
+        "/senior-pool/deposit",
+        {
+          amountUsdc: 100,
+        },
+      );
+      expect(refused.status).toBe(503);
+      // The page still opens, showing the fixed rate for reading only.
+      expect((await down.call(INVESTOR, "GET", "/senior-pool")).status).toBe(
+        200,
+      );
+    } finally {
+      await down.close();
+    }
   });
 });

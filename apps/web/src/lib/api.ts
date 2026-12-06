@@ -222,6 +222,25 @@ const MESSAGES: Record<string, string> = {
   SCORE_LOCKED: "Skor sudah dikunci.",
   SCORE_REQUIRED: "Pengajuan ini belum punya skor kredit.",
   STALE_DATA: "Data bukti sudah kedaluwarsa.",
+  MALFORMED:
+    "Data dari link bentuknya tidak dikenali. Ambil link baru lalu coba lagi.",
+  MALFORMED_DATA:
+    "Isi data dari link tidak lengkap atau rusak. Ambil link baru lalu coba lagi.",
+  UNKNOWN_PROVIDER:
+    "Link ini dari sumber yang belum kami kenali. Pakai link dari situs bank atau QRIS yang disediakan di halaman ini.",
+  IDENTIFIER_MISMATCH:
+    "Data dari link tidak cocok dengan tanda keasliannya. Ambil link baru lalu coba lagi.",
+  BAD_SIGNATURE:
+    "Data dari link gagal diperiksa keasliannya. Ambil link baru lalu coba lagi.",
+  UNTRUSTED_WITNESS:
+    "Pemeriksa keaslian data ini belum terdaftar di server (RECLAIM_ATTESTORS belum cocok). Hubungi tim Lokartha.",
+  WRONG_APPLICANT:
+    "Link ini dibuat untuk akun lain. Ambil link baru setelah masuk dengan akunmu.",
+  STALE: "Link sudah terlalu lama. Ambil link baru lalu coba lagi.",
+  FUTURE_TIMESTAMP:
+    "Jam di data dari link tidak wajar. Ambil link baru lalu coba lagi.",
+  INCOMPLETE:
+    "Data dari link belum lengkap. Pastikan link bank dan link QRIS sama-sama dari situs yang disediakan.",
   WRONG_APPLICATION: "Bukti ini untuk pengajuan lain.",
   OVERRIDE_REASON_REQUIRED:
     "Ada catatan risiko: isi alasan pengecualian (minimal 20 karakter).",
@@ -233,6 +252,22 @@ const MESSAGES: Record<string, string> = {
   NO_MATCHING_ONCHAIN_EVENT: "Transaksi belum ditemukan di chain.",
   WALLET_BOUND: "Akun ini sudah terhubung ke wallet lain.",
   APPROVAL_SIGNER_MISMATCH: "Tanda tangan tidak cocok dengan wallet.",
+  CHAIN_UNAVAILABLE: "Chain tidak bisa dihubungi. Coba lagi nanti.",
+  CHAIN_APPLICATION_MISSING: "Pengajuan ini belum ada di pool.",
+  CHAIN_APR_MISMATCH:
+    "Bunga pool koperasi ini beda dari aplikasi, jadi tidak disalin.",
+  CHAIN_ATTESTATION_MISSING: "Bukti penghasilan belum sah di chain.",
+  CHAIN_BUSY: "Ada langkah chain yang sedang berjalan.",
+  CHAIN_NOTHING_TO_RETRY: "Tidak ada langkah yang ditolak.",
+  CHAIN_NOTHING_TO_SIGN: "Tidak ada yang perlu ditandatangani.",
+  CHAIN_NOT_LATE:
+    "Di chain pinjaman ini belum terlambat (atau sudah lewat 90 hari).",
+  CHAIN_POOL_CASH: "Kas pool kurang untuk pinjaman ini.",
+  CHAIN_POOL_CONCENTRATION: "Pinjaman melebihi 20% nilai pool.",
+  CHAIN_RESTRUCTURE_LIMIT: "Jadwal ulang di chain sudah dua kali.",
+  CHAIN_SIGNATURE_EXPIRED: "Permintaan tanda tangan kedaluwarsa. Siapkan lagi.",
+  CHAIN_SIGNER_NOT_ON_POOL: "Wallet ini bukan penanda tangan pool koperasi.",
+  CHAIN_STATE_MISMATCH: "Status pinjaman di chain tidak cocok.",
   RATE_LIMITED: "Terlalu banyak permintaan. Tunggu sebentar.",
   DEMO_NOT_CONFIGURED:
     "Layanan bukti tiruan belum dikonfigurasi (DEMO_SOURCES_URL).",
@@ -243,7 +278,9 @@ const MESSAGES: Record<string, string> = {
 
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
-    return MESSAGES[error.code] ?? `Gagal (${error.code}).`;
+    const known = MESSAGES[error.code];
+    // The code stays visible so a report can name it.
+    return known ? `${known} (kode: ${error.code})` : `Gagal (${error.code}).`;
   }
   return error instanceof Error ? error.message : "Terjadi kesalahan.";
 }
@@ -444,8 +481,18 @@ Object.assign(MESSAGES, {
   WRONG_SEGMENT: "Faktur hanya untuk pengajuan segmen usaha kecil.",
   KYC_PROVIDER_DISABLED: "Verifikasi Didit belum dikonfigurasi.",
   PROOF_PROVIDER_DISABLED: "Membaca data lewat link belum bisa dipakai.",
+  SOURCE_LINK_ORIGIN:
+    "Link ini bukan dari situs yang didaftarkan di server. Buka situsnya lewat tombol “Buka situs…” di bawah kolom, lalu salin link dari sana.",
+  SOURCE_LINK_WRONG_SOURCE:
+    "Ini link sumber yang lain. Ganti pilihan di atas (bank atau QRIS) supaya cocok dengan link yang kamu tempel.",
+  SOURCE_LINK_PATH:
+    "Ini bukan link data. Salin “Link untuk dibagikan”, bukan alamat halaman.",
+  SOURCE_LINK_NO_TOKEN:
+    "Link terpotong: bagian akhirnya (kode setelah “t=”) hilang. Salin lagi seluruh link.",
   SOURCE_LINK_INVALID:
     "Link tidak dikenali. Salin lagi “Link untuk dibagikan” dari situs bank atau QRIS-mu.",
+  SOURCE_LINK_EXPIRED:
+    "Link ini sudah kedaluwarsa (berlaku 15 menit). Buka situsnya, salin “Link untuk dibagikan” yang baru, lalu kirim lagi.",
   SOURCE_FETCH_FAILED:
     "Data dari link belum terbaca. Link mungkin sudah lewat 15 menit; ambil link baru lalu coba lagi.",
   PAYMENT_PROVIDER_DISABLED: "Pembayaran Xendit belum dikonfigurasi.",

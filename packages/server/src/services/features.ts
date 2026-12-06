@@ -4,7 +4,6 @@ import {
   BankStatement,
   PayrollSlips,
   QrisSettlements,
-  RuleBasedExtractor,
   toIcsInput,
   type VerifiedSource,
 } from "@lokartha/shared";
@@ -43,12 +42,13 @@ import {
   newestPayroll,
   proofsUsed,
 } from "./evidence";
+import { jevExtractorOf } from "./jev";
 
 export interface FeaturesDeps {
   db: Db;
   config: Pick<
     ApiConfig,
-    "columnKey" | "fingerprintKey" | "nullifierKey" | "chain"
+    "columnKey" | "fingerprintKey" | "nullifierKey" | "chain" | "jev"
   >;
   clock: Clock;
 }
@@ -198,7 +198,8 @@ export async function extractFeatures(
       )
       .limit(1);
 
-    const extracted = new RuleBasedExtractor().extract({
+    // The model may be slow; the rules answer if it fails, so this never blocks scoring.
+    const { features: extracted } = await jevExtractorOf(config).extractAsync({
       statement,
       ...(qris ? { qris } : {}),
       ...(payroll ? { payroll } : {}),
