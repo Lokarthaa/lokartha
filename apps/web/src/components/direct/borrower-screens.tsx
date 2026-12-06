@@ -2932,12 +2932,15 @@ export function RepayingCard({
   run,
   balance = null,
   onTopUp,
+  kepala,
 }: {
   loan: DirectLoan;
   busy: string | null;
   run: Run;
   balance?: number | null;
   onTopUp?: () => void;
+  /** Another title for the main screen, e.g. on the Bayar tab. */
+  kepala?: { judul: string; sub: string };
 }) {
   const [paying, setPaying] = useState(false);
   const [peta, setPeta] = useState(false);
@@ -3018,11 +3021,12 @@ export function RepayingCard({
   }
   return (
     <Bingkai
-      judul={`Halo, ${loan.businessName}`}
+      judul={kepala?.judul ?? `Halo, ${loan.businessName}`}
       sub={
-        invoice
+        kepala?.sub ??
+        (invoice
           ? `Tagihan ke ${invoice.buyerName}`
-          : `Pinjaman ${formatRupiah(loan.amount)}`
+          : `Pinjaman ${formatRupiah(loan.amount)}`)
       }
     >
       {justPaidOut ? (
