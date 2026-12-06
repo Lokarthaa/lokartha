@@ -2195,3 +2195,23 @@ html.tema-pindah *::after {
   text-decoration: none;
   color: inherit;
 }
+
+/* The ID / EN switch: the theme button's twin, with two letters instead of an icon. */
+.bk.bhs {
+  width: auto;
+  padding: 0 10px 0 7px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+.bk.bhs .bendera {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.12);
+}

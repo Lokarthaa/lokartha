@@ -1,0 +1,526 @@
+/*
+ * The motion layer from the design's summer picnic boards ("lk-"): clouds
+ * drifting across the sky, a plane on its route, the main payment button
+ * breathing, bars filling, cards rising in. Every piece stops for
+ * prefers-reduced-motion and for the "less motion" switch in Akun
+ * (html[data-gerak="kurang"], handled in design.css).
+ */
+
+@keyframes lkNaik {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes lkHanyut {
+  from {
+    transform: translateX(-120%);
+  }
+  to {
+    transform: translateX(1400px);
+  }
+}
+@keyframes lkHanyutM {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(460px);
+  }
+}
+@keyframes lkTerbang {
+  from {
+    transform: translateX(-120%);
+  }
+  to {
+    transform: translateX(440px);
+  }
+}
+@keyframes lkCincin {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 240, 200, 0.7);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 14px rgba(255, 240, 200, 0);
+  }
+}
+@keyframes lkIsi {
+  from {
+    width: 0;
+  }
+}
+@keyframes lkKilap {
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes lkBel {
+  0%,
+  86%,
+  100% {
+    rotate: 0deg;
+  }
+  89% {
+    rotate: 14deg;
+  }
+  92% {
+    rotate: -12deg;
+  }
+  95% {
+    rotate: 8deg;
+  }
+}
+@keyframes lkGetar {
+  0%,
+  90%,
+  100% {
+    transform: none;
+  }
+  92% {
+    transform: translateX(-3px) rotate(-6deg);
+  }
+  94% {
+    transform: translateX(3px) rotate(6deg);
+  }
+  96% {
+    transform: translateX(-2px);
+  }
+}
+@keyframes lkKedip {
+  50% {
+    opacity: 0.55;
+  }
+}
+@keyframes lkSaran {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(6px);
+  }
+}
+@keyframes lkDenyutIkon {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(221, 136, 193, 0.5);
+  }
+  50% {
+    box-shadow: 0 0 0 8px rgba(221, 136, 193, 0);
+  }
+}
+@keyframes lkDenyutTitik {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(221, 136, 193, 0.6);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(221, 136, 193, 0);
+  }
+}
+@keyframes lkTumbuh {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes lkMuncul {
+  from {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes lkMelayang {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  50% {
+    translate: 0 -8px;
+  }
+}
+@keyframes lkDetak {
+  0%,
+  100% {
+    scale: 1;
+  }
+  30% {
+    scale: 1.3;
+  }
+  60% {
+    scale: 0.95;
+  }
+}
+@keyframes lkPindai {
+  0%,
+  100% {
+    top: 8%;
+  }
+  50% {
+    top: 86%;
+  }
+}
+@keyframes lkPop {
+  0% {
+    transform: scale(0.3);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.12);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes lkKonfeti {
+  0% {
+    transform: translate(0, -30px) rotate(0);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(var(--x, 20px), 360px) rotate(540deg);
+    opacity: 0;
+  }
+}
+@keyframes lkCap {
+  0% {
+    transform: scale(2.4) rotate(-20deg);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(0.9) rotate(-8deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) rotate(-8deg);
+  }
+}
+@keyframes lkCetak {
+  from {
+    clip-path: inset(0 0 100% 0);
+    transform: translateY(-30px);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+    transform: none;
+  }
+}
+@keyframes lkPesan {
+  0%,
+  8% {
+    opacity: 0;
+    transform: translateY(16px) scale(0.92);
+  }
+  14%,
+  86% {
+    opacity: 1;
+    transform: none;
+  }
+  94%,
+  100% {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+@keyframes lkTitik {
+  50% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+@keyframes lkKelip {
+  from {
+    opacity: 0.5;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* -------------------------------------------------------- the sky */
+.lk-awan {
+  position: absolute;
+  left: 0;
+  pointer-events: none;
+  z-index: 1;
+  filter: var(--awan-f);
+  animation: lkHanyutM 45s linear infinite;
+}
+.lk-rute {
+  position: absolute;
+  left: 0;
+  pointer-events: none;
+  z-index: 2;
+  animation: lkTerbang 16s linear infinite;
+}
+.lk-rute .pesawat {
+  position: relative;
+  left: 0;
+  top: 0;
+}
+@media (min-width: 1024px) {
+  .lk-awan {
+    animation: lkHanyut 70s linear infinite;
+  }
+  .lk-rute {
+    animation: lkHanyut 28s linear infinite;
+  }
+}
+.lk-bintang {
+  position: absolute;
+  inset: 0 0 55% 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(1.6px 1.6px at 10% 18%, #fff, transparent),
+    radial-gradient(1.2px 1.2px at 30% 8%, #fff, transparent),
+    radial-gradient(2px 2px at 52% 22%, #fff, transparent),
+    radial-gradient(1.3px 1.3px at 70% 12%, #fff, transparent),
+    radial-gradient(1.6px 1.6px at 88% 30%, #fff, transparent),
+    radial-gradient(1.2px 1.2px at 20% 38%, #fff, transparent);
+  opacity: 0;
+}
+[data-tema="gelap"] .lk-bintang {
+  opacity: 1;
+  animation: lkKelip 3.5s ease-in-out infinite alternate;
+}
+
+/* -------------------------------------------------------- the page */
+.lk-denyut {
+  animation: lkCincin 2.4s ease-out infinite;
+}
+.prog i,
+.lk-isi {
+  animation: lkIsi 1.3s cubic-bezier(0.2, 0.8, 0.2, 1) 0.3s both;
+}
+.lk-kilap {
+  position: relative;
+  overflow: hidden;
+}
+.lk-kilap::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.55),
+    transparent
+  );
+  transform: translateX(-100%);
+  animation: lkKilap 2.2s ease-in-out 1.8s infinite;
+}
+.lk-bel .ik,
+.lk-bel svg {
+  transform-origin: 50% 10%;
+  animation: lkBel 4s ease-in-out infinite;
+}
+.lk-getar {
+  display: inline-flex;
+  animation: lkGetar 3s ease-in-out infinite;
+}
+.lk-kedip {
+  animation: lkKedip 1.6s ease-in-out infinite;
+}
+.lk-saran .ik,
+.lk-saran svg {
+  animation: lkSaran 1.6s ease-in-out infinite;
+}
+.lk-tunggu {
+  animation: lkDenyutIkon 1.8s ease-in-out infinite;
+}
+.titik-baru {
+  animation: lkDenyutTitik 1.8s ease-in-out infinite;
+}
+.seg8 i.l {
+  transform-origin: left;
+  animation: lkTumbuh 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.seg8 i.l:nth-child(2) {
+  animation-delay: 0.12s;
+}
+.seg8 i.l:nth-child(3) {
+  animation-delay: 0.24s;
+}
+.seg8 i.l:nth-child(n + 4) {
+  animation-delay: 0.36s;
+}
+.lk-apung {
+  animation: lkMelayang 3.5s ease-in-out infinite;
+}
+.simpan.on .ik,
+.simpan.on svg {
+  animation: lkDetak 0.45s ease-out;
+}
+.lk-pindai {
+  position: absolute;
+  left: 6%;
+  right: 6%;
+  height: 3px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, transparent, #407add, transparent);
+  box-shadow: 0 0 12px 2px rgba(64, 122, 221, 0.55);
+  animation: lkPindai 2.4s ease-in-out infinite;
+  pointer-events: none;
+}
+.cincin-sukses {
+  animation: lkPop 0.6s cubic-bezier(0.2, 0.9, 0.3, 1.3) both;
+}
+.lk-konfeti {
+  position: absolute;
+  top: 0;
+  width: 9px;
+  height: 14px;
+  border-radius: 2px;
+  z-index: 2;
+  pointer-events: none;
+  animation: lkKonfeti 3.2s cubic-bezier(0.3, 0.6, 0.5, 1) infinite;
+}
+.lk-cap {
+  animation: lkCap 0.7s cubic-bezier(0.2, 0.9, 0.3, 1.2) 0.5s both;
+}
+.lk-cetak {
+  animation: lkCetak 1.1s cubic-bezier(0.2, 0.8, 0.2, 1) 0.2s both;
+}
+.lk-pesan {
+  animation: lkPesan 6s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+}
+.lk-ketik {
+  display: inline-flex;
+  gap: 3px;
+  margin-left: 6px;
+}
+.lk-ketik i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.4;
+  animation: lkTitik 1s infinite;
+}
+.lk-ketik i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.lk-ketik i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+/* Rows in a list slide in one after another. */
+.kartu .li {
+  animation: lkMuncul 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.kartu .li:nth-child(2) {
+  animation-delay: 0.08s;
+}
+.kartu .li:nth-child(3) {
+  animation-delay: 0.16s;
+}
+.kartu .li:nth-child(n + 4) {
+  animation-delay: 0.24s;
+}
+a.li,
+button.li {
+  transition: background 0.2s;
+}
+a.li:hover,
+button.li:hover {
+  background: rgba(64, 122, 221, 0.06);
+}
+
+/* Presses and hovers the design gives every button and card. */
+.btn,
+.opsi,
+.kartu.p,
+.sekat {
+  transition:
+    transform 0.2s,
+    box-shadow 0.2s,
+    background 0.2s;
+}
+.btn:active:not(:disabled),
+.opsi:active,
+.kartu.p:active {
+  transform: scale(0.97);
+}
+.sekat:active {
+  transform: scale(0.98);
+}
+.map {
+  transition: transform 0.25s;
+}
+.map:hover {
+  transform: translateY(-3px);
+}
+.opsi .ilus {
+  transition: scale 0.4s;
+}
+.opsi.on .ilus {
+  scale: 1.08;
+}
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+summary:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 3px solid #dd88c1;
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lk-awan,
+  .lk-rute,
+  .lk-bintang,
+  .lk-denyut,
+  .prog i,
+  .lk-isi,
+  .lk-kilap::after,
+  .lk-bel .ik,
+  .lk-bel svg,
+  .lk-getar,
+  .lk-kedip,
+  .lk-saran .ik,
+  .lk-saran svg,
+  .lk-tunggu,
+  .titik-baru,
+  .seg8 i.l,
+  .lk-apung,
+  .simpan.on .ik,
+  .lk-pindai,
+  .cincin-sukses,
+  .lk-cap,
+  .lk-cetak,
+  .lk-pesan,
+  .lk-ketik i,
+  .kartu .li,
+  .layar-atas,
+  .layar-kolom > *,
+  .layar-rail > * {
+    animation: none !important;
+  }
+  .lk-konfeti {
+    display: none;
+  }
+  .btn,
+  .opsi,
+  .kartu.p,
+  .sekat,
+  .map,
+  .dk-angkat {
+    transition: none;
+  }
+}
+html[data-gerak="kurang"] .lk-awan,
+html[data-gerak="kurang"] .lk-rute,
+html[data-gerak="kurang"] .lk-konfeti {
+  display: none;
+}

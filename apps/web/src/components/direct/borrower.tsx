@@ -4,6 +4,7 @@ import { usePrivy } from "@privy-io/react-auth";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import { useT } from "@/components/d/bahasa";
 import { Layar } from "@/components/d/layar";
 import { ApiError, demoProof, type LendingParams } from "@/lib/api";
 import {
@@ -45,11 +46,15 @@ import { WalletPanel } from "./wallet-panel";
 
 /** Level 1, the business side: identity, ask, wait for lenders, repay. */
 export function DirectBorrower({ ajukan = false }: { ajukan?: boolean }) {
+  const t = useT();
   const { ready } = usePrivy();
   if (!ready) {
     return (
-      <Layar peran="peminjam" judul={ajukan ? "Ajukan" : "Rak"}>
-        <Loading label="Menyiapkan…" />
+      <Layar
+        peran="peminjam"
+        judul={ajukan ? t("Ajukan", "Apply") : t("Rak", "Home")}
+      >
+        <Loading label={t("Menyiapkan…", "Getting ready…")} />
       </Layar>
     );
   }
@@ -70,6 +75,7 @@ const LEWATI_TG = "lokartha.lewati-pengingat";
  * choosing a loan; anything already under way lives on the Rak.
  */
 function Borrowing({ ajukan }: { ajukan: boolean }) {
+  const t = useT();
   const { getAccessToken } = usePrivy();
   const router = useRouter();
   const { overview, wallet, error, busy, run, call } = useOverview();
@@ -216,13 +222,16 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
 
   if (!overview) {
     return (
-      <Layar peran="peminjam" judul={ajukan ? "Ajukan" : "Rak"}>
+      <Layar
+        peran="peminjam"
+        judul={ajukan ? t("Ajukan", "Apply") : t("Rak", "Home")}
+      >
         {error ? (
           <p className="notice error" role="alert">
             {error}
           </p>
         ) : (
-          <Loading label="Memuat…" />
+          <Loading label={t("Memuat…", "Loading…")} />
         )}
       </Layar>
     );
@@ -274,7 +283,7 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
   switch (current.stage) {
     case "apply":
       if (identity === null) {
-        screen = <Loading label="Memuat…" />;
+        screen = <Loading label={t("Memuat…", "Loading…")} />;
       } else if (!ajukan && bukaTg && telegram?.available && !telegram.linked) {
         screen = (
           <PengingatLangkah
@@ -364,9 +373,17 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
           });
         screen =
           chosen === "invoice" ? (
-            <InvoiceApplyForm busy={busy} onSubmit={send} />
+            <InvoiceApplyForm
+              busy={busy}
+              onSubmit={send}
+              onKembali={() => setChosen(null)}
+            />
           ) : (
-            <ApplyForm busy={busy} onSubmit={send} />
+            <ApplyForm
+              busy={busy}
+              onSubmit={send}
+              onKembali={() => setChosen(null)}
+            />
           );
       }
       break;
@@ -578,11 +595,18 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
       {error}
     </p>
   ) : null;
-  const bawah = (
+  const adaBawah =
+    (current.stage === "apply" && chosen !== null) ||
+    (current.stage === "apply" &&
+      !ajukan &&
+      overview.borrowing.some((loan) => loan.status === "repaid")) ||
+    lainJalan.length > 0 ||
+    showWallet(wallet, current.stage);
+  const bawah = adaBawah ? (
     <>
       {current.stage === "apply" && chosen !== null ? (
         <button type="button" className="link" onClick={() => setChosen(null)}>
-          Pilih yang lain
+          {t("Pilih yang lain", "Choose another")}
         </button>
       ) : null}
       {current.stage === "apply" && !ajukan ? (
@@ -592,15 +616,25 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
         <Link className="kartu p lain-jalan" href="/bayar">
           <p className="b">
             {lainJalan.length === 1
-              ? "Kamu juga punya 1 pinjaman yang berjalan"
-              : `Kamu juga punya ${lainJalan.length} pinjaman yang berjalan`}
+              ? t(
+                  "Kamu juga punya 1 pinjaman yang berjalan",
+                  "You also have 1 loan running",
+                )
+              : t(
+                  `Kamu juga punya ${lainJalan.length} pinjaman yang berjalan`,
+                  `You also have ${lainJalan.length} loans running`,
+                )}
           </p>
           <p className="kk redup">
-            Sisa{" "}
+            {t("Sisa", "Left to pay")}{" "}
             {formatRupiah(
               lainJalan.reduce((total, loan) => total + loan.outstanding, 0),
             )}
-            . Lihat dan bayar cicilannya di tab Bayar.
+            .{" "}
+            {t(
+              "Lihat dan bayar cicilannya di tab Bayar.",
+              "See and pay them in the Pay tab.",
+            )}
           </p>
         </Link>
       ) : null}
@@ -613,15 +647,18 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
         />
       ) : null}
     </>
-  );
+  ) : null;
   return (
     <BingkaiCtx.Provider value={{ atas, bawah }}>
       {bankStep === "reading" && current.stage !== "verify" ? (
         <ScoringCard invoice={chosen === "invoice"} />
       ) : identity === null && current.stage === "apply" ? (
-        <Layar peran="peminjam" judul={ajukan ? "Ajukan" : "Rak"}>
+        <Layar
+          peran="peminjam"
+          judul={ajukan ? t("Ajukan", "Apply") : t("Rak", "Home")}
+        >
           {atas}
-          <Loading label="Memuat…" />
+          <Loading label={t("Memuat…", "Loading…")} />
         </Layar>
       ) : (
         screen

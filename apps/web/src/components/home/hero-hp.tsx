@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useT } from "@/components/d/bahasa";
 import { Ikon } from "@/components/d/ikon";
 import { LogoTanda } from "@/components/d/logo";
 
@@ -25,6 +26,7 @@ export function HeroHp({
   sisa: string;
   children?: ReactNode;
 }) {
+  const t = useT();
   const wadah = useRef<HTMLDivElement>(null);
   const isi = useRef<HTMLDivElement>(null);
   const [miring, setMiring] = useState({ x: 0, y: 0 });
@@ -102,24 +104,32 @@ export function HeroHp({
                   </span>
                 </div>
                 <div className="lp-hp-tj">
-                  <p className="lp-hp-judul">Halo, Sari</p>
-                  <p className="sub">Batas pinjamanmu Rp6.000.000</p>
+                  <p className="lp-hp-judul">{t("Halo, Sari", "Hi, Sari")}</p>
+                  <p className="sub">
+                    {t("Batas pinjamanmu", "Your loan limit")} Rp6.000.000
+                  </p>
                 </div>
               </div>
               <div className="lp-hp-isi">
                 <div className="lp-hp-inv">
                   <div className="lp-hp-inv-atas">
-                    <span className="chip c-kaca">Cicilan terdekat</span>
+                    <span className="chip c-kaca">
+                      {t("Cicilan terdekat", "Next payment")}
+                    </span>
                     <span className="k">{tanggal}</span>
                   </div>
                   <p className="n">{cicilan}</p>
-                  <span className="btn btn-krem btn-lebar">Bayar sekarang</span>
+                  <span className="btn btn-krem btn-lebar">
+                    {t("Bayar sekarang", "Pay now")}
+                  </span>
                 </div>
                 <div className="berkas">
                   <div className="isi">
                     <div className="bag">
-                      <b>Modal usaha</b>
-                      <span className="chip c-r">Berjalan</span>
+                      <b>{t("Modal usaha", "Working capital")}</b>
+                      <span className="chip c-r">
+                        {t("Berjalan", "Running")}
+                      </span>
                     </div>
                     <p className="n lp-hp-sisa">{sisa}</p>
                     <div className="seg8 lp-hp-seg">
@@ -137,8 +147,10 @@ export function HeroHp({
                 <div className="berkas d">
                   <div className="isi">
                     <div className="bag">
-                      <b>Faktur CV Maju</b>
-                      <span className="chip c-d">Menunggu</span>
+                      <b>{t("Faktur CV Maju", "Invoice CV Maju")}</b>
+                      <span className="chip c-d">
+                        {t("Menunggu", "Waiting")}
+                      </span>
                     </div>
                   </div>
                 </div>

@@ -1,6 +1,7 @@
 import { PilihPeran } from "@/components/direct/pilih-peran";
+import { judulHalaman } from "@/lib/bahasa-server";
 
-export const metadata = { title: "Mulai · Lokartha" };
+export const generateMetadata = () => judulHalaman("Mulai", "Get started");
 
 /** `?peran=borrower|lender` (or pinjam/danai) arrives from the landing's buttons. */
 export default async function MulaiPage({

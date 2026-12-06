@@ -2,6 +2,7 @@
 
 import { PAYOUT_DESTINATIONS, VIRTUAL_ACCOUNT_BANKS } from "@lokartha/shared";
 import { type ReactNode, useState } from "react";
+import { useBahasa, useT } from "@/components/d/bahasa";
 import { Ikon } from "@/components/d/ikon";
 import { Layar } from "@/components/d/layar";
 import { formatDay, formatRupiah } from "@/lib/loan";
@@ -32,28 +33,30 @@ export interface BuyerInvoice {
 
 /** The invoice in a daisy folder, as the buyer sees it. */
 function Facts({ invoice }: { invoice: BuyerInvoice }) {
+  const { bahasa: bhs } = useBahasa();
+  const t = useT();
   return (
     <div className="berkas d melayang faktur-map">
       <dl className="isi">
         <div className="bar">
-          <dt>Penjual</dt>
+          <dt>{t("Penjual", "Seller")}</dt>
           <dd>{invoice.sellerName}</dd>
         </div>
         <div className="bar">
-          <dt>Pembeli</dt>
+          <dt>{t("Pembeli", "Buyer")}</dt>
           <dd>{invoice.buyerName}</dd>
         </div>
         <div className="bar">
-          <dt>Nilai</dt>
+          <dt>{t("Nilai", "Value")}</dt>
           <dd>{formatRupiah(invoice.invoiceAmount)}</dd>
         </div>
         <div className="bar">
-          <dt>Terbit</dt>
-          <dd>{formatDay(invoice.issueDate)}</dd>
+          <dt>{t("Terbit", "Issued")}</dt>
+          <dd>{formatDay(invoice.issueDate, bhs)}</dd>
         </div>
         <div className="bar">
-          <dt>Jatuh tempo</dt>
-          <dd>{formatDay(invoice.dueDate)}</dd>
+          <dt>{t("Jatuh tempo", "Due")}</dt>
+          <dd>{formatDay(invoice.dueDate, bhs)}</dd>
         </div>
       </dl>
     </div>
@@ -106,6 +109,8 @@ export function InvoiceConfirmView({
   /** An error from the last action. */
   atas?: ReactNode;
 }) {
+  const { bahasa: bhs } = useBahasa();
+  const t = useT();
   const [agreed, setAgreed] = useState(false);
   const [bank, setBank] = useState<string>(VIRTUAL_ACCOUNT_BANKS[0]);
   const [disalin, setDisalin] = useState(false);
@@ -113,8 +118,11 @@ export function InvoiceConfirmView({
   if (invoice.status === "waiting") {
     return (
       <Pembeli
-        judul="Faktur ini milik mereka?"
-        sub={`${invoice.sellerName} meminta dana dengan faktur ini.`}
+        judul={t("Faktur ini milik mereka?", "Is this invoice theirs?")}
+        sub={t(
+          `${invoice.sellerName} meminta dana dengan faktur ini.`,
+          `${invoice.sellerName} is asking for funding against this invoice.`,
+        )}
         aksi={
           <>
             <button
@@ -124,8 +132,11 @@ export function InvoiceConfirmView({
               onClick={() => onAnswer(true)}
             >
               {busy === "answer"
-                ? "Mengirim…"
-                : "Benar, faktur ini milik mereka"}
+                ? t("Mengirim…", "Sending…")
+                : t(
+                    "Benar, faktur ini milik mereka",
+                    "Yes, this invoice is theirs",
+                  )}
             </button>
             <button
               type="button"
@@ -133,7 +144,7 @@ export function InvoiceConfirmView({
               disabled={busy !== null}
               onClick={() => onAnswer(false)}
             >
-              Bukan, ada yang salah
+              {t("Bukan, ada yang salah", "No, something's wrong")}
             </button>
           </>
         }
@@ -147,13 +158,17 @@ export function InvoiceConfirmView({
             onChange={(event) => setAgreed(event.target.checked)}
           />
           <span>
-            Saya berwenang mewakili {invoice.buyerName}. Faktur ini benar, belum
-            dibayar, dan akan dibayar lewat nomor yang tampil di halaman ini.
+            {t(
+              `Saya berwenang mewakili ${invoice.buyerName}. Faktur ini benar, belum dibayar, dan akan dibayar lewat nomor yang tampil di halaman ini.`,
+              `I'm authorised to act for ${invoice.buyerName}. This invoice is genuine, not yet paid, and will be paid to the number shown on this page.`,
+            )}
           </span>
         </label>
         <p className="k redup">
-          Kamu tidak perlu mendaftar. Masuk hanya dipakai untuk mencatat siapa
-          yang menjawab.
+          {t(
+            "Kamu tidak perlu mendaftar. Masuk hanya dipakai untuk mencatat siapa yang menjawab.",
+            "You don't need to register. Signing in only records who answered.",
+          )}
         </p>
       </Pembeli>
     );
@@ -162,13 +177,25 @@ export function InvoiceConfirmView({
   if (invoice.status !== "confirmed" || !invoice.mine) {
     return (
       <Pembeli
-        judul="Faktur tidak bisa diproses"
+        judul={t(
+          "Faktur tidak bisa diproses",
+          "This invoice can't be processed",
+        )}
         sub={
           invoice.status === "denied"
-            ? "Faktur ini sudah ditandai tidak benar."
+            ? t(
+                "Faktur ini sudah ditandai tidak benar.",
+                "This invoice was already marked as not genuine.",
+              )
             : invoice.status === "confirmed"
-              ? "Faktur ini sudah dikonfirmasi dari akun lain."
-              : "Tautan ini sudah tidak berlaku. Minta penjual mengirim ulang."
+              ? t(
+                  "Faktur ini sudah dikonfirmasi dari akun lain.",
+                  "This invoice was already confirmed from another account.",
+                )
+              : t(
+                  "Tautan ini sudah tidak berlaku. Minta penjual mengirim ulang.",
+                  "This link no longer works. Ask the seller to send it again.",
+                )
         }
       >
         {atas}
@@ -179,12 +206,18 @@ export function InvoiceConfirmView({
 
   if (invoice.paid) {
     return (
-      <Pembeli judul="Faktur sudah dibayar" sub="Terima kasih.">
+      <Pembeli
+        judul={t("Faktur sudah dibayar", "Invoice paid")}
+        sub={t("Terima kasih.", "Thank you.")}
+      >
         {atas}
         <div className="info">
           <Ikon nama="centang" />
           <span>
-            Pembayaran sudah diterima. Tidak ada lagi yang perlu dilakukan.
+            {t(
+              "Pembayaran sudah diterima. Tidak ada lagi yang perlu dilakukan.",
+              "The payment was received. There's nothing more to do.",
+            )}
           </span>
         </div>
         <Facts invoice={invoice} />
@@ -195,14 +228,22 @@ export function InvoiceConfirmView({
   if (!invoice.paying) {
     return (
       <Pembeli
-        judul="Terima kasih"
-        sub="Faktur sudah dikonfirmasi. Nomor pembayaran muncul di sini setelah dananya cair."
+        judul={t("Terima kasih", "Thank you")}
+        sub={t(
+          "Faktur sudah dikonfirmasi. Nomor pembayaran muncul di sini setelah dananya cair.",
+          "Invoice confirmed. The payment number shows up here once the funds are paid out.",
+        )}
       >
         {atas}
         <Facts invoice={invoice} />
         <div className="info">
           <Ikon nama="info" />
-          <span>Simpan tautan ini untuk membayar saat jatuh tempo.</span>
+          <span>
+            {t(
+              "Simpan tautan ini untuk membayar saat jatuh tempo.",
+              "Keep this link to pay when it's due.",
+            )}
+          </span>
         </div>
       </Pembeli>
     );
@@ -212,18 +253,25 @@ export function InvoiceConfirmView({
     const nomor = invoice.account.accountNumber;
     return (
       <Pembeli
-        judul="Terima kasih"
-        sub="Ini cara membayar faktur saat jatuh tempo."
+        judul={t("Terima kasih", "Thank you")}
+        sub={t(
+          "Ini cara membayar faktur saat jatuh tempo.",
+          "Here's how to pay the invoice when it's due.",
+        )}
       >
         {atas}
         <div className="kartu p bayar-faktur">
-          <p className="k redup">Bayar sebelum {formatDay(invoice.dueDate)}</p>
+          <p className="k redup">
+            {t("Bayar sebelum", "Pay before")} {formatDay(invoice.dueDate, bhs)}
+          </p>
           <p className="n">{formatRupiah(invoice.account.amount)}</p>
           <div className="bayar-va">
             <div>
               <p className="kk redup">
-                Virtual account {bankName(invoice.account.bank)} khusus faktur
-                ini
+                {t(
+                  `Virtual account ${bankName(invoice.account.bank)} khusus faktur ini`,
+                  `${bankName(invoice.account.bank)} virtual account for this invoice only`,
+                )}
               </p>
               <p className="n">{nomor}</p>
             </div>
@@ -237,15 +285,18 @@ export function InvoiceConfirmView({
                   .catch(() => {});
               }}
             >
-              <Ikon nama="salin" /> {disalin ? "Tersalin" : "Salin"}
+              <Ikon nama="salin" />{" "}
+              {disalin ? t("Tersalin", "Copied") : t("Salin", "Copy")}
             </button>
           </div>
         </div>
         <div className="info">
           <Ikon nama="info" />
           <span>
-            Nomor ini hanya untuk faktur ini. Jangan dipakai untuk pembayaran
-            lain. Halaman ini berubah sendiri setelah dibayar.
+            {t(
+              "Nomor ini hanya untuk faktur ini. Jangan dipakai untuk pembayaran lain. Halaman ini berubah sendiri setelah dibayar.",
+              "This number is for this invoice only. Don't use it for other payments. This page updates by itself once it's paid.",
+            )}
           </span>
         </div>
         {invoice.demo ? (
@@ -255,7 +306,7 @@ export function InvoiceConfirmView({
             disabled={busy !== null}
             onClick={onSimulate}
           >
-            Mode tes: tandai terbayar
+            {t("Mode tes: tandai terbayar", "Test mode: mark as paid")}
           </button>
         ) : null}
       </Pembeli>
@@ -264,8 +315,11 @@ export function InvoiceConfirmView({
 
   return (
     <Pembeli
-      judul="Terima kasih"
-      sub="Pilih bank untuk membayar faktur saat jatuh tempo."
+      judul={t("Terima kasih", "Thank you")}
+      sub={t(
+        "Pilih bank untuk membayar faktur saat jatuh tempo.",
+        "Choose a bank to pay the invoice when it's due.",
+      )}
       aksi={
         <button
           type="button"
@@ -273,7 +327,9 @@ export function InvoiceConfirmView({
           disabled={busy !== null}
           onClick={() => onPay(bank)}
         >
-          {busy === "pay" ? "Membuat…" : "Buat nomor pembayaran"}
+          {busy === "pay"
+            ? t("Membuat…", "Creating…")
+            : t("Buat nomor pembayaran", "Create a payment number")}
         </button>
       }
     >
@@ -281,7 +337,7 @@ export function InvoiceConfirmView({
       <Facts invoice={invoice} />
       <div className="kartu p">
         <label className="lbl" htmlFor="bank-faktur">
-          Bayar lewat bank
+          {t("Bayar lewat bank", "Pay through bank")}
         </label>
         <select
           id="bank-faktur"
@@ -295,7 +351,12 @@ export function InvoiceConfirmView({
             </option>
           ))}
         </select>
-        <p className="bantu">Nomor pembayaran khusus untuk faktur ini.</p>
+        <p className="bantu">
+          {t(
+            "Nomor pembayaran khusus untuk faktur ini.",
+            "A payment number just for this invoice.",
+          )}
+        </p>
       </div>
     </Pembeli>
   );

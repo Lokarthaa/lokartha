@@ -1,6 +1,8 @@
 import { DirectLender } from "@/components/direct/lender";
+import { judulHalaman } from "@/lib/bahasa-server";
 
-export const metadata = { title: "Danai usaha · Lokartha" };
+export const generateMetadata = () =>
+  judulHalaman("Danai usaha", "Fund businesses");
 
 export default function LendPage() {
   return <DirectLender bagian="rak" />;

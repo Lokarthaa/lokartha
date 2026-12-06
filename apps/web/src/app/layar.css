@@ -201,159 +201,6 @@
   gap: 10px;
 }
 
-/* ------------------------------------------------------------ desktop */
-.layar-bar {
-  display: none;
-}
-@media (min-width: 1024px) {
-  /* A plain website: top bar, sky banner, then the cards in a centred column. */
-  .layar-bar {
-    display: block;
-    position: sticky;
-    top: 0;
-    z-index: 60;
-    background: color-mix(in srgb, var(--meja) 86%, transparent);
-    backdrop-filter: blur(14px);
-    box-shadow: 0 1px 0 var(--garis);
-  }
-  .layar-bar-isi {
-    max-width: 1120px;
-    margin: 0 auto;
-    padding: 12px 24px;
-    display: flex;
-    align-items: center;
-    gap: 24px;
-  }
-  .layar-bar .logo {
-    font-size: 22px;
-  }
-  .bar-nav {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    margin: 0 auto;
-    padding: 5px;
-    border-radius: 999px;
-    background: var(--kartu);
-    box-shadow: var(--b1);
-  }
-  .bar-tab {
-    position: relative;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-height: 44px;
-    padding: 0 18px;
-    border-radius: 999px;
-    color: var(--redup);
-    font-weight: 700;
-    font-size: 14.5px;
-    text-decoration: none;
-    transition: color 0.2s;
-  }
-  .bar-tab > :not(.bar-pil) {
-    position: relative;
-    z-index: 1;
-  }
-  .bar-tab:hover {
-    color: var(--tinta);
-  }
-  .bar-tab.on {
-    color: var(--aksi-teks);
-  }
-  .bar-pil {
-    position: absolute;
-    inset: 0;
-    z-index: 0;
-    background: var(--aksi);
-  }
-  .layar[data-peran="pendana"] .bar-pil {
-    background: var(--daisy-tua);
-  }
-  .layar[data-peran="pendana"] .bar-tab.on {
-    color: #fff;
-  }
-  [data-tema="gelap"] .layar[data-peran="pendana"] .bar-tab.on {
-    color: #1a0e22;
-  }
-  .bar-kanan {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .bar-kanan .bk {
-    background: var(--kartu);
-    color: var(--tinta);
-    box-shadow: var(--b1);
-  }
-  .layar-utama {
-    min-width: 0;
-    max-width: 1120px;
-    margin: 0 auto;
-    padding: 20px 24px 0;
-  }
-  .layar-atas {
-    border-radius: 28px;
-    padding: 28px 32px;
-    min-height: 180px;
-    display: flex;
-    flex-direction: column;
-    justify-content: flex-end;
-  }
-  .layar-atas .atas {
-    position: absolute;
-    top: 20px;
-    left: 28px;
-    right: 24px;
-  }
-  .layar-logo {
-    visibility: hidden;
-  }
-  /* The top bar carries the theme and notices; the sky keeps only "back". */
-  .layar[data-menu] .layar-atas .atas .kanan {
-    display: none;
-  }
-  .layar-atas .tj {
-    margin-top: 48px;
-    max-width: 36ch;
-  }
-  .layar-atas h1 {
-    font-size: 36px;
-  }
-  .layar-atas-tambah {
-    max-width: 560px;
-  }
-  .layar-isi {
-    margin-top: 24px;
-    min-height: 0;
-    background: none;
-    border-radius: 0;
-    padding: 0 0 56px;
-  }
-  .layar[data-aksi] .layar-isi {
-    padding-bottom: 0;
-  }
-  .layar-aksi {
-    position: static;
-    background: none;
-    backdrop-filter: none;
-    box-shadow: none;
-    padding: 24px 0 56px;
-    align-items: flex-start;
-  }
-  .layar-aksi > * {
-    width: 100%;
-    max-width: 420px;
-  }
-  .nav {
-    display: none;
-  }
-  .kolom2 {
-    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
-    align-items: start;
-  }
-}
-
 /* ------------------------------------------------------------ toast */
 .toast-wadah {
   position: fixed;
@@ -754,6 +601,11 @@
   align-items: center;
   max-width: 1100px;
   margin: 0 auto;
+}
+.polos-tombol {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .polos-judul {
   position: relative;
@@ -2626,83 +2478,6 @@ a.button.mati {
   background: var(--daisy-tua);
 }
 
-/* ------------------------------------------------------------------
-   Full-screen steps before the dashboard (Layar `penuh`, e.g. /mulai):
-   on a desktop there is no sidebar or menu yet, just a tall sky and the
-   choice centred on the page. The dashboard comes once the side is known
-   and the person is verified.
-   ------------------------------------------------------------------ */
-@media (min-width: 1024px) {
-  .layar[data-penuh] {
-    display: block;
-    min-height: 100vh;
-  }
-  .layar[data-penuh] .layar-utama {
-    max-width: none;
-    min-height: 100vh;
-    padding: 14px;
-    display: flex;
-    flex-direction: column;
-  }
-  .layar[data-penuh] .layar-atas {
-    min-height: min(42vh, 380px);
-    border-radius: 36px;
-    padding: 40px 48px 120px;
-    align-items: center;
-    justify-content: center;
-    text-align: center;
-  }
-  .layar[data-penuh] .layar-atas .atas {
-    top: 24px;
-    left: 32px;
-    right: 28px;
-  }
-  .layar[data-penuh] .layar-atas .tj {
-    margin-top: 40px;
-    max-width: 900px;
-  }
-  .layar[data-penuh] .layar-atas h1 {
-    font-size: clamp(40px, 4.4vw, 60px);
-  }
-  .layar[data-penuh] .layar-atas .sub {
-    font-size: 17px;
-  }
-  .layar[data-penuh] .layar-isi {
-    position: relative;
-    z-index: 3;
-    width: 100%;
-    max-width: 980px;
-    margin: -96px auto 0;
-    padding: 0 24px;
-  }
-  .layar[data-penuh] .peran-pilih {
-    gap: 20px;
-  }
-  .layar[data-penuh] .layar-isi > p {
-    text-align: center;
-  }
-  .layar[data-penuh] .peran-pilih .opsi {
-    transition:
-      transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1),
-      box-shadow 0.3s;
-  }
-  .layar[data-penuh] .peran-pilih .opsi:hover {
-    transform: translateY(-6px);
-    box-shadow: var(--b2);
-  }
-  .layar[data-penuh] .layar-aksi {
-    width: 100%;
-    max-width: 980px;
-    margin: 0 auto;
-    padding: 24px 24px 40px;
-    align-items: center;
-  }
-  .layar[data-penuh] .layar-aksi > * {
-    width: 100%;
-    max-width: 420px;
-  }
-}
-
 /* Loan estimate: the weekly amount first, then the parts on their own rows. */
 .gelap-kartu.perkiraan {
   padding: 22px 22px 20px;
@@ -2752,57 +2527,6 @@ a.button.mati {
     grid-template-columns: 1fr 1fr;
   }
   .perkiraan-rinci div:last-child {
-    grid-column: 1 / -1;
-  }
-}
-
-/* ------------------------------------------------------------------
-   Desktop deck: cards sit two side by side; headings, notes, filters and
-   anything that is not a card take the whole row. A card standing alone
-   between two full rows takes the whole row too, so no half-empty rows.
-   ------------------------------------------------------------------ */
-@media (min-width: 1024px) {
-  .layar:not([data-penuh]) .layar-isi:not(.lebar),
-  .layar:not([data-penuh]) .layar-isi:not(.lebar) > .isi-tumpuk.borrower,
-  .layar:not([data-penuh]) .layar-isi:not(.lebar) > section,
-  .layar:not([data-penuh]) .isi-tumpuk.borrower > form.isi-tumpuk {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 20px;
-    align-items: start;
-  }
-  .layar:not([data-penuh]) .layar-isi:not(.lebar) > section,
-  .layar:not([data-penuh]) .isi-tumpuk.borrower > form.isi-tumpuk {
-    grid-column: 1 / -1;
-  }
-  :is(
-      .layar:not([data-penuh]) .layar-isi:not(.lebar),
-      .layar-isi > .isi-tumpuk.borrower,
-      .layar-isi > section,
-      .isi-tumpuk.borrower > form.isi-tumpuk
-    )
-    > :where(
-      :not(.kartu, .berkas, .melayang, .gelap-kartu, .tautan-kartu),
-      :only-child,
-      :first-child:has(+ :not(.kartu, .berkas, .melayang, .gelap-kartu)),
-      :not(.kartu, .berkas, .melayang, .gelap-kartu)
-        + *:has(+ :not(.kartu, .berkas, .melayang, .gelap-kartu)),
-      :not(.kartu, .berkas, .melayang, .gelap-kartu) + *:last-child,
-      :is(:first-child, :not(.kartu, .berkas, .melayang, .gelap-kartu) + *):is(
-          .kartu,
-          .berkas,
-          .melayang,
-          .gelap-kartu
-        )
-        + :is(.kartu, .berkas, .melayang, .gelap-kartu)
-        + *:is(
-          :has(+ :not(.kartu, .berkas, .melayang, .gelap-kartu)),
-          :last-child
-        )
-    ) {
-    grid-column: 1 / -1;
-  }
-  .layar:not([data-penuh]) .layar-isi:not(.lebar) > .isi-tumpuk.borrower {
     grid-column: 1 / -1;
   }
 }

@@ -1,9 +1,11 @@
 "use client";
 
+import { usePrivy } from "@privy-io/react-auth";
 import { motion } from "motion/react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
+import { TombolBahasa, useT } from "./bahasa";
 import { Ikon, type NamaIkon } from "./ikon";
 import { Logo } from "./logo";
 import { TombolTema } from "./tema";
@@ -16,29 +18,72 @@ const KUNCI_PERAN = "lokartha-peran";
 interface Tautan {
   href: string;
   label: string;
+  /** The same label in English. */
+  en: string;
   ikon: NamaIkon;
 }
 
 export const MENU: Record<Peran, Tautan[]> = {
   peminjam: [
-    { href: "/apply", label: "Rak", ikon: "rak" },
-    { href: "/ajukan", label: "Ajukan", ikon: "tambah" },
-    { href: "/bayar", label: "Bayar", ikon: "dompet" },
-    { href: "/riwayat", label: "Riwayat", ikon: "jam" },
-    { href: "/akun", label: "Akun", ikon: "orang" },
+    { href: "/apply", label: "Rak", en: "Home", ikon: "rak" },
+    { href: "/ajukan", label: "Ajukan", en: "Apply", ikon: "tambah" },
+    { href: "/bayar", label: "Bayar", en: "Pay", ikon: "dompet" },
+    { href: "/riwayat", label: "Riwayat", en: "History", ikon: "jam" },
+    { href: "/akun", label: "Akun", en: "Account", ikon: "orang" },
   ],
   pendana: [
-    { href: "/lend", label: "Rak", ikon: "rak" },
-    { href: "/lend/jelajah", label: "Jelajah", ikon: "cari" },
-    { href: "/saldo", label: "Saldo", ikon: "dompet" },
-    { href: "/akun", label: "Akun", ikon: "orang" },
+    { href: "/lend", label: "Rak", en: "Home", ikon: "rak" },
+    { href: "/lend/jelajah", label: "Jelajah", en: "Explore", ikon: "cari" },
+    { href: "/saldo", label: "Saldo", en: "Balance", ikon: "dompet" },
+    { href: "/akun", label: "Akun", en: "Account", ikon: "orang" },
   ],
   umum: [
-    { href: "/", label: "Beranda", ikon: "rak" },
-    { href: "/bantuan", label: "Bantuan", ikon: "tanya" },
-    { href: "/akun", label: "Akun", ikon: "orang" },
+    { href: "/", label: "Beranda", en: "Home", ikon: "rak" },
+    { href: "/bantuan", label: "Bantuan", en: "Help", ikon: "tanya" },
+    { href: "/akun", label: "Akun", en: "Account", ikon: "orang" },
   ],
 };
+
+/**
+ * The desktop top bar's tabs, from the design's desktop frames: words only,
+ * and Akun moves to the name chip on the right.
+ */
+export const MENU_LEBAR: Record<Peran, Tautan[]> = {
+  peminjam: [
+    { href: "/apply", label: "Beranda", en: "Home", ikon: "rak" },
+    { href: "/ajukan", label: "Ajukan", en: "Apply", ikon: "tambah" },
+    { href: "/bayar", label: "Bayar", en: "Pay", ikon: "dompet" },
+    { href: "/riwayat", label: "Riwayat", en: "History", ikon: "jam" },
+    { href: "/bantuan", label: "Bantuan", en: "Help", ikon: "tanya" },
+  ],
+  pendana: [
+    { href: "/lend", label: "Beranda", en: "Home", ikon: "rak" },
+    { href: "/lend/jelajah", label: "Jelajah", en: "Explore", ikon: "cari" },
+    { href: "/saldo", label: "Saldo", en: "Balance", ikon: "dompet" },
+    { href: "/bantuan", label: "Bantuan", en: "Help", ikon: "tanya" },
+  ],
+  umum: [
+    { href: "/", label: "Beranda", en: "Home", ikon: "rak" },
+    { href: "/bantuan", label: "Bantuan", en: "Help", ikon: "tanya" },
+  ],
+};
+
+/** The signed-in person's first name and initial, for the top bar's chip. */
+function useNamaPendek(): { nama: string; huruf: string } | null {
+  const { ready, authenticated, user } = usePrivy();
+  if (!ready || !authenticated || !user) return null;
+  const penuh =
+    user.google?.name ??
+    user.email?.address?.split("@")[0] ??
+    user.google?.email?.split("@")[0] ??
+    null;
+  if (!penuh) return { nama: "", huruf: "?" };
+  const [depan = penuh, kedua] = penuh.trim().split(/\s+/);
+  return {
+    nama: kedua ? `${depan} ${kedua.charAt(0).toUpperCase()}.` : depan,
+    huruf: depan.charAt(0).toUpperCase(),
+  };
+}
 
 /** Remembers which side the visitor last used, for shared pages like Akun. */
 export function usePeran(peran: Peran | "otomatis"): Peran {
@@ -118,8 +163,22 @@ export function Layar({
   lebar = false,
   menu: adaMenu = true,
   penuh,
+  chip,
+  aksiAtas,
+  rail,
+  fokus: fokusDiminta,
+  namaLangkah,
+  polos = false,
+  railKiri = false,
   children,
 }: {
+  /**
+   * On a desktop the title sits plainly over the page, no sky, while the
+   * menu stays (Akun, Pemberitahuan).
+   */
+  polos?: boolean;
+  /** The desktop column goes on the left of the page instead. */
+  railKiri?: boolean;
   peran?: Peran | "otomatis";
   judul: ReactNode;
   sub?: ReactNode;
@@ -151,14 +210,36 @@ export function Layar({
    * tall sky. On by default for /mulai.
    */
   penuh?: boolean;
+  /** A small glass label over the title on a desktop, like today's date. */
+  chip?: ReactNode;
+  /** Buttons on the right of the desktop sky banner. Desktop only. */
+  aksiAtas?: ReactNode;
+  /**
+   * The desktop's right column, sticky beside the page. On a phone it
+   * follows the page's own cards.
+   */
+  rail?: ReactNode;
+  /**
+   * A step of a task (paying, applying): on a desktop the bar keeps only
+   * "back" and the steps, and the title sits plainly over the page, no sky.
+   * On whenever `langkah` is given.
+   */
+  fokus?: boolean;
+  /** The names of the three steps, shown in the desktop bar. */
+  namaLangkah?: [string, string, string];
   children: ReactNode;
 }) {
   const peran = usePeran(peranDiminta);
   const pathname = usePathname();
   const menu = MENU[peran];
+  const menuLebar = MENU_LEBAR[peran];
+  const saya = useNamaPendek();
   const sore = senja ?? peran === "pendana";
   const pegas = usePegas();
   const layarPenuh = penuh ?? pathname?.startsWith("/mulai") ?? false;
+  const t = useT();
+  const fokus =
+    layarPenuh || !adaMenu || (fokusDiminta ?? langkah !== undefined);
 
   return (
     <div
@@ -167,58 +248,91 @@ export function Layar({
       data-aksi={aksi ? "" : undefined}
       data-penuh={layarPenuh ? "" : undefined}
       data-menu={adaMenu && !layarPenuh ? "" : undefined}
+      data-fokus={fokus ? "" : undefined}
+      data-rail={rail ? "" : undefined}
+      data-polos={polos ? "" : undefined}
+      data-rail-kiri={rail && railKiri ? "" : undefined}
     >
       <a className="lompat" href="#isi">
-        Lompat ke isi
+        {t("Lompat ke isi", "Skip to content")}
       </a>
 
-      {adaMenu && !layarPenuh ? (
-        <header className="layar-bar">
-          <div className="layar-bar-isi">
+      <header className="dk-top">
+        <div className="dk-wrap">
+          <div className="dk-bar">
             <Logo href={peran === "umum" ? "/" : (menu[0]?.href ?? "/")} />
-            <nav aria-label="Menu utama" className="bar-nav">
-              {menu.map((tautan) => {
-                const on = aktif(pathname, tautan.href);
-                return (
-                  <Link
-                    key={tautan.href}
-                    href={tautan.href}
-                    className={on ? "bar-tab on" : "bar-tab"}
-                    aria-current={on ? "page" : undefined}
-                  >
-                    {on ? (
-                      <motion.span
-                        layoutId="bar-penanda"
-                        className="bar-pil"
-                        transition={pegas}
-                        style={{ borderRadius: 999 }}
-                      />
-                    ) : null}
-                    <Ikon nama={tautan.ikon} />
-                    <span className="bar-kata">{tautan.label}</span>
-                  </Link>
-                );
-              })}
-            </nav>
-            <div className="bar-kanan">
+            {fokus ? (
+              <TombolKembali kembali={kembali} onKembali={onKembali} />
+            ) : (
+              <nav aria-label={t("Menu utama", "Main menu")} className="dk-nav">
+                {menuLebar.map((tautan) => {
+                  const on = aktif(pathname, tautan.href);
+                  return (
+                    <Link
+                      key={tautan.href}
+                      href={tautan.href}
+                      className={on ? "on" : undefined}
+                      aria-current={on ? "page" : undefined}
+                    >
+                      {on ? (
+                        <motion.span
+                          layoutId="dk-penanda"
+                          className="dk-pil"
+                          transition={pegas}
+                          style={{ borderRadius: 999 }}
+                        />
+                      ) : null}
+                      <span className="dk-kata">
+                        {t(tautan.label, tautan.en)}
+                      </span>
+                    </Link>
+                  );
+                })}
+              </nav>
+            )}
+            {fokus && langkah ? (
+              <LangkahAtas langkah={langkah} nama={namaLangkah} />
+            ) : null}
+            <div className="dk-kanan">
               {kanan}
-              <TombolTema />
-              {peran === "umum" ? null : (
-                <Link
-                  className="bk"
-                  href="/notifikasi"
-                  aria-label="Pemberitahuan"
-                  aria-current={pathname === "/notifikasi" ? "page" : undefined}
-                >
-                  <Ikon nama="lonceng" />
-                </Link>
+              <TombolBahasa className="bk bhs dk-tm" />
+              <TombolTema className="bk tm dk-tm" />
+              {peran === "umum" || fokus ? null : (
+                <>
+                  <Link
+                    className="dk-ikon"
+                    href="/notifikasi"
+                    aria-label={t("Pemberitahuan", "Notifications")}
+                    aria-current={
+                      pathname === "/notifikasi" ? "page" : undefined
+                    }
+                  >
+                    <Ikon nama="lonceng" />
+                  </Link>
+                  {saya ? (
+                    <Link
+                      className="dk-avt"
+                      href="/akun"
+                      aria-current={pathname === "/akun" ? "page" : undefined}
+                    >
+                      <span>{saya.huruf}</span>
+                      {saya.nama || t("Akun", "Account")}
+                    </Link>
+                  ) : null}
+                </>
               )}
             </div>
           </div>
-        </header>
-      ) : null}
+        </div>
+      </header>
 
       <div className="layar-utama">
+        {(kembali || onKembali) &&
+        !fokus &&
+        // A page that is a tab of the bar needs no "back" on a desktop.
+        (onKembali || !menuLebar.some((t) => t.href === pathname)) ? (
+          <TombolKembali kembali={kembali} onKembali={onKembali} teks />
+        ) : null}
         <header
           className={
             daisy
@@ -235,13 +349,14 @@ export function Layar({
             }
             sore={sore}
           />
+          <AwanHanyut />
           <div className="atas">
             {onKembali ? (
               <button
                 type="button"
                 className="bk layar-kembali"
                 onClick={onKembali}
-                aria-label="Kembali"
+                aria-label={t("Kembali", "Back")}
               >
                 <Ikon nama="kembali" />
               </button>
@@ -249,7 +364,7 @@ export function Layar({
               <Link
                 className="bk layar-kembali"
                 href={kembali}
-                aria-label="Kembali"
+                aria-label={t("Kembali", "Back")}
               >
                 <Ikon nama="kembali" />
               </Link>
@@ -258,12 +373,13 @@ export function Layar({
             )}
             <div className="kanan">
               {kanan}
+              <TombolBahasa />
               <TombolTema />
               {peran === "umum" ? null : (
                 <Link
                   className="bk"
                   href="/notifikasi"
-                  aria-label="Pemberitahuan"
+                  aria-label={t("Pemberitahuan", "Notifications")}
                   aria-current={pathname === "/notifikasi" ? "page" : undefined}
                 >
                   <Ikon nama="lonceng" />
@@ -275,25 +391,50 @@ export function Layar({
             <div
               className="lgk"
               role="img"
-              aria-label={`Langkah ${langkah} dari 3`}
+              aria-label={t(
+                `Langkah ${langkah} dari 3`,
+                `Step ${langkah} of 3`,
+              )}
             >
               {[1, 2, 3].map((i) => (
                 <i key={i} className={i <= langkah ? "on" : undefined} />
               ))}
             </div>
           ) : null}
-          <div className="tj">
-            <h1>{judul}</h1>
-            {sub ? <p className="sub">{sub}</p> : null}
+          <div className="layar-atas-isi">
+            {chip ? (
+              <span className="chip c-kaca layar-chip">{chip}</span>
+            ) : null}
+            <div className="tj">
+              <h1>{judul}</h1>
+              {sub ? <p className="sub">{sub}</p> : null}
+            </div>
+            {atas ? <div className="layar-atas-tambah">{atas}</div> : null}
           </div>
-          {atas ? <div className="layar-atas-tambah">{atas}</div> : null}
+          {aksiAtas ? <div className="layar-atas-aksi">{aksiAtas}</div> : null}
         </header>
 
-        <main id="isi" className={lebar ? "layar-isi lebar" : "layar-isi"}>
-          {children}
+        <main
+          id="isi"
+          className={lebar ? "layar-isi lebar" : "layar-isi"}
+          data-rail={rail ? "" : undefined}
+        >
+          {rail ? (
+            <>
+              <div className="layar-kolom">{children}</div>
+              <aside className="layar-rail">
+                {rail}
+                {aksi ? (
+                  <div className="layar-aksi layar-aksi-rail">{aksi}</div>
+                ) : null}
+              </aside>
+            </>
+          ) : (
+            children
+          )}
         </main>
 
-        {aksi ? <div className="layar-aksi">{aksi}</div> : null}
+        {aksi && !rail ? <div className="layar-aksi">{aksi}</div> : null}
       </div>
 
       {adaMenu && !layarPenuh ? (
@@ -301,7 +442,7 @@ export function Layar({
           layout
           transition={pegas}
           className={peran === "pendana" ? "nav dana" : "nav"}
-          aria-label="Menu"
+          aria-label={t("Menu", "Menu")}
         >
           {menu.map((tautan) => {
             const on = aktif(pathname, tautan.href);
@@ -313,7 +454,7 @@ export function Layar({
                 href={tautan.href}
                 className={on ? "on" : undefined}
                 aria-current={on ? "page" : undefined}
-                aria-label={tautan.label}
+                aria-label={t(tautan.label, tautan.en)}
               >
                 {on ? (
                   <motion.span
@@ -338,7 +479,7 @@ export function Layar({
                     animate={{ opacity: 1 }}
                     transition={pegas}
                   >
-                    {tautan.label}
+                    {t(tautan.label, tautan.en)}
                   </motion.span>
                 ) : null}
               </MotionLink>
@@ -347,6 +488,128 @@ export function Layar({
         </MotionNav>
       ) : null}
     </div>
+  );
+}
+
+/** "Back", as a round button in the desktop bar or a link over the banner. */
+function TombolKembali({
+  kembali,
+  onKembali,
+  teks = false,
+}: {
+  kembali?: string;
+  onKembali?: () => void;
+  teks?: boolean;
+}) {
+  const t = useT();
+  const kelas = teks ? "dk-balik" : "dk-ikon dk-balik-bk";
+  const isi = teks ? (
+    <>
+      <Ikon nama="kembali" />
+      {t("Kembali", "Back")}
+    </>
+  ) : (
+    <Ikon nama="kembali" />
+  );
+  if (onKembali) {
+    return (
+      <button
+        type="button"
+        className={kelas}
+        onClick={onKembali}
+        aria-label={teks ? undefined : t("Kembali", "Back")}
+      >
+        {isi}
+      </button>
+    );
+  }
+  if (kembali) {
+    return (
+      <Link
+        className={kelas}
+        href={kembali}
+        aria-label={teks ? undefined : t("Kembali", "Back")}
+      >
+        {isi}
+      </Link>
+    );
+  }
+  return null;
+}
+
+/** A task's numbered steps, in the middle of the desktop bar. */
+function LangkahAtas({
+  langkah,
+  nama,
+}: {
+  langkah: 1 | 2 | 3;
+  nama?: [string, string, string] | undefined;
+}) {
+  const t = useT();
+  const daftar = nama ?? [1, 2, 3].map((n) => t(`Langkah ${n}`, `Step ${n}`));
+  return (
+    <ol
+      className="dk-steps"
+      aria-label={t(`Langkah ${langkah} dari 3`, `Step ${langkah} of 3`)}
+    >
+      {daftar.map((namaIni, i) => {
+        const nomor = i + 1;
+        const kelas =
+          nomor === langkah ? "on" : nomor < langkah ? "ok" : undefined;
+        return (
+          <li key={namaIni} style={{ display: "contents" }}>
+            {i > 0 ? <b aria-hidden="true" /> : null}
+            <span
+              className={kelas}
+              aria-current={nomor === langkah ? "step" : undefined}
+            >
+              <i>{nomor < langkah ? "✓" : nomor}</i>
+              {namaIni}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/**
+ * Clouds drifting slowly across the sky and, on a desktop, a paper plane
+ * flying its dotted route, as on the design's boards. Decoration only.
+ */
+function AwanHanyut() {
+  return (
+    <>
+      <img
+        className="lk-awan"
+        src="/d/awan-2.svg"
+        alt=""
+        aria-hidden="true"
+        style={{ width: 220, top: 18, opacity: 0.75, animationDelay: "-20s" }}
+      />
+      <img
+        className="lk-awan"
+        src="/d/awan-1.svg"
+        alt=""
+        aria-hidden="true"
+        style={{
+          width: 300,
+          bottom: -60,
+          opacity: 0.85,
+          animationDuration: "90s",
+          animationDelay: "-55s",
+        }}
+      />
+      <div
+        className="lk-rute dk-saja"
+        aria-hidden="true"
+        style={{ top: 26, width: 170, animationDelay: "-9s" }}
+      >
+        <div className="pesawat" style={{ width: 170 }}>
+          <img src="/d/pesawat.svg" alt="" style={{ width: "100%" }} />
+        </div>
+      </div>
+    </>
   );
 }
 

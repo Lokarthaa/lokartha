@@ -1,3 +1,4 @@
+import { type Bahasa, bahasaAktif, LOKAL, pilih, type Teks } from "./bahasa";
 /** What `GET /public/pools` answers, and the words for it. */
 
 export type CheckStatus = "matched" | "mismatched" | "unavailable";
@@ -75,27 +76,44 @@ export interface PublicPools {
   pools: PublicPool[];
 }
 
-export const STATUS_LABEL: Record<CheckStatus, string> = {
-  matched: "Cocok",
-  mismatched: "Tidak cocok",
-  unavailable: "Tidak bisa diperiksa",
+export const STATUS_LABEL: Record<CheckStatus, Teks> = {
+  matched: { id: "Cocok", en: "Matched" },
+  mismatched: { id: "Tidak cocok", en: "Mismatched" },
+  unavailable: { id: "Tidak bisa diperiksa", en: "Couldn't be checked" },
 };
 
-export const CHECK_LABEL: Record<PublicCheck["key"], string> = {
-  cash: "Saldo token pool terhadap kas di pembukuan",
-  outstanding: "Pokok pinjaman berjalan: kontrak terhadap pembukuan",
-  escrow_internal: "Saldo token pool terhadap hitungan kontraknya sendiri",
+export const CHECK_LABEL: Record<PublicCheck["key"], Teks> = {
+  cash: {
+    id: "Saldo token pool terhadap kas di pembukuan",
+    en: "Pool token balance against cash in the books",
+  },
+  outstanding: {
+    id: "Pokok pinjaman berjalan: kontrak terhadap pembukuan",
+    en: "Outstanding principal: contract against the books",
+  },
+  escrow_internal: {
+    id: "Saldo token pool terhadap hitungan kontraknya sendiri",
+    en: "Pool token balance against the contract's own count",
+  },
 };
 
-export const REASON_TEXT: Record<CheckReason, string> = {
-  pool_empty_on_chain:
-    "Pool di jaringan belum memegang dana maupun pinjaman, sedangkan pembukuan sudah mencatatnya. Selisih seperti ini diperkirakan selama pinjaman koperasi dibukukan di basis data.",
-  book_differs:
-    "Angka di jaringan berbeda dari pembukuan. Pencatatan yang baru ada di basis data bisa menjadi sebabnya, tetapi penyebab selisih ini belum dipastikan dan perlu ditelusuri. Selisih saja belum membuktikan penyimpangan.",
-  escrow_internal_differs:
-    "Saldo token di pool tidak sama dengan hitungan kontraknya sendiri. Pembukuan aplikasi tidak menjelaskan hal ini, jadi perlu diperiksa.",
-  chain_unreachable:
-    "Jaringan tidak bisa dibaca saat pemeriksaan, jadi tidak ada angka yang dibandingkan.",
+export const REASON_TEXT: Record<CheckReason, Teks> = {
+  pool_empty_on_chain: {
+    id: "Pool di jaringan belum memegang dana maupun pinjaman, sedangkan pembukuan sudah mencatatnya. Selisih seperti ini diperkirakan selama pinjaman koperasi dibukukan di basis data.",
+    en: "The pool on the network holds no funds or loans yet, while the books already record them. A difference like this is expected while cooperative loans are booked in the database.",
+  },
+  book_differs: {
+    id: "Angka di jaringan berbeda dari pembukuan. Pencatatan yang baru ada di basis data bisa menjadi sebabnya, tetapi penyebab selisih ini belum dipastikan dan perlu ditelusuri. Selisih saja belum membuktikan penyimpangan.",
+    en: "The network figures differ from the books. Records that only exist in the database may be the cause, but the reason hasn't been confirmed and needs tracing. A difference alone doesn't prove wrongdoing.",
+  },
+  escrow_internal_differs: {
+    id: "Saldo token di pool tidak sama dengan hitungan kontraknya sendiri. Pembukuan aplikasi tidak menjelaskan hal ini, jadi perlu diperiksa.",
+    en: "The pool's token balance doesn't match the contract's own count. The app's books don't explain this, so it needs checking.",
+  },
+  chain_unreachable: {
+    id: "Jaringan tidak bisa dibaca saat pemeriksaan, jadi tidak ada angka yang dibandingkan.",
+    en: "The network couldn't be read during the check, so no figures were compared.",
+  },
 };
 
 const digits = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 2 });
@@ -104,25 +122,38 @@ const digits = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 2 });
 export const rupiahExact = (rp: number): string =>
   `${rp < 0 ? "-" : ""}Rp${digits.format(Math.abs(rp))}`;
 
-const time = new Intl.DateTimeFormat("id-ID", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  timeZone: "Asia/Jakarta",
-});
-
-export const waktuWib = (iso: string): string =>
-  `${time.format(new Date(iso))} WIB`;
+export const waktuWib = (iso: string, b: Bahasa = "id"): string =>
+  `${new Intl.DateTimeFormat(LOKAL[b], {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "Asia/Jakarta",
+  }).format(new Date(iso))} WIB`;
 
 /** Why the page has no data; `status` is 0 when the server was not reached. */
-export function loadFailureMessage(status: number): string {
+export function loadFailureMessage(
+  status: number,
+  b: Bahasa = bahasaAktif(),
+): string {
   if (status === 429) {
-    return "Terlalu banyak permintaan. Tunggu sebentar, lalu coba lagi.";
+    return pilih(
+      b,
+      "Terlalu banyak permintaan. Tunggu sebentar, lalu coba lagi.",
+      "Too many requests. Wait a moment, then try again.",
+    );
   }
   if (status === 503) {
-    return "Layanan belum dikonfigurasi, jadi data belum bisa ditampilkan.";
+    return pilih(
+      b,
+      "Layanan belum dikonfigurasi, jadi data belum bisa ditampilkan.",
+      "The service isn't configured, so the data can't be shown yet.",
+    );
   }
-  return "Data belum bisa dimuat. Coba lagi.";
+  return pilih(
+    b,
+    "Data belum bisa dimuat. Coba lagi.",
+    "Couldn't load the data. Try again.",
+  );
 }

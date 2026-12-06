@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useT } from "@/components/d/bahasa";
 import { API_URL } from "@/lib/api";
 import { loadFailureMessage, type PublicPools } from "@/lib/transparency";
 import { Loading } from "../loading";
@@ -8,6 +9,7 @@ import { PoolsView } from "./pool-view";
 
 /** Loads the public figures; no sign-in. */
 export function PoolDashboard() {
+  const t = useT();
   const [data, setData] = useState<PublicPools | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -38,10 +40,14 @@ export function PoolDashboard() {
           {error}
         </p>
         <button type="button" className="button" onClick={() => void load()}>
-          Muat ulang
+          {t("Muat ulang", "Reload")}
         </button>
       </>
     );
   }
-  return data ? <PoolsView data={data} /> : <Loading label="Memuat…" />;
+  return data ? (
+    <PoolsView data={data} />
+  ) : (
+    <Loading label={t("Memuat…", "Loading…")} />
+  );
 }

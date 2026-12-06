@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { type CSSProperties, useState } from "react";
+import { useBahasa, useT } from "@/components/d/bahasa";
 import { NumberTicker } from "@/components/hantui/number-ticker";
 import {
   AMOUNT,
@@ -26,6 +27,8 @@ const BARIS = 5;
  * promised.
  */
 export function Hitung() {
+  const { bahasa: bhs } = useBahasa();
+  const t = useT();
   const [amountText, setAmountText] = useState(String(MULAI));
   const [weeks, setWeeks] = useState<number>(WEEKS_START);
   const amount = Number(amountText) || 0;
@@ -37,7 +40,7 @@ export function Hitung() {
       <div className="kartu lp-hitung-kartu">
         <div>
           <label className="lbl" htmlFor="hitung-jumlah">
-            Kamu butuh berapa?
+            {t("Kamu butuh berapa?", "How much do you need?")}
           </label>
           <input
             id="hitung-jumlah"
@@ -54,7 +57,7 @@ export function Hitung() {
           <input
             type="range"
             className="geser lp-hp-saja"
-            aria-label="Geser jumlah pinjaman"
+            aria-label={t("Geser jumlah pinjaman", "Slide the loan amount")}
             min={AMOUNT.min}
             max={AMOUNT.max}
             step={AMOUNT.step}
@@ -70,11 +73,16 @@ export function Hitung() {
             id="hitung-batas"
             className={inRange ? "bantu" : "bantu hitung-salah"}
           >
-            Mulai {formatRupiah(AMOUNT.min)} sampai {formatRupiah(AMOUNT.max)}.
+            {t(
+              `Mulai ${formatRupiah(AMOUNT.min)} sampai ${formatRupiah(AMOUNT.max)}.`,
+              `From ${formatRupiah(AMOUNT.min)} to ${formatRupiah(AMOUNT.max)}.`,
+            )}
           </p>
         </div>
         <fieldset className="hitung-minggu">
-          <legend className="lbl">Berapa minggu?</legend>
+          <legend className="lbl">
+            {t("Berapa minggu?", "How many weeks?")}
+          </legend>
           <div className="pil pil-banyak">
             {WEEK_CHOICES.map((value) => (
               <label key={value} className={value === weeks ? "on" : undefined}>
@@ -93,12 +101,12 @@ export function Hitung() {
         {quote ? (
           <div className="lp-hitung-inv" aria-live="polite">
             <img src="/d/awan-3.svg" alt="" className="lp-hitung-awan" />
-            <p className="k">Cicilan tiap minggu</p>
+            <p className="k">{t("Cicilan tiap minggu", "Weekly payment")}</p>
             <p className="n">
               <NumberTicker value={quote.weekly} prefix="Rp" trigger="mount" />
             </p>
             <p className="k">
-              Total {formatRupiah(quote.total)} · biaya{" "}
+              Total {formatRupiah(quote.total)} · {t("biaya", "cost")}{" "}
               {formatRupiah(quote.cost)}
             </p>
           </div>
@@ -109,7 +117,7 @@ export function Hitung() {
               <div key={row.seq} className="slot lp-jadwal-hp">
                 <span className="bul">{row.seq}</span>
                 <span className="t">
-                  <b>{formatHari(row.dueDate)}</b>
+                  <b>{formatHari(row.dueDate, bhs)}</b>
                 </span>
                 <span className="v">
                   {formatRupiah(row.principal + row.interest)}
@@ -117,30 +125,35 @@ export function Hitung() {
               </div>
             ))}
             <p className="kk redup lp-jadwal-catatan">
-              Telat sehari kena {formatRupiah(quote.feePerDay)}. Perkiraan,
-              belum persetujuan.
+              {t(
+                `Telat sehari kena ${formatRupiah(quote.feePerDay)}. Perkiraan, belum persetujuan.`,
+                `One day late costs ${formatRupiah(quote.feePerDay)}. An estimate, not an approval.`,
+              )}
             </p>
           </div>
         ) : null}
         <Link className="btn btn-lebar" href={applyHref(amount, weeks)}>
-          Cek apakah usahamu bisa
+          {t("Cek apakah usahamu bisa", "Check if your business qualifies")}
         </Link>
       </div>
 
       <div className="berkas lp-hitung-map">
         <div className="isi">
           <div className="bag">
-            <b>Jadwal cicilan</b>
-            <span className="chip c-l">Perkiraan</span>
+            <b>{t("Jadwal cicilan", "Payment schedule")}</b>
+            <span className="chip c-l">{t("Perkiraan", "Estimate")}</span>
           </div>
           {quote ? (
             <>
-              <ol className="lp-jadwal" aria-label="Jadwal cicilan">
+              <ol
+                className="lp-jadwal"
+                aria-label={t("Jadwal cicilan", "Payment schedule")}
+              >
                 {quote.rows.slice(0, BARIS).map((row) => (
                   <li key={row.seq} className="slot">
                     <span className="bul">{row.seq}</span>
                     <span className="t">
-                      <b>{formatHari(row.dueDate)}</b>
+                      <b>{formatHari(row.dueDate, bhs)}</b>
                     </span>
                     <span className="v">
                       {formatRupiah(row.principal + row.interest)}
@@ -150,20 +163,25 @@ export function Hitung() {
               </ol>
               {quote.rows.length > BARIS ? (
                 <p className="kk redup">
-                  dan {quote.rows.length - BARIS} cicilan lagi dengan jumlah
-                  yang sama.
+                  {t(
+                    `dan ${quote.rows.length - BARIS} cicilan lagi dengan jumlah yang sama.`,
+                    `and ${quote.rows.length - BARIS} more payments of the same amount.`,
+                  )}
                 </p>
               ) : null}
               <p className="kk redup lp-jadwal-catatan">
-                Telat sehari kena {formatRupiah(quote.feePerDay)}, maksimal{" "}
-                {formatRupiah(quote.feeMax)}. Dihitung dengan bunga tertinggi:
-                perkiraan, belum persetujuan.
+                {t(
+                  `Telat sehari kena ${formatRupiah(quote.feePerDay)}, maksimal ${formatRupiah(quote.feeMax)}. Dihitung dengan bunga tertinggi: perkiraan, belum persetujuan.`,
+                  `One day late costs ${formatRupiah(quote.feePerDay)}, at most ${formatRupiah(quote.feeMax)}. Worked out at the highest rate: an estimate, not an approval.`,
+                )}
               </p>
             </>
           ) : (
             <p className="redup lp-jadwal-catatan">
-              Ketik jumlah antara {formatRupiah(AMOUNT.min)} dan{" "}
-              {formatRupiah(AMOUNT.max)} untuk melihat jadwalnya.
+              {t(
+                `Ketik jumlah antara ${formatRupiah(AMOUNT.min)} dan ${formatRupiah(AMOUNT.max)} untuk melihat jadwalnya.`,
+                `Type an amount between ${formatRupiah(AMOUNT.min)} and ${formatRupiah(AMOUNT.max)} to see the schedule.`,
+              )}
             </p>
           )}
         </div>

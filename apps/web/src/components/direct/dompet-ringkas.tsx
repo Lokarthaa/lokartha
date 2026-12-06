@@ -3,6 +3,7 @@
 import { usePrivy } from "@privy-io/react-auth";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { useT } from "@/components/d/bahasa";
 import { formatRupiah } from "@/lib/loan";
 import { useApi } from "@/lib/use-api";
 import type { UsdcInfo } from "@/lib/wallet";
@@ -64,21 +65,27 @@ function BarisWallet({ alamat }: { alamat: string }) {
 
 /** The wallet the lender connected, drawn as a card, with what it holds. */
 export function DompetRingkas() {
+  const t = useT();
   const { connectWallet } = usePrivy();
   const wallet = useWalletSendiri();
   if (!wallet) {
     return (
       <div className="kartu p dompet-ringkas">
-        <p className="b">Punya wallet sendiri?</p>
+        <p className="b">
+          {t("Punya wallet sendiri?", "Have your own wallet?")}
+        </p>
         <p className="bantu">
-          Sambungkan untuk melihat IDRX dan USDC, lalu danai langsung dari sana.
+          {t(
+            "Sambungkan untuk melihat IDRX dan USDC, lalu danai langsung dari sana.",
+            "Connect it to see your IDRX and USDC, then fund straight from there.",
+          )}
         </p>
         <button
           type="button"
           className="btn btn-garis btn-k"
           onClick={() => connectWallet()}
         >
-          Sambungkan wallet
+          {t("Sambungkan wallet", "Connect wallet")}
         </button>
       </div>
     );
@@ -92,7 +99,7 @@ export function DompetRingkas() {
       <BarisWallet alamat={wallet.address} />
       <div className="dompet-ringkas-aksi">
         <Link className="btn btn-krem btn-k" href="/saldo">
-          Setor atau tukar USDC
+          {t("Setor atau tukar USDC", "Deposit or swap USDC")}
         </Link>
       </div>
     </div>

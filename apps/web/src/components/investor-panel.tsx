@@ -2,6 +2,7 @@
 
 import { usePrivy } from "@privy-io/react-auth";
 import { useCallback, useEffect, useState } from "react";
+import { useT } from "@/components/d/bahasa";
 import { errorMessage, type SeniorPoolView } from "@/lib/api";
 import { formatBps, formatPercent, formatRupiah, formatUsdc } from "@/lib/loan";
 import { useApi } from "@/lib/use-api";
@@ -9,13 +10,15 @@ import { AuthPanel } from "./auth-panel";
 import { Loading } from "./loading";
 
 function Intro() {
+  const t = useT();
   return (
     <header className="hero compact">
-      <h2>Senior Pool</h2>
+      <h2>{t("Senior Pool", "Senior Pool")}</h2>
       <p className="lead">
-        Setor USDC ke Senior Pool untuk mendanai 80–85% setiap pinjaman UMKM.
-        Imbal hasil tetap dan dibayar lebih dulu; koperasi menyerap kerugian
-        pertama lewat modal Junior.
+        {t(
+          "Setor USDC ke Senior Pool untuk mendanai 80–85% setiap pinjaman UMKM. Imbal hasil tetap dan dibayar lebih dulu; koperasi menyerap kerugian pertama lewat modal Junior.",
+          "Deposit USDC into the Senior Pool to fund 80–85% of every small business loan. The yield is fixed and paid first; cooperatives absorb first losses through Junior capital.",
+        )}
       </p>
     </header>
   );
@@ -36,6 +39,7 @@ export function InvestorPanel() {
 }
 
 function Pool() {
+  const t = useT();
   const call = useApi();
   const [pool, setPool] = useState<SeniorPoolView | null>(null);
   const [amount, setAmount] = useState("1000");
@@ -75,7 +79,7 @@ function Pool() {
         {error ? (
           <p className="notice error">{error}</p>
         ) : (
-          <p className="muted">Memuat…</p>
+          <p className="muted">{t("Memuat…", "Loading…")}</p>
         )}
       </>
     );
@@ -95,18 +99,18 @@ function Pool() {
 
       <div className="grid-2">
         <section className="panel">
-          <h2>Posisi saya</h2>
+          <h2>{t("Posisi saya", "My position")}</h2>
           <dl className="facts">
-            <dt>Nilai</dt>
+            <dt>{t("Nilai", "Value")}</dt>
             <dd>
               <strong>{usdc(position.value)}</strong> (
               {formatRupiah(position.value)})
             </dd>
-            <dt>Disetor</dt>
+            <dt>{t("Disetor", "Deposited")}</dt>
             <dd>{usdc(position.deposited)}</dd>
-            <dt>Ditarik</dt>
+            <dt>{t("Ditarik", "Withdrawn")}</dt>
             <dd>{usdc(position.withdrawn)}</dd>
-            <dt>Hasil</dt>
+            <dt>{t("Hasil", "Return")}</dt>
             <dd className={gain < 0 ? "error" : undefined}>{usdc(gain)}</dd>
           </dl>
           <div className="actions">
@@ -115,7 +119,7 @@ function Pool() {
               inputMode="decimal"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
-              aria-label="Jumlah USDC"
+              aria-label={t("Jumlah USDC", "USDC amount")}
             />
             <button
               type="button"
@@ -123,7 +127,9 @@ function Pool() {
               disabled={busy !== null}
               onClick={() => move("deposit")}
             >
-              {busy === "deposit" ? "Menyetor…" : "Setor USDC"}
+              {busy === "deposit"
+                ? t("Menyetor…", "Depositing…")
+                : t("Setor USDC", "Deposit USDC")}
             </button>
             <button
               type="button"
@@ -131,48 +137,58 @@ function Pool() {
               disabled={busy !== null}
               onClick={() => move("withdraw")}
             >
-              Tarik
+              {t("Tarik", "Withdraw")}
             </button>
           </div>
           <p className="muted">
-            Kurs 1 USDC = {formatRupiah(pool.idrPerUsdc)}, dari CoinGecko.
-            Penarikan dibatasi kas pool yang belum tersalurkan.
+            {t(
+              `Kurs 1 USDC = ${formatRupiah(pool.idrPerUsdc)}, dari CoinGecko. Penarikan dibatasi kas pool yang belum tersalurkan.`,
+              `Rate 1 USDC = ${formatRupiah(pool.idrPerUsdc)}, from CoinGecko. Withdrawals are limited to pool cash not yet deployed.`,
+            )}
           </p>
         </section>
 
         <section className="panel">
-          <h2>Kondisi pool</h2>
+          <h2>{t("Kondisi pool", "Pool status")}</h2>
           <dl className="facts">
-            <dt>Imbal hasil Senior</dt>
-            <dd>{formatBps(pool.seniorRateBps)} / tahun (tetap)</dd>
-            <dt>Total aset (NAV)</dt>
-            <dd>{usdc(pool.nav)}</dd>
-            <dt>Kas tersedia</dt>
-            <dd>{usdc(pool.cash)}</dd>
-            <dt>Tersalurkan</dt>
-            <dd>{usdc(pool.outstanding)}</dd>
-            <dt>Harga per unit</dt>
-            <dd>{pool.sharePrice.toFixed(4)}</dd>
-            <dt>Pinjaman aktif</dt>
+            <dt>{t("Imbal hasil Senior", "Senior yield")}</dt>
             <dd>
-              {pool.activeLoans} dari {pool.koperasiCount} koperasi
+              {formatBps(pool.seniorRateBps)} /{" "}
+              {t("tahun (tetap)", "year (fixed)")}
+            </dd>
+            <dt>{t("Total aset (NAV)", "Total assets (NAV)")}</dt>
+            <dd>{usdc(pool.nav)}</dd>
+            <dt>{t("Kas tersedia", "Available cash")}</dt>
+            <dd>{usdc(pool.cash)}</dd>
+            <dt>{t("Tersalurkan", "Deployed")}</dt>
+            <dd>{usdc(pool.outstanding)}</dd>
+            <dt>{t("Harga per unit", "Price per unit")}</dt>
+            <dd>{pool.sharePrice.toFixed(4)}</dd>
+            <dt>{t("Pinjaman aktif", "Active loans")}</dt>
+            <dd>
+              {t(
+                `${pool.activeLoans} dari ${pool.koperasiCount} koperasi`,
+                `${pool.activeLoans} across ${pool.koperasiCount} cooperatives`,
+              )}
             </dd>
           </dl>
         </section>
       </div>
 
       <section className="panel wide" aria-labelledby="risk">
-        <h2 id="risk">Perlindungan kerugian pertama</h2>
+        <h2 id="risk">
+          {t("Perlindungan kerugian pertama", "First-loss protection")}
+        </h2>
         <dl className="facts">
-          <dt>Portofolio aktif (V₀)</dt>
+          <dt>{t("Portofolio aktif (V₀)", "Active portfolio (V₀)")}</dt>
           <dd>{formatRupiah(portfolio.total)}</dd>
-          <dt>Senior (P_S)</dt>
+          <dt>{t("Senior (P_S)", "Senior (P_S)")}</dt>
           <dd>{formatRupiah(portfolio.senior)}</dd>
-          <dt>Junior koperasi (P_J)</dt>
+          <dt>{t("Junior koperasi (P_J)", "Cooperative Junior (P_J)")}</dt>
           <dd>{formatRupiah(portfolio.junior)}</dd>
-          <dt>Bunga rata-rata debitur</dt>
+          <dt>{t("Bunga rata-rata debitur", "Average borrower rate")}</dt>
           <dd>{formatBps(portfolio.weightedAprBps)}</dd>
-          <dt>Ambang gagal bayar L_D*</dt>
+          <dt>{t("Ambang gagal bayar L_D*", "Default threshold L_D*")}</dt>
           <dd>
             <strong>
               {portfolio.total > 0
@@ -180,18 +196,18 @@ function Pool() {
                 : "–"}
             </strong>
           </dd>
-          <dt>Ditutup modal Junior</dt>
+          <dt>{t("Ditutup modal Junior", "Covered by Junior capital")}</dt>
           <dd>{formatRupiah(pool.recoveredFromJunior)}</dd>
-          <dt>Pinjaman lunas</dt>
+          <dt>{t("Pinjaman lunas", "Loans repaid")}</dt>
           <dd>{formatRupiah(pool.closed.repaid ?? 0)}</dd>
-          <dt>Pinjaman macet</dt>
+          <dt>{t("Pinjaman macet", "Loans defaulted")}</dt>
           <dd>{formatRupiah(pool.closed.defaulted ?? 0)}</dd>
         </dl>
         <p className="muted">
-          Selama rasio gagal bayar portofolio tidak melewati L_D* = 1 − P_S(1 +
-          r_S) / V₀(1 + r_avg), pokok dan bunga Senior terlindungi penuh. Setiap
-          pembayaran dialirkan ke Senior lebih dulu (waterfall); Junior menerima
-          sisanya.
+          {t(
+            "Selama rasio gagal bayar portofolio tidak melewati L_D* = 1 − P_S(1 + r_S) / V₀(1 + r_avg), pokok dan bunga Senior terlindungi penuh. Setiap pembayaran dialirkan ke Senior lebih dulu (waterfall); Junior menerima sisanya.",
+            "As long as the portfolio default rate stays below L_D* = 1 − P_S(1 + r_S) / V₀(1 + r_avg), Senior principal and interest are fully protected. Every payment flows to Senior first (waterfall); Junior gets the rest.",
+          )}
         </p>
       </section>
     </>

@@ -2,6 +2,7 @@
 
 import { usePrivy, useSignMessage } from "@privy-io/react-auth";
 import { useState } from "react";
+import { useT } from "@/components/d/bahasa";
 import { errorMessage } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
 
@@ -18,6 +19,7 @@ export function WalletBinding({
   boundAddress: string | null;
   onBound: () => void;
 }) {
+  const t = useT();
   const { user } = usePrivy();
   const { signMessage } = useSignMessage();
   const call = useApi();
@@ -47,10 +49,12 @@ export function WalletBinding({
         {
           address: signer,
           uiOptions: {
-            title: "Hubungkan wallet",
-            description:
+            title: t("Hubungkan wallet", "Link wallet"),
+            description: t(
               "Tanda tangan ini membuktikan wallet ini milikmu. Gratis, tanpa transaksi.",
-            buttonText: "Tanda tangani",
+              "This signature proves the wallet is yours. Free, with no transaction.",
+            ),
+            buttonText: t("Tanda tangani", "Sign"),
           },
         },
       );
@@ -66,8 +70,10 @@ export function WalletBinding({
   return (
     <div className="inline-panel">
       <p className="muted">
-        Wallet belum terhubung ke akun Lokartha. Penanda tangan koperasi wajib
-        menghubungkannya sebelum pool dibuat.
+        {t(
+          "Wallet belum terhubung ke akun Lokartha. Penanda tangan koperasi wajib menghubungkannya sebelum pool dibuat.",
+          "The wallet isn't linked to the Lokartha account. Cooperative signers must link it before the pool is created.",
+        )}
       </p>
       <button
         type="button"
@@ -76,10 +82,10 @@ export function WalletBinding({
         onClick={bind}
       >
         {busy
-          ? "Menunggu tanda tangan…"
+          ? t("Menunggu tanda tangan…", "Waiting for signature…")
           : signer
-            ? "Hubungkan wallet"
-            : "Wallet sedang dibuat…"}
+            ? t(t("Hubungkan wallet", "Link wallet"), "Link wallet")
+            : t("Wallet sedang dibuat…", "Wallet being created…")}
       </button>
       {error ? (
         <p className="error" role="alert">

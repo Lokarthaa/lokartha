@@ -17,6 +17,11 @@ export const NAMA_PERAN: Record<PeranAkun, string> = {
   lender: "Pendana",
 };
 
+export const NAMA_PERAN_EN: Record<PeranAkun, string> = {
+  borrower: "borrower",
+  lender: "lender",
+};
+
 /** The side picked on the sign-in page, waiting for the account to exist. */
 const KUNCI_TUNDA = "lokartha-peran-tunda";
 

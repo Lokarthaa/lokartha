@@ -3,8 +3,10 @@
 import { type ConnectedWallet, useWallets } from "@privy-io/react-auth";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type Address, encodeFunctionData, type Hex, parseAbi } from "viem";
+import { type Terjemah, useBahasa, useT } from "@/components/d/bahasa";
 import { Ikon } from "@/components/d/ikon";
 import { errorMessage } from "@/lib/api";
+import type { Teks } from "@/lib/bahasa";
 import { formatDay, formatRupiah } from "@/lib/loan";
 import { type ApiCall, useApi } from "@/lib/use-api";
 import { transferTitle, type WalletTransfer } from "@/lib/wallet";
@@ -35,26 +37,46 @@ const rupiahDari = (units: string | null): number =>
 const pendek = (alamat: string): string =>
   `${alamat.slice(0, 6)}…${alamat.slice(-4)}`;
 
-const MESSAGES: Record<string, string> = {
-  WALLET_NOT_BOUND: "Wallet ini belum terhubung ke akunmu.",
-  DEPOSIT_NOT_FOUND:
-    "Transaksinya belum terbaca di jaringan. Coba lagi sebentar.",
-  DEPOSIT_NOT_YOURS:
-    "Transaksi ini bukan dari wallet yang terhubung ke akunmu.",
-  INSUFFICIENT_BALANCE: "Saldo di Lokartha tidak cukup.",
-  PAYOUT_FAILED: "Pengiriman ke wallet gagal. Saldomu tidak berkurang.",
-  CHAIN_UNAVAILABLE: "Jaringan belum bisa dihubungi. Coba lagi sebentar.",
+const MESSAGES: Record<string, Teks> = {
+  WALLET_NOT_BOUND: {
+    id: "Wallet ini belum terhubung ke akunmu.",
+    en: "This wallet isn't linked to your account yet.",
+  },
+  DEPOSIT_NOT_FOUND: {
+    id: "Transaksinya belum terbaca di jaringan. Coba lagi sebentar.",
+    en: "The transaction isn't on the network yet. Try again in a moment.",
+  },
+  DEPOSIT_NOT_YOURS: {
+    id: "Transaksi ini bukan dari wallet yang terhubung ke akunmu.",
+    en: "This transaction isn't from the wallet linked to your account.",
+  },
+  INSUFFICIENT_BALANCE: {
+    id: "Saldo di Lokartha tidak cukup.",
+    en: "Your Lokartha balance isn't enough.",
+  },
+  PAYOUT_FAILED: {
+    id: "Pengiriman ke wallet gagal. Saldomu tidak berkurang.",
+    en: "Sending to the wallet failed. Your balance didn't change.",
+  },
+  CHAIN_UNAVAILABLE: {
+    id: "Jaringan belum bisa dihubungi. Coba lagi sebentar.",
+    en: "We can't reach the network right now. Try again in a moment.",
+  },
 };
-const pesanDari = (cause: unknown): string => {
+const pesanDari = (cause: unknown, t: Terjemah): string => {
   const code =
     cause instanceof Error && "code" in cause
       ? String((cause as { code: unknown }).code)
       : "";
-  if (MESSAGES[code]) return MESSAGES[code];
+  const kenal = MESSAGES[code];
+  if (kenal) return t(kenal);
   const text = String((cause as { message?: unknown })?.message ?? cause);
   if (/reject|denied|cancel/i.test(text))
-    return "Kamu membatalkan permintaan di wallet.";
-  return errorMessage(cause);
+    return t(
+      "Kamu membatalkan permintaan di wallet.",
+      "You cancelled the request in your wallet.",
+    );
+  return t(errorMessage(cause), errorMessage(cause, "en"));
 };
 
 /**
@@ -158,6 +180,8 @@ export function SaldoWallet({
   transfers?: WalletTransfer[];
   onDone: () => void;
 }) {
+  const { bahasa: bhs } = useBahasa();
+  const t = useT();
   const call = useApi();
   const [info, setInfo] = useState<InfoIdrx | null>(null);
   const [mode, setMode] = useState<"setor" | "tarik">("setor");
@@ -176,8 +200,8 @@ export function SaldoWallet({
     setInfo(await call<InfoIdrx>(`/wallet/idrx?address=${wallet.address}`));
   }, [call, wallet.address]);
   useEffect(() => {
-    load().catch((cause) => setMessage(pesanDari(cause)));
-  }, [load]);
+    load().catch((cause) => setMessage(pesanDari(cause, t)));
+  }, [load, t]);
 
   async function attempt(action: () => Promise<string | null>) {
     setBusy(true);
@@ -187,7 +211,7 @@ export function SaldoWallet({
       onDone();
       await load();
     } catch (cause) {
-      setMessage(pesanDari(cause));
+      setMessage(pesanDari(cause, t));
     } finally {
       setBusy(false);
     }
@@ -207,7 +231,7 @@ export function SaldoWallet({
       await call("/me/wallet", {
         body: { address: wallet.address, signature },
       });
-      return "Wallet terhubung ke akunmu.";
+      return t("Wallet terhubung ke akunmu.", "Wallet linked to your account.");
     });
 
   const setor = () =>
@@ -216,8 +240,14 @@ export function SaldoWallet({
       const done = await setorDariWallet(call, wallet, info, nominal);
       if (done) setAmount("");
       return done
-        ? `${formatRupiah(nominal)} masuk ke saldo Lokartha.`
-        : "Transaksi terkirim. Saldo masuk sendiri begitu jaringan selesai memprosesnya.";
+        ? t(
+            `${formatRupiah(nominal)} masuk ke saldo Lokartha.`,
+            `${formatRupiah(nominal)} went into your Lokartha balance.`,
+          )
+        : t(
+            "Transaksi terkirim. Saldo masuk sendiri begitu jaringan selesai memprosesnya.",
+            "Transaction sent. Your balance updates once the network has processed it.",
+          );
     });
 
   const tarik = () =>
@@ -228,20 +258,28 @@ export function SaldoWallet({
       );
       setAmount("");
       return result.status === "succeeded"
-        ? `${formatRupiah(nominal)} dikirim ke wallet kamu.`
-        : "Sedang dikirim ke wallet. Saldo wallet bertambah begitu selesai.";
+        ? t(
+            `${formatRupiah(nominal)} dikirim ke wallet kamu.`,
+            `${formatRupiah(nominal)} sent to your wallet.`,
+          )
+        : t(
+            "Sedang dikirim ke wallet. Saldo wallet bertambah begitu selesai.",
+            "Sending to your wallet. Its balance goes up once it's done.",
+          );
     });
 
   return (
     <section className="dompet" aria-labelledby="wallet-judul">
       <div className="kartu p dompet-kepala">
         <h2 id="wallet-judul" className="kk b redup">
-          Wallet kamu · {pendek(wallet.address)}
+          {t("Wallet kamu", "Your wallet")} · {pendek(wallet.address)}
         </h2>
         <p className="n">{formatRupiah(diWallet)}</p>
         <p className="bantu">
-          Token IDRX di wallet ini. Yang kamu danai diambil dari saldo Lokartha,
-          jadi setor dulu kalau mau mendanai.
+          {t(
+            "Token IDRX di wallet ini. Yang kamu danai diambil dari saldo Lokartha, jadi setor dulu kalau mau mendanai.",
+            "The IDRX tokens in this wallet. Funding comes out of your Lokartha balance, so deposit first if you want to fund.",
+          )}
         </p>
       </div>
 
@@ -254,7 +292,7 @@ export function SaldoWallet({
               aria-pressed={mode === "setor"}
               onClick={() => setMode("setor")}
             >
-              Setor dari wallet
+              {t("Setor dari wallet", "Deposit from wallet")}
             </button>
             <button
               type="button"
@@ -262,12 +300,12 @@ export function SaldoWallet({
               aria-pressed={mode === "tarik"}
               onClick={() => setMode("tarik")}
             >
-              Tarik ke wallet
+              {t("Tarik ke wallet", "Withdraw to wallet")}
             </button>
           </div>
           <div className="kartu p">
             <label className="lbl" htmlFor="nominal-wallet">
-              Nominal
+              {t("Nominal", "Amount")}
             </label>
             <input
               id="nominal-wallet"
@@ -293,8 +331,14 @@ export function SaldoWallet({
             </div>
             <p className="bantu">
               {mode === "setor"
-                ? `Paling banyak ${formatRupiah(diWallet)}, sebesar yang ada di wallet. Kamu menyetujui satu transaksi di wallet-mu dan membayar biaya jaringannya.`
-                : `Paling banyak ${formatRupiah(saldo)}, sebesar saldo Lokartha. Dikirim ke ${pendek(wallet.address)}, tanpa biaya.`}
+                ? t(
+                    `Paling banyak ${formatRupiah(diWallet)}, sebesar yang ada di wallet. Kamu menyetujui satu transaksi di wallet-mu dan membayar biaya jaringannya.`,
+                    `Up to ${formatRupiah(diWallet)}, what's in the wallet. You approve one transaction in your wallet and pay its network fee.`,
+                  )
+                : t(
+                    `Paling banyak ${formatRupiah(saldo)}, sebesar saldo Lokartha. Dikirim ke ${pendek(wallet.address)}, tanpa biaya.`,
+                    `Up to ${formatRupiah(saldo)}, your Lokartha balance. Sent to ${pendek(wallet.address)}, free.`,
+                  )}
             </p>
           </div>
           <button
@@ -304,21 +348,41 @@ export function SaldoWallet({
             onClick={mode === "setor" ? setor : tarik}
           >
             {busy
-              ? "Memproses…"
+              ? t("Memproses…", "Processing…")
               : mode === "setor"
-                ? `Setor ${formatRupiah(nominal)}`
-                : `Tarik ${formatRupiah(nominal)}`}
+                ? t(
+                    `Setor ${formatRupiah(nominal)}`,
+                    `Deposit ${formatRupiah(nominal)}`,
+                  )
+                : t(
+                    `Tarik ${formatRupiah(nominal)}`,
+                    `Withdraw ${formatRupiah(nominal)}`,
+                  )}
           </button>
         </>
       ) : (
         <div className="kartu p">
-          <p className="b">Hubungkan wallet ke akunmu</p>
+          <p className="b">
+            {t("Hubungkan wallet ke akunmu", "Link a wallet to your account")}
+          </p>
           <p className="bantu">
-            Satu tanda tangan, gratis dan tanpa transaksi. Ini membuktikan
-            wallet {pendek(wallet.address)} milikmu, supaya setoran dan
-            penarikan hanya lewat wallet ini.
+            {t(
+              <>
+                Satu tanda tangan, gratis dan tanpa transaksi. Ini membuktikan
+                wallet {pendek(wallet.address)} milikmu, supaya setoran dan
+                penarikan hanya lewat wallet ini.
+              </>,
+              <>
+                One signature, free and with no transaction. It proves wallet{" "}
+                {pendek(wallet.address)} is yours, so deposits and withdrawals
+                only go through this wallet.
+              </>,
+            )}
             {boundAddress
-              ? ` Akunmu terhubung ke wallet lain (${pendek(boundAddress)}); sambungkan wallet itu untuk setor dan tarik.`
+              ? t(
+                  ` Akunmu terhubung ke wallet lain (${pendek(boundAddress)}); sambungkan wallet itu untuk setor dan tarik.`,
+                  ` Your account is linked to another wallet (${pendek(boundAddress)}); connect that one to deposit and withdraw.`,
+                )
               : ""}
           </p>
           {boundAddress ? null : (
@@ -329,7 +393,9 @@ export function SaldoWallet({
               onClick={hubungkan}
             >
               <Ikon nama="orang" />{" "}
-              {busy ? "Menunggu tanda tangan…" : "Hubungkan wallet"}
+              {busy
+                ? t("Menunggu tanda tangan…", "Waiting for signature…")
+                : t("Hubungkan wallet", "Link wallet")}
             </button>
           )}
         </div>
@@ -344,9 +410,9 @@ export function SaldoWallet({
       <UsdcTopup dari={wallet.address} onDone={onDone} />
 
       {transfers.length > 0 ? (
-        <>
+        <div className="riwayat-transfer">
           <div className="bag">
-            <h2>Riwayat</h2>
+            <h2>{t("Riwayat", "History")}</h2>
           </div>
           <div className="kartu p akun-daftar">
             {transfers.slice(0, 8).map((row) => (
@@ -358,14 +424,14 @@ export function SaldoWallet({
                   <Ikon nama={row.kind === "topup" ? "unduh" : "kirim"} />
                 </span>
                 <span className="t">
-                  <b>{transferTitle(row)}</b>
+                  <b>{transferTitle(row, bhs)}</b>
                   <span>
                     {row.status === "succeeded"
                       ? ""
                       : row.status === "failed"
-                        ? "Gagal · "
-                        : "Menunggu · "}
-                    {formatDay(row.createdAt)}
+                        ? t("Gagal · ", "Failed · ")
+                        : t("Menunggu · ", "Pending · ")}
+                    {formatDay(row.createdAt, bhs)}
                   </span>
                 </span>
                 <b className="a">
@@ -375,7 +441,7 @@ export function SaldoWallet({
               </div>
             ))}
           </div>
-        </>
+        </div>
       ) : null}
     </section>
   );

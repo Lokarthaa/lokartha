@@ -3,9 +3,11 @@
 import { useLogin } from "@privy-io/react-auth";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { TombolBahasa, useT } from "@/components/d/bahasa";
 import { Ikon } from "@/components/d/ikon";
 import { Logo } from "@/components/d/logo";
 import { TombolTema } from "@/components/d/tema";
+import type { Teks } from "@/lib/bahasa";
 import { readCarried } from "@/lib/landing";
 import { formatRupiah } from "@/lib/loan";
 
@@ -16,18 +18,29 @@ export const LOGIN_METHODS = {
   buyer: ["google", "email", "sms"],
 } as const;
 
-const HINT: Record<keyof typeof LOGIN_METHODS, string> = {
-  borrower: "Pakai akun Google, email, atau nomor HP. Tidak perlu kata sandi.",
-  lender: "Pakai wallet-mu, atau akun Google, email, atau nomor HP.",
-  buyer: "Pakai akun Google, email, atau nomor HP. Tidak perlu kata sandi.",
+const HINT: Record<keyof typeof LOGIN_METHODS, Teks> = {
+  borrower: {
+    id: "Pakai akun Google, email, atau nomor HP. Tidak perlu kata sandi.",
+    en: "Use your Google account, email, or phone number. No password needed.",
+  },
+  lender: {
+    id: "Pakai wallet-mu, atau akun Google, email, atau nomor HP.",
+    en: "Use your wallet, or a Google account, email, or phone number.",
+  },
+  buyer: {
+    id: "Pakai akun Google, email, atau nomor HP. Tidak perlu kata sandi.",
+    en: "Use your Google account, email, or phone number. No password needed.",
+  },
 };
 
 /** A short line above the button, only where there is something real to say. */
-const CONTEXT: Record<keyof typeof LOGIN_METHODS, string | null> = {
+const CONTEXT: Record<keyof typeof LOGIN_METHODS, Teks | null> = {
   borrower: null,
   lender: null,
-  buyer:
-    "Penjual memintamu membenarkan sebuah faktur. Masuk dulu supaya jawabanmu tercatat atas namamu.",
+  buyer: {
+    id: "Penjual memintamu membenarkan sebuah faktur. Masuk dulu supaya jawabanmu tercatat atas namamu.",
+    en: "A seller asked you to confirm an invoice. Sign in first so your answer is recorded in your name.",
+  },
 };
 
 type Phase = "idle" | "opening" | "failed";
@@ -39,6 +52,7 @@ const isCancel = (error: unknown): boolean =>
     : /exited_auth_flow|user_exited|closed/i.test(String(error));
 
 export function SignIn({ side }: { side: keyof typeof LOGIN_METHODS }) {
+  const t = useT();
   const [phase, setPhase] = useState<Phase>("idle");
   const { login } = useLogin({
     onError: (error) => setPhase(isCancel(error) ? "idle" : "failed"),
@@ -94,49 +108,63 @@ export function SignIn({ side }: { side: keyof typeof LOGIN_METHODS }) {
       </div>
       <div className="masuk-atas">
         <Logo besar />
+        <TombolBahasa />
         <TombolTema />
       </div>
-      <h1 className="masuk-judul j">Modal usaha, dicicil tiap minggu.</h1>
+      <h1 className="masuk-judul j">
+        {t(
+          "Modal usaha, dicicil tiap minggu.",
+          "Working capital, paid back weekly.",
+        )}
+      </h1>
       <section className="masuk-kartu" aria-labelledby="judul-masuk">
         {phase === "opening" ? (
           <div className="masuk-muat" aria-live="polite">
             <span className="masuk-putar" aria-hidden="true" />
-            <p className="b">Membuka halaman masuk</p>
+            <p className="b">{t("Membuka halaman masuk", "Opening sign-in")}</p>
             <p className="k redup">
-              Kalau jendela masuk tidak muncul, tutup lalu tekan lagi.
+              {t(
+                "Kalau jendela masuk tidak muncul, tutup lalu tekan lagi.",
+                "If the sign-in window doesn't appear, close it and tap again.",
+              )}
             </p>
             <h2 id="judul-masuk" className="visually-hidden">
-              Masuk
+              {t("Masuk", "Sign in")}
             </h2>
             <button
               type="button"
               className="button primary btn btn-lebar"
               onClick={start}
             >
-              Buka lagi
+              {t("Buka lagi", "Open again")}
             </button>
           </div>
         ) : (
           <>
             <div>
               <h2 id="judul-masuk" className="j j3">
-                Masuk
+                {t("Masuk", "Sign in")}
               </h2>
-              <p className="redup masuk-petunjuk">{HINT[side]}</p>
+              <p className="redup masuk-petunjuk">{t(HINT[side])}</p>
             </div>
-            {context ? <p>{context}</p> : null}
+            {context ? <p>{t(context)}</p> : null}
             {carried ? (
               <div className="info">
                 <Ikon nama="info" />
                 <span>
-                  Kamu mau cek pinjaman {formatRupiah(carried.amount)} untuk{" "}
-                  {carried.weeks} minggu.
+                  {t(
+                    `Kamu mau cek pinjaman ${formatRupiah(carried.amount)} untuk ${carried.weeks} minggu.`,
+                    `You want to check a loan of ${formatRupiah(carried.amount)} over ${carried.weeks} weeks.`,
+                  )}
                 </span>
               </div>
             ) : null}
             {phase === "failed" ? (
               <p className="notice error" role="alert">
-                Belum bisa masuk. Coba lagi sebentar.
+                {t(
+                  "Belum bisa masuk. Coba lagi sebentar.",
+                  "Couldn't sign in. Try again in a moment.",
+                )}
               </p>
             ) : null}
             <button
@@ -145,12 +173,18 @@ export function SignIn({ side }: { side: keyof typeof LOGIN_METHODS }) {
               onClick={start}
             >
               <Ikon nama="orang" />
-              {phase === "failed" ? "Coba lagi" : "Masuk"}
+              {phase === "failed"
+                ? t("Coba lagi", "Try again")
+                : t(t("Masuk", "Sign in"), "Sign in")}
             </button>
             <p className="kk redup masuk-syarat">
-              Dengan masuk, kamu setuju dengan{" "}
-              <Link href="/bantuan">Syarat</Link> dan{" "}
-              <Link href="/bantuan">Privasi</Link>.
+              {t(
+                "Dengan masuk, kamu setuju dengan",
+                "By signing in, you agree to the",
+              )}{" "}
+              <Link href="/bantuan">{t("Syarat", "Terms")}</Link>{" "}
+              {t("dan", "and")}{" "}
+              <Link href="/bantuan">{t("Privasi", "Privacy")}</Link>.
             </p>
           </>
         )}

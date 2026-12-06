@@ -6,6 +6,7 @@ import {
   LATE_FEE_PER_DAY_BPS,
 } from "@lokartha/shared";
 import { useState } from "react";
+import { useT } from "@/components/d/bahasa";
 import {
   SIM_GRADES,
   SIM_LATE_DAYS,
@@ -19,7 +20,7 @@ import { AngkaUtama } from "../ui/angka-utama";
 const percent = (bps: number): string => formatBps(bps).replace(",0%", "%");
 
 /**
- * "Coba hitung": what a loan comes to, and what a late installment adds.
+ * t("Coba hitung", "Try the numbers"): what a loan comes to, and what a late installment adds.
  * The rate depends on the business check, which comes after asking, so on the
  * form the borrower tries each rate (starting on the highest, so nothing is
  * promised). On an offer the rate is known: pass `grade` and the choice is gone.
@@ -35,6 +36,7 @@ export function SimulatorTelat({
   /** The rate already decided; hides the choice. */
   grade?: SimGrade;
 }) {
+  const t = useT();
   const [chosen, setChosen] = useState<SimGrade>("C");
   const [lateDays, setLateDays] = useState(0);
   const grade = fixed ?? chosen;
@@ -42,16 +44,20 @@ export function SimulatorTelat({
 
   return (
     <div className="sim">
-      <h2>Coba hitung</h2>
+      <h2>{t("Coba hitung", "Try the numbers")}</h2>
 
       {fixed ? null : (
         <>
           <p className="muted">
-            Biaya pinjamnya ditentukan setelah kami cek pemasukan usahamu. Coba
-            tiap kemungkinan untuk lihat bedanya.
+            {t(
+              "Biaya pinjamnya ditentukan setelah kami cek pemasukan usahamu. Coba tiap kemungkinan untuk lihat bedanya.",
+              "The borrowing cost is set after we check your business income. Try each option to see the difference.",
+            )}
           </p>
           <fieldset className="sim-grades">
-            <legend>Kalau biaya pinjamnya</legend>
+            <legend>
+              {t("Kalau biaya pinjamnya", "If the borrowing cost is")}
+            </legend>
             {SIM_GRADES.map((value) => (
               <button
                 key={value}
@@ -60,7 +66,7 @@ export function SimulatorTelat({
                 className={grade === value ? "on" : ""}
                 onClick={() => setChosen(value)}
               >
-                {percent(GRADE_APR_BPS[value])} per tahun
+                {percent(GRADE_APR_BPS[value])} {t("per tahun", "a year")}
               </button>
             ))}
           </fieldset>
@@ -68,30 +74,34 @@ export function SimulatorTelat({
       )}
 
       <AngkaUtama
-        label="Cicilan tiap minggu"
+        label={t("Cicilan tiap minggu", "Weekly payment")}
         angka={formatRupiah(sim.weekly)}
       />
       <dl className="sim-rows">
         <div>
-          <dt>Uang yang kamu terima</dt>
+          <dt>{t("Uang yang kamu terima", "Money you receive")}</dt>
           <dd>{formatRupiah(sim.received)}</dd>
         </div>
         <div>
-          <dt>Total yang dibayar</dt>
+          <dt>{t("Total yang dibayar", "Total paid back")}</dt>
           <dd>{formatRupiah(sim.total)}</dd>
         </div>
         <div>
-          <dt>Biaya pinjam</dt>
+          <dt>{t("Biaya pinjam", "Borrowing cost")}</dt>
           <dd>{formatRupiah(sim.cost)}</dd>
         </div>
       </dl>
 
       <details>
-        <summary>Lihat jadwal {weeks} minggu</summary>
+        <summary>
+          {t(`Lihat jadwal ${weeks} minggu`, `See the ${weeks}-week schedule`)}
+        </summary>
         <ol className="sim-weeks">
           {sim.weeks.map((row) => (
             <li key={row.week}>
-              <span>Minggu {row.week}</span>
+              <span>
+                {t("Minggu", "Week")} {row.week}
+              </span>
               <strong>{formatRupiah(row.amount)}</strong>
             </li>
           ))}
@@ -99,9 +109,14 @@ export function SimulatorTelat({
       </details>
 
       <label className="sim-late">
-        Kalau cicilan pertama telat
+        {t("Kalau cicilan pertama telat", "If the first payment is late")}
         <strong className="slider-value">
-          {lateDays === 0 ? "tidak telat" : `${lateDays} hari`}
+          {lateDays === 0
+            ? t("tidak telat", "not late")
+            : t(
+                `${lateDays} hari`,
+                `${lateDays} ${lateDays === 1 ? "day" : "days"}`,
+              )}
         </strong>
         <input
           type="range"
@@ -114,24 +129,32 @@ export function SimulatorTelat({
       {lateDays > 0 ? (
         <>
           <p className="notice error serius">
-            Denda {formatRupiah(sim.lateFee)}, jadi cicilan itu jadi{" "}
-            {formatRupiah(sim.firstWithFee)}.
+            {t(
+              `Denda ${formatRupiah(sim.lateFee)}, jadi cicilan itu jadi ${formatRupiah(sim.firstWithFee)}.`,
+              `A late fee of ${formatRupiah(sim.lateFee)}, so that payment becomes ${formatRupiah(sim.firstWithFee)}.`,
+            )}
           </p>
           <ul className="sim-akibat">
             <li>
-              Denda {percent(LATE_FEE_PER_DAY_BPS)} dari cicilan yang telat
-              untuk tiap hari, paling banyak {percent(LATE_FEE_CAP_BPS)} dari
-              pinjaman.
+              {t(
+                `Denda ${percent(LATE_FEE_PER_DAY_BPS)} dari cicilan yang telat untuk tiap hari, paling banyak ${percent(LATE_FEE_CAP_BPS)} dari pinjaman.`,
+                `A fee of ${percent(LATE_FEE_PER_DAY_BPS)} of the late payment for each day, at most ${percent(LATE_FEE_CAP_BPS)} of the loan.`,
+              )}
             </li>
             <li>
-              Pengajuan berikutnya ditunda sampai lunas. Lewat {DEFAULT_DAYS}{" "}
-              hari, pinjaman ditandai macet.
+              {t(
+                `Pengajuan berikutnya ditunda sampai lunas. Lewat ${DEFAULT_DAYS} hari, pinjaman ditandai macet.`,
+                `Your next application waits until it's paid off. After ${DEFAULT_DAYS} days, the loan is marked as defaulted.`,
+              )}
             </li>
           </ul>
         </>
       ) : (
         <p className="muted small">
-          Geser untuk lihat berapa denda kalau telat bayar.
+          {t(
+            "Geser untuk lihat berapa denda kalau telat bayar.",
+            "Slide to see the late fee if you pay late.",
+          )}
         </p>
       )}
     </div>

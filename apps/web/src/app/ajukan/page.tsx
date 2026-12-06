@@ -1,6 +1,7 @@
 import { DirectBorrower } from "@/components/direct/borrower";
+import { judulHalaman } from "@/lib/bahasa-server";
 
-export const metadata = { title: "Ajukan · Lokartha" };
+export const generateMetadata = () => judulHalaman("Ajukan", "Apply");
 
 export default function AjukanPage() {
   return <DirectBorrower ajukan />;

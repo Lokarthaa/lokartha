@@ -2,6 +2,7 @@
 
 import { usePrivy } from "@privy-io/react-auth";
 import { useEffect, useState } from "react";
+import { useT } from "@/components/d/bahasa";
 import { Layar } from "@/components/d/layar";
 import { NumberTicker } from "@/components/hantui/number-ticker";
 import type { LendingParams } from "@/lib/api";
@@ -13,18 +14,27 @@ import { Gerbang } from "./pilih-peran";
 import { useOverview } from "./use-overview";
 import { WalletPanel } from "./wallet-panel";
 
-const KEPALA = {
-  judul: "Bayar",
-  sub: "Cicilan dan uang keluar dari saldomu.",
-};
+/** The Bayar tab's title and line, in the language in use. */
+function useKepala() {
+  const t = useT();
+  return {
+    judul: t("Bayar", "Pay"),
+    sub: t(
+      "Cicilan dan uang keluar dari saldomu.",
+      "Payments, and money going out of your balance.",
+    ),
+  };
+}
 
 /** The borrower's Bayar tab: the installment due, and money in or out of the saldo. */
 export function Bayar() {
+  const t = useT();
+  const KEPALA = useKepala();
   const { ready } = usePrivy();
   if (!ready) {
     return (
       <Layar peran="peminjam" {...KEPALA} hias="matahari">
-        <Loading label="Menyiapkan…" />
+        <Loading label={t("Menyiapkan…", "Getting ready…")} />
       </Layar>
     );
   }
@@ -36,6 +46,8 @@ export function Bayar() {
 }
 
 function Isi() {
+  const t = useT();
+  const KEPALA = useKepala();
   const { overview, wallet, error, busy, run, call } = useOverview();
   const [demoTools, setDemoTools] = useState(false);
   const [pilih, setPilih] = useState<string | null>(null);
@@ -53,7 +65,7 @@ function Isi() {
             {error}
           </p>
         ) : (
-          <Loading label="Memuat…" />
+          <Loading label={t("Memuat…", "Loading…")} />
         )}
       </Layar>
     );
@@ -68,16 +80,16 @@ function Isi() {
         </p>
       ) : null}
       <div className="kartu p bayar-saldo">
-        <p className="k redup">Saldo kamu</p>
+        <p className="k redup">{t("Saldo kamu", "Your balance")}</p>
         <p className="n bayar-angka">
           <NumberTicker value={wallet.balance} prefix="Rp" trigger="mount" />
         </p>
         <p className="kk redup">
           {semua.length > 0
-            ? `Sisa yang harus dibayar ${formatRupiah(
+            ? `${t("Sisa yang harus dibayar", "Left to pay")} ${formatRupiah(
                 semua.reduce((total, loan) => total + loan.outstanding, 0),
               )}.`
-            : "Tidak ada cicilan yang berjalan."}
+            : t("Tidak ada cicilan yang berjalan.", "No payments running.")}
         </p>
       </div>
       {semua.length > 1 ? (
@@ -100,7 +112,7 @@ function Isi() {
   const bawah = (
     <>
       <div className="bag">
-        <h2>Isi saldo dan kirim uang</h2>
+        <h2>{t("Isi saldo dan kirim uang", "Top up and send money")}</h2>
       </div>
       <WalletPanel
         wallet={wallet}
@@ -108,7 +120,7 @@ function Isi() {
         run={run}
         demoTools={demoTools}
         kepala={false}
-        tarikLabel="Kirim ke bank"
+        tarikLabel={t("Kirim ke bank", "Send to bank")}
       />
     </>
   );
@@ -133,10 +145,12 @@ function Isi() {
       <div className="isi-tumpuk borrower">
         {atas}
         <div className="kartu p">
-          <p className="b">Belum ada cicilan</p>
+          <p className="b">{t("Belum ada cicilan", "No payments yet")}</p>
           <p className="bantu">
-            Begitu pengajuanmu terkumpul penuh dan cair, cicilannya muncul di
-            sini.
+            {t(
+              "Begitu pengajuanmu terkumpul penuh dan cair, cicilannya muncul di sini.",
+              "Once your application is fully funded and paid out, its payments show up here.",
+            )}
           </p>
         </div>
         {bawah}
