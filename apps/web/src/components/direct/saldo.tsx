@@ -7,7 +7,7 @@ import { NumberTicker } from "@/components/hantui/number-ticker";
 import type { LendingParams } from "@/lib/api";
 import { Loading } from "../loading";
 import { Gerbang } from "./pilih-peran";
-import { SaldoWallet, useWalletSendiri } from "./saldo-wallet";
+import { SaldoWallet, useIkatOtomatis, useWalletSendiri } from "./saldo-wallet";
 import { useOverview } from "./use-overview";
 import { WalletPanel } from "./wallet-panel";
 
@@ -38,6 +38,11 @@ function Saldo() {
       .then((me) => setTerhubung(me.walletAddress))
       .catch(() => {});
   }, [call]);
+  useIkatOtomatis(call, walletSendiri, () =>
+    call<{ walletAddress: string | null }>("/me")
+      .then((me) => setTerhubung(me.walletAddress))
+      .catch(() => {}),
+  );
   const [demoTools, setDemoTools] = useState(false);
   useEffect(() => {
     call<LendingParams>("/lending/params")

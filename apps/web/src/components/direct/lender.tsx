@@ -26,6 +26,7 @@ import { Gerbang } from "./pilih-peran";
 import {
   pastikanTerhubung,
   setorDariWallet,
+  useIkatOtomatis,
   useWalletSendiri,
 } from "./saldo-wallet";
 import { useOverview } from "./use-overview";
@@ -69,6 +70,7 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
   const nama = user?.google?.name?.split(" ")[0] ?? null;
   const { overview, wallet, error, busy, run, call } = useOverview();
   const walletSendiri = useWalletSendiri();
+  useIkatOtomatis(call, walletSendiri);
   const alamat = walletSendiri?.address ?? null;
   const [diWallet, setDiWallet] = useState(0);
   const saldoLokartha = wallet?.balance;
