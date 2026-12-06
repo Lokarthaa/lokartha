@@ -1329,6 +1329,17 @@ export function ApplyForm({
     lama !== "" &&
     tentang.trim().length >= TENTANG_MIN &&
     rencana.trim() !== "";
+  // What still blocks the button, in the order it appears on the form.
+  const kurang = [
+    amountOk ? null : "jumlah pinjaman",
+    businessName.trim() !== "" ? null : "nama usaha",
+    jenis !== "" ? null : "jenis usaha",
+    lama !== "" ? null : "lama usaha",
+    tentang.trim().length >= TENTANG_MIN
+      ? null
+      : `cerita usaha (${tentang.trim().length} dari ${TENTANG_MIN} huruf)`,
+    rencana.trim() !== "" ? null : "rencana pakai uang",
+  ].filter((item): item is string => item !== null);
   const geser = Math.min(Math.max(amount, AMOUNT.min), AMOUNT.max);
   const quote = heroQuote(amount, weeks, todayIso());
   const pilihanMinggu = PILIHAN_MINGGU.includes(weeks)
@@ -1340,14 +1351,21 @@ export function ApplyForm({
       judul="Mau pinjam berapa?"
       sub={`Mulai ${formatRupiah(AMOUNT.min)}, paling banyak ${formatRupiah(AMOUNT.max)}.`}
       aksi={
-        <button
-          type="submit"
-          form="form-ajukan"
-          className="button primary btn btn-lebar"
-          disabled={busy !== null || !lengkap}
-        >
-          {busy === "apply" ? "Mengirim…" : "Ajukan"}
-        </button>
+        <>
+          {kurang.length > 0 ? (
+            <p className="kk redup" role="status">
+              Masih perlu diisi: {kurang.join(", ")}.
+            </p>
+          ) : null}
+          <button
+            type="submit"
+            form="form-ajukan"
+            className="button primary btn btn-lebar"
+            disabled={busy !== null || !lengkap}
+          >
+            {busy === "apply" ? "Mengirim…" : "Ajukan"}
+          </button>
+        </>
       }
     >
       <form
