@@ -182,6 +182,46 @@ export class ReclaimProofVerifier implements ProofVerifier {
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 const MAX_LINK_LENGTH = 2048;
 
+/** Why a pasted link was refused; `null` when it is acceptable. */
+export type SourceLinkProblem =
+  | "SOURCE_LINK_INVALID"
+  | "SOURCE_LINK_ORIGIN"
+  | "SOURCE_LINK_WRONG_SOURCE"
+  | "SOURCE_LINK_PATH"
+  | "SOURCE_LINK_NO_TOKEN";
+
+/** Names the first thing wrong with a pasted link, so the borrower can fix the right one. */
+export function diagnoseSourceLink(
+  raw: string,
+  origin: string,
+  kind: ZkFetchKind,
+): SourceLinkProblem | null {
+  if (raw.length > MAX_LINK_LENGTH) return "SOURCE_LINK_INVALID";
+  let url: URL;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    return "SOURCE_LINK_INVALID";
+  }
+  if (
+    url.protocol !== "https:" ||
+    url.username !== "" ||
+    url.password !== "" ||
+    url.hash !== ""
+  ) {
+    return "SOURCE_LINK_INVALID";
+  }
+  if (url.origin !== origin) return "SOURCE_LINK_ORIGIN";
+  if (url.pathname !== RECLAIM_SOURCE_PATHS[kind]) {
+    const other = kind === "bank" ? "qris" : "bank";
+    return url.pathname === RECLAIM_SOURCE_PATHS[other]
+      ? "SOURCE_LINK_WRONG_SOURCE"
+      : "SOURCE_LINK_PATH";
+  }
+  if ((url.searchParams.get("t") ?? "") === "") return "SOURCE_LINK_NO_TOKEN";
+  return null;
+}
+
 /**
  * The link a borrower pasted, or null when it is not a link to the data of
  * this source on the configured origin: https, no credentials or fragment, the
@@ -192,22 +232,9 @@ export function parseSourceLink(
   origin: string,
   kind: ZkFetchKind,
 ): URL | null {
-  if (raw.length > MAX_LINK_LENGTH) return null;
-  let url: URL;
-  try {
-    url = new URL(raw.trim());
-  } catch {
-    return null;
-  }
-  const plain =
-    url.protocol === "https:" &&
-    url.origin === origin &&
-    url.pathname === RECLAIM_SOURCE_PATHS[kind] &&
-    url.username === "" &&
-    url.password === "" &&
-    url.hash === "" &&
-    (url.searchParams.get("t") ?? "") !== "";
-  return plain ? url : null;
+  return diagnoseSourceLink(raw, origin, kind) === null
+    ? new URL(raw.trim())
+    : null;
 }
 
 /** What binds a proof to one application and applicant. */

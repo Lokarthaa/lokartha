@@ -1253,22 +1253,40 @@ describe("POST /applications/:id/source-link", () => {
   });
 
   it.each([
-    ["another origin", "https://evil.example/bank/api/statement?t=x"],
-    ["another path", link("/qris/api/settlements")],
-    ["no token", `${RECLAIM_ORIGIN}/bank/api/statement?variant=x`],
-    ["plain http", "http://lokartha-iota.vercel.app/bank/api/statement?t=x"],
+    [
+      "another origin",
+      "https://evil.example/bank/api/statement?t=x",
+      "SOURCE_LINK_ORIGIN",
+    ],
+    [
+      "the other source",
+      link("/qris/api/settlements"),
+      "SOURCE_LINK_WRONG_SOURCE",
+    ],
+    ["an unknown path", `${RECLAIM_ORIGIN}/bank/index?t=x`, "SOURCE_LINK_PATH"],
+    [
+      "no token",
+      `${RECLAIM_ORIGIN}/bank/api/statement?variant=x`,
+      "SOURCE_LINK_NO_TOKEN",
+    ],
+    [
+      "plain http",
+      "http://lokartha-iota.vercel.app/bank/api/statement?t=x",
+      "SOURCE_LINK_INVALID",
+    ],
     [
       "credentials",
       "https://user:pw@lokartha-iota.vercel.app/bank/api/statement?t=x",
+      "SOURCE_LINK_INVALID",
     ],
-    ["a fragment", `${link("/bank/api/statement")}#x`],
-    ["not a link", "bank statement please"],
-  ])("answers 422 SOURCE_LINK_INVALID for %s", async (_label, bad) => {
+    ["a fragment", `${link("/bank/api/statement")}#x`, "SOURCE_LINK_INVALID"],
+    ["not a link", "bank statement please", "SOURCE_LINK_INVALID"],
+  ])("answers 422 for %s", async (_label, bad, code) => {
     const enrolled = await warung();
     proveWith(lancar);
     const response = await post(enrolled, { kind: "bank", link: bad });
     expect(response.status).toBe(422);
-    expect(await errorOf(response)).toBe("SOURCE_LINK_INVALID");
+    expect(await errorOf(response)).toBe(code);
     expect(await t.db.select().from(sourceProofs)).toHaveLength(0);
   });
 

@@ -481,6 +481,14 @@ Object.assign(MESSAGES, {
   WRONG_SEGMENT: "Faktur hanya untuk pengajuan segmen usaha kecil.",
   KYC_PROVIDER_DISABLED: "Verifikasi Didit belum dikonfigurasi.",
   PROOF_PROVIDER_DISABLED: "Membaca data lewat link belum bisa dipakai.",
+  SOURCE_LINK_ORIGIN:
+    "Link ini bukan dari situs yang didaftarkan di server. Buka situsnya lewat tombol “Buka situs…” di bawah kolom, lalu salin link dari sana.",
+  SOURCE_LINK_WRONG_SOURCE:
+    "Ini link sumber yang lain. Ganti pilihan di atas (bank atau QRIS) supaya cocok dengan link yang kamu tempel.",
+  SOURCE_LINK_PATH:
+    "Ini bukan link data. Salin “Link untuk dibagikan”, bukan alamat halaman.",
+  SOURCE_LINK_NO_TOKEN:
+    "Link terpotong: bagian akhirnya (kode setelah “t=”) hilang. Salin lagi seluruh link.",
   SOURCE_LINK_INVALID:
     "Link tidak dikenali. Salin lagi “Link untuk dibagikan” dari situs bank atau QRIS-mu.",
   SOURCE_FETCH_FAILED:
