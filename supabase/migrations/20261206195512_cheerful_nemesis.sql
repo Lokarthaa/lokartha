@@ -1,0 +1,2 @@
+DROP INDEX "direct_loans_one_unfinished";--> statement-breakpoint
+CREATE UNIQUE INDEX "direct_loans_one_unfinished" ON "direct_loans" USING btree ("borrower_user_id") WHERE "status" in ('verifying', 'open');

@@ -1004,10 +1004,12 @@ export const directLoans = pgTable(
       inList("chain_status", DIRECT_CHAIN_STATUSES),
     ),
     check("direct_loans_product_check", inList("product", DIRECT_PRODUCTS)),
-    // One unfinished loan per borrower, even under concurrent requests.
+    // One request being prepared or collecting money per borrower, even under
+    // concurrent requests. Loans already funded do not count: a borrower may ask
+    // again, and the lenders weigh the loans still running.
     uniqueIndex("direct_loans_one_unfinished")
       .on(t.borrowerUserId)
-      .where(sql`"status" in ('verifying', 'open', 'active', 'defaulted')`),
+      .where(sql`"status" in ('verifying', 'open')`),
     index("direct_loans_status_idx").on(t.status),
     index("direct_loans_account_idx").on(t.accountHmac),
   ],

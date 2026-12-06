@@ -138,6 +138,16 @@ export interface DirectLoanView {
   myWalletShare: number;
   /** What the caller's wallet already took out of the book (claims and refund). */
   walletTaken: number;
+  /**
+   * The borrower's other funded loans, as counts and sums only, so lenders can
+   * weigh them. Nothing here says who the borrower is.
+   */
+  otherLoans: {
+    running: number;
+    runningAmount: number;
+    defaulted: number;
+    repaid: number;
+  };
   daysLate: number;
   /**
    * The loan's mirror on DirectLoanBook, when it has one (DIRECT_ONCHAIN). It
@@ -310,6 +320,7 @@ function view(
   today: string,
   invoice: InvoiceRow | undefined,
   repayments: Repayment[],
+  others: Array<{ status: string; principal: number }>,
 ): DirectLoanView {
   // A scored request waits for the borrower's yes, and an invoice then for its
   // buyer's, before lenders see it.
@@ -404,6 +415,16 @@ function view(
         .map((row) => row.amount),
     ),
     walletTaken,
+    otherLoans: {
+      running: others.filter((row) => row.status === "active").length,
+      runningAmount: sum(
+        others
+          .filter((row) => row.status === "active")
+          .map((row) => row.principal),
+      ),
+      defaulted: others.filter((row) => row.status === "defaulted").length,
+      repaid: others.filter((row) => row.status === "repaid").length,
+    },
     daysLate,
     chain:
       loan.chainStatus === "none"
@@ -486,6 +507,22 @@ async function views(
       ),
     );
   const repayments = await repaymentsOf(db, ids);
+  // What else each borrower has funded, for lenders to weigh.
+  const borrowerIds = [...new Set(loans.map((loan) => loan.borrowerUserId))];
+  const funded = await db
+    .select({
+      id: directLoans.id,
+      borrowerUserId: directLoans.borrowerUserId,
+      status: directLoans.status,
+      principal: directLoans.principal,
+    })
+    .from(directLoans)
+    .where(
+      and(
+        inArray(directLoans.borrowerUserId, borrowerIds),
+        inArray(directLoans.status, ["active", "defaulted", "repaid"]),
+      ),
+    );
   // A wallet share's returns are owed in the book, not paid into the saldo.
   const book = await db
     .select({
@@ -521,6 +558,10 @@ async function views(
       today,
       invoices.find((row) => row.loanId === loan.id),
       repayments.filter((row) => row.loanId === loan.id),
+      funded.filter(
+        (row) =>
+          row.borrowerUserId === loan.borrowerUserId && row.id !== loan.id,
+      ),
     ),
   );
 }
