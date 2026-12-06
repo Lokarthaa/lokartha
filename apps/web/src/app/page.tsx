@@ -6,6 +6,7 @@ import { CaraKerja } from "@/components/home/cara-kerja";
 import { HeroHp } from "@/components/home/hero-hp";
 import { Hitung } from "@/components/home/hitung";
 import { LandingAtas } from "@/components/home/landing-atas";
+import { LangsungMasuk } from "@/components/home/langsung-masuk";
 import { Muncul } from "@/components/home/muncul";
 import { Taman } from "@/components/home/taman";
 import {
@@ -118,6 +119,7 @@ export default function Home() {
     : 0;
   return (
     <main id="isi" className="landing halaman lp">
+      <LangsungMasuk />
       <Muncul />
       <section id="atas" className="langit lp-langit" aria-labelledby="judul">
         <img className="awan lp-awan-1" src="/d/awan-1.svg" alt="" />
