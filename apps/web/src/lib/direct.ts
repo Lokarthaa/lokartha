@@ -57,6 +57,13 @@ export interface DirectLoan {
   myWalletShare?: number;
   /** What the lender's wallet already took out of the book. */
   walletTaken?: number;
+  /** The borrower's other funded loans, for lenders to weigh. */
+  otherLoans?: {
+    running: number;
+    runningAmount: number;
+    defaulted: number;
+    repaid: number;
+  };
   /** What the caller has been paid back so far. */
   received: number;
   grade: "A" | "B" | "C" | "D" | null;
@@ -131,6 +138,18 @@ export type BorrowerStage =
     };
 
 /** What the borrower sees: their unfinished loan, a finished one to close, or the form. */
+/** Requests still being prepared or collecting money; a funded loan is not one. */
+export const inProcess = (loans: DirectLoan[]): DirectLoan[] =>
+  loans.filter((loan) =>
+    ["verifying", "offered", "confirming", "open"].includes(loan.status),
+  );
+
+/** Loans that are paid out and not yet repaid. */
+export const running = (loans: DirectLoan[]): DirectLoan[] =>
+  loans.filter(
+    (loan) => loan.status === "active" || loan.status === "defaulted",
+  );
+
 export function borrowerStage(
   loans: DirectLoan[],
   dismissedId: string | null,

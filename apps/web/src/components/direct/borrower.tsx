@@ -1,6 +1,7 @@
 "use client";
 
 import { usePrivy } from "@privy-io/react-auth";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { Layar } from "@/components/d/layar";
@@ -9,8 +10,11 @@ import {
   bankConnectPath,
   borrowerStage,
   type DirectLoan,
+  inProcess,
+  running,
   showWallet,
 } from "@/lib/direct";
+import { formatRupiah } from "@/lib/loan";
 import { Loading } from "../loading";
 import {
   ApplyForm,
@@ -197,9 +201,14 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
     return () => window.clearInterval(timer);
   }, [call]);
 
+  // The Ajukan tab only cares about a request still being prepared: a funded loan
+  // does not stop the borrower from asking again.
+  const untukStage = (loans: DirectLoan[]) =>
+    ajukan ? inProcess(loans) : loans;
   const sedangJalan =
     ajukan && overview
-      ? borrowerStage(overview.borrowing, dismissed).stage !== "apply"
+      ? borrowerStage(untukStage(overview.borrowing), dismissed).stage !==
+        "apply"
       : false;
   useEffect(() => {
     if (sedangJalan) router.replace("/apply");
@@ -219,7 +228,13 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
     );
   }
 
-  const current = borrowerStage(overview.borrowing, dismissed);
+  const current = borrowerStage(untukStage(overview.borrowing), dismissed);
+  // Funded loans besides the one on screen, reached from the Bayar tab.
+  const lainJalan = ajukan
+    ? []
+    : running(overview.borrowing).filter(
+        (loan) => !("loan" in current) || loan.id !== current.loan.id,
+      );
   const topUp = () =>
     document.getElementById("saldo")?.scrollIntoView({ behavior: "smooth" });
   const startOver = (loanId: string) => {
@@ -572,6 +587,22 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
       ) : null}
       {current.stage === "apply" && !ajukan ? (
         <RakSelesai loans={overview.borrowing} />
+      ) : null}
+      {lainJalan.length > 0 ? (
+        <Link className="kartu p lain-jalan" href="/bayar">
+          <p className="b">
+            {lainJalan.length === 1
+              ? "Kamu juga punya 1 pinjaman yang berjalan"
+              : `Kamu juga punya ${lainJalan.length} pinjaman yang berjalan`}
+          </p>
+          <p className="kk redup">
+            Sisa{" "}
+            {formatRupiah(
+              lainJalan.reduce((total, loan) => total + loan.outstanding, 0),
+            )}
+            . Lihat dan bayar cicilannya di tab Bayar.
+          </p>
+        </Link>
       ) : null}
       {showWallet(wallet, current.stage) ? (
         <WalletPanel

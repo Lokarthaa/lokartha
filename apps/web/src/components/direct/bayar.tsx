@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Layar } from "@/components/d/layar";
 import { NumberTicker } from "@/components/hantui/number-ticker";
 import type { LendingParams } from "@/lib/api";
+import { running } from "@/lib/direct";
 import { formatRupiah } from "@/lib/loan";
 import { Loading } from "../loading";
 import { BingkaiCtx, RepayingCard } from "./borrower-screens";
@@ -37,6 +38,7 @@ export function Bayar() {
 function Isi() {
   const { overview, wallet, error, busy, run, call } = useOverview();
   const [demoTools, setDemoTools] = useState(false);
+  const [pilih, setPilih] = useState<string | null>(null);
   useEffect(() => {
     call<LendingParams>("/lending/params")
       .then((params) => setDemoTools(params.demoTools))
@@ -56,9 +58,8 @@ function Isi() {
       </Layar>
     );
   }
-  const berjalan = overview.borrowing.find(
-    (loan) => loan.status === "active" || loan.status === "defaulted",
-  );
+  const semua = running(overview.borrowing);
+  const berjalan = semua.find((loan) => loan.id === pilih) ?? semua[0];
   const atas = (
     <>
       {error ? (
@@ -72,11 +73,28 @@ function Isi() {
           <NumberTicker value={wallet.balance} prefix="Rp" trigger="mount" />
         </p>
         <p className="kk redup">
-          {berjalan
-            ? `Sisa yang harus dibayar ${formatRupiah(berjalan.outstanding)}.`
+          {semua.length > 0
+            ? `Sisa yang harus dibayar ${formatRupiah(
+                semua.reduce((total, loan) => total + loan.outstanding, 0),
+              )}.`
             : "Tidak ada cicilan yang berjalan."}
         </p>
       </div>
+      {semua.length > 1 ? (
+        <div className="pil">
+          {semua.map((loan) => (
+            <button
+              key={loan.id}
+              type="button"
+              className={loan.id === berjalan?.id ? "on" : undefined}
+              aria-pressed={loan.id === berjalan?.id}
+              onClick={() => setPilih(loan.id)}
+            >
+              {loan.businessName} · {formatRupiah(loan.amount)}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </>
   );
   const bawah = (
@@ -100,6 +118,7 @@ function Isi() {
     return (
       <BingkaiCtx.Provider value={{ atas, bawah }}>
         <RepayingCard
+          key={berjalan.id}
           loan={berjalan}
           busy={busy}
           run={run}

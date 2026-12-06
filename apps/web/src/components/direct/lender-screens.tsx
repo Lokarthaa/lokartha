@@ -196,6 +196,23 @@ export function FundConfirm({
   );
 }
 
+/** What else this borrower has funded, in a line lenders can weigh. */
+function pinjamanLain(loan: DirectLoan): string {
+  const lain = loan.otherLoans;
+  if (!lain || lain.running + lain.defaulted + lain.repaid === 0) {
+    return "Belum ada";
+  }
+  const bagian: string[] = [];
+  if (lain.running > 0) {
+    bagian.push(
+      `${lain.running} berjalan (${formatRupiah(lain.runningAmount)})`,
+    );
+  }
+  if (lain.defaulted > 0) bagian.push(`${lain.defaulted} macet`);
+  if (lain.repaid > 0) bagian.push(`${lain.repaid} lunas`);
+  return bagian.join(", ");
+}
+
 /** One request opened (design Pendana-Detail). */
 function RequestDetail({
   loan,
@@ -281,6 +298,7 @@ function RequestDetail({
         ["Data dibaca", loan.monthlyIncome !== null ? "6 bulan" : "–"],
         ["Untuk", cerita.rencana ?? loan.purpose],
         ...ceritaFakta,
+        ["Pinjaman lain", pinjamanLain(loan)],
         ["Lama pinjaman", lamaPinjaman(loan)],
       ];
 

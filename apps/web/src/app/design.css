@@ -2188,3 +2188,10 @@ html.tema-pindah *::after {
   font-size: 30px;
   font-weight: 700;
 }
+
+.lain-jalan {
+  display: grid;
+  gap: 2px;
+  text-decoration: none;
+  color: inherit;
+}

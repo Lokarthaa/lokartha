@@ -49,7 +49,8 @@ const MESSAGES: Record<string, string> = {
   TRANSFER_LIMIT:
     "Jumlahnya di luar batas tujuan ini. Cek minimal dan maksimalnya.",
   LOAN_NOT_ACTIVE: "Pinjaman ini sedang tidak berjalan.",
-  LOAN_ALREADY_OPEN: "Kamu masih punya pinjaman yang belum selesai.",
+  LOAN_ALREADY_OPEN:
+    "Pengajuanmu yang lain masih diproses. Selesaikan atau batalkan dulu.",
   LOAN_NOT_OPEN: "Pengajuan ini sudah didanai orang lain atau dibatalkan.",
   OWN_LOAN: "Kamu tidak bisa mendanai pengajuanmu sendiri.",
   INVOICE_REQUIRED: "Isi data tagihan dulu.",
