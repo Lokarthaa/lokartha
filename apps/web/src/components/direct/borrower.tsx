@@ -82,7 +82,6 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
   const { overview, wallet, error, busy, run, call } = useOverview();
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [connect, setConnect] = useState(false);
-  const [portal, setPortal] = useState(false);
   const [sumber, setSumber] = useState<SumberData>({
     bank: "none",
     qris: "none",
@@ -138,9 +137,8 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
       .catch(() => setTelegram(null));
     call<LendingParams>("/lending/params")
       .then((params) => {
-        const { reclaim } = params.integrations;
-        // The portal needs both providers; pasted links stand in without it.
-        setPortal(reclaim.bank && reclaim.qris);
+        // Data comes in only as pasted links (zkFetch). The Reclaim portal
+        // route stays on the server but is not offered here.
         setConnect(params.sourceSites !== null);
         setSourceSites(params.sourceSites);
         setDemoTools(params.demoTools);
@@ -154,9 +152,9 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
   )?.id;
 
   const loadSumber = useCallback(async () => {
-    if (!(portal || connect) || !verifyingId) return;
+    if (!connect || !verifyingId) return;
     setSumber(await call<SumberData>(`/direct-loans/${verifyingId}/reclaim`));
-  }, [call, portal, connect, verifyingId]);
+  }, [call, connect, verifyingId]);
   useEffect(() => {
     if (bankStep === "pick") loadSumber().catch(() => {});
   }, [bankStep, loadSumber]);
@@ -437,35 +435,6 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
               demo={demoIncome}
               connect={connect && !invoice}
               progress={sumber}
-              {...(portal && !invoice
-                ? {
-                    portal: {
-                      onOpen: (kind: keyof SumberData) => {
-                        // Opened on the press itself, or the browser blocks it.
-                        const tab = window.open("", "_blank");
-                        run("connect", async () => {
-                          try {
-                            const session = await call<{ requestUrl: string }>(
-                              `/direct-loans/${id}/reclaim`,
-                              { body: { dataConsent: true, kind } },
-                            );
-                            if (tab) {
-                              tab.opener = null;
-                              tab.location.href = session.requestUrl;
-                            } else {
-                              window.location.assign(session.requestUrl);
-                            }
-                          } catch (cause) {
-                            tab?.close();
-                            throw cause;
-                          }
-                          await loadSumber();
-                        });
-                      },
-                      onCheck: () => run("refresh", loadSumber),
-                    },
-                  }
-                : {})}
               busy={busy}
               onSimulate={(bank) =>
                 window.location.assign(
@@ -509,8 +478,8 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
           ) : (
             <VerifyCard
               loan={current.loan}
-              available={demoIncome || ((portal || connect) && !invoice)}
-              connect={(portal || connect) && !invoice}
+              available={demoIncome || (connect && !invoice)}
+              connect={connect && !invoice}
               busy={busy}
               onPickBank={() => setBankStep("pick")}
               onRefresh={() => run("refresh", async () => {})}
