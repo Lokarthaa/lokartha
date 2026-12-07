@@ -1,11 +1,16 @@
 import {
   addDays,
+  type InvoiceEvidence,
   PERSONA_IDS,
   type PersonaData,
   type PersonaId,
   sampleInvoice,
 } from "@lokartha/shared";
 import { type Context, Hono } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { readSession, SESSION_TTL_MS, signSession } from "./session";
+
+const COOKIE = "efaktur_session";
 
 const STYLE = `
 body{font-family:system-ui,sans-serif;max-width:44rem;margin:2rem auto;padding:0 1rem;color:#1a1a1a}
@@ -15,6 +20,8 @@ th,td{border-bottom:1px solid #ddd;padding:.45rem .3rem;text-align:left;font-siz
 td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .muted{color:#666}
 .links a{margin-right:1rem}
+.error{color:#a40000}
+.masuk{display:grid;gap:.4rem;max-width:20rem}
 `;
 
 const ESCAPES: Record<string, string> = {
@@ -63,61 +70,145 @@ function mutationsOf(data: PersonaData, persona: PersonaId, nowMs: number) {
   };
 }
 
-function page(persona: PersonaId) {
+const rupiah = (value: number): string => `Rp${value.toLocaleString("id-ID")}`;
+
+const LABEL =
+  '<p class="label">TIRUAN — data sintetis, bukan portal pajak sungguhan</p>';
+
+function shell(title: string, body: string): string {
   return `<!doctype html>
 <html lang="id">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>e-Faktur Tiruan · TIRUAN — data sintetis</title>
+<title>${escapeHtml(title)} · e-Faktur Tiruan · TIRUAN — data sintetis</title>
 <style>${STYLE}</style>
 </head>
 <body>
-<p class="label">TIRUAN — data sintetis, bukan portal pajak sungguhan</p>
+${LABEL}
 <h1>e-Faktur Tiruan</h1>
-<p>Halaman ini meniru portal tagihan dan mutasi rekening untuk demo. Penjual: <strong id="seller">memuat…</strong></p>
-<p class="links">
-<a href="/efaktur/api/invoice?persona=${escapeHtml(persona)}">Data tagihan (JSON)</a>
-<a href="/efaktur/api/mutations?persona=${escapeHtml(persona)}">Mutasi rekening (JSON)</a>
-</p>
-<h2>Tagihan</h2>
-<table>
-<thead><tr><th>Nomor</th><th>Pembeli</th><th>Terbit</th><th>Jatuh tempo</th><th class="num">Nilai</th><th>Status</th></tr></thead>
-<tbody id="invoice"><tr><td colspan="6" class="muted">Memuat…</td></tr></tbody>
-</table>
-<h2>Mutasi rekening</h2>
-<table>
-<thead><tr><th>Tanggal</th><th>Keterangan</th><th class="num">Masuk</th></tr></thead>
-<tbody id="mutations"><tr><td colspan="3" class="muted">Memuat…</td></tr></tbody>
-</table>
-<script>
-const persona = ${JSON.stringify(persona)};
-async function load() {
-  const invoice = await (await fetch("/efaktur/api/invoice?persona=" + encodeURIComponent(persona))).json();
-  document.getElementById("seller").textContent = invoice.seller.name;
-  document.getElementById("invoice").innerHTML =
-    "<tr><td>" + invoice.number + "</td><td>" + invoice.buyer.name + "</td><td>" +
-    invoice.issueDate + "</td><td>" + invoice.dueDate + "</td><td class='num'>" +
-    "Rp" + invoice.amount.toLocaleString("id-ID") + "</td><td>Belum dibayar</td></tr>";
-  const mutations = await (await fetch("/efaktur/api/mutations?persona=" + encodeURIComponent(persona))).json();
-  document.getElementById("mutations").innerHTML = mutations.transactions.map((row) =>
-    "<tr><td>" + row.date + "</td><td>" + row.description + "<br><span class='muted'>" +
-    row.counterpartyName + "</span></td><td class='num'>Rp" + row.amount.toLocaleString("id-ID") +
-    "</td></tr>").join("");
-}
-load();
-</script>
+${body}
 </body>
 </html>`;
+}
+
+function loginPage(error?: string, anyLogin = false): string {
+  return shell(
+    "Masuk",
+    `<p>Masuk untuk melihat faktur keluaran usahamu. ${
+      anyLogin
+        ? "Demo: masukkan username dan password apa saja."
+        : "Masuk dengan id persona sebagai username dan password demo."
+    }</p>
+${error ? `<p class="error" role="alert">${escapeHtml(error)}</p>` : ""}
+<form method="post" action="/efaktur/login" class="masuk">
+<label for="username">Username</label>
+<input id="username" name="username" type="text" autocomplete="username" required>
+<label for="password">Password</label>
+<input id="password" name="password" type="password" autocomplete="current-password" required>
+<button type="submit">Masuk</button>
+</form>`,
+  );
+}
+
+/** The signed-in seller's invoices, rendered here: the site runs no scripts. */
+function homePage(invoice: InvoiceEvidence): string {
+  const paid = invoice.buyerPayments
+    .map(
+      (row) =>
+        `<tr><td>${escapeHtml(row.date)}</td><td>${escapeHtml(invoice.buyer.name)}</td><td class="num">${rupiah(row.amount)}</td></tr>`,
+    )
+    .join("");
+  return shell(
+    "Faktur keluaran",
+    `<p>Penjual: <strong>${escapeHtml(invoice.seller.name)}</strong> · NPWP ${escapeHtml(invoice.seller.npwp)}</p>
+<h2>Faktur keluaran</h2>
+<table>
+<thead><tr><th>Nomor</th><th>Pembeli</th><th>Terbit</th><th>Jatuh tempo</th><th class="num">Nilai</th><th>Status</th></tr></thead>
+<tbody><tr><td>${escapeHtml(invoice.number)}</td><td>${escapeHtml(invoice.buyer.name)}</td><td>${escapeHtml(invoice.issueDate)}</td><td>${escapeHtml(invoice.dueDate)}</td><td class="num">${rupiah(invoice.amount)}</td><td>${invoice.status === "SUDAH_DIBAYAR" ? "Sudah dibayar" : "Belum dibayar"}</td></tr></tbody>
+</table>
+<p class="links"><a href="/efaktur/api/faktur">Data faktur (JSON)</a></p>
+<h2>Pembayaran sebelumnya dari pembeli ini</h2>
+<table>
+<thead><tr><th>Tanggal</th><th>Pembeli</th><th class="num">Masuk</th></tr></thead>
+<tbody>${paid || '<tr><td colspan="3" class="muted">Belum ada</td></tr>'}</tbody>
+</table>
+<form method="post" action="/efaktur/logout"><button type="submit">Keluar</button></form>`,
+  );
 }
 
 export function efakturRoutes(deps: {
   personaData: (id: PersonaId) => PersonaData;
   now: () => number;
+  /** The persona a username and password sign in as, or undefined. */
+  login: (username: string, password: string) => PersonaId | undefined;
+  sessionSecret: string;
+  anyLogin: boolean;
+  production: boolean;
 }): Hono {
   const routes = new Hono({ strict: false });
   const personaFor = (c: Context) => personaOf(c.req.query("persona"));
-  routes.get("/", (c) => c.html(page(personaOf(c.req.query("persona")))));
+  const signedIn = (c: Context): PersonaId | undefined => {
+    const token = getCookie(c, COOKIE);
+    return token
+      ? readSession(deps.sessionSecret, token, "efaktur", deps.now())
+      : undefined;
+  };
+
+  routes.get("/login", (c) => c.html(loginPage(undefined, deps.anyLogin)));
+  routes.post("/login", async (c) => {
+    const form = await c.req.parseBody().catch(() => undefined);
+    const username = form?.username;
+    const password = form?.password;
+    const persona =
+      typeof username === "string" && typeof password === "string"
+        ? deps.login(username, password)
+        : undefined;
+    if (!persona) {
+      return c.html(
+        loginPage("Username atau password salah.", deps.anyLogin),
+        401,
+      );
+    }
+    setCookie(
+      c,
+      COOKIE,
+      signSession(deps.sessionSecret, {
+        persona,
+        svc: "efaktur",
+        nowMs: deps.now(),
+      }),
+      {
+        httpOnly: true,
+        sameSite: "Lax",
+        secure: deps.production,
+        path: "/efaktur",
+        maxAge: SESSION_TTL_MS / 1000,
+      },
+    );
+    return c.redirect("/efaktur/", 302);
+  });
+  routes.post("/logout", (c) => {
+    deleteCookie(c, COOKIE, { path: "/efaktur" });
+    return c.redirect("/efaktur/login", 302);
+  });
+  routes.get("/", (c) => {
+    const persona = signedIn(c);
+    if (!persona) return c.redirect("/efaktur/login", 302);
+    return c.html(
+      homePage(invoiceOf(deps.personaData(persona), persona, deps.now())),
+    );
+  });
+  /**
+   * The signed-in seller's invoice: what the Reclaim Builder e-Faktur
+   * provider reads, extracted whole as `data`.
+   */
+  routes.get("/api/faktur", (c) => {
+    const persona = signedIn(c);
+    if (!persona) return c.json({ error: "UNAUTHENTICATED" }, 401);
+    return c.json(invoiceOf(deps.personaData(persona), persona, deps.now()));
+  });
+  // Public samples by persona, for previews and tests.
   routes.get("/api/invoice", (c) => {
     const persona = personaFor(c);
     return c.json(invoiceOf(deps.personaData(persona), persona, deps.now()));
