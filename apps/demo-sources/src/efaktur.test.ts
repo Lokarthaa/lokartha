@@ -1,6 +1,6 @@
-import { generatePersona } from "@lokartha/shared";
+import { generatePersona, InvoiceEvidence } from "@lokartha/shared";
 import { describe, expect, it } from "vitest";
-import { get, harness } from "./test-harness";
+import { get, harness, login, loginRequest } from "./test-harness";
 
 const { app, config } = harness();
 const seller = generatePersona("warung_qris_lancar", 1).statement
@@ -49,10 +49,45 @@ describe("e-Faktur Tiruan", () => {
     }
   });
 
-  it("renders the demo page with its synthetic label", async () => {
-    const html = await (await get(app, "/efaktur")).text();
+  it("asks the seller to sign in first", async () => {
+    const res = await get(app, "/efaktur");
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("/efaktur/login");
+    const html = await (await get(app, "/efaktur/login")).text();
     expect(html).toContain("TIRUAN");
     expect(html).toContain("e-Faktur Tiruan");
-    expect(html).toContain("/efaktur/api/invoice");
+  });
+
+  it("shows the signed-in seller's invoice without any script", async () => {
+    const cookie = await login(app, "efaktur", "warung_qris_lancar");
+    const html = await (await get(app, "/efaktur/", cookie)).text();
+    expect(html).toContain(seller);
+    expect(html).toContain("Rp80.000.000");
+    expect(html).not.toContain("<script");
+  });
+
+  it("serves the signed-in seller's invoice as JSON for the Builder provider", async () => {
+    expect((await get(app, "/efaktur/api/faktur")).status).toBe(401);
+    const cookie = await login(app, "efaktur", "warung_qris_lancar");
+    const res = await get(app, "/efaktur/api/faktur", cookie);
+    expect(res.status).toBe(200);
+    const invoice = InvoiceEvidence.parse(await res.json());
+    expect(invoice.seller.name).toBe(seller);
+    expect(invoice.status).toBe("BELUM_DIBAYAR");
+  });
+
+  it("refuses a wrong password", async () => {
+    const res = await loginRequest(
+      app,
+      "efaktur",
+      "warung_qris_lancar",
+      "wrong",
+    );
+    expect(res.status).toBe(401);
+  });
+
+  it("does not take a bank session cookie", async () => {
+    const cookie = await login(app, "bank", "warung_qris_lancar");
+    expect((await get(app, "/efaktur/api/faktur", cookie)).status).toBe(401);
   });
 });

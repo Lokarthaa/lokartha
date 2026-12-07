@@ -14,6 +14,7 @@ import {
   RejectedCard,
   RepaidCard,
   RepayingCard,
+  RingkasProses,
   ScoringCard,
   VerifyCard,
   WaitingCard,
@@ -356,6 +357,22 @@ export const borrowerFixtures: Fixture[] = [
     primary: 0,
   },
   {
+    // Builder pages: the bank is in, the invoice comes from e-Faktur next.
+    name: "bank-picker-invoice-builder",
+    element: createElement(BankPicker, {
+      product: "invoice",
+      demo: false,
+      connect: false,
+      busy: null,
+      onSimulate: noop,
+      onConnect: noop,
+      onBack: noop,
+      progress: { bank: "received", qris: "none", invoice: "none" },
+      portal: { onOpen: noop, onCheck: noop },
+    }),
+    primary: 1,
+  },
+  {
     name: "offer",
     element: createElement(OfferCard, {
       loan: loan({ status: "offered" }),
@@ -396,6 +413,24 @@ export const borrowerFixtures: Fixture[] = [
     name: "scoring",
     element: createElement(ScoringCard),
     primary: 0,
+  },
+  {
+    name: "home-unfinished",
+    element: createElement(RingkasProses, {
+      loan: loan({ funded: 2_000_000 }),
+      stage: "waiting",
+      onLanjut: noop,
+    }),
+    primary: 1,
+  },
+  {
+    name: "home-unfinished-offer",
+    element: createElement(RingkasProses, {
+      loan: loan({ status: "offered" }),
+      stage: "offer",
+      onLanjut: noop,
+    }),
+    primary: 1,
   },
   {
     name: "waiting",

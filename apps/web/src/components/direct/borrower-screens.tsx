@@ -15,6 +15,7 @@ import {
   useState,
 } from "react";
 import { type Terjemah, useBahasa, useT } from "@/components/d/bahasa";
+import { TransaksiBerhasil } from "@/components/d/berhasil";
 import { Ikon, type NamaIkon } from "@/components/d/ikon";
 import { Layar } from "@/components/d/layar";
 import {
@@ -710,20 +711,28 @@ export function BankPicker({
   const t = useT();
   const [agreed, setAgreed] = useState(false);
   const [links, setLinks] = useState({ bank: "", qris: "" });
-  const [sending, setSending] = useState<(keyof SumberData)[]>(["bank"]);
+  const [sending, setSending] = useState<SumberLink[]>(["bank"]);
   const locked = busy !== null || !agreed;
-  const ready = (sumber: keyof SumberData) =>
+  const ready = (sumber: "bank" | "qris") =>
     links[sumber].trim() !== "" && progress?.[sumber] !== "received";
-  const next: keyof SumberData =
-    progress?.bank === "received" ? "qris" : "bank";
+  // The second source: QRIS sales, or the invoice for an invoice request.
+  const kedua: "qris" | "invoice" = product === "invoice" ? "invoice" : "qris";
+  const next: keyof SumberData = progress?.bank === "received" ? kedua : "bank";
   if (connect && busy === "connect") return <MembacaLink kinds={sending} />;
   return (
     <Bingkai
       judul={t("Hubungkan data usahamu", "Connect your business data")}
-      sub={t(
-        "Rekening bank dan penjualan QRIS, satu per satu.",
-        "Your bank account and QRIS sales, one at a time.",
-      )}
+      sub={
+        product === "invoice"
+          ? t(
+              "Rekening bank dan faktur dari e-Faktur, satu per satu.",
+              "Your bank account and your e-Faktur invoice, one at a time.",
+            )
+          : t(
+              "Rekening bank dan penjualan QRIS, satu per satu.",
+              "Your bank account and QRIS sales, one at a time.",
+            )
+      }
       langkah={2}
       {...(connect
         ? {
@@ -820,7 +829,7 @@ export function BankPicker({
         <div className="kartu p">
           <h2>{t("Dua data yang dibaca", "The two things we read")}</h2>
           <ul>
-            {(["bank", "qris"] as const).map((sumber) => (
+            {(["bank", kedua] as const).map((sumber) => (
               <li key={sumber}>
                 <b>{t(NAMA_SUMBER[sumber])}</b>:{" "}
                 {t(STATUS_SUMBER[progress?.[sumber] ?? "none"])}
@@ -828,10 +837,15 @@ export function BankPicker({
             ))}
           </ul>
           <p className="k redup">
-            {t(
-              "Halaman bank terbuka di tab baru. Kata sandimu tidak pernah sampai ke kami. Setelah selesai, kembali ke sini.",
-              "Your bank's page opens in a new tab. Your password never reaches us. When you're done, come back here.",
-            )}
+            {product === "invoice"
+              ? t(
+                  "Halaman bank atau e-Faktur terbuka di tab baru. Kata sandimu tidak pernah sampai ke kami. Setelah selesai, kembali ke sini.",
+                  "Your bank's or e-Faktur's page opens in a new tab. Your password never reaches us. When you're done, come back here.",
+                )
+              : t(
+                  "Halaman bank terbuka di tab baru. Kata sandimu tidak pernah sampai ke kami. Setelah selesai, kembali ke sini.",
+                  "Your bank's page opens in a new tab. Your password never reaches us. When you're done, come back here.",
+                )}
           </p>
           <button
             type="button"
@@ -913,19 +927,27 @@ export function BankPicker({
   );
 }
 
+/** The two sources a borrower can paste a link for. */
+type SumberLink = "bank" | "qris";
+
 /** Where each source proven on the portal stands. */
 export type SumberData = Record<
-  "bank" | "qris",
+  "bank" | "qris" | "invoice",
   "none" | "waiting" | "received" | "failed"
 >;
 
 const NAMA_SUMBER = {
   bank: { id: "Rekening bank", en: "Bank account" },
   qris: { id: "Penjualan QRIS", en: "QRIS sales" },
+  invoice: { id: "Faktur e-Faktur", en: "e-Faktur invoice" },
 } as const;
 const TOMBOL_SUMBER = {
   bank: { id: "Hubungkan rekening bank", en: "Connect your bank account" },
   qris: { id: "Hubungkan data QRIS", en: "Connect your QRIS sales" },
+  invoice: {
+    id: "Hubungkan faktur dari e-Faktur",
+    en: "Connect your invoice from e-Faktur",
+  },
 } as const;
 const STATUS_SUMBER = {
   none: { id: "belum dihubungkan", en: "not connected yet" },
@@ -960,12 +982,12 @@ function TempelLink({
 }: {
   sites: { bank: string; qris: string } | null;
   progress: SumberData | null;
-  links: Record<keyof SumberData, string>;
+  links: Record<"bank" | "qris", string>;
   disabled: boolean;
-  onLink: (kind: keyof SumberData, link: string) => void;
+  onLink: (kind: "bank" | "qris", link: string) => void;
 }) {
   const t = useT();
-  const tempel = async (sumber: keyof SumberData) => {
+  const tempel = async (sumber: SumberLink) => {
     try {
       onLink(sumber, (await navigator.clipboard.readText()).trim());
     } catch {
@@ -1099,7 +1121,7 @@ function useDetik(): number {
 }
 
 /** The stops a pasted link goes through, with when each starts (seconds). */
-function alurBaca(kind: keyof SumberData, t: Terjemah) {
+function alurBaca(kind: SumberLink, t: Terjemah) {
   return [
     {
       dari: 0,
@@ -1165,7 +1187,7 @@ function alurBaca(kind: keyof SumberData, t: Terjemah) {
  * server answers once, at the end, so the stops follow the clock; the
  * seconds are real. Several sources are read at the same time.
  */
-function MembacaLink({ kinds }: { kinds: (keyof SumberData)[] }) {
+function MembacaLink({ kinds }: { kinds: SumberLink[] }) {
   const t = useT();
   const detik = useDetik();
   const alur = alurBaca(kinds[0] ?? "bank", t);
@@ -1830,6 +1852,16 @@ export function ApplyForm({
           </div>
         </div>
         {perkiraan ? <div className="hp-saja">{perkiraan}</div> : null}
+        {quote ? (
+          <PratinjauMap
+            rows={quote.rows}
+            judul={businessName.trim() || t("Modal usaha", "Working capital")}
+            catatan={t(
+              "Perkiraan. Tanggal pasti ditentukan saat dana cair.",
+              "An estimate. The exact dates are set when the money is paid out.",
+            )}
+          />
+        ) : null}
         <div className="kartu p isi-tumpuk rapat">
           <div>
             <label className="lbl" htmlFor="nama-usaha">
@@ -2184,43 +2216,14 @@ export function OfferCard({
           )}
         </p>
       ) : null}
-      {rows.length > 0 ? (
-        <div className="berkas">
-          <div className="isi">
-            <div className="bag">
-              <b>{t("Jadwal cicilan", "Payment schedule")}</b>
-              <span className="chip c-l">
-                {t("Tiap 7 hari", "Every 7 days")}
-              </span>
-            </div>
-            <div className="slot-daftar">
-              {rows.slice(0, 4).map((row) => (
-                <div key={row.seq} className="slot">
-                  <span className="bul">{row.seq}</span>
-                  <span className="t">
-                    <b>
-                      {t("Cicilan", "Payment")} {row.seq}
-                    </b>
-                  </span>
-                  <span className="v">{formatRupiah(row.amount)}</span>
-                </div>
-              ))}
-            </div>
-            <p className="k redup">
-              {rows.length > 4
-                ? t(
-                    `dan ${rows.length - 4} cicilan berikutnya, tiap 7 hari. `,
-                    `and ${rows.length - 4} more payments, every 7 days. `,
-                  )
-                : ""}
-              {t(
-                "Tanggal pasti ditentukan saat dana cair.",
-                "The exact dates are set when the money is paid out.",
-              )}
-            </p>
-          </div>
-        </div>
-      ) : null}
+      <PratinjauMap
+        rows={rows}
+        judul={loan.businessName}
+        catatan={t(
+          "Tanggal pasti ditentukan saat dana cair.",
+          "The exact dates are set when the money is paid out.",
+        )}
+      />
       {loan.invoice ? null : (
         <KalauTelat cicilan={rows[0]?.amount ?? weekly} pokok={loan.amount} />
       )}
@@ -2868,6 +2871,7 @@ function BayarLayar({
     cukup ? "saldo" : "halaman",
   );
   const [lunas, setLunas] = useState(false);
+  const [bukti, setBukti] = useState(false);
   const invoice = loan.invoice !== null;
   const nama = invoice
     ? t("Tagihan", "Invoice")
@@ -2896,6 +2900,24 @@ function BayarLayar({
           </button>
         }
       >
+        {bukti ? (
+          <TransaksiBerhasil
+            judul={t("Pembayaran berhasil", "Payment successful")}
+            jumlah={amount}
+            pesan={t(
+              "Terima kasih. Uangnya sudah diteruskan ke pendanamu.",
+              "Thank you. The money has gone on to your lenders.",
+            )}
+            rincian={[
+              [t("Jenis", "Type"), nama],
+              [t("Usaha", "Business"), loan.businessName],
+              [t("Dari", "From"), t("Saldo Lokartha", "Lokartha balance")],
+            ]}
+            nomor={loan.id}
+            tombol={t("Selesai", "Done")}
+            onTutup={() => setBukti(false)}
+          />
+        ) : null}
         <div className="kartu p bayar-sukses">
           <span className="cincin-sukses bayar-cincin" aria-hidden="true">
             <Ikon nama="centang" />
@@ -3001,6 +3023,7 @@ function BayarLayar({
                   body: { amount },
                 });
                 setLunas(true);
+                setBukti(true);
               })
             }
           >
@@ -3098,6 +3121,7 @@ function PayForm({
   const t = useT();
   const call = useApi();
   const [amount, setAmount] = useState(suggested);
+  const [dibayar, setDibayar] = useState<number | null>(null);
   return (
     <form
       className="kartu p pay"
@@ -3107,10 +3131,30 @@ function PayForm({
           await call(`/direct-loans/${loan.id}/payments`, {
             body: { amount },
           });
-          onDone();
+          setDibayar(amount);
         });
       }}
     >
+      {dibayar !== null ? (
+        <TransaksiBerhasil
+          judul={t("Pembayaran berhasil", "Payment successful")}
+          jumlah={dibayar}
+          pesan={t(
+            "Terima kasih. Uangnya sudah diteruskan ke pendanamu.",
+            "Thank you. The money has gone on to your lenders.",
+          )}
+          rincian={[
+            [t("Usaha", "Business"), loan.businessName],
+            [t("Dari", "From"), t("Saldo Lokartha", "Lokartha balance")],
+          ]}
+          nomor={loan.id}
+          tombol={t("Selesai", "Done")}
+          onTutup={() => {
+            setDibayar(null);
+            onDone();
+          }}
+        />
+      ) : null}
       <label className="lbl" htmlFor="jumlah-bayar">
         {t("Jumlah bayar dari saldo", "Amount to pay from balance")}
       </label>
@@ -3149,6 +3193,61 @@ const sisaCicilan = (row: Installment): number =>
   row.principal + row.interest - row.paid;
 
 /** The installments as folder slots, colored and worded by their state. */
+/**
+ * The planned payments as the design's folder, before any money moves: one
+ * slot per week, the first marked as next. Dates are estimates until payout.
+ */
+function PratinjauMap({
+  rows,
+  judul,
+  catatan,
+}: {
+  rows: Array<{
+    seq: number;
+    dueDate: string;
+    principal: number;
+    interest: number;
+  }>;
+  judul: string;
+  catatan: ReactNode;
+}) {
+  const t = useT();
+  const { bahasa: bhs } = useBahasa();
+  const [pilih, setPilih] = useState<number | null>(null);
+  if (rows.length === 0) return null;
+  return (
+    <div className="kartu p peta-kartu pratinjau-map">
+      <div className="bag">
+        <b>{t("Jadwal cicilan", "Payment schedule")}</b>
+        <span className="chip c-l">{t("Tiap 7 hari", "Every 7 days")}</span>
+      </div>
+      <div className="peta-wadah">
+        <Map3D
+          judul={judul}
+          pilih={pilih}
+          onPilih={setPilih}
+          rows={rows.map((row, i) => ({
+            seq: row.seq,
+            tanggal: formatHari(row.dueDate, bhs),
+            jumlah: row.principal + row.interest,
+            keadaan: i === 0 ? "ini" : "belum",
+          }))}
+        />
+      </div>
+      <div className="chip-baris tengah">
+        <span className="chip c-p">
+          <Ikon nama="putar" />
+          {t("Geser untuk memutar", "Drag to rotate")}
+        </span>
+        <span className="chip c-p">
+          {t("Ketuk tab angka", "Tap a numbered tab")}
+        </span>
+      </div>
+      <p className="k redup">{catatan}</p>
+    </div>
+  );
+}
+
 function barisMap(rows: Installment[], today: string, bhs: Bahasa): BarisMap[] {
   const sorted = [...rows].sort((a, b) => a.seq - b.seq);
   const pertama = sorted.find((row) => row.status === "due");
@@ -4288,6 +4387,94 @@ export function RepaidCard({
 }
 
 /** Loans that are over, kept on the shelf as closed folders. */
+/** Home while a request is unfinished: where it stands, and a button to go on. */
+export function RingkasProses({
+  loan,
+  stage,
+  onLanjut,
+}: {
+  loan: DirectLoan;
+  stage: "verify" | "offer" | "confirm" | "waiting";
+  onLanjut: () => void;
+}) {
+  const t = useT();
+  const jumlah = loan.amount || loan.requested;
+  const [judul, ket] = {
+    verify: [
+      t("Data usahamu belum terhubung", "Your business data isn't connected"),
+      loan.product === "invoice"
+        ? t(
+            "Hubungkan rekening usahamu dan faktur dari e-Faktur supaya pengajuan bisa dinilai.",
+            "Connect your business account and your e-Faktur invoice so the request can be checked.",
+          )
+        : t(
+            "Hubungkan rekening usahamu supaya pengajuan bisa dinilai.",
+            "Connect your business account so the request can be checked.",
+          ),
+    ],
+    offer: [
+      t("Ada penawaran untukmu", "An offer is waiting for you"),
+      t("Baca dulu, lalu putuskan.", "Read it, then decide."),
+    ],
+    confirm: [
+      t("Menunggu konfirmasi pembeli", "Waiting for your buyer to confirm"),
+      t(
+        "Kirim tautan ke pembelimu supaya pengajuan bisa dibuka ke pendana.",
+        "Send the link to your buyer so lenders can see the request.",
+      ),
+    ],
+    waiting: [
+      t("Dana sedang dikumpulkan", "Money is being collected"),
+      t(
+        `Terkumpul ${formatRupiah(loan.funded)} dari ${formatRupiah(loan.amount)}.`,
+        `${formatRupiah(loan.funded)} of ${formatRupiah(loan.amount)} collected.`,
+      ),
+    ],
+  }[stage];
+  return (
+    <Bingkai
+      judul={`${t("Halo", "Hi")}, ${loan.businessName}`}
+      sub={t("Pengajuanmu belum selesai.", "Your request isn't finished yet.")}
+    >
+      <div className="kartu p ringkas-proses">
+        <div className="bag">
+          <p className="kk redup">{t("Pengajuanmu", "Your request")}</p>
+          <span
+            className={
+              loan.invoice || loan.product === "invoice"
+                ? "chip c-d"
+                : "chip c-l"
+            }
+          >
+            {loan.product === "invoice"
+              ? t("Tagihan pembeli", "Buyer invoice")
+              : t("Kebutuhan usaha", "Working capital")}
+          </span>
+        </div>
+        {jumlah > 0 ? <p className="n">{formatRupiah(jumlah)}</p> : null}
+        {stage === "waiting" && loan.amount > 0 ? (
+          <div className="prog" aria-hidden="true">
+            <i
+              style={{
+                width: `${Math.min(100, (loan.funded / loan.amount) * 100)}%`,
+              }}
+            />
+          </div>
+        ) : null}
+        <p className="b">{judul}</p>
+        <p className="kk redup">{ket}</p>
+        <button
+          type="button"
+          className="button primary btn btn-lebar"
+          onClick={onLanjut}
+        >
+          {t("Lanjutkan", "Continue")}
+        </button>
+      </div>
+    </Bingkai>
+  );
+}
+
 export function RakSelesai({ loans }: { loans: DirectLoan[] }) {
   const { bahasa: bhs } = useBahasa();
   const t = useT();

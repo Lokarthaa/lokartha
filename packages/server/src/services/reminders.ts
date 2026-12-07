@@ -188,7 +188,7 @@ export async function sendLateReminders(
           owed: row.outstanding + row.lateFee,
           lateFee: row.lateFee,
           payUrl: config.integrations.publicAppUrl
-            ? `${config.integrations.publicAppUrl}/apply`
+            ? `${config.integrations.publicAppUrl}/beranda`
             : null,
         }),
       );

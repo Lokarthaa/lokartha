@@ -4,6 +4,7 @@ import { type ConnectedWallet, useWallets } from "@privy-io/react-auth";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type Address, encodeFunctionData, type Hex, parseAbi } from "viem";
 import { type Terjemah, useBahasa, useT } from "@/components/d/bahasa";
+import { TransaksiBerhasil } from "@/components/d/berhasil";
 import { Ikon } from "@/components/d/ikon";
 import { errorMessage } from "@/lib/api";
 import type { Teks } from "@/lib/bahasa";
@@ -188,6 +189,11 @@ export function SaldoWallet({
   const [amount, setAmount] = useState("500000");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [bukti, setBukti] = useState<{
+    arah: "setor" | "tarik";
+    jumlah: number;
+    selesai: boolean;
+  } | null>(null);
   const nominal = Number(digitsOf(amount)) || 0;
   const bound =
     boundAddress !== null &&
@@ -239,6 +245,7 @@ export function SaldoWallet({
       if (!info) return null;
       const done = await setorDariWallet(call, wallet, info, nominal);
       if (done) setAmount("");
+      setBukti({ arah: "setor", jumlah: nominal, selesai: done });
       return done
         ? t(
             `${formatRupiah(nominal)} masuk ke saldo Lokartha.`,
@@ -257,6 +264,11 @@ export function SaldoWallet({
         { body: { amount: nominal } },
       );
       setAmount("");
+      setBukti({
+        arah: "tarik",
+        jumlah: nominal,
+        selesai: result.status === "succeeded",
+      });
       return result.status === "succeeded"
         ? t(
             `${formatRupiah(nominal)} dikirim ke wallet kamu.`,
@@ -270,6 +282,48 @@ export function SaldoWallet({
 
   return (
     <section className="dompet" aria-labelledby="wallet-judul">
+      {bukti ? (
+        <TransaksiBerhasil
+          judul={
+            bukti.selesai
+              ? t("Transaksi berhasil", "Transaction successful")
+              : t("Transaksi terkirim", "Transaction sent")
+          }
+          jumlah={bukti.jumlah}
+          pesan={
+            bukti.arah === "setor"
+              ? bukti.selesai
+                ? t(
+                    "Uangnya sudah masuk ke saldo Lokartha.",
+                    "The money is in your Lokartha balance.",
+                  )
+                : t(
+                    "Saldo bertambah sendiri begitu jaringan selesai memprosesnya.",
+                    "Your balance updates once the network has processed it.",
+                  )
+              : bukti.selesai
+                ? t(
+                    "Uangnya sudah dikirim ke wallet kamu.",
+                    "The money has been sent to your wallet.",
+                  )
+                : t(
+                    "Sedang dikirim ke wallet. Saldo wallet bertambah begitu selesai.",
+                    "Sending to your wallet. Its balance goes up once it's done.",
+                  )
+          }
+          rincian={[
+            [
+              t("Jenis", "Type"),
+              bukti.arah === "setor"
+                ? t("Dari wallet ke saldo", "Wallet to balance")
+                : t("Dari saldo ke wallet", "Balance to wallet"),
+            ],
+            [t("Wallet", "Wallet"), pendek(wallet.address)],
+          ]}
+          tombol={t("Selesai", "Done")}
+          onTutup={() => setBukti(null)}
+        />
+      ) : null}
       <div className="kartu p dompet-kepala">
         <h2 id="wallet-judul" className="kk b redup">
           {t("Wallet kamu", "Your wallet")} · {pendek(wallet.address)}

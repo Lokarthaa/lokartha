@@ -18,6 +18,7 @@ import {
   sample,
 } from "../test/direct";
 import { DEV_KEYS, signProof } from "../test/proofs";
+import { proofOutcome, RECLAIM_TEST } from "../test/reclaim";
 
 let t: TestApp;
 beforeAll(async () => {
@@ -167,10 +168,18 @@ describe("asking to finance an invoice", () => {
   });
 
   it("is closed while there is no way to check an invoice for real", async () => {
+    // No sample sources, and Builder has no e-Faktur provider.
     const own = await testApp({
       ...DIRECT_OVERRIDES,
       demoTools: false,
       demoIncome: false,
+      integrations: {
+        ...DIRECT_OVERRIDES.integrations,
+        reclaim: {
+          ...DIRECT_OVERRIDES.integrations.reclaim,
+          providers: { bank: "prov-bank", qris: "prov-qris" },
+        },
+      },
     });
     const response = await own.call(OWNER, "POST", "/direct-loans", {
       product: "invoice",
@@ -181,6 +190,23 @@ describe("asking to finance an invoice", () => {
       409,
       { error: "PROOF_PROVIDER_DISABLED" },
     ]);
+    await own.close();
+  });
+
+  it("opens once Builder can check the bank and the e-Faktur invoice", async () => {
+    const own = await testApp({
+      ...DIRECT_OVERRIDES,
+      demoTools: false,
+      demoIncome: false,
+    });
+    const response = await own.call(OWNER, "POST", "/direct-loans", {
+      product: "invoice",
+      businessName: "Kafe",
+      purpose: "Stok",
+    });
+    expect(await response.json()).not.toEqual({
+      error: "PROOF_PROVIDER_DISABLED",
+    });
     await own.close();
   });
 });
@@ -236,6 +262,33 @@ describe("checking the invoice", () => {
     );
     expect(status).toBe(200);
     expect(loan).toMatchObject({ status: "rejected", rejectReason });
+  });
+
+  it("does not take a Builder-shaped invoice from a request body", async () => {
+    const made = await request();
+    const sent = await proofs(made.binding);
+    // Claims `proofValid` itself: only the Builder webhook may vouch for that.
+    const forged = proofOutcome({
+      providerId: RECLAIM_TEST.providers.invoice,
+      ...made.binding,
+      data: JSON.stringify(
+        sampleInvoice({
+          sample: "faktur_lancar",
+          sellerName: holderName(),
+          today: TODAY,
+          serial: made.binding.applicationRef,
+        }),
+      ),
+    });
+    const [status] = await send(OWNER, made.id, {
+      ...sent,
+      invoiceProof: forged,
+    });
+    expect(status).toBe(422);
+    const [, overview] = await call(OWNER, "GET", "/direct-loans");
+    expect(overview.borrowing).toEqual([
+      expect.objectContaining({ id: made.id, status: "verifying" }),
+    ]);
   });
 
   it("asks for the invoice when only the statement is sent", async () => {

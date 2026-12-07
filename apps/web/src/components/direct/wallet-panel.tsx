@@ -1,7 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { PAYOUT_DESTINATIONS, type PayoutDestination } from "@lokartha/shared";
+import { useEffect, useState } from "react";
 import { useBahasa, useT } from "@/components/d/bahasa";
+import { type BarisBukti, TransaksiBerhasil } from "@/components/d/berhasil";
 import { Ikon } from "@/components/d/ikon";
 import { formatDay, formatRupiah } from "@/lib/loan";
 import { useApi } from "@/lib/use-api";
@@ -18,6 +20,9 @@ const CEPAT = [
   { nilai: 500_000, kata: "Rp500rb" },
   { nilai: 1_000_000, kata: "Rp1jt" },
 ];
+
+/** The top-up we sent the visitor to pay, checked when they come back. */
+const ISI_TERAKHIR = "lokartha-isi-terakhir";
 
 /** Saldo: top up on a payment page, or send it out (design Pendana-Saldo). */
 export function WalletPanel({
@@ -48,9 +53,73 @@ export function WalletPanel({
     (row) => row.status === "pending" && row.paymentUrl,
   );
   const salah = topup < TOPUP.min || topup > TOPUP.max;
+  const [bukti, setBukti] = useState<{
+    jenis: "isi" | "tarik";
+    jumlah: number;
+    selesai: boolean;
+    nomor: string;
+    rincian: BarisBukti[];
+  } | null>(null);
+  // Back from the payment page: once the top-up we sent them to has gone
+  // through, show it as done.
+  useEffect(() => {
+    const id = window.sessionStorage.getItem(ISI_TERAKHIR);
+    if (!id || !wallet) return;
+    const row = wallet.transfers.find((r) => r.id === id);
+    if (!row || row.status === "pending") return;
+    window.sessionStorage.removeItem(ISI_TERAKHIR);
+    if (row.status !== "succeeded") return;
+    setBukti({
+      jenis: "isi",
+      jumlah: row.amount,
+      selesai: true,
+      nomor: row.id,
+      rincian: [],
+    });
+  }, [wallet]);
 
   return (
     <section className="dompet" aria-labelledby="saldo">
+      {bukti ? (
+        <TransaksiBerhasil
+          judul={
+            bukti.jenis === "isi"
+              ? t("Saldo berhasil diisi", "Top-up successful")
+              : bukti.selesai
+                ? t("Penarikan berhasil", "Withdrawal successful")
+                : t("Penarikan sedang diproses", "Withdrawal on its way")
+          }
+          jumlah={bukti.jumlah}
+          pesan={
+            bukti.jenis === "isi"
+              ? t(
+                  "Uangnya sudah masuk ke saldo Lokartha kamu.",
+                  "The money is in your Lokartha balance.",
+                )
+              : bukti.selesai
+                ? t(
+                    "Uangnya sudah dikirim ke rekeningmu.",
+                    "The money has been sent to your account.",
+                  )
+                : t(
+                    "Uangnya sudah keluar dari saldo dan sedang dikirim bank. Biasanya masuk dalam beberapa menit.",
+                    "It has left your balance and the bank is sending it. It usually lands within minutes.",
+                  )
+          }
+          rincian={[
+            [
+              t("Jenis", "Type"),
+              bukti.jenis === "isi"
+                ? t("Isi saldo", "Top-up")
+                : t("Tarik ke rekening", "Withdraw to bank"),
+            ],
+            ...bukti.rincian,
+          ]}
+          nomor={bukti.nomor}
+          tombol={t("Selesai", "Done")}
+          onTutup={() => setBukti(null)}
+        />
+      ) : null}
       {kepala ? (
         <div className="kartu p dompet-kepala">
           <h2 id="saldo" className="kk b redup">
@@ -161,15 +230,16 @@ export function WalletPanel({
               onClick={() =>
                 run("topup", async () => {
                   const { origin, pathname } = window.location;
-                  const created = await call<{ paymentUrl: string }>(
-                    "/wallet/topups",
-                    {
-                      body: {
-                        amount: topup,
-                        returnUrl: `${origin}${pathname}`,
-                      },
+                  const created = await call<{
+                    id: string;
+                    paymentUrl: string;
+                  }>("/wallet/topups", {
+                    body: {
+                      amount: topup,
+                      returnUrl: `${origin}${pathname}`,
                     },
-                  );
+                  });
+                  window.sessionStorage.setItem(ISI_TERAKHIR, created.id);
                   window.location.assign(created.paymentUrl);
                 })
               }
@@ -195,8 +265,27 @@ export function WalletPanel({
             onCancel={() => setMode("isi")}
             onSend={(transfer) =>
               run("withdraw", async () => {
-                await call("/wallet/withdrawals", { body: transfer });
+                const sent = await call<{ id: string; status: string }>(
+                  "/wallet/withdrawals",
+                  { body: transfer },
+                );
                 setMode("isi");
+                const tujuan =
+                  PAYOUT_DESTINATIONS[transfer.bank as PayoutDestination]
+                    ?.name ?? transfer.bank;
+                setBukti({
+                  jenis: "tarik",
+                  jumlah: transfer.amount,
+                  selesai: sent.status === "succeeded",
+                  nomor: sent.id,
+                  rincian: [
+                    [
+                      t("Ke", "To"),
+                      `${tujuan} ·· ${transfer.accountNumber.slice(-4)}`,
+                    ],
+                    [t("Penerima", "Recipient"), transfer.accountHolder],
+                  ],
+                });
               })
             }
           />

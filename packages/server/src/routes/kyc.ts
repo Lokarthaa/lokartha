@@ -88,7 +88,7 @@ export function kycRoutes(deps: { config: ApiConfig; ekyc: Ekyc }): Router {
         const borrower = await requireActiveBorrower(c, koperasiId);
         const session = await createDiditSession(didit, {
           vendorData: borrower.id,
-          callback: `${publicAppUrl}/apply?kyc=done`,
+          callback: `${publicAppUrl}/beranda?kyc=done`,
         });
         await recordKyc(c.var.db, config, {
           borrowerId: borrower.id,

@@ -128,7 +128,7 @@ export function installmentEstimate(
 }
 
 const LINKS = {
-  apply: { href: "/apply", label: "Pinjam modal" },
+  apply: { href: "/beranda", label: "Pinjam modal" },
   lend: { href: "/lend", label: "Danai usaha" },
   koperasi: { href: "/koperasi", label: "Koperasi" },
   investor: { href: "/investor", label: "Investor" },

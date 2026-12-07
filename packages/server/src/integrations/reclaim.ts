@@ -1,6 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
 import {
   checkBoundClaim,
+  checkBuilderInvoice,
+  type InvoiceVerifyResult,
   type ProofExpectation,
   type ProofVerifier,
   type SourceKind,
@@ -15,7 +17,7 @@ import type {
 } from "@reclaimprotocol/client";
 import { getAddress, isAddress, isHex } from "viem";
 import { RECLAIM_SOURCE_PATHS } from "../config";
-import type { IntegrationsConfig } from "./config";
+import type { IntegrationsConfig, ReclaimKind } from "./config";
 
 type ReclaimConfig = NonNullable<IntegrationsConfig["reclaim"]>;
 
@@ -62,7 +64,7 @@ const client = async (config: ReclaimConfig) => {
 export async function startReclaim(
   config: ReclaimConfig,
   input: {
-    kind: SourceKind;
+    kind: ReclaimKind;
     applicationRef: string;
     applicantRef: string;
   },
@@ -175,6 +177,56 @@ export class ReclaimProofVerifier implements ProofVerifier {
       expect,
     );
   }
+}
+
+/**
+ * The e-Faktur invoice from a verified Builder result: the same envelope
+ * checks as `ReclaimProofVerifier`, then the invoice's binding and shape.
+ */
+export function verifyBuilderInvoice(
+  config: ReclaimConfig,
+  proof: unknown,
+  expect: {
+    applicationRef: string;
+    applicantRef: string;
+    nowS: number;
+    maxAgeS?: number;
+  },
+): InvoiceVerifyResult {
+  const providerId = config.providers.invoice;
+  if (!providerId) return { ok: false, reason: "UNKNOWN_PROVIDER" };
+  if (!proof || typeof proof !== "object") {
+    return { ok: false, reason: "MALFORMED" };
+  }
+  const entry = proof as Partial<ResultProofOutcome>;
+  if (entry.providerId !== providerId) {
+    return { ok: false, reason: "UNKNOWN_PROVIDER" };
+  }
+  if (entry.proofValid !== true) return { ok: false, reason: "BAD_SIGNATURE" };
+  const context = entry.data?.context;
+  const data = entry.data?.extractedParameters?.data;
+  const identifier = entry.proof?.identifier;
+  const timestampS = entry.proof?.claimData?.timestampS;
+  if (
+    !isText(context?.applicationRef) ||
+    !isText(context?.applicantRef) ||
+    !isText(data) ||
+    !isText(identifier) ||
+    !isHex(identifier) ||
+    typeof timestampS !== "number"
+  ) {
+    return { ok: false, reason: "MALFORMED" };
+  }
+  return checkBuilderInvoice(
+    {
+      applicationRef: context.applicationRef,
+      applicantRef: context.applicantRef,
+      data,
+      timestampS,
+      claimIdentifier: identifier,
+    },
+    expect,
+  );
 }
 
 // ---------------------------------------------------------------- pasted data links (zkFetch)

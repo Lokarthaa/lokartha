@@ -130,7 +130,7 @@ function DaftarRiwayat() {
           "Loans that are paid off or cancelled are kept on this page.",
         )}
       </p>
-      <Link className="btn btn-garis btn-k" href="/apply">
+      <Link className="btn btn-garis btn-k" href="/beranda">
         {t("Ke Rak", "Go to Home")}
       </Link>
     </div>

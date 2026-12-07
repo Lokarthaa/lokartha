@@ -275,10 +275,12 @@ export function lendingRoutes(deps: {
             xendit: integrations.xendit !== null,
             // The sources a Reclaim Builder provider is set up for.
             reclaim: Object.fromEntries(
-              (["bank", "qris", "payroll", "ideb"] as const).map((kind) => [
-                kind,
-                Boolean(integrations.reclaim?.providers[kind]),
-              ]),
+              (["bank", "qris", "payroll", "ideb", "invoice"] as const).map(
+                (kind) => [
+                  kind,
+                  Boolean(integrations.reclaim?.providers[kind]),
+                ],
+              ),
             ),
           },
           // Where the borrower gets the data links to paste.

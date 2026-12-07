@@ -14,7 +14,7 @@ import { payloadOf } from "./proofs";
 export const RECLAIM_TEST = {
   orgSecret: "rorg_test_secret",
   orgId: "org-test-1",
-  providers: { bank: "prov-bank", qris: "prov-qris" },
+  providers: { bank: "prov-bank", qris: "prov-qris", invoice: "prov-invoice" },
 };
 
 /** A Builder session id (UUID v7 shape). */

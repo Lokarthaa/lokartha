@@ -159,16 +159,16 @@ describe("navLinks", () => {
   });
 
   it("offers borrowing and lending to everyone", () => {
-    expect(hrefs(false, null)).toEqual(["/apply", "/lend"]);
-    expect(hrefs(true, null)).toEqual(["/apply", "/lend"]);
-    expect(hrefs(true, member("borrower"))).toEqual(["/apply", "/lend"]);
+    expect(hrefs(false, null)).toEqual(["/beranda", "/lend"]);
+    expect(hrefs(true, null)).toEqual(["/beranda", "/lend"]);
+    expect(hrefs(true, member("borrower"))).toEqual(["/beranda", "/lend"]);
   });
 
   it.each(["koperasi_officer", "koperasi_manager", "koperasi_supervisor"])(
     "adds the koperasi page for a %s",
     (role) => {
       expect(hrefs(true, member(role))).toEqual([
-        "/apply",
+        "/beranda",
         "/lend",
         "/koperasi",
       ]);
@@ -177,7 +177,7 @@ describe("navLinks", () => {
 
   it("adds the staff pages for an admin", () => {
     expect(hrefs(true, { isAdmin: true, memberships: [] })).toEqual([
-      "/apply",
+      "/beranda",
       "/lend",
       "/koperasi",
       "/investor",

@@ -1,5 +1,8 @@
 import type { SourceKind } from "@lokartha/shared";
 
+/** What a Builder provider can prove: the scored sources, plus the e-Faktur invoice. */
+export type ReclaimKind = SourceKind | "invoice";
+
 /**
  * Third-party integrations. Each one is on only when its credentials are set;
  * otherwise the app keeps its demo stand-in (fixture eKYC, demo-sources
@@ -15,7 +18,7 @@ export interface IntegrationsConfig {
     /** The Builder organization id; a result's audience must equal it. */
     orgId: string;
     /** Builder provider id per evidence source; a missing one stays on demo proofs. */
-    providers: Partial<Record<SourceKind, string>>;
+    providers: Partial<Record<ReclaimKind, string>>;
   } | null;
   /** Credentials of the zkFetch client that proves a pasted data link (dev.reclaimprotocol.org). */
   zkFetch?: { appId: string; appSecret: string } | null;
@@ -94,12 +97,13 @@ export function loadIntegrations(
     webhookSecret: "TELEGRAM_WEBHOOK_SECRET",
     cronSecret: "CRON_SECRET",
   });
-  const providers: Partial<Record<SourceKind, string>> = {};
+  const providers: Partial<Record<ReclaimKind, string>> = {};
   for (const [kind, name] of [
     ["bank", "RECLAIM_PROVIDER_BANK"],
     ["qris", "RECLAIM_PROVIDER_QRIS"],
     ["payroll", "RECLAIM_PROVIDER_PAYROLL"],
     ["ideb", "RECLAIM_PROVIDER_IDEB"],
+    ["invoice", "RECLAIM_PROVIDER_INVOICE"],
   ] as const) {
     const id = value(env, name);
     if (id) providers[kind] = id;

@@ -143,7 +143,27 @@ export function createApp(
   for (const service of SERVICES) {
     app.route(`/${service.prefix}`, serviceRoutes(service));
   }
-  app.route("/efaktur", efakturRoutes({ personaData, now }));
+  app.route(
+    "/efaktur",
+    efakturRoutes({
+      personaData,
+      now,
+      // The same username signs in as the same shop as on the bank.
+      login: (username, password) => {
+        const anyLogin = config.anyLogin === true;
+        if (!anyLogin && !passwordMatches(password, config.loginPassword)) {
+          return undefined;
+        }
+        if (isPersonaId(username)) return username;
+        return anyLogin && username.trim().length > 0
+          ? personaFrom(username)
+          : undefined;
+      },
+      sessionSecret: config.sessionSecret,
+      anyLogin: config.anyLogin === true,
+      production: config.production,
+    }),
+  );
   return app;
 
   function variantOf(

@@ -1,0 +1,2 @@
+ALTER TABLE "reclaim_sessions" DROP CONSTRAINT "reclaim_sessions_kind_check";--> statement-breakpoint
+ALTER TABLE "reclaim_sessions" ADD CONSTRAINT "reclaim_sessions_kind_check" CHECK ("kind" in ('bank', 'qris', 'payroll', 'ideb', 'invoice'));

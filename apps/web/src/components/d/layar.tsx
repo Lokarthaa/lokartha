@@ -25,14 +25,14 @@ interface Tautan {
 
 export const MENU: Record<Peran, Tautan[]> = {
   peminjam: [
-    { href: "/apply", label: "Rak", en: "Home", ikon: "rak" },
+    { href: "/beranda", label: "Home", en: "Home", ikon: "rak" },
     { href: "/ajukan", label: "Ajukan", en: "Apply", ikon: "tambah" },
     { href: "/bayar", label: "Bayar", en: "Pay", ikon: "dompet" },
     { href: "/riwayat", label: "Riwayat", en: "History", ikon: "jam" },
     { href: "/akun", label: "Akun", en: "Account", ikon: "orang" },
   ],
   pendana: [
-    { href: "/lend", label: "Rak", en: "Home", ikon: "rak" },
+    { href: "/lend", label: "Home", en: "Home", ikon: "rak" },
     { href: "/lend/jelajah", label: "Jelajah", en: "Explore", ikon: "cari" },
     { href: "/saldo", label: "Saldo", en: "Balance", ikon: "dompet" },
     { href: "/akun", label: "Akun", en: "Account", ikon: "orang" },
@@ -50,14 +50,14 @@ export const MENU: Record<Peran, Tautan[]> = {
  */
 export const MENU_LEBAR: Record<Peran, Tautan[]> = {
   peminjam: [
-    { href: "/apply", label: "Beranda", en: "Home", ikon: "rak" },
+    { href: "/beranda", label: "Home", en: "Home", ikon: "rak" },
     { href: "/ajukan", label: "Ajukan", en: "Apply", ikon: "tambah" },
     { href: "/bayar", label: "Bayar", en: "Pay", ikon: "dompet" },
     { href: "/riwayat", label: "Riwayat", en: "History", ikon: "jam" },
     { href: "/bantuan", label: "Bantuan", en: "Help", ikon: "tanya" },
   ],
   pendana: [
-    { href: "/lend", label: "Beranda", en: "Home", ikon: "rak" },
+    { href: "/lend", label: "Home", en: "Home", ikon: "rak" },
     { href: "/lend/jelajah", label: "Jelajah", en: "Explore", ikon: "cari" },
     { href: "/saldo", label: "Saldo", en: "Balance", ikon: "dompet" },
     { href: "/bantuan", label: "Bantuan", en: "Help", ikon: "tanya" },
@@ -84,6 +84,10 @@ function useNamaPendek(): { nama: string; huruf: string } | null {
     huruf: depan.charAt(0).toUpperCase(),
   };
 }
+
+/** Told when a menu item is pressed, even the page already open (e.g. Home). */
+export const MENU_DITEKAN = "lokartha-menu";
+const kabarMenu = () => window.dispatchEvent(new Event(MENU_DITEKAN));
 
 /** Remembers which side the visitor last used, for shared pages like Akun. */
 export function usePeran(peran: Peran | "otomatis"): Peran {
@@ -271,6 +275,7 @@ export function Layar({
                     <Link
                       key={tautan.href}
                       href={tautan.href}
+                      onClick={kabarMenu}
                       className={on ? "on" : undefined}
                       aria-current={on ? "page" : undefined}
                     >
@@ -452,6 +457,7 @@ export function Layar({
                 transition={pegas}
                 key={tautan.href}
                 href={tautan.href}
+                onClick={kabarMenu}
                 className={on ? "on" : undefined}
                 aria-current={on ? "page" : undefined}
                 aria-label={t(tautan.label, tautan.en)}

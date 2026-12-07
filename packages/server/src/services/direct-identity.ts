@@ -37,7 +37,7 @@ export async function startDirectIdentity(
   }
   const session = await createDiditSession(didit, {
     vendorData: `direct:${input.userId}`,
-    callback: input.callbackUrl ?? `${publicAppUrl}/apply?kyc=done`,
+    callback: input.callbackUrl ?? `${publicAppUrl}/beranda?kyc=done`,
   });
   await db
     .insert(directIdentities)
