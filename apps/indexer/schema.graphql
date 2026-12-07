@@ -234,3 +234,52 @@ type ConfigEvent {
   address: String
   timestamp: BigInt!
 }
+
+# Level 1 direct lending: one row per loan in DirectLoanBook ("direct") or
+# invoice in InvoiceBook ("invoice"). Amounts are MockIDRX units.
+type BookLoan {
+  id: ID! # `${chainId}-${bookAddress}-${loanId}`
+  chainId: Int!
+  book: String! # direct | invoice
+  bookAddress: String!
+  loanId: String!
+  borrower: String!
+  # open (raising), active, closed (repaid in full), defaulted, cancelled,
+  # expired (invoice raise that ran out of time)
+  status: String!
+  principal: BigInt! # the loan's principal or the invoice's advance
+  totalDue: BigInt!
+  aprBps: Int!
+  termDays: Int! # a direct loan's weeks times seven
+  fundingEnds: BigInt!
+  funded: BigInt!
+  repaid: BigInt!
+  lenderCount: Int! # Funded events, one per funding
+  dueAt: BigInt # invoices: set on Activated
+  createdAtBlock: BigInt!
+  createdAtTimestamp: BigInt!
+  updatedAt: BigInt!
+}
+
+# Every DirectLoanBook and InvoiceBook event, in order, for history screens.
+type BookEvent {
+  id: ID! # `${chainId}-${blockNumber}-${logIndex}`
+  chainId: Int!
+  book: String!
+  loan_id: String! # BookLoan id; empty for an invoice claim with an unknown token
+  kind: String! # created, funded, activated, repaid, closed, defaulted, ...
+  account: String # lender, borrower, payer, holder or recipient
+  amount: BigInt
+  tokenId: BigInt # invoices: the lender's position
+  blockNumber: BigInt!
+  timestamp: BigInt!
+}
+
+# An InvoiceBook position: Claimed names only the token, so this finds its invoice.
+type BookPosition {
+  id: ID! # `${chainId}-${bookAddress}-${tokenId}`
+  chainId: Int!
+  loan_id: String!
+  holder: String!
+  amount: BigInt!
+}
