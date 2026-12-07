@@ -4,6 +4,7 @@
  */
 import { PLATFORM_FEE_BPS } from "@lokartha/shared";
 import type { Teks } from "./bahasa";
+import { TENOR_DAYS } from "./direct";
 import {
   AMOUNT,
   DEFAULT_DAYS,
@@ -11,7 +12,6 @@ import {
   LATE_FEE,
   MIN_CONTRIBUTION,
   QRIS_MONTHS,
-  WEEKS,
 } from "./landing";
 import { formatBps, formatRupiah } from "./loan";
 
@@ -49,8 +49,8 @@ export const PERTANYAAN: Tanya[] = [
     topik: "akun",
     tanya: { id: "Lokartha itu apa?", en: "What is Lokartha?" },
     jawab: {
-      id: "Tempat usaha kecil meminjam dan membayar cicilan tiap minggu. Pinjamannya didanai bersama oleh beberapa pendana, dan semua uangnya dalam Rupiah.",
-      en: "A place where small businesses borrow and pay back weekly. Each loan is funded together by several lenders, and all the money is in Rupiah.",
+      id: "Tempat usaha kecil meminjam dan membayar cicilan sesuai jadwal yang mereka pilih. Pinjamannya didanai bersama oleh beberapa pendana, dan semua uangnya dalam Rupiah.",
+      en: "A place where small businesses borrow and pay back on a schedule they choose. Each loan is funded together by several lenders, and all the money is in Rupiah.",
     },
   },
   {
@@ -70,8 +70,8 @@ export const PERTANYAAN: Tanya[] = [
       en: "How much can I borrow, and for how long?",
     },
     jawab: {
-      id: `Pinjaman mulai ${formatRupiah(AMOUNT.min)} sampai ${formatRupiah(AMOUNT.max)}, dicicil tiap minggu selama ${WEEKS.min} sampai ${WEEKS.max} minggu. Pinjaman maksimalmu ditentukan dari data usahamu.`,
-      en: `From ${formatRupiah(AMOUNT.min)} to ${formatRupiah(AMOUNT.max)}, paid back weekly over ${WEEKS.min} to ${WEEKS.max} weeks. Your limit is set from your business data.`,
+      id: `Pinjaman mulai ${formatRupiah(AMOUNT.min)} sampai ${formatRupiah(AMOUNT.max)}, selama ${TENOR_DAYS.min} sampai ${TENOR_DAYS.max} hari. Cicilannya bisa harian, mingguan, dua mingguan, bulanan, sekali di akhir, atau tiap berapa hari yang kamu atur sendiri. Pinjaman maksimalmu ditentukan dari data usahamu.`,
+      en: `From ${formatRupiah(AMOUNT.min)} to ${formatRupiah(AMOUNT.max)}, over ${TENOR_DAYS.min} to ${TENOR_DAYS.max} days. Pay daily, weekly, every two weeks, monthly, once at the end, or every so many days you choose. Your limit is set from your business data.`,
     },
   },
   {

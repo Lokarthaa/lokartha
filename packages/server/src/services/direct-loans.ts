@@ -110,6 +110,8 @@ export interface DirectLoanView {
   amount: number;
   aprBps: number;
   tenorDays: number;
+  /** Days between installments (7 weekly, 30 monthly, the term for one payment). */
+  everyDays: number;
   /** Principal plus interest over the whole term. */
   totalDue: number;
   /** What lenders get of that: the platform keeps 1,5 points of the rate. */
@@ -180,9 +182,9 @@ const daysBetween = (from: string, to: string): number =>
       86_400_000,
   );
 
-/** Weekly installments, or for an invoice everything on its due date. */
+/** Installments as often as the borrower chose, or for an invoice everything on its due date. */
 function scheduleOf(
-  loan: Pick<LoanRow, "principal" | "aprBps" | "tenorDays">,
+  loan: Pick<LoanRow, "principal" | "aprBps" | "tenorDays" | "installmentDays">,
   startDate: string,
   invoice?: Pick<InvoiceRow, "dueDate">,
 ) {
@@ -200,6 +202,7 @@ function scheduleOf(
     aprBps: loan.aprBps,
     tenorDays: loan.tenorDays,
     repayment: "weekly",
+    everyDays: loan.installmentDays,
     startDate,
   });
 }
@@ -387,6 +390,7 @@ function view(
       invoice && ["open", "offered", "confirming"].includes(status)
         ? Math.max(0, daysBetween(today, invoice.dueDate))
         : loan.tenorDays,
+    everyDays: invoice ? Math.max(1, loan.tenorDays) : loan.installmentDays,
     totalDue,
     lenderDue: lenderDue(totalDue - interest, interest, loan.aprBps),
     lateFee: owedFee,
@@ -685,7 +689,13 @@ export async function requestDirectLoan(
     purpose: string;
     nowMs: number;
   } & (
-    | { product?: "cashflow"; amount: number; tenorDays: number }
+    | {
+        product?: "cashflow";
+        amount: number;
+        tenorDays: number;
+        /** Days between installments; weekly when left out. */
+        everyDays?: number;
+      }
     // The invoice, once checked, sets the amount and term.
     | { product: "invoice" }
   ),
@@ -711,6 +721,11 @@ export async function requestDirectLoan(
                 requested: input.amount,
                 principal: input.amount,
                 tenorDays: input.tenorDays,
+                // A spacing longer than the term is one payment at its end.
+                installmentDays: Math.min(
+                  input.everyDays ?? 7,
+                  input.tenorDays,
+                ),
               }),
           aprBps: GRADE_APR_BPS.C,
           createdAt: new Date(input.nowMs),
@@ -2128,6 +2143,7 @@ export async function proveDirectIncome(
           ...shared,
           requested: loan.requested,
           tenorDays: loan.tenorDays,
+          everyDays: loan.installmentDays,
         });
       }
       const rejected = score.rejectReason !== null;

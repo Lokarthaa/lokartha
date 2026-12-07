@@ -2278,3 +2278,20 @@ html.tema-pindah *::after {
   display: grid;
   gap: 8px;
 }
+/* A number of days typed by hand, under a row of ready-made choices. */
+.isian-hari {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-weight: 700;
+}
+.isian-hari .inp {
+  width: 88px;
+  text-align: center;
+}
+.isian-hari .bantu {
+  flex-basis: 100%;
+  margin-top: 0;
+}

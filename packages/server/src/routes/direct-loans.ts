@@ -1,5 +1,6 @@
 import {
   DevProofVerifier,
+  INSTALLMENT_EVERY,
   SEGMENT_PARAMS,
   VIRTUAL_ACCOUNT_BANKS,
 } from "@lokartha/shared";
@@ -69,6 +70,13 @@ const NewLoan = z.union([
     product: z.literal("cashflow").default("cashflow"),
     amount: z.number().int().min(minPrincipal).max(maxPrincipal),
     tenorDays: z.number().int().min(minTenorDays).max(maxTenorDays),
+    /** Days between installments: 1 daily, 7 weekly, 30 monthly, or any spacing. */
+    everyDays: z
+      .number()
+      .int()
+      .min(INSTALLMENT_EVERY.min)
+      .max(maxTenorDays)
+      .default(INSTALLMENT_EVERY.default),
   }),
   // An invoice sets its own amount and term.
   z.strictObject({ ...Business, product: z.literal("invoice") }),

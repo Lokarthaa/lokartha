@@ -944,6 +944,8 @@ export const directLoans = pgTable(
     /** The top rate until scored, then the grade's rate (PRD §4.2). */
     aprBps: integer("apr_bps").notNull(),
     tenorDays: integer("tenor_days").notNull(),
+    /** Days between installments the borrower chose: 1 daily, 7 weekly, 30 monthly, any other. */
+    installmentDays: integer("installment_days").notNull().default(7),
     status: text("status").notNull().default("verifying"),
     /** Random references a proof must carry, so it cannot serve another request. */
     applicationRef: text("application_ref")

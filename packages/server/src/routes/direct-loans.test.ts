@@ -360,6 +360,27 @@ describe("funding by one or more lenders", () => {
     expect((await overview(LENDER)).open).toEqual([]);
   });
 
+  it("splits the loan by the spacing the borrower chose", async () => {
+    const { id } = await apply(WARUNG, {
+      ...request,
+      tenorDays: 60,
+      everyDays: 30,
+    });
+    const loan = (await proveIncome(t, id)) as unknown as Loan & {
+      everyDays: number;
+    };
+    expect(loan.everyDays).toBe(30);
+    await giveMoney(t, LENDER, loan.amount);
+    const full = await json<Loan>(await fund(loan.id, loan.amount));
+    expect(full.status).toBe("active");
+    expect(full.installments).toHaveLength(2);
+    const [row] = await t.db
+      .select({ days: directLoans.installmentDays })
+      .from(directLoans)
+      .where(eq(directLoans.id, id));
+    expect(row?.days).toBe(30);
+  });
+
   it("refuses more than is needed, too little, or more than the wallet holds", async () => {
     const loan = await listed();
     await giveMoney(t, LENDER, 10_000_000);

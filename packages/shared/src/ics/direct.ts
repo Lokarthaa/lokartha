@@ -121,13 +121,18 @@ export const belowQrisGate = (months: number | undefined): boolean =>
   months !== undefined && months < DIRECT_RULES.qrisMonths;
 
 /** Everything repaid on a loan, per rupiah lent, at a grade's rate. */
-function dueFactor(aprBps: number, tenorDays: number): number {
+function dueFactor(
+  aprBps: number,
+  tenorDays: number,
+  everyDays?: number,
+): number {
   const sample = 10_000_000;
   const rows = buildSchedule({
     principal: sample,
     aprBps,
     tenorDays,
     repayment: "weekly",
+    ...(everyDays === undefined ? {} : { everyDays }),
     startDate: "2026-01-01",
   });
   return sum(rows.map((row) => row.amount)) / sample;
@@ -193,6 +198,8 @@ export function scoreDirect(input: {
   features: ExtractedFeatures;
   requested: number;
   tenorDays: number;
+  /** Days between installments; weekly when left out. */
+  everyDays?: number;
   /** The borrower has a loan in default on this platform. */
   defaultedBefore: boolean;
   /** The verdict of the check against other lenders, when one was made. */
@@ -200,7 +207,7 @@ export function scoreDirect(input: {
   /** Months of the window with QRIS sales; the gate is off when left out. */
   qrisMonths?: number;
 }): DirectScore {
-  const { features, requested, tenorDays } = input;
+  const { features, requested, tenorDays, everyDays } = input;
   const { months, monthDays } = DIRECT_RULES;
   const revenue = sum(features.inferred.monthlyIncome) / months;
   // Every non-loan debit is operating or living cost.
@@ -215,7 +222,8 @@ export function scoreDirect(input: {
   const perMonth = monthDays / Math.max(tenorDays, monthDays);
   const dscrFor = (principal: number, aprBps: number) => {
     const service =
-      existingDebt + principal * dueFactor(aprBps, tenorDays) * perMonth;
+      existingDebt +
+      principal * dueFactor(aprBps, tenorDays, everyDays) * perMonth;
     return service > 0 ? Math.max(0, freeCashFlow) / service : 0;
   };
 
@@ -253,7 +261,7 @@ export function scoreDirect(input: {
     Math.max(0, freeCashFlow) / DIRECT_RULES.minDscr - existingDebt;
   const dscrLimit = Math.max(
     0,
-    newServiceAllowed / (dueFactor(aprBps, tenorDays) * perMonth),
+    newServiceAllowed / (dueFactor(aprBps, tenorDays, everyDays) * perMonth),
   );
   const revenueLimit = (revenue * DIRECT_RULES.limitBps[grade]) / 10_000;
   const step = DIRECT_RULES.principalStep;

@@ -2,6 +2,7 @@
 
 import {
   buildSchedule,
+  installmentCount,
   PAYOUT_DESTINATION_CODES,
   PAYOUT_DESTINATIONS,
 } from "@lokartha/shared";
@@ -35,8 +36,13 @@ import {
 } from "@/lib/cerita-usaha";
 import {
   AMOUNT,
+  CICILAN_TIAP,
   type DirectLoan,
   INVOICE_CLOSES_DAYS,
+  lamaPinjam,
+  perCicilan,
+  TENOR_DAYS,
+  tiapCicilan,
   WEEKS,
 } from "@/lib/direct";
 import {
@@ -1627,6 +1633,7 @@ export function ApplyForm({
     purpose: string;
     amount: number;
     tenorDays: number;
+    everyDays: number;
   }) => void;
 }) {
   const { bahasa: bhs } = useBahasa();
@@ -1637,17 +1644,42 @@ export function ApplyForm({
   const [tentang, setTentang] = useState("");
   const [rencana, setRencana] = useState("");
   const [amount, setAmount] = useState(0);
-  const [weeks, setWeeks] = useState(PILIHAN_MINGGU[0] ?? WEEKS.min);
+  const [tenorDays, setTenorDays] = useState(
+    (PILIHAN_MINGGU[0] ?? WEEKS.min) * 7,
+  );
+  /** The term typed by hand, in days; empty while a ready-made one is picked. */
+  const [tenorSendiri, setTenorSendiri] = useState<string | null>(null);
+  const [everyDays, setEveryDays] = useState(7);
+  /** "end" pays everything on the last day; "own" spaces by typed days. */
+  const [polaCicilan, setPolaCicilan] = useState<"pilih" | "akhir" | "sendiri">(
+    "pilih",
+  );
+  const [tiapSendiri, setTiapSendiri] = useState("");
   // What was typed on the landing page, if the visitor came from there.
   useEffect(() => {
     const carried = readCarried(window.location.search);
     if (!carried) return;
     setAmount(carried.amount);
-    setWeeks(carried.weeks);
+    setTenorDays(carried.weeks * 7);
   }, []);
+  const weeks = Math.max(1, Math.round(tenorDays / 7));
+  const tenorOk = tenorDays >= TENOR_DAYS.min && tenorDays <= TENOR_DAYS.max;
+  // The spacing actually sent: one payment at the end is the whole term.
+  const tiap =
+    polaCicilan === "akhir"
+      ? tenorDays
+      : polaCicilan === "sendiri"
+        ? Math.floor(Number(tiapSendiri)) || 0
+        : // A spacing the shorter term no longer fits falls back to weekly.
+          everyDays < tenorDays
+          ? everyDays
+          : 7;
+  const tiapOk = tiap >= 1 && tiap <= tenorDays;
   const amountOk = amount >= AMOUNT.min && amount <= AMOUNT.max;
   const lengkap =
     amountOk &&
+    tenorOk &&
+    tiapOk &&
     businessName.trim() !== "" &&
     jenis !== "" &&
     lama !== "" &&
@@ -1656,6 +1688,8 @@ export function ApplyForm({
   // What still blocks the button, in the order it appears on the form.
   const kurang = [
     amountOk ? null : t("jumlah pinjaman", "loan amount"),
+    tenorOk ? null : t("lama pinjam", "loan term"),
+    tiapOk ? null : t("jadwal cicilan", "payment schedule"),
     businessName.trim() !== "" ? null : t("nama usaha", "business name"),
     jenis !== "" ? null : t("jenis usaha", "type of business"),
     lama !== "" ? null : t("lama usaha", "how long it's been running"),
@@ -1670,25 +1704,38 @@ export function ApplyForm({
       : t("rencana pakai uang", "what the money is for"),
   ].filter((item): item is string => item !== null);
   const geser = Math.min(Math.max(amount, AMOUNT.min), AMOUNT.max);
-  const quote = heroQuote(amount, weeks, todayIso());
+  const quote =
+    tenorOk && tiapOk
+      ? heroQuote(amount, weeks, todayIso(), { tenorDays, everyDays: tiap })
+      : null;
   const pilihanMinggu = PILIHAN_MINGGU.includes(weeks)
     ? PILIHAN_MINGGU
     : [...PILIHAN_MINGGU, weeks].sort((a, b) => a - b);
+  const satuCicilan = quote?.rows.length === 1;
+  const judulPerkiraan = satuCicilan
+    ? t("Perkiraan yang dibayar di akhir", "Estimated payment at the end")
+    : t(
+        `Perkiraan cicilan ${tiapCicilan(tiap, tenorDays).id}`,
+        `Estimated payment ${tiapCicilan(tiap, tenorDays).en}`,
+      );
 
   const perkiraan = quote ? (
     <div className="gelap-kartu perkiraan" aria-live="polite">
-      <p className="k pudar">
-        {t("Perkiraan cicilan tiap minggu", "Estimated weekly payment")}
-      </p>
+      <p className="k pudar">{judulPerkiraan}</p>
       <p className="n perkiraan-angka">
         {formatRupiah(quote.weekly)}
-        <span className="perkiraan-per">{t("/minggu", "/week")}</span>
+        <span className="perkiraan-per">{t(perCicilan(tiap, tenorDays))}</span>
       </p>
       <dl className="perkiraan-rinci">
         <div>
           <dt>{t("Lama", "Term")}</dt>
+          <dd>{t(lamaPinjam(tenorDays))}</dd>
+        </div>
+        <div>
+          <dt>{t("Berapa kali bayar", "Payments")}</dt>
           <dd>
-            {weeks} {t("minggu", "weeks")}
+            {quote.rows.length}
+            {t("×", "×")}
           </dd>
         </div>
         <div>
@@ -1721,9 +1768,7 @@ export function ApplyForm({
         <div className="dk-saja">
           {perkiraan ?? (
             <div className="gelap-kartu perkiraan">
-              <p className="k pudar">
-                {t("Perkiraan cicilan tiap minggu", "Estimated weekly payment")}
-              </p>
+              <p className="k pudar">{judulPerkiraan}</p>
               <p className="k">
                 {t(
                   "Isi jumlah pinjaman untuk melihat hitungannya.",
@@ -1764,7 +1809,8 @@ export function ApplyForm({
             businessName: businessName.trim(),
             purpose: buatCerita({ jenis, lama, tentang, rencana }),
             amount,
-            tenorDays: weeks * 7,
+            tenorDays,
+            everyDays: tiap,
           });
         }}
       >
@@ -1833,28 +1879,155 @@ export function ApplyForm({
             ))}
           </div>
         </div>
-        <div className="kartu p">
-          <span className="lbl" id="lbl-minggu">
-            {t("Berapa minggu?", "How many weeks?")}
-          </span>
-          <div className="pil">
-            {pilihanMinggu.map((w) => (
+        <div className="kartu p isi-tumpuk rapat">
+          <fieldset className="kelompok">
+            <legend className="lbl">
+              {t("Mau pinjam berapa lama?", "How long do you need it?")}
+            </legend>
+            <div className="chip-baris cepat">
+              {pilihanMinggu.map((w) => (
+                <button
+                  key={w}
+                  type="button"
+                  className={
+                    tenorSendiri === null && w * 7 === tenorDays
+                      ? "chip on"
+                      : "chip"
+                  }
+                  aria-pressed={tenorSendiri === null && w * 7 === tenorDays}
+                  onClick={() => {
+                    setTenorSendiri(null);
+                    setTenorDays(w * 7);
+                  }}
+                >
+                  {w} {t("minggu", "weeks")}
+                </button>
+              ))}
               <button
-                key={w}
                 type="button"
-                className={w === weeks ? "on" : undefined}
-                aria-pressed={w === weeks}
-                onClick={() => setWeeks(w)}
+                className={tenorSendiri !== null ? "chip on" : "chip"}
+                aria-pressed={tenorSendiri !== null}
+                onClick={() => setTenorSendiri(String(tenorDays))}
               >
-                {w} {t("minggu", "weeks")}
+                {t("Atur sendiri", "Set my own")}
               </button>
-            ))}
-          </div>
+            </div>
+            {tenorSendiri !== null ? (
+              <div className="isian-hari">
+                <input
+                  className="inp s"
+                  inputMode="numeric"
+                  aria-label={t("Lama pinjam dalam hari", "Term in days")}
+                  aria-invalid={!tenorOk}
+                  value={tenorSendiri}
+                  onChange={(e) => {
+                    const v = e.target.value.replace(/\D/g, "").slice(0, 3);
+                    setTenorSendiri(v);
+                    setTenorDays(Number(v) || 0);
+                  }}
+                />
+                <span>{t("hari", "days")}</span>
+                <p className={tenorOk ? "bantu" : "bantu salah"}>
+                  {t(
+                    `Antara ${TENOR_DAYS.min} dan ${TENOR_DAYS.max} hari.`,
+                    `Between ${TENOR_DAYS.min} and ${TENOR_DAYS.max} days.`,
+                  )}
+                </p>
+              </div>
+            ) : null}
+          </fieldset>
+          <fieldset className="kelompok">
+            <legend className="lbl">
+              {t("Bayar cicilannya kapan?", "How often do you pay?")}
+            </legend>
+            <div className="chip-baris cepat">
+              {CICILAN_TIAP.filter((pilihan) => pilihan.hari < tenorDays).map(
+                (pilihan) => {
+                  const on = polaCicilan === "pilih" && tiap === pilihan.hari;
+                  return (
+                    <button
+                      key={pilihan.hari}
+                      type="button"
+                      className={on ? "chip on" : "chip"}
+                      aria-pressed={on}
+                      onClick={() => {
+                        setPolaCicilan("pilih");
+                        setEveryDays(pilihan.hari);
+                      }}
+                    >
+                      {t(pilihan)}
+                    </button>
+                  );
+                },
+              )}
+              <button
+                type="button"
+                className={polaCicilan === "akhir" ? "chip on" : "chip"}
+                aria-pressed={polaCicilan === "akhir"}
+                onClick={() => setPolaCicilan("akhir")}
+              >
+                {t("Sekali di akhir", "Once at the end")}
+              </button>
+              <button
+                type="button"
+                className={polaCicilan === "sendiri" ? "chip on" : "chip"}
+                aria-pressed={polaCicilan === "sendiri"}
+                onClick={() => {
+                  setPolaCicilan("sendiri");
+                  if (tiapSendiri === "") setTiapSendiri("3");
+                }}
+              >
+                {t("Atur sendiri", "Set my own")}
+              </button>
+            </div>
+            {polaCicilan === "sendiri" ? (
+              <div className="isian-hari">
+                <span>{t("Tiap", "Every")}</span>
+                <input
+                  className="inp s"
+                  inputMode="numeric"
+                  aria-label={t(
+                    "Jarak antar cicilan dalam hari",
+                    "Days between payments",
+                  )}
+                  aria-invalid={!tiapOk}
+                  value={tiapSendiri}
+                  onChange={(e) =>
+                    setTiapSendiri(
+                      e.target.value.replace(/\D/g, "").slice(0, 3),
+                    )
+                  }
+                />
+                <span>{t("hari", "days")}</span>
+                <p className={tiapOk ? "bantu" : "bantu salah"}>
+                  {t(
+                    `Dari 1 hari sampai ${tenorDays} hari.`,
+                    `From 1 day up to ${tenorDays} days.`,
+                  )}
+                </p>
+              </div>
+            ) : null}
+            {quote ? (
+              <p className="bantu">
+                {satuCicilan
+                  ? t(
+                      `Dibayar sekali, ${lamaPinjam(tenorDays).id} setelah dana cair.`,
+                      `Paid once, ${lamaPinjam(tenorDays).en} after the payout.`,
+                    )
+                  : t(
+                      `${quote.rows.length} kali bayar, ${tiapCicilan(tiap, tenorDays).id}. Cicilan pertama ${tiap} hari setelah dana cair.`,
+                      `${quote.rows.length} payments, ${tiapCicilan(tiap, tenorDays).en}. The first is due ${tiap} days after the payout.`,
+                    )}
+              </p>
+            ) : null}
+          </fieldset>
         </div>
         {perkiraan ? <div className="hp-saja">{perkiraan}</div> : null}
         {quote ? (
           <PratinjauMap
             rows={quote.rows}
+            tiap={tiap}
+            tenorDays={tenorDays}
             judul={businessName.trim() || t("Modal usaha", "Working capital")}
             catatan={t(
               "Perkiraan. Tanggal pasti ditentukan saat dana cair.",
@@ -2073,8 +2246,7 @@ export function OfferCard({
   const { bahasa: bhs } = useBahasa();
   const t = useT();
   const [agreed, setAgreed] = useState(false);
-  const weeks = Math.max(1, Math.ceil(loan.tenorDays / 7));
-  const weekly = Math.round(loan.totalDue / weeks);
+  const tiap = loan.everyDays ?? 7;
   // The dates are fixed when the money is paid out, so the list shows the
   // order and the amounts, computed with the system's own schedule.
   const rows = loan.invoice
@@ -2084,8 +2256,11 @@ export function OfferCard({
         aprBps: loan.aprBps,
         tenorDays: loan.tenorDays,
         repayment: "weekly",
+        everyDays: tiap,
         startDate: todayIso(),
       });
+  const kali = Math.max(1, rows.length);
+  const weekly = rows[0]?.amount ?? Math.round(loan.totalDue / kali);
   const biaya = formatRupiah(loan.totalDue - loan.amount);
   return (
     <Bingkai
@@ -2162,14 +2337,19 @@ export function OfferCard({
           <div className="kisi2 tawaran-kisi">
             <div>
               <p className="kk pudar">
-                {t("Cicilan tiap minggu", "Weekly payment")}
+                {kali === 1
+                  ? t("Dibayar sekali", "Paid once")
+                  : t(
+                      `Cicilan ${tiapCicilan(tiap, loan.tenorDays).id}`,
+                      `Payment ${tiapCicilan(tiap, loan.tenorDays).en}`,
+                    )}
               </p>
               <p className="b">± {formatRupiah(weekly)}</p>
             </div>
             <div>
               <p className="kk pudar">{t("Lama", "Term")}</p>
               <p className="b">
-                {weeks} {t("minggu", "weeks")}
+                {t(lamaPinjam(loan.tenorDays))} · {kali}×
               </p>
             </div>
             <div>
@@ -2218,6 +2398,8 @@ export function OfferCard({
       ) : null}
       <PratinjauMap
         rows={rows}
+        tiap={tiap}
+        tenorDays={loan.tenorDays}
         judul={loan.businessName}
         catatan={t(
           "Tanggal pasti ditentukan saat dana cair.",
@@ -2573,8 +2755,9 @@ export function WaitingCard({
 }) {
   const { bahasa: bhs } = useBahasa();
   const t = useT();
-  const weeks = Math.round(loan.tenorDays / 7);
-  const weekly = loan.amount > 0 ? Math.round(loan.totalDue / weeks) : 0;
+  const tiap = loan.everyDays ?? 7;
+  const kali = installmentCount(loan.tenorDays, tiap);
+  const weekly = loan.amount > 0 ? Math.round(loan.totalDue / kali) : 0;
   const share =
     loan.amount > 0 ? Math.round((loan.funded / loan.amount) * 100) : 0;
   const batal = (
@@ -2720,8 +2903,8 @@ export function WaitingCard({
           <Bar
             kiri={t("Cicilan", "Payment")}
             kanan={t(
-              `± ${formatRupiah(weekly)} per minggu, ${weeks} {t("minggu", "weeks")}`,
-              `± ${formatRupiah(weekly)} a week, for ${weeks} weeks`,
+              `± ${formatRupiah(weekly)} ${tiapCicilan(tiap, loan.tenorDays).id}, ${kali} kali, selama ${lamaPinjam(loan.tenorDays).id}`,
+              `± ${formatRupiah(weekly)} ${tiapCicilan(tiap, loan.tenorDays).en}, ${kali} payments over ${lamaPinjam(loan.tenorDays).en}`,
             )}
           />
           {loan.monthlyIncome !== null ? (
@@ -2775,8 +2958,8 @@ export function WaitingCard({
                   `Pay ${formatRupiah(loan.totalDue)} in one go on ${formatDay(loan.invoice.dueDate, "en")}`,
                 )
               : t(
-                  `Cicilan pertama ± ${formatRupiah(weekly)}, 7 hari setelah cair`,
-                  `First payment ± ${formatRupiah(weekly)}, 7 days after payout`,
+                  `Cicilan pertama ± ${formatRupiah(weekly)}, ${Math.min(tiap, loan.tenorDays)} hari setelah cair`,
+                  `First payment ± ${formatRupiah(weekly)}, ${Math.min(tiap, loan.tenorDays)} days after payout`,
                 )
           }
         />
@@ -3201,7 +3384,12 @@ function PratinjauMap({
   rows,
   judul,
   catatan,
+  tiap = 7,
+  tenorDays,
 }: {
+  /** Days between installments, for the label. */
+  tiap?: number;
+  tenorDays?: number;
   rows: Array<{
     seq: number;
     dueDate: string;
@@ -3219,7 +3407,11 @@ function PratinjauMap({
     <div className="kartu p peta-kartu pratinjau-map">
       <div className="bag">
         <b>{t("Jadwal cicilan", "Payment schedule")}</b>
-        <span className="chip c-l">{t("Tiap 7 hari", "Every 7 days")}</span>
+        <span className="chip c-l">
+          {rows.length === 1
+            ? t("Sekali bayar", "One payment")
+            : t(tiapCicilan(tiap, tenorDays ?? tiap * rows.length))}
+        </span>
       </div>
       <div className="peta-wadah">
         <Map3D
@@ -4009,8 +4201,8 @@ export function RepayingCard({
           <Bingkai
             judul={t("Modal usaha", "Working capital")}
             sub={t(
-              `${formatRupiah(loan.amount)} · ${Math.round(loan.tenorDays / 7)} minggu${hari ? ` · tiap ${hari}` : ""}`,
-              `${formatRupiah(loan.amount)} · ${Math.round(loan.tenorDays / 7)} weeks${hariEn ? ` · every ${hariEn}` : ""}`,
+              `${formatRupiah(loan.amount)} · ${lamaPinjam(loan.tenorDays).id}${(loan.everyDays ?? 7) === 7 && hari ? ` · tiap ${hari}` : ` · ${tiapCicilan(loan.everyDays ?? 7, loan.tenorDays).id}`}`,
+              `${formatRupiah(loan.amount)} · ${lamaPinjam(loan.tenorDays).en}${(loan.everyDays ?? 7) === 7 && hariEn ? ` · every ${hariEn}` : ` · ${tiapCicilan(loan.everyDays ?? 7, loan.tenorDays).en}`}`,
             )}
             onKembali={() => setPeta(false)}
             hias="awan"
