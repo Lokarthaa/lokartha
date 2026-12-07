@@ -111,7 +111,7 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
   useEffect(() => {
     // Leave no "go on" mark behind, so a reload shows Home again.
     if (new URLSearchParams(window.location.search).has("lanjut")) {
-      window.history.replaceState({}, "", "/apply");
+      window.history.replaceState({}, "", "/beranda");
     }
     const keHome = () => setLanjut(false);
     window.addEventListener(MENU_DITEKAN, keHome);
@@ -178,7 +178,7 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
     const code = new URLSearchParams(window.location.search).get("bank_code");
     if (!code) return;
     setBankCode(code);
-    window.history.replaceState({}, "", "/apply");
+    window.history.replaceState({}, "", "/beranda");
   }, []);
 
   // Once the request is loaded, collect what the bank allowed and score it.
@@ -214,7 +214,7 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
           setIdentity(value.status);
           if (value.status !== "pending") {
             window.clearInterval(timer);
-            window.history.replaceState({}, "", "/apply");
+            window.history.replaceState({}, "", "/beranda");
           }
         })
         .catch(() => {});
@@ -232,7 +232,7 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
         "apply"
       : false;
   useEffect(() => {
-    if (sedangJalan) router.replace("/apply?lanjut=1");
+    if (sedangJalan) router.replace("/beranda?lanjut=1");
   }, [sedangJalan, router]);
 
   if (!overview) {
@@ -362,7 +362,7 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
                     {
                       // A local http address cannot receive the provider's redirect.
                       body: here.startsWith("https://")
-                        ? { returnUrl: `${here}/apply?kyc=done` }
+                        ? { returnUrl: `${here}/beranda?kyc=done` }
                         : {},
                     },
                   );

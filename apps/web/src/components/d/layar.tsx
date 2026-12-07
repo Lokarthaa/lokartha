@@ -25,7 +25,7 @@ interface Tautan {
 
 export const MENU: Record<Peran, Tautan[]> = {
   peminjam: [
-    { href: "/apply", label: "Home", en: "Home", ikon: "rak" },
+    { href: "/beranda", label: "Home", en: "Home", ikon: "rak" },
     { href: "/ajukan", label: "Ajukan", en: "Apply", ikon: "tambah" },
     { href: "/bayar", label: "Bayar", en: "Pay", ikon: "dompet" },
     { href: "/riwayat", label: "Riwayat", en: "History", ikon: "jam" },
@@ -50,7 +50,7 @@ export const MENU: Record<Peran, Tautan[]> = {
  */
 export const MENU_LEBAR: Record<Peran, Tautan[]> = {
   peminjam: [
-    { href: "/apply", label: "Home", en: "Home", ikon: "rak" },
+    { href: "/beranda", label: "Home", en: "Home", ikon: "rak" },
     { href: "/ajukan", label: "Ajukan", en: "Apply", ikon: "tambah" },
     { href: "/bayar", label: "Bayar", en: "Pay", ikon: "dompet" },
     { href: "/riwayat", label: "Riwayat", en: "History", ikon: "jam" },

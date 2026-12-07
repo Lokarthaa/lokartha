@@ -248,7 +248,7 @@ describe("late reminders", () => {
     expect(message?.text).toContain("Warung Bu Sari");
     expect(message?.text).toContain("telat 3 hari");
     expect(message?.text).toContain("denda");
-    expect(message?.text).toContain("https://lokartha.test/apply");
+    expect(message?.text).toContain("https://lokartha.test/beranda");
 
     // Running again the same day sends nothing new.
     replies.mockClear();

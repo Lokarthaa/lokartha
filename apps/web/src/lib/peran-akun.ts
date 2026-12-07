@@ -8,7 +8,7 @@ import { ApiError, api } from "./api";
 export type PeranAkun = "borrower" | "lender";
 
 export const RUMAH: Record<PeranAkun, string> = {
-  borrower: "/apply",
+  borrower: "/beranda",
   lender: "/lend",
 };
 
