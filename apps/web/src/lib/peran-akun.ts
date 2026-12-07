@@ -50,6 +50,27 @@ function hapusPeranTunda(): void {
   }
 }
 
+/** The side last seen in this tab, so the next page opens without waiting for /me. */
+const KUNCI_PERAN = "lokartha.peran";
+
+function peranTersimpan(): PeranAkun | null {
+  try {
+    const nilai = sessionStorage.getItem(KUNCI_PERAN);
+    return nilai === "borrower" || nilai === "lender" ? nilai : null;
+  } catch {
+    return null;
+  }
+}
+
+function simpanPeran(peran: PeranAkun | null): void {
+  try {
+    if (peran) sessionStorage.setItem(KUNCI_PERAN, peran);
+    else sessionStorage.removeItem(KUNCI_PERAN);
+  } catch {
+    // Without storage every page asks the server, as before.
+  }
+}
+
 export type StatusPeran =
   | { status: "memuat" }
   | { status: "keluar" }
@@ -66,7 +87,16 @@ export function usePeranAkun(): StatusPeran & {
   pilih: (peran: PeranAkun) => Promise<void>;
 } {
   const { ready, authenticated, getAccessToken } = usePrivy();
-  const [keadaan, setKeadaan] = useState<StatusPeran>({ status: "memuat" });
+  const [keadaan, setKeadaanMentah] = useState<StatusPeran>({
+    status: "memuat",
+  });
+  const setKeadaan = useCallback((baru: StatusPeran) => {
+    if (baru.status === "siap") simpanPeran(baru.peran);
+    else if (baru.status !== "memuat" && baru.status !== "gagal") {
+      simpanPeran(null);
+    }
+    setKeadaanMentah(baru);
+  }, []);
 
   const kirim = useCallback(
     async (peran: PeranAkun): Promise<StatusPeran> => {
@@ -96,6 +126,9 @@ export function usePeranAkun(): StatusPeran & {
       setKeadaan({ status: "keluar" });
       return;
     }
+    // Open with the side seen a moment ago; the server's answer replaces it.
+    const tadi = peranTersimpan();
+    if (tadi) setKeadaanMentah({ status: "siap", peran: tadi });
     let batal = false;
     (async () => {
       const token = await getAccessToken();
@@ -125,14 +158,14 @@ export function usePeranAkun(): StatusPeran & {
     return () => {
       batal = true;
     };
-  }, [ready, authenticated, getAccessToken, kirim]);
+  }, [ready, authenticated, getAccessToken, kirim, setKeadaan]);
 
   const pilih = useCallback(
     async (peran: PeranAkun) => {
       setKeadaan({ status: "memuat" });
       setKeadaan(await kirim(peran));
     },
-    [kirim],
+    [kirim, setKeadaan],
   );
 
   return { ...keadaan, pilih };
