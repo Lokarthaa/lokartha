@@ -1000,9 +1000,47 @@
 }
 
 /* identity (Onb-Identitas) */
+/* Cek identitas: the ID card art on one side, the steps and action beside it */
+.kyc-utama {
+  display: flex;
+  flex-direction: column;
+}
+.kyc-visual {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.kyc-rincian {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.kyc-awas {
+  margin-bottom: 4px;
+}
+/* The demo skip: present but invisible, next to the card. */
+.lewati-demo {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: transparent;
+  color: transparent;
+  cursor: default;
+  font: inherit;
+}
+.lewati-demo:focus-visible {
+  outline: 2px dashed var(--garis);
+  border-radius: 10px;
+}
+
 .ktp-wadah {
   perspective: 900px;
   padding: 6px 0;
+  cursor: pointer;
 }
 .ktp-wadah > .kk {
   text-align: center;
@@ -1087,6 +1125,25 @@
 .ktp-garis i:last-child {
   width: 70%;
 }
+@media (min-width: 900px) {
+  .kyc-utama {
+    min-height: 420px;
+    justify-content: center;
+  }
+  /* A warning reads better at the top than floating mid-column. */
+  .kyc-utama:has(.kyc-awas) {
+    min-height: 0;
+    justify-content: flex-start;
+  }
+  .kyc-utama .ktp {
+    width: 360px;
+    height: 226px;
+  }
+  .kyc-utama .ktp-wadah > .kk {
+    font-size: 14px;
+  }
+}
+
 .lipat summary {
   cursor: pointer;
 }

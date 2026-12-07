@@ -13,6 +13,7 @@ import {
   type ReactNode,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from "react";
 import { type Terjemah, useBahasa, useT } from "@/components/d/bahasa";
@@ -363,9 +364,32 @@ export function MulaiLangkah({
 }
 
 /** The ID card from the design, tilting under a finger. Decoration only. */
-function KartuKtp() {
+/** Three clicks within {@link KETUK_JEDA} ms count as the hidden demo gesture. */
+export const KETUK_JEDA = 600;
+export const KETUK_PERLU = 3;
+
+/** Advances the tap counter; `pukul` is true on the third quick tap. */
+export function hitungKetuk(
+  lalu: { n: number; t: number },
+  now: number,
+): { next: { n: number; t: number }; pukul: boolean } {
+  const n = now - lalu.t < KETUK_JEDA ? lalu.n + 1 : 1;
+  if (n >= KETUK_PERLU) return { next: { n: 0, t: 0 }, pukul: true };
+  return { next: { n, t: now }, pukul: false };
+}
+
+function KartuKtp({ onDemo }: { onDemo?: () => void }) {
   const t = useT();
   const [m, setM] = useState({ x: 6, y: -10 });
+  // A demo skip hides here: three quick clicks on the card run it, so a
+  // presenter never shows a "skip" button. Does nothing without onDemo.
+  const ketuk = useRef<{ n: number; t: number }>({ n: 0, t: 0 });
+  const coba = () => {
+    if (!onDemo) return;
+    const { next, pukul } = hitungKetuk(ketuk.current, Date.now());
+    ketuk.current = next;
+    if (pukul) onDemo();
+  };
   const miring = (event: PointerEvent<HTMLDivElement>) => {
     const r = event.currentTarget.getBoundingClientRect();
     setM({
@@ -379,6 +403,7 @@ function KartuKtp() {
       aria-hidden="true"
       onPointerMove={miring}
       onPointerLeave={() => setM({ x: 6, y: -10 })}
+      onClick={coba}
     >
       <div
         className="ktp"
@@ -442,26 +467,43 @@ export function IdentityCard({
           : t("Mulai cek identitas", "Start the ID check")}
     </button>
   );
-  const isi = (
+  // The ID card art: a demo can skip the whole check without a provider, so a
+  // presenter triple-clicks (or triple-taps) the card, or uses the hidden
+  // button below it. No visible "skip" is shown to the room.
+  const visual = gagal ? (
+    <div className="awas kyc-awas" role="alert">
+      <Ikon nama="awas" />
+      <div>
+        <p className="b">
+          {t("Pengecekan belum berhasil", "The check didn't go through")}
+        </p>
+        <p className="k">
+          {t(
+            "Foto KTP atau wajah belum terbaca. Foto ulang di tempat terang, tanpa pantulan cahaya.",
+            "We couldn't read the ID card or the selfie. Take them again somewhere bright, without glare.",
+          )}
+        </p>
+      </div>
+    </div>
+  ) : (
+    <div className="kyc-visual">
+      <KartuKtp onDemo={onDemo && busy === null ? onDemo : undefined} />
+      {onDemo ? (
+        <button
+          type="button"
+          className="lewati-demo"
+          tabIndex={-1}
+          aria-hidden="true"
+          disabled={busy !== null}
+          onClick={onDemo}
+        >
+          {busy === "identity-demo" ? "…" : "·"}
+        </button>
+      ) : null}
+    </div>
+  );
+  const rincian = (
     <>
-      {gagal ? (
-        <div className="awas" role="alert">
-          <Ikon nama="awas" />
-          <div>
-            <p className="b">
-              {t("Pengecekan belum berhasil", "The check didn't go through")}
-            </p>
-            <p className="k">
-              {t(
-                "Foto KTP atau wajah belum terbaca. Foto ulang di tempat terang, tanpa pantulan cahaya.",
-                "We couldn't read the ID card or the selfie. Take them again somewhere bright, without glare.",
-              )}
-            </p>
-          </div>
-        </div>
-      ) : (
-        <KartuKtp />
-      )}
       <div className="kartu p">
         <Li
           ikon="dokumen"
@@ -515,18 +557,6 @@ export function IdentityCard({
       >
         {t("Sudah selesai? Periksa lagi", "Done? Check again")}
       </button>
-      {onDemo ? (
-        <button
-          type="button"
-          className="button btn btn-garis btn-lebar"
-          disabled={busy !== null}
-          onClick={onDemo}
-        >
-          {busy === "identity-demo"
-            ? t("Mengisi…", "Filling in…")
-            : t("Pakai KTP contoh (demo)", "Use a sample ID (demo)")}
-        </button>
-      ) : null}
     </>
   );
   if (side === "lender") {
@@ -539,7 +569,8 @@ export function IdentityCard({
             "So everyone on Lokartha is a proven real person, before you can fund.",
           )}
         </p>
-        {isi}
+        {visual}
+        {rincian}
         {mulai}
       </section>
     );
@@ -552,9 +583,10 @@ export function IdentityCard({
         "So lenders know the borrower is a real person.",
       )}
       langkah={1}
+      rail={<div className="kyc-rincian">{rincian}</div>}
       aksi={mulai}
     >
-      {isi}
+      <div className="kyc-utama">{visual}</div>
     </Bingkai>
   );
 }
