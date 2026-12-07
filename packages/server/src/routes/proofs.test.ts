@@ -1,3 +1,4 @@
+import type { ZkFetchKind } from "@lokartha/shared";
 import {
   type DevProof,
   generatePersona,
@@ -56,7 +57,7 @@ import { seedProof } from "../test/seed";
 
 /** What the fake zkFetch answers; each test of the link route sets it. */
 let linkProof: (
-  kind: "bank" | "qris",
+  kind: ZkFetchKind,
   url: URL,
   binding: ProofBinding,
 ) => Promise<unknown> = () => Promise.reject(new Error("not set"));

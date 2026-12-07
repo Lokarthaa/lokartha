@@ -16,6 +16,7 @@ import {
 const WARUNG = "did:privy:warung";
 const BANK_LINK = `${RECLAIM_ORIGIN}/bank/api/statement?variant=warung_qris_lancar&seed=1&t=tok`;
 const QRIS_LINK = `${RECLAIM_ORIGIN}/qris/api/settlements?variant=warung_qris_lancar&seed=1&t=tok`;
+const IDEB_LINK = `${RECLAIM_ORIGIN}/ideb/api/report?variant=warung_qris_lancar&seed=1&t=tok`;
 
 let prove: ZkFetcher["prove"] = () => Promise.reject(new Error("not set"));
 let t: TestApp;
@@ -84,6 +85,51 @@ describe("POST /direct-loans/:id/source-link", () => {
     expect(row?.rejectReason).not.toBe("ANOMALY");
   });
 
+  it("reads a credit history pasted first into the score", async () => {
+    const id = await apply();
+    const fetched: string[] = [];
+    prove = (kind, url, binding) => {
+      fetched.push(kind);
+      return signZkFetchProof(sample(), kind, url.toString(), binding);
+    };
+    const first = await post(id, {
+      kind: "ideb",
+      link: IDEB_LINK,
+      dataConsent: true,
+    });
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ status: "waiting", missing: "bank" });
+    const mid = await t.call(WARUNG, "GET", `/direct-loans/${id}/reclaim`);
+    expect(await mid.json()).toMatchObject({ ideb: "received" });
+    const scored = await post(id, {
+      link: BANK_LINK,
+      qrisLink: QRIS_LINK,
+      dataConsent: true,
+    });
+    expect(scored.status).toBe(200);
+    expect(fetched).toEqual(["ideb", "bank", "qris"]);
+    const [row] = await t.db
+      .select()
+      .from(directLoans)
+      .where(eq(directLoans.id, id));
+    expect(row?.incomeClaimId).not.toBeNull();
+    const after = await t.call(WARUNG, "GET", `/direct-loans/${id}/reclaim`);
+    expect(await after.json()).toMatchObject({ ideb: "received" });
+  });
+
+  it("names a link pasted in another source's box", async () => {
+    const id = await apply();
+    const response = await post(id, {
+      kind: "ideb",
+      link: BANK_LINK,
+      dataConsent: true,
+    });
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({
+      error: "SOURCE_LINK_WRONG_SOURCE",
+    });
+  });
+
   it("takes the two links one at a time and scores after the second", async () => {
     const id = await apply();
     prove = (kind, url, binding) =>
@@ -100,6 +146,8 @@ describe("POST /direct-loans/:id/source-link", () => {
       bank: "received",
       qris: "none",
       invoice: "none",
+      payroll: "none",
+      ideb: "none",
     });
 
     const second = await post(id, {
@@ -191,6 +239,8 @@ describe("POST /direct-loans/:id/source-link", () => {
       bank: "none",
       qris: "none",
       invoice: "none",
+      payroll: "none",
+      ideb: "none",
     });
   });
 

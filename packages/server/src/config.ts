@@ -95,6 +95,8 @@ const REQUIRED_VARIABLES = [
 const RECLAIM_URL_PATHS = {
   bank: "/bank/api/statement",
   qris: "/qris/api/settlements",
+  payroll: "/hr/api/slips",
+  ideb: "/ideb/api/report",
 } as const;
 
 const HEX_KEY = /^[0-9a-fA-F]{64}$/;

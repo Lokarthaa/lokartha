@@ -93,8 +93,10 @@ export interface ReclaimIntakeDeps {
 /**
  * The sources a direct request is scored from: bank and QRIS for a cash-flow
  * loan; bank and the e-Faktur invoice (QRIS when it comes) for an invoice.
+ * The credit history (iDeb) and pay slips are extras: iDeb is read into the
+ * score when it arrives first, pay slips only show lenders more evidence.
  */
-const DIRECT_KINDS = ["bank", "qris", "invoice"] as const;
+const DIRECT_KINDS = ["bank", "qris", "invoice", "payroll", "ideb"] as const;
 type DirectKind = (typeof DIRECT_KINDS)[number];
 
 const isDirectKind = (kind: string): kind is DirectKind =>
@@ -106,7 +108,10 @@ function directVerifier(reclaim: ReclaimConfig): ProofVerifier {
     verify(proof, expect) {
       const providerId = (proof as Partial<ResultProofOutcome> | null)
         ?.providerId;
-      const kind = providerId === reclaim.providers.qris ? "qris" : "bank";
+      const kind =
+        (["qris", "ideb", "payroll"] as const).find(
+          (each) => providerId === reclaim.providers[each],
+        ) ?? "bank";
       return new ReclaimProofVerifier(reclaim, kind).verify(proof, expect);
     },
   };
@@ -134,7 +139,17 @@ async function keptProof(
   return row?.proofEnc ?? null;
 }
 
-const dropKeptProofs = (db: Db, loanId: string) =>
+/** The credit history pasted before the bank statement, ready for the score. */
+export async function keptCreditProof(
+  db: Db,
+  config: Pick<ApiConfig, "columnKey">,
+  loanId: string,
+): Promise<unknown> {
+  const kept = await keptProof(db, loanId, "ideb");
+  return kept ? decryptJson(config.columnKey, kept) : undefined;
+}
+
+export const dropKeptProofs = (db: Db, loanId: string) =>
   db
     .update(reclaimSessions)
     .set({ proofEnc: null })
@@ -202,7 +217,12 @@ async function takeDirectProof(
     bank: await keptProof(db, loanId, "bank"),
     qris: await keptProof(db, loanId, "qris"),
     invoice: await keptProof(db, loanId, "invoice"),
+    ideb: await keptProof(db, loanId, "ideb"),
   };
+  // An extra source waits for the scoring sources; it never scores alone.
+  if (kind === "payroll" || kind === "ideb") {
+    return { status: "success", reason: null };
+  }
   const invoiceLoan = loan.product === "invoice";
   const ready = invoiceLoan
     ? kept.bank && kept.invoice
@@ -217,6 +237,9 @@ async function takeDirectProof(
         ...(kept.qris
           ? { qrisProof: decryptJson(config.columnKey, kept.qris) }
           : { withoutQris: true }),
+        ...(kept.ideb
+          ? { creditProof: decryptJson(config.columnKey, kept.ideb) }
+          : {}),
         ...(kept.invoice
           ? {
               invoiceProof: decryptJson(config.columnKey, kept.invoice),
@@ -273,7 +296,12 @@ export async function takeLinkProof(
     throw new ApiError(409, "LOAN_NOT_OPEN");
   }
   const attestors = reclaim.attestors;
-  const trustedWitnesses = { bank: attestors, qris: attestors };
+  const trustedWitnesses = {
+    bank: attestors,
+    qris: attestors,
+    payroll: attestors,
+    ideb: attestors,
+  };
   const verifier = reclaimVerifier(reclaim, proof);
   const checked = await verifier.verify(
     proof,
@@ -300,10 +328,15 @@ export async function takeLinkProof(
     status: "success",
     proofEnc: encryptJson(config.columnKey, proof),
   });
+  // An extra source is kept until the bank statement scores the request.
+  if (kind === "payroll" || kind === "ideb") {
+    return { status: "waiting", missing: "bank" };
+  }
   const other: DirectKind = kind === "bank" ? "qris" : "bank";
   const kept = {
     bank: await keptProof(db, loanId, "bank"),
     qris: await keptProof(db, loanId, "qris"),
+    ideb: await keptProof(db, loanId, "ideb"),
   };
   const alone = input.withoutQris === true && kind === "bank";
   if (!kept[kind] || (!kept[other] && !alone)) {
@@ -317,6 +350,9 @@ export async function takeLinkProof(
         proof: decryptJson(config.columnKey, kept.bank as string),
         qrisProof: kept.qris
           ? decryptJson(config.columnKey, kept.qris)
+          : undefined,
+        creditProof: kept.ideb
+          ? decryptJson(config.columnKey, kept.ideb)
           : undefined,
         withoutQris: alone,
         // Only in demo mode: the sample sources have made-up owners.
@@ -374,6 +410,8 @@ export async function directSourceProgress(
     bank: progress("bank"),
     qris: progress("qris"),
     invoice: progress("invoice"),
+    payroll: progress("payroll"),
+    ideb: progress("ideb"),
   };
 }
 

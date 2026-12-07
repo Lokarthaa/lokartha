@@ -50,6 +50,8 @@ import {
 import { reclaimVerifier } from "../services/proof-intake";
 import {
   directSourceProgress,
+  dropKeptProofs,
+  keptCreditProof,
   recordReclaimSession,
   takeLinkProof,
 } from "../services/reclaim-sessions";
@@ -96,12 +98,12 @@ const Proof = z.strictObject({
 });
 const ReclaimStart = z.strictObject({
   dataConsent: z.boolean().optional(),
-  /** Which source to prove: bank and QRIS, or bank and the invoice. */
-  kind: z.enum(["bank", "qris", "invoice"]).default("bank"),
+  /** Which source to prove: bank and QRIS, or bank and the invoice; iDeb and pay slips are extras. */
+  kind: z.enum(["bank", "qris", "invoice", "payroll", "ideb"]).default("bank"),
 });
 const SourceLink = z.strictObject({
   /** Which source the one link is for; without it `link` is the bank and `qrisLink` the QRIS. */
-  kind: z.enum(["bank", "qris"]).optional(),
+  kind: z.enum(["bank", "qris", "payroll", "ideb"]).optional(),
   /** The link to the bank statement. */
   link: z.string().min(1).max(2048),
   /** The link to the QRIS sales; without it the request cannot be scored. */
@@ -340,26 +342,33 @@ export const directLoanRoutes = ({
             sources: qrisProof === undefined ? ["bank"] : ["bank", "qris"],
           });
           const attestors = config.reclaim?.attestors ?? [];
-          return c.json(
-            await proveDirectIncome(
-              {
-                db: c.var.db,
-                config,
-                nowMs: clock.nowMs(),
-                verifier: reclaimVerifier(
-                  config.reclaim as NonNullable<ApiConfig["reclaim"]>,
-                  proof,
-                ),
-                trustedWitnesses: { bank: attestors, qris: attestors },
-              },
-              {
-                loanId: id,
+          // A credit history pasted first is read into the same score.
+          const creditProof = await keptCreditProof(c.var.db, config, id);
+          const scored = await proveDirectIncome(
+            {
+              db: c.var.db,
+              config,
+              nowMs: clock.nowMs(),
+              verifier: reclaimVerifier(
+                config.reclaim as NonNullable<ApiConfig["reclaim"]>,
                 proof,
-                qrisProof,
-                sampleAccount: config.demoIncome,
+              ),
+              trustedWitnesses: {
+                bank: attestors,
+                qris: attestors,
+                payroll: attestors,
+                ideb: attestors,
               },
-            ),
-          );
+            },
+            {
+              loanId: id,
+              proof,
+              qrisProof,
+              ...(creditProof === undefined ? {} : { creditProof }),
+              sampleAccount: config.demoIncome,
+            },
+          ).finally(() => dropKeptProofs(c.var.db, id));
+          return c.json(scored);
         },
       )
       /** Which of the two sources of a request have arrived through Reclaim. */
@@ -382,7 +391,9 @@ export const directLoanRoutes = ({
         const needed =
           kind === "invoice"
             ? [reclaim?.providers.bank, reclaim?.providers.invoice]
-            : [reclaim?.providers.bank, reclaim?.providers.qris];
+            : kind === "payroll" || kind === "ideb"
+              ? [reclaim?.providers[kind]]
+              : [reclaim?.providers.bank, reclaim?.providers.qris];
         if (!reclaim || needed.some((id) => !id)) {
           throw new ApiError(409, "PROOF_PROVIDER_DISABLED");
         }
@@ -392,10 +403,16 @@ export const directLoanRoutes = ({
           userId: c.var.user.id,
           sources: [kind],
         });
-        const session = await gateway.start(reclaim, {
-          kind,
-          ...binding,
-        });
+        const session = await gateway
+          .start(reclaim, { kind, ...binding })
+          .catch((error: unknown) => {
+            // Builder refuses every session while the organization has no
+            // callback subscription, among others: say so, not a bare 500.
+            console.warn(
+              `reclaim session refused for ${kind}: ${error instanceof Error ? error.message.slice(0, 200) : "error"}`,
+            );
+            throw new ApiError(503, "PROOF_PORTAL_UNAVAILABLE");
+          });
         await recordReclaimSession(c.var.db, {
           id: session.sessionId,
           purpose: "direct",

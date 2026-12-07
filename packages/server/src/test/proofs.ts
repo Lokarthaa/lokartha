@@ -9,6 +9,7 @@ import {
   type SourceKind,
   serializeClaim,
   signDevProof,
+  type ZkFetchKind,
   zkFetchSpec,
 } from "@lokartha/shared";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
@@ -216,7 +217,7 @@ export async function signReclaimProof(
  */
 export async function signZkFetchProof(
   persona: PersonaData,
-  kind: "bank" | "qris",
+  kind: ZkFetchKind,
   url: string,
   binding: ProofBinding,
   opts: { key?: `0x${string}`; timestampS?: number } = {},

@@ -289,6 +289,9 @@ export function lendingRoutes(deps: {
               ? {
                   bank: `${config.reclaim.origin}/bank`,
                   qris: `${config.reclaim.origin}/qris`,
+                  payroll: `${config.reclaim.origin}/hr`,
+                  ideb: `${config.reclaim.origin}/ideb`,
+                  invoice: `${config.reclaim.origin}/efaktur`,
                 }
               : null,
           payoutBanks: Object.entries(PAYOUT_BANKS).map(([code, bank]) => ({
