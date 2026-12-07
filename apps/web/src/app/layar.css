@@ -1763,6 +1763,160 @@ a.button.mati {
   margin-top: 6px;
 }
 
+/* Isi saldo: amount, way to pay, then the code or account (design Balance) */
+.isi-saldo {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.isi-bank {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.isi-bank .dompet-cepat {
+  margin-top: 0;
+}
+.isi-metode {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px;
+}
+.isi-metode legend {
+  padding: 0;
+  margin-bottom: 8px;
+}
+.opsi-teks {
+  flex: 1;
+  min-width: 0;
+}
+.opsi-teks b {
+  display: block;
+}
+.isi-kirim {
+  align-self: flex-start;
+}
+@media (max-width: 560px) {
+  .isi-kirim {
+    align-self: stretch;
+  }
+}
+.tagihan {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  text-align: center;
+}
+.tagihan-kepala {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.tagihan-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.denyut {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: denyut 1.4s ease-in-out infinite;
+}
+@keyframes denyut {
+  50% {
+    opacity: 0.25;
+    transform: scale(0.7);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .denyut {
+    animation: none;
+  }
+}
+.tagihan-jumlah {
+  font-size: 32px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+.tagihan-qr {
+  width: 252px;
+  height: 252px;
+  padding: 6px;
+  border-radius: 24px;
+  background: #fff;
+  box-shadow:
+    inset 0 0 0 1px var(--garis),
+    var(--b1);
+  display: grid;
+  place-items: center;
+}
+.tagihan-qr img {
+  width: 240px;
+  height: 240px;
+  border-radius: 18px;
+}
+.tagihan-qr-kosong {
+  width: 240px;
+  height: 240px;
+  border-radius: 18px;
+  background: var(--meja);
+}
+.tagihan-langkah {
+  margin: 0;
+  padding: 0 0 0 20px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--redup);
+  max-width: 340px;
+}
+.tagihan-va {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.tagihan-nomor {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--meja);
+}
+.tagihan-nomor b {
+  font-size: 22px;
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+}
+.tagihan-nomor .chip {
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.tagihan-aksi {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
 /* Pendana: Rak, Jelajah, Detail, Map, Desktop */
 .berkas > button.isi {
   width: 100%;

@@ -697,6 +697,62 @@ export const borrowerFixtures: Fixture[] = [
     primary: 1,
   },
   {
+    name: "saldo-qris",
+    element: createElement(WalletPanel, {
+      wallet: {
+        balance: 0,
+        topupAvailable: true,
+        entries: [],
+        transfers: [
+          {
+            id: "t2",
+            kind: "topup",
+            status: "pending",
+            amount: 250_000,
+            qrString: "00020101021226660014ID.CO.QRIS.WWW",
+            bank: "QRIS",
+            accountHolder: null,
+            accountLast4: null,
+            failureCode: null,
+            createdAt: "2026-12-07T00:00:00.000Z",
+          },
+        ],
+      },
+      busy: null,
+      run,
+      demoTools: true,
+    }),
+    primary: 0,
+  },
+  {
+    name: "saldo-transfer-bank",
+    element: createElement(WalletPanel, {
+      wallet: {
+        balance: 0,
+        topupAvailable: true,
+        entries: [],
+        transfers: [
+          {
+            id: "t2",
+            kind: "topup",
+            status: "pending",
+            amount: 250_000,
+            qrString: null,
+            accountNumber: "8808123456789012",
+            bank: "BCA",
+            accountHolder: null,
+            accountLast4: null,
+            failureCode: null,
+            createdAt: "2026-12-07T00:00:00.000Z",
+          },
+        ],
+      },
+      busy: null,
+      run,
+    }),
+    primary: 0,
+  },
+  {
     name: "identity-lender",
     element: createElement(IdentityCard, {
       side: "lender",

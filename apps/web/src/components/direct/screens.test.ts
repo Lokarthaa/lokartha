@@ -182,10 +182,27 @@ describe("the next thing to do is on screen", () => {
     expect(textOf("rejected-buyer")).toMatch(/pembeli/i);
   });
 
-  it("asks only how much to top up: the way to pay is chosen later", () => {
+  it("tops up in the app, by QRIS or a bank transfer", () => {
     const text = textOf("saldo");
-    expect(text).toMatch(/pilih sendiri cara bayarnya/i);
-    expect(text).not.toMatch(/Cara bayar\b|QRIS|VA BCA/);
+    expect(text).toMatch(/Bayar pakai/);
+    expect(text).toMatch(/QRIS/);
+    expect(text).toMatch(/Transfer bank/);
+  });
+
+  it("shows the code to scan until the top-up is paid", () => {
+    const text = textOf("saldo-qris");
+    expect(text).toMatch(/Menunggu pembayaran/);
+    expect(text).toContain("250.000");
+    expect(text).toMatch(/scan kode ini/);
+    expect(text).toMatch(/Mode tes/);
+    expect(text).not.toMatch(/Bayar pakai/);
+  });
+
+  it("shows the account to transfer to, without a test button outside test mode", () => {
+    const text = textOf("saldo-transfer-bank");
+    expect(text).toContain("8808123456789012");
+    expect(text).toMatch(/Transfer ke rekening BCA/);
+    expect(text).not.toMatch(/Mode tes/);
   });
 
   it("offers the way back to an unfinished payment", () => {

@@ -29,6 +29,8 @@ export interface WalletTransfer {
   qrString: string | null;
   /** The unpaid payment page of a top-up made that way. */
   paymentUrl?: string | null;
+  /** The account number a bank-transfer top-up is paid to. */
+  accountNumber?: string | null;
   bank: string | null;
   accountHolder: string | null;
   accountLast4: string | null;
