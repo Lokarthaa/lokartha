@@ -1779,6 +1779,16 @@ export function ChooseProduct({
   );
 }
 
+/** The units a term or a payment spacing is typed in; a month counts as 30 days. */
+type Satuan = "hari" | "minggu" | "bulan";
+const SATUAN: Satuan[] = ["hari", "minggu", "bulan"];
+const HARI_PER: Record<Satuan, number> = { hari: 1, minggu: 7, bulan: 30 };
+const NAMA_SATUAN: Record<Satuan, { id: string; en: string }> = {
+  hari: { id: "hari", en: "days" },
+  minggu: { id: "minggu", en: "weeks" },
+  bulan: { id: "bulan", en: "months" },
+};
+
 const PILIHAN_MINGGU = [4, 8, 12].filter(
   (w) => w >= WEEKS.min && w <= WEEKS.max,
 );
@@ -1816,36 +1826,30 @@ export function ApplyForm({
   const [tentang, setTentang] = useState("");
   const [rencana, setRencana] = useState("");
   const [amount, setAmount] = useState(0);
-  const [tenorDays, setTenorDays] = useState(
-    (PILIHAN_MINGGU[0] ?? WEEKS.min) * 7,
+  /** The term as typed: a number and its unit. */
+  const [lamaAngka, setLamaAngka] = useState(
+    String(PILIHAN_MINGGU[0] ?? WEEKS.min),
   );
-  /** The term typed by hand, in days; empty while a ready-made one is picked. */
-  const [tenorSendiri, setTenorSendiri] = useState<string | null>(null);
-  const [everyDays, setEveryDays] = useState(7);
-  /** "end" pays everything on the last day; "own" spaces by typed days. */
-  const [polaCicilan, setPolaCicilan] = useState<"pilih" | "akhir" | "sendiri">(
-    "pilih",
-  );
-  const [tiapSendiri, setTiapSendiri] = useState("");
+  const [lamaSatuan, setLamaSatuan] = useState<Satuan>("minggu");
+  /** How often to pay: every N units, or once at the end. */
+  const [tiapAngka, setTiapAngka] = useState("1");
+  const [tiapSatuan, setTiapSatuan] = useState<Satuan | "akhir">("minggu");
   // What was typed on the landing page, if the visitor came from there.
   useEffect(() => {
     const carried = readCarried(window.location.search);
     if (!carried) return;
     setAmount(carried.amount);
-    setTenorDays(carried.weeks * 7);
+    setLamaAngka(String(carried.weeks));
+    setLamaSatuan("minggu");
   }, []);
+  const tenorDays = (Number(lamaAngka) || 0) * HARI_PER[lamaSatuan];
   const weeks = Math.max(1, Math.round(tenorDays / 7));
   const tenorOk = tenorDays >= TENOR_DAYS.min && tenorDays <= TENOR_DAYS.max;
   // The spacing actually sent: one payment at the end is the whole term.
   const tiap =
-    polaCicilan === "akhir"
+    tiapSatuan === "akhir"
       ? tenorDays
-      : polaCicilan === "sendiri"
-        ? Math.floor(Number(tiapSendiri)) || 0
-        : // A spacing the shorter term no longer fits falls back to weekly.
-          everyDays < tenorDays
-          ? everyDays
-          : 7;
+      : (Number(tiapAngka) || 0) * HARI_PER[tiapSatuan];
   const tiapOk = tiap >= 1 && tiap <= tenorDays;
   const amountOk = amount >= AMOUNT.min && amount <= AMOUNT.max;
   const lengkap =
@@ -1880,9 +1884,6 @@ export function ApplyForm({
     tenorOk && tiapOk
       ? heroQuote(amount, weeks, todayIso(), { tenorDays, everyDays: tiap })
       : null;
-  const pilihanMinggu = PILIHAN_MINGGU.includes(weeks)
-    ? PILIHAN_MINGGU
-    : [...PILIHAN_MINGGU, weeks].sort((a, b) => a - b);
   const satuCicilan = quote?.rows.length === 1;
   const judulPerkiraan = satuCicilan
     ? t("Perkiraan yang dibayar di akhir", "Estimated payment at the end")
@@ -2056,129 +2057,94 @@ export function ApplyForm({
             <legend className="lbl">
               {t("Mau pinjam berapa lama?", "How long do you need it?")}
             </legend>
-            <div className="chip-baris cepat">
-              {pilihanMinggu.map((w) => (
-                <button
-                  key={w}
-                  type="button"
-                  className={
-                    tenorSendiri === null && w * 7 === tenorDays
-                      ? "chip on"
-                      : "chip"
-                  }
-                  aria-pressed={tenorSendiri === null && w * 7 === tenorDays}
-                  onClick={() => {
-                    setTenorSendiri(null);
-                    setTenorDays(w * 7);
-                  }}
-                >
-                  {w} {t("minggu", "weeks")}
-                </button>
-              ))}
-              <button
-                type="button"
-                className={tenorSendiri !== null ? "chip on" : "chip"}
-                aria-pressed={tenorSendiri !== null}
-                onClick={() => setTenorSendiri(String(tenorDays))}
+            <div className="isian-satuan">
+              <input
+                className="inp"
+                inputMode="numeric"
+                aria-label={t("Lama pinjam", "Loan term")}
+                aria-invalid={!tenorOk}
+                value={lamaAngka}
+                onChange={(e) =>
+                  setLamaAngka(e.target.value.replace(/\D/g, "").slice(0, 3))
+                }
+              />
+              <select
+                className="inp"
+                aria-label={t("Satuan lama pinjam", "Term unit")}
+                value={lamaSatuan}
+                onChange={(e) => setLamaSatuan(e.target.value as Satuan)}
               >
-                {t("Atur sendiri", "Set my own")}
-              </button>
+                {SATUAN.map((satuan) => (
+                  <option key={satuan} value={satuan}>
+                    {t(NAMA_SATUAN[satuan])}
+                  </option>
+                ))}
+              </select>
             </div>
-            {tenorSendiri !== null ? (
-              <div className="isian-hari">
-                <input
-                  className="inp s"
-                  inputMode="numeric"
-                  aria-label={t("Lama pinjam dalam hari", "Term in days")}
-                  aria-invalid={!tenorOk}
-                  value={tenorSendiri}
-                  onChange={(e) => {
-                    const v = e.target.value.replace(/\D/g, "").slice(0, 3);
-                    setTenorSendiri(v);
-                    setTenorDays(Number(v) || 0);
-                  }}
-                />
-                <span>{t("hari", "days")}</span>
-                <p className={tenorOk ? "bantu" : "bantu salah"}>
-                  {t(
-                    `Antara ${TENOR_DAYS.min} dan ${TENOR_DAYS.max} hari.`,
-                    `Between ${TENOR_DAYS.min} and ${TENOR_DAYS.max} days.`,
-                  )}
-                </p>
-              </div>
-            ) : null}
+            <p className={tenorOk ? "bantu" : "bantu salah"}>
+              {t(
+                `Antara ${TENOR_DAYS.min} hari dan ${TENOR_DAYS.max / 30} bulan.`,
+                `Between ${TENOR_DAYS.min} days and ${TENOR_DAYS.max / 30} months.`,
+              )}
+              {tenorOk && lamaSatuan !== "hari"
+                ? t(
+                    ` Sama dengan ${tenorDays} hari.`,
+                    ` That's ${tenorDays} days.`,
+                  )
+                : ""}
+            </p>
           </fieldset>
           <fieldset className="kelompok">
             <legend className="lbl">
               {t("Bayar cicilannya kapan?", "How often do you pay?")}
             </legend>
-            <div className="chip-baris cepat">
-              {CICILAN_TIAP.filter((pilihan) => pilihan.hari < tenorDays).map(
-                (pilihan) => {
-                  const on = polaCicilan === "pilih" && tiap === pilihan.hari;
-                  return (
-                    <button
-                      key={pilihan.hari}
-                      type="button"
-                      className={on ? "chip on" : "chip"}
-                      aria-pressed={on}
-                      onClick={() => {
-                        setPolaCicilan("pilih");
-                        setEveryDays(pilihan.hari);
-                      }}
-                    >
-                      {t(pilihan)}
-                    </button>
-                  );
-                },
+            <div className="isian-satuan">
+              {tiapSatuan === "akhir" ? null : (
+                <>
+                  <span>{t("Tiap", "Every")}</span>
+                  <input
+                    className="inp"
+                    inputMode="numeric"
+                    aria-label={t(
+                      "Jarak antar cicilan",
+                      "Time between payments",
+                    )}
+                    aria-invalid={!tiapOk}
+                    value={tiapAngka}
+                    onChange={(e) =>
+                      setTiapAngka(
+                        e.target.value.replace(/\D/g, "").slice(0, 3),
+                      )
+                    }
+                  />
+                </>
               )}
-              <button
-                type="button"
-                className={polaCicilan === "akhir" ? "chip on" : "chip"}
-                aria-pressed={polaCicilan === "akhir"}
-                onClick={() => setPolaCicilan("akhir")}
+              <select
+                className="inp"
+                aria-label={t("Satuan jarak cicilan", "Payment spacing unit")}
+                value={tiapSatuan}
+                onChange={(e) =>
+                  setTiapSatuan(e.target.value as Satuan | "akhir")
+                }
               >
-                {t("Sekali di akhir", "Once at the end")}
-              </button>
-              <button
-                type="button"
-                className={polaCicilan === "sendiri" ? "chip on" : "chip"}
-                aria-pressed={polaCicilan === "sendiri"}
-                onClick={() => {
-                  setPolaCicilan("sendiri");
-                  if (tiapSendiri === "") setTiapSendiri("3");
-                }}
-              >
-                {t("Atur sendiri", "Set my own")}
-              </button>
+                {SATUAN.map((satuan) => (
+                  <option key={satuan} value={satuan}>
+                    {t(NAMA_SATUAN[satuan])}
+                  </option>
+                ))}
+                <option value="akhir">
+                  {t("Sekali di akhir", "Once at the end")}
+                </option>
+              </select>
             </div>
-            {polaCicilan === "sendiri" ? (
-              <div className="isian-hari">
-                <span>{t("Tiap", "Every")}</span>
-                <input
-                  className="inp s"
-                  inputMode="numeric"
-                  aria-label={t(
-                    "Jarak antar cicilan dalam hari",
-                    "Days between payments",
-                  )}
-                  aria-invalid={!tiapOk}
-                  value={tiapSendiri}
-                  onChange={(e) =>
-                    setTiapSendiri(
-                      e.target.value.replace(/\D/g, "").slice(0, 3),
-                    )
-                  }
-                />
-                <span>{t("hari", "days")}</span>
-                <p className={tiapOk ? "bantu" : "bantu salah"}>
-                  {t(
-                    `Dari 1 hari sampai ${tenorDays} hari.`,
-                    `From 1 day up to ${tenorDays} days.`,
-                  )}
-                </p>
-              </div>
-            ) : null}
+            {tiapOk ? null : (
+              <p className="bantu salah">
+                {t(
+                  `Jarak cicilan paling lama ${lamaPinjam(tenorDays).id}, sama dengan lama pinjam.`,
+                  `Payments can be at most ${lamaPinjam(tenorDays).en} apart, the length of the loan.`,
+                )}
+              </p>
+            )}
             {quote ? (
               <p className="bantu">
                 {satuCicilan
