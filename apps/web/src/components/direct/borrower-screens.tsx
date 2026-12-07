@@ -688,24 +688,17 @@ const BANK_NAMES = PAYOUT_DESTINATION_CODES.filter(
 export function BankPicker({
   product,
   demo,
-  connect,
   busy,
   onSimulate,
-  onConnect,
   onBack,
-  sites,
   progress,
   portal,
 }: {
   product: DirectLoan["product"];
   demo: boolean;
-  connect: boolean;
   busy: string | null;
   onSimulate: (bank: string) => void;
-  onConnect: (links: { bank: string; qris: string }) => void;
   onBack: () => void;
-  /** Where the borrower copies the data links from; shown when `connect`. */
-  sites?: { bank: string; qris: string } | null;
   /** Which of the two sources have arrived. */
   progress?: SumberData;
   /** The verification portal: the main way without links, a small option beside them. */
@@ -716,15 +709,10 @@ export function BankPicker({
 }) {
   const t = useT();
   const [agreed, setAgreed] = useState(false);
-  const [links, setLinks] = useState({ bank: "", qris: "" });
-  const [sending, setSending] = useState<SumberLink[]>(["bank"]);
   const locked = busy !== null || !agreed;
-  const ready = (sumber: "bank" | "qris") =>
-    links[sumber].trim() !== "" && progress?.[sumber] !== "received";
   // The second source: QRIS sales, or the invoice for an invoice request.
   const kedua: "qris" | "invoice" = product === "invoice" ? "invoice" : "qris";
   const next: keyof SumberData = progress?.bank === "received" ? kedua : "bank";
-  if (connect && busy === "connect") return <MembacaLink kinds={sending} />;
   return (
     <Bingkai
       judul={t("Hubungkan data usahamu", "Connect your business data")}
@@ -740,54 +728,22 @@ export function BankPicker({
             )
       }
       langkah={2}
-      {...(connect
+      {...(portal
         ? {
             aksi: (
               <button
                 type="button"
                 className="button primary btn btn-lebar"
-                disabled={locked || !(ready("bank") || ready("qris"))}
-                onClick={() => {
-                  const kirim = (["bank", "qris"] as const).filter(ready);
-                  setSending(kirim);
-                  onConnect({
-                    bank: ready("bank") ? links.bank.trim() : "",
-                    qris: ready("qris") ? links.qris.trim() : "",
-                  });
-                  setLinks({ bank: "", qris: "" });
-                }}
+                disabled={locked}
+                onClick={() => portal.onOpen(next)}
               >
                 {busy === "connect"
-                  ? t("Membaca data…", "Reading your data…")
-                  : ready("bank") && ready("qris")
-                    ? t("Baca kedua data", "Read both")
-                    : ready("bank")
-                      ? progress?.qris === "received"
-                        ? t("Kirim link", "Send the links")
-                        : t(
-                            "Hitung dengan rekening saja",
-                            "Use the bank account only",
-                          )
-                      : t("Kirim link QRIS", "Send the QRIS link")}
+                  ? t("Membuka…", "Opening…")
+                  : t(TOMBOL_SUMBER[next])}
               </button>
             ),
           }
-        : portal
-          ? {
-              aksi: (
-                <button
-                  type="button"
-                  className="button primary btn btn-lebar"
-                  disabled={locked}
-                  onClick={() => portal.onOpen(next)}
-                >
-                  {busy === "connect"
-                    ? t("Membuka…", "Opening…")
-                    : t(TOMBOL_SUMBER[next])}
-                </button>
-              ),
-            }
-          : {})}
+        : {})}
     >
       <YangDibaca invoice={product === "invoice"} />
       <label className="cek">
@@ -809,29 +765,7 @@ export function BankPicker({
           </>,
         )}
       </label>
-      {connect ? (
-        <>
-          <TempelLink
-            sites={sites ?? null}
-            progress={progress ?? null}
-            links={links}
-            disabled={busy !== null}
-            onLink={(sumber, nilai) =>
-              setLinks((lama) => ({ ...lama, [sumber]: nilai }))
-            }
-          />
-          {portal ? (
-            <button
-              type="button"
-              className="link k redup"
-              disabled={locked}
-              onClick={() => portal.onOpen(next)}
-            >
-              Atau sambungkan lewat halaman {next === "bank" ? "bank" : "QRIS"}
-            </button>
-          ) : null}
-        </>
-      ) : portal ? (
+      {portal ? (
         <div className="kartu p">
           <h2>{t("Dua data yang dibaca", "The two things we read")}</h2>
           <ul>
@@ -863,7 +797,7 @@ export function BankPicker({
           </button>
         </div>
       ) : null}
-      {connect || portal ? null : (
+      {portal ? null : (
         <>
           <div className="bag">
             <h2>{t("Pilih sumber data", "Choose a data source")}</h2>
@@ -907,7 +841,7 @@ export function BankPicker({
           </ul>
         </>
       )}
-      {demo && !connect && !portal ? (
+      {demo && !portal ? (
         <p className="k redup">
           {t(
             "Pilihan bertanda simulasi membuka bank tiruan: kamu masuk di situs bank itu, mengatur datanya, lalu mengizinkan Lokartha membacanya.",
@@ -933,14 +867,383 @@ export function BankPicker({
   );
 }
 
-/** The two sources a borrower can paste a link for. */
-type SumberLink = "bank" | "qris";
+/** The sources a borrower can paste a link for. */
+type SumberLink = "bank" | "qris" | "payroll" | "ideb";
+
+/** Where the borrower copies each data link from; null when links are off. */
+export type SitusSumber = Partial<
+  Record<SumberLink | "invoice", string>
+> | null;
+
+/** The five data sources, in the order they are shown. */
+const SUMBER_LIMA = [
+  {
+    kind: "bank",
+    ikon: "bank",
+    nama: { id: "Rekening bank", en: "Bank account" },
+    isi: {
+      id: "Mutasi rekening usaha 6 bulan",
+      en: "6 months of business account statements",
+    },
+    situs: { id: "situs bank", en: "bank site" },
+  },
+  {
+    kind: "qris",
+    ikon: "qris",
+    nama: { id: "Penjualan QRIS", en: "QRIS sales" },
+    isi: {
+      id: "Uang masuk lewat QRIS tiap hari",
+      en: "Money in through QRIS each day",
+    },
+    situs: { id: "situs merchant QRIS", en: "QRIS merchant site" },
+  },
+  {
+    kind: "ideb",
+    ikon: "dokumen",
+    nama: { id: "Riwayat pinjaman", en: "Loan history" },
+    isi: {
+      id: "Pinjaman di tempat lain dan apakah lancar",
+      en: "Loans elsewhere and whether they're paid on time",
+    },
+    situs: { id: "situs laporan kredit", en: "credit report site" },
+  },
+  {
+    kind: "payroll",
+    ikon: "orang",
+    nama: { id: "Slip gaji", en: "Pay slips" },
+    isi: {
+      id: "Kalau kamu juga menerima gaji",
+      en: "If you also earn a salary",
+    },
+    situs: { id: "situs HR", en: "HR site" },
+  },
+] as const satisfies ReadonlyArray<{
+  kind: SumberLink;
+  ikon: NamaIkon;
+  nama: Teks;
+  isi: Teks;
+  situs: Teks;
+}>;
+
+/**
+ * Step 2 with data links (design Peminjam-Hubungkan): every source the demo
+ * sites offer. Bank and QRIS are needed; the credit history is read into the
+ * score when sent with them; pay slips are extra evidence. The invoice site
+ * belongs to the invoice product and is only pointed at here.
+ */
+export function HubungkanSumber({
+  busy,
+  sites,
+  progress,
+  portal,
+  onSend,
+  onPortal,
+  onBack,
+}: {
+  busy: string | null;
+  sites: SitusSumber;
+  progress: SumberData | null;
+  /** Which sources can also be connected on a verification page. */
+  portal: Partial<Record<SumberLink, boolean>>;
+  /** Sends the filled links; `tanpaQris` scores from the bank alone. */
+  onSend: (
+    links: Partial<Record<SumberLink, string>>,
+    tanpaQris: boolean,
+  ) => void;
+  onPortal: (kind: SumberLink) => void;
+  onBack: () => void;
+}) {
+  const t = useT();
+  const [agreed, setAgreed] = useState(false);
+  const [links, setLinks] = useState<Record<SumberLink, string>>({
+    bank: "",
+    qris: "",
+    ideb: "",
+    payroll: "",
+  });
+  const [sending, setSending] = useState<SumberLink[]>([]);
+  const masuk = (kind: SumberLink) => progress?.[kind] === "received";
+  const siap = (kind: SumberLink) => tampakLink(links[kind]) && !masuk(kind);
+  const akanDikirim = SUMBER_LIMA.map((s) => s.kind).filter(siap);
+  const bankAda = masuk("bank") || siap("bank");
+  const qrisAda = masuk("qris") || siap("qris");
+  // The score needs the bank; QRIS can be skipped on purpose.
+  const bisa = agreed && busy === null && akanDikirim.length > 0;
+  const tanpaQris = bankAda && !qrisAda;
+  if (busy === "connect" && sending.length > 0) {
+    return <MembacaLink kinds={sending} />;
+  }
+  const tempel = async (kind: SumberLink) => {
+    try {
+      const isi = (await navigator.clipboard.readText()).trim();
+      setLinks((lama) => ({ ...lama, [kind]: isi }));
+    } catch {
+      document.getElementById(`tempel-${kind}`)?.focus();
+    }
+  };
+  return (
+    <Bingkai
+      judul={t("Hubungkan data usahamu", "Connect your business data")}
+      sub={t(
+        "Rekening bank dan QRIS dipakai untuk menilai. Riwayat pinjaman dan slip gaji boleh ditambah.",
+        "Your bank account and QRIS are used for the assessment. You may add your loan history and pay slips.",
+      )}
+      langkah={2}
+      aksi={
+        <>
+          {akanDikirim.length > 0 && !bankAda ? (
+            <p className="kk redup" role="status">
+              {t(
+                "Data tambahan disimpan dulu, lalu dibaca bersama rekening bank.",
+                "Extra data is kept first, then read together with your bank account.",
+              )}
+            </p>
+          ) : null}
+          <button
+            type="button"
+            className="button primary btn btn-lebar"
+            disabled={!bisa}
+            onClick={() => {
+              const kirim = Object.fromEntries(
+                akanDikirim.map((kind) => [kind, links[kind].trim()]),
+              ) as Partial<Record<SumberLink, string>>;
+              setSending(akanDikirim);
+              onSend(kirim, tanpaQris && siap("bank"));
+              setLinks({ bank: "", qris: "", ideb: "", payroll: "" });
+            }}
+          >
+            {busy === "connect"
+              ? t("Membaca data…", "Reading your data…")
+              : akanDikirim.length === 0
+                ? t("Tempel link dulu", "Paste a link first")
+                : tanpaQris && siap("bank")
+                  ? t(
+                      `Kirim ${akanDikirim.length} data, tanpa QRIS`,
+                      `Send ${akanDikirim.length}, without QRIS`,
+                    )
+                  : t(
+                      `Kirim ${akanDikirim.length} data`,
+                      `Send ${akanDikirim.length}`,
+                    )}
+          </button>
+        </>
+      }
+    >
+      <YangDibaca invoice={false} />
+      <label className="cek">
+        <input
+          type="checkbox"
+          checked={agreed}
+          onChange={(event) => setAgreed(event.target.checked)}
+        />
+        {t(
+          "Saya setuju Lokartha membaca data yang saya kirim di bawah ini, hanya untuk menilai pengajuan ini.",
+          "I agree that Lokartha may read the data I send below, only to assess this application.",
+        )}
+      </label>
+      <p className="k redup">
+        {t(
+          "Buka situsnya, masuk, salin “Link untuk dibagikan”, lalu tempel di kotaknya. Link berlaku 15 menit. Kirim beberapa sekaligus supaya dibaca bersamaan.",
+          "Open the site, sign in, copy the “Share link”, then paste it in its box. A link works for 15 minutes. Send several at once so they're read together.",
+        )}
+      </p>
+      <div className="tl">
+        {SUMBER_LIMA.map((sumber) => {
+          const kind = sumber.kind;
+          const selesai = masuk(kind);
+          const nilai = links[kind];
+          const terisi = nilai.trim() !== "";
+          const wajar = tampakLink(nilai);
+          const wajib = kind === "bank" || kind === "qris";
+          const situs = sites?.[kind];
+          const gagal = progress?.[kind] === "failed";
+          return (
+            <section
+              key={kind}
+              className={`kartu tl-kartu${selesai ? " tl-selesai" : ""}`}
+              aria-labelledby={`tl-judul-${kind}`}
+            >
+              <header className="tl-kepala">
+                <span
+                  className={selesai ? "ico r" : "ico l"}
+                  aria-hidden="true"
+                >
+                  <Ikon nama={selesai ? "centang" : sumber.ikon} />
+                </span>
+                <span className="t">
+                  <b id={`tl-judul-${kind}`}>{t(sumber.nama)}</b>
+                  <span>{t(sumber.isi)}</span>
+                </span>
+                <span
+                  className={
+                    selesai
+                      ? "chip c-r"
+                      : wajar
+                        ? "chip c-l"
+                        : wajib
+                          ? "chip c-p"
+                          : "chip"
+                  }
+                >
+                  {selesai
+                    ? t("Sudah masuk", "Received")
+                    : wajar
+                      ? t("Siap dikirim", "Ready to send")
+                      : gagal
+                        ? t("Coba lagi", "Try again")
+                        : wajib
+                          ? t("Perlu", "Needed")
+                          : t("Tambahan", "Optional")}
+                </span>
+              </header>
+              {selesai ? null : (
+                <>
+                  <ol className="tl-langkah">
+                    <li>
+                      {situs ? (
+                        <a
+                          href={situs}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          {t(
+                            `Buka ${sumber.situs.id}`,
+                            `Open the ${sumber.situs.en}`,
+                          )}
+                        </a>
+                      ) : (
+                        t("Buka situsnya", "Open the site")
+                      )}{" "}
+                      {t("dan masuk", "and sign in")}
+                    </li>
+                    <li>
+                      {t(
+                        "Salin “Link untuk dibagikan”",
+                        "Copy the “Share link”",
+                      )}
+                    </li>
+                    <li>{t("Tempel di kotak ini", "Paste it in this box")}</li>
+                  </ol>
+                  <div className="tl-isian">
+                    <input
+                      id={`tempel-${kind}`}
+                      className="inp s"
+                      type="url"
+                      inputMode="url"
+                      autoComplete="off"
+                      spellCheck={false}
+                      aria-label={t(
+                        `Link data ${sumber.nama.id.toLowerCase()}`,
+                        `${sumber.nama.en} link`,
+                      )}
+                      aria-invalid={terisi && !wajar}
+                      placeholder="https://…"
+                      value={nilai}
+                      disabled={busy !== null}
+                      onChange={(event) =>
+                        setLinks((lama) => ({
+                          ...lama,
+                          [kind]: event.target.value,
+                        }))
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="tl-aksi"
+                      disabled={busy !== null}
+                      onClick={() =>
+                        terisi
+                          ? setLinks((lama) => ({ ...lama, [kind]: "" }))
+                          : tempel(kind)
+                      }
+                    >
+                      <Ikon nama={terisi ? "tutup" : "salin"} />
+                      {terisi ? t("Hapus", "Remove") : t("Tempel", "Paste")}
+                    </button>
+                  </div>
+                  {terisi && !wajar ? (
+                    <p className="bantu tl-salah" role="alert">
+                      {t(
+                        "Ini belum terlihat seperti link. Linknya diawali https://",
+                        "That doesn't look like a link yet. Links start with https://",
+                      )}
+                    </p>
+                  ) : null}
+                  {portal[kind] ? (
+                    <button
+                      type="button"
+                      className="link k redup"
+                      disabled={busy !== null || !agreed}
+                      onClick={() => onPortal(kind)}
+                    >
+                      {t(
+                        "Atau sambungkan lewat halaman verifikasi",
+                        "Or connect on the verification page",
+                      )}
+                    </button>
+                  ) : null}
+                </>
+              )}
+            </section>
+          );
+        })}
+        <section className="kartu tl-kartu" aria-labelledby="tl-judul-faktur">
+          <header className="tl-kepala">
+            <span className="ico l" aria-hidden="true">
+              <Ikon nama="dokumen" />
+            </span>
+            <span className="t">
+              <b id="tl-judul-faktur">
+                {t("Faktur e-Faktur", "e-Faktur invoice")}
+              </b>
+              <span>
+                {t(
+                  "Dipakai untuk pinjaman Tagihan, bukan pinjaman ini",
+                  "Used for invoice financing, not this loan",
+                )}
+              </span>
+            </span>
+            <span className="chip">{t("Tagihan", "Invoices")}</span>
+          </header>
+          {sites?.invoice ? (
+            <p className="k redup">
+              <a href={sites.invoice} target="_blank" rel="noopener noreferrer">
+                {t("Lihat situs e-Faktur", "See the e-Faktur site")}
+              </a>
+              {t(
+                ". Untuk memakainya, pilih “Tagihan” saat mengajukan.",
+                ". To use it, choose “Invoices” when you apply.",
+              )}
+            </p>
+          ) : null}
+        </section>
+      </div>
+      <p className="k redup">
+        {t(
+          "Persetujuan diminta setiap kali data dibaca. Kamu bisa memutus hubungan kapan saja dari Akun.",
+          "We ask for your permission every time we read your data. You can disconnect any time in Account.",
+        )}
+      </p>
+      <button
+        type="button"
+        className="link"
+        disabled={busy !== null}
+        onClick={onBack}
+      >
+        {t("Kembali", "Back")}
+      </button>
+    </Bingkai>
+  );
+}
 
 /** Where each source proven on the portal stands. */
 export type SumberData = Record<
   "bank" | "qris" | "invoice",
   "none" | "waiting" | "received" | "failed"
->;
+> &
+  Partial<
+    Record<"payroll" | "ideb", "none" | "waiting" | "received" | "failed">
+  >;
 
 const NAMA_SUMBER = {
   bank: { id: "Rekening bank", en: "Bank account" },
@@ -975,143 +1278,6 @@ export interface DataLinks {
 const tampakLink = (nilai: string): boolean =>
   /^https:\/\/\S+$/i.test(nilai.trim());
 
-/**
- * One card per data source: three short steps (open, copy, paste) and the
- * field to paste into. Both can be filled; they are read at the same time.
- */
-function TempelLink({
-  sites,
-  progress,
-  links,
-  disabled,
-  onLink,
-}: {
-  sites: { bank: string; qris: string } | null;
-  progress: SumberData | null;
-  links: Record<"bank" | "qris", string>;
-  disabled: boolean;
-  onLink: (kind: "bank" | "qris", link: string) => void;
-}) {
-  const t = useT();
-  const tempel = async (sumber: SumberLink) => {
-    try {
-      onLink(sumber, (await navigator.clipboard.readText()).trim());
-    } catch {
-      document.getElementById(`tempel-${sumber}`)?.focus();
-    }
-  };
-  return (
-    <div className="tl">
-      <p className="k redup">
-        {t(
-          "Tempel keduanya sekaligus supaya dibaca bersamaan. Link berlaku 15 menit sejak dibuat.",
-          "Paste both so they're read together. A link works for 15 minutes after it's made.",
-        )}
-      </p>
-      {(["bank", "qris"] as const).map((sumber) => {
-        const site = sites?.[sumber];
-        const masuk = progress?.[sumber] === "received";
-        const nilai = links[sumber];
-        const terisi = nilai.trim() !== "";
-        const wajar = tampakLink(nilai);
-        return (
-          <section
-            key={sumber}
-            className={`kartu tl-kartu${masuk ? " tl-selesai" : ""}`}
-            aria-labelledby={`tl-judul-${sumber}`}
-          >
-            <header className="tl-kepala">
-              <span className={masuk ? "ico r" : "ico l"} aria-hidden="true">
-                <Ikon nama={masuk ? "centang" : sumber} />
-              </span>
-              <span className="t">
-                <b id={`tl-judul-${sumber}`}>{t(NAMA_SUMBER[sumber])}</b>
-                <span>
-                  {sumber === "bank"
-                    ? t(
-                        "Mutasi rekening usahamu",
-                        "Your business account statement",
-                      )
-                    : t("Penjualan lewat QRIS", "Sales through QRIS")}
-                </span>
-              </span>
-              <span
-                className={masuk ? "chip c-r" : wajar ? "chip c-l" : "chip"}
-              >
-                {masuk
-                  ? t("Sudah masuk", "Received")
-                  : wajar
-                    ? t("Siap dikirim", "Ready to send")
-                    : t("Belum diisi", "Not filled in yet")}
-              </span>
-            </header>
-            {masuk ? null : (
-              <>
-                <ol className="tl-langkah">
-                  <li>
-                    {site ? (
-                      <a href={site} target="_blank" rel="noopener noreferrer">
-                        {t("Buka situs", "Open the")}{" "}
-                        {sumber === "bank" ? "bank" : "QRIS"}
-                        {t("", " site")}
-                      </a>
-                    ) : (
-                      t("Buka situsnya", "Open the site")
-                    )}{" "}
-                    {t("dan masuk", "and sign in")}
-                  </li>
-                  <li>
-                    {t("Salin “Link untuk dibagikan”", "Copy the “Share link”")}
-                  </li>
-                  <li>{t("Tempel di kolom ini", "Paste it in this box")}</li>
-                </ol>
-                <div className="tl-isian">
-                  <input
-                    id={`tempel-${sumber}`}
-                    className="inp s"
-                    type="url"
-                    inputMode="url"
-                    autoComplete="off"
-                    spellCheck={false}
-                    aria-label={t(
-                      `Link data ${NAMA_SUMBER[sumber].id.toLowerCase()}`,
-                      `${NAMA_SUMBER[sumber].en} link`,
-                    )}
-                    aria-invalid={terisi && !wajar}
-                    placeholder="https://…"
-                    value={nilai}
-                    disabled={disabled}
-                    onChange={(event) => onLink(sumber, event.target.value)}
-                  />
-                  <button
-                    type="button"
-                    className="tl-aksi"
-                    disabled={disabled}
-                    onClick={() =>
-                      terisi ? onLink(sumber, "") : tempel(sumber)
-                    }
-                  >
-                    <Ikon nama={terisi ? "tutup" : "salin"} />
-                    {terisi ? t("Hapus", "Remove") : t("Tempel", "Paste")}
-                  </button>
-                </div>
-                {terisi && !wajar ? (
-                  <p className="bantu tl-salah" role="alert">
-                    {t(
-                      "Ini belum terlihat seperti link. Linknya diawali https://",
-                      "That doesn't look like a link yet. Links start with https://",
-                    )}
-                  </p>
-                ) : null}
-              </>
-            )}
-          </section>
-        );
-      })}
-    </div>
-  );
-}
-
 /** Seconds since it first showed, ticking every second. */
 function useDetik(): number {
   const [detik, setDetik] = useState(0);
@@ -1131,7 +1297,7 @@ function alurBaca(kind: SumberLink, t: Terjemah) {
   return [
     {
       dari: 0,
-      ikon: kind === "bank" ? "bank" : "qris",
+      ikon: kind === "bank" ? "bank" : kind === "qris" ? "qris" : "dokumen",
       simpul: t("Situs", "Site"),
       judul: t(
         "Link dibuka lewat sambungan terenkripsi",
@@ -1200,9 +1366,15 @@ function MembacaLink({ kinds }: { kinds: SumberLink[] }) {
   const aktif = alur.reduce((a, s, i) => (detik >= s.dari ? i : a), 0);
   const nama = kinds
     .map((sumber) =>
-      sumber === "bank" ? t("rekening", "bank statement") : "QRIS",
+      sumber === "bank"
+        ? t("rekening", "bank statement")
+        : sumber === "qris"
+          ? "QRIS"
+          : sumber === "ideb"
+            ? t("riwayat pinjaman", "loan history")
+            : t("slip gaji", "pay slips"),
     )
-    .join(t(" dan ", " and "));
+    .join(", ");
   return (
     <Bingkai
       judul={t(`Membaca data ${nama}`, `Reading your ${nama}`)}

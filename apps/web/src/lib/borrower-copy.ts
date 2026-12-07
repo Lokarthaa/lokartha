@@ -59,6 +59,8 @@ const MESSAGES: Record<string, string> = {
   WRONG_SEGMENT: "Tagihan hanya untuk pinjaman usaha kecil.",
   KYC_PROVIDER_DISABLED: "Cek identitas otomatis sedang tidak tersedia.",
   PROOF_PROVIDER_DISABLED: "Sumber data ini sedang tidak tersedia.",
+  PROOF_PORTAL_UNAVAILABLE:
+    "Halaman verifikasi sedang tidak bisa dibuka. Pakai cara tempel link di kotaknya.",
   PAYMENT_PROVIDER_DISABLED: "Cara bayar ini sedang tidak tersedia.",
   DEMO_NOT_CONFIGURED: "Data contoh sedang tidak tersedia.",
   DEMO_LOGIN_FAILED: "Data contoh sedang tidak tersedia.",
@@ -120,6 +122,8 @@ const MESSAGES_EN: Record<string, string> = {
   WRONG_SEGMENT: "Invoices are only for small business loans.",
   KYC_PROVIDER_DISABLED: "Automatic ID checks aren't available right now.",
   PROOF_PROVIDER_DISABLED: "This data source isn't available right now.",
+  PROOF_PORTAL_UNAVAILABLE:
+    "The verification page can't open right now. Paste the link in its box instead.",
   PAYMENT_PROVIDER_DISABLED: "This payment method isn't available right now.",
   DEMO_NOT_CONFIGURED: "Sample data isn't available right now.",
   DEMO_LOGIN_FAILED: "Sample data isn't available right now.",

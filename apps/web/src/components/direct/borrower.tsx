@@ -25,6 +25,7 @@ import {
   ChooseProduct,
   DefaultedCard,
   ExpiredCard,
+  HubungkanSumber,
   IdentityCard,
   InvoiceApplyForm,
   MulaiLangkah,
@@ -85,6 +86,10 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
   // Which requests the Reclaim Builder pages can prove: bank and QRIS for
   // working capital, bank and the e-Faktur invoice for an invoice.
   const [portal, setPortal] = useState({ cashflow: false, invoice: false });
+  /** Each source that can also be connected on a verification page. */
+  const [portalSumber, setPortalSumber] = useState<
+    Partial<Record<"bank" | "qris" | "payroll" | "ideb", boolean>>
+  >({});
   const [sumber, setSumber] = useState<SumberData>({
     bank: "none",
     qris: "none",
@@ -147,6 +152,12 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
         setPortal({
           cashflow: reclaim.bank && reclaim.qris,
           invoice: reclaim.bank && reclaim.invoice === true,
+        });
+        setPortalSumber({
+          bank: reclaim.bank,
+          qris: reclaim.qris,
+          payroll: reclaim.payroll,
+          ideb: reclaim.ideb,
         });
         setConnect(params.sourceSites !== null);
         setSourceSites(params.sourceSites);
@@ -436,40 +447,82 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
         const id = current.loan.id;
         const invoice = current.loan.product === "invoice";
         const lewatBuilder = invoice ? portal.invoice : portal.cashflow;
+        const bukaPortal = (kind: keyof SumberData) => {
+          // Opened on the press itself, or the browser blocks it.
+          const tab = window.open("", "_blank");
+          run("connect", async () => {
+            try {
+              const session = await call<{ requestUrl: string }>(
+                `/direct-loans/${id}/reclaim`,
+                { body: { dataConsent: true, kind } },
+              );
+              if (tab) {
+                tab.opener = null;
+                tab.location.href = session.requestUrl;
+              } else {
+                window.location.assign(session.requestUrl);
+              }
+            } catch (cause) {
+              tab?.close();
+              throw cause;
+            }
+            await loadSumber();
+          });
+        };
         screen =
           bankStep === "reading" ? (
             <ScoringCard invoice={invoice} />
+          ) : bankStep === "pick" && connect && !invoice ? (
+            <HubungkanSumber
+              busy={busy}
+              sites={sourceSites}
+              progress={sumber}
+              portal={portalSumber}
+              onPortal={bukaPortal}
+              onBack={() => setBankStep(null)}
+              onSend={(links, tanpaQris) =>
+                run("connect", async () => {
+                  const kirim = (kind: string, link: string, more = {}) =>
+                    call(`/direct-loans/${id}/source-link`, {
+                      body: { kind, link, dataConsent: true, ...more },
+                    });
+                  // Extras first, so the credit history is in the score.
+                  await Promise.all(
+                    (["ideb", "payroll"] as const)
+                      .filter((kind) => links[kind])
+                      .map((kind) => kirim(kind, links[kind] as string)),
+                  );
+                  if (links.bank && links.qris) {
+                    await call(`/direct-loans/${id}/source-link`, {
+                      body: {
+                        link: links.bank,
+                        qrisLink: links.qris,
+                        dataConsent: true,
+                      },
+                    });
+                  } else if (links.bank) {
+                    await kirim(
+                      "bank",
+                      links.bank,
+                      tanpaQris ? { withoutQris: true } : {},
+                    );
+                  } else if (links.qris) {
+                    await kirim("qris", links.qris);
+                  }
+                  // The screen moves to the offer by itself once scored.
+                  await loadSumber();
+                })
+              }
+            />
           ) : bankStep === "pick" ? (
             <BankPicker
               product={current.loan.product}
               demo={demoIncome}
-              connect={connect && !invoice && !lewatBuilder}
               progress={sumber}
               {...(lewatBuilder
                 ? {
                     portal: {
-                      onOpen: (kind: keyof SumberData) => {
-                        // Opened on the press itself, or the browser blocks it.
-                        const tab = window.open("", "_blank");
-                        run("connect", async () => {
-                          try {
-                            const session = await call<{ requestUrl: string }>(
-                              `/direct-loans/${id}/reclaim`,
-                              { body: { dataConsent: true, kind } },
-                            );
-                            if (tab) {
-                              tab.opener = null;
-                              tab.location.href = session.requestUrl;
-                            } else {
-                              window.location.assign(session.requestUrl);
-                            }
-                          } catch (cause) {
-                            tab?.close();
-                            throw cause;
-                          }
-                          await loadSumber();
-                        });
-                      },
+                      onOpen: bukaPortal,
                       onCheck: () => run("refresh", loadSumber),
                     },
                   }
@@ -483,34 +536,6 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
                     origin: window.location.origin,
                   }),
                 )
-              }
-              sites={sourceSites}
-              onConnect={(links) =>
-                run("connect", async () => {
-                  await call(`/direct-loans/${id}/source-link`, {
-                    body:
-                      links.bank && links.qris
-                        ? {
-                            link: links.bank,
-                            qrisLink: links.qris,
-                            dataConsent: true,
-                          }
-                        : links.bank
-                          ? {
-                              kind: "bank",
-                              link: links.bank,
-                              dataConsent: true,
-                              withoutQris: true,
-                            }
-                          : {
-                              kind: "qris",
-                              link: links.qris,
-                              dataConsent: true,
-                            },
-                  });
-                  // The screen moves to the offer by itself once both are in.
-                  await loadSumber();
-                })
               }
               onBack={() => setBankStep(null)}
             />
