@@ -218,7 +218,11 @@ async function takeDirectProof(
           ? { qrisProof: decryptJson(config.columnKey, kept.qris) }
           : { withoutQris: true }),
         ...(kept.invoice
-          ? { invoiceProof: decryptJson(config.columnKey, kept.invoice) }
+          ? {
+              invoiceProof: decryptJson(config.columnKey, kept.invoice),
+              // Kept only after `receive` verified the result it came in.
+              builderInvoice: reclaim,
+            }
           : {}),
       },
     );

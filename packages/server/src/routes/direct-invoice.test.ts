@@ -18,6 +18,7 @@ import {
   sample,
 } from "../test/direct";
 import { DEV_KEYS, signProof } from "../test/proofs";
+import { proofOutcome, RECLAIM_TEST } from "../test/reclaim";
 
 let t: TestApp;
 beforeAll(async () => {
@@ -261,6 +262,33 @@ describe("checking the invoice", () => {
     );
     expect(status).toBe(200);
     expect(loan).toMatchObject({ status: "rejected", rejectReason });
+  });
+
+  it("does not take a Builder-shaped invoice from a request body", async () => {
+    const made = await request();
+    const sent = await proofs(made.binding);
+    // Claims `proofValid` itself: only the Builder webhook may vouch for that.
+    const forged = proofOutcome({
+      providerId: RECLAIM_TEST.providers.invoice,
+      ...made.binding,
+      data: JSON.stringify(
+        sampleInvoice({
+          sample: "faktur_lancar",
+          sellerName: holderName(),
+          today: TODAY,
+          serial: made.binding.applicationRef,
+        }),
+      ),
+    });
+    const [status] = await send(OWNER, made.id, {
+      ...sent,
+      invoiceProof: forged,
+    });
+    expect(status).toBe(422);
+    const [, overview] = await call(OWNER, "GET", "/direct-loans");
+    expect(overview.borrowing).toEqual([
+      expect.objectContaining({ id: made.id, status: "verifying" }),
+    ]);
   });
 
   it("asks for the invoice when only the statement is sent", async () => {

@@ -179,12 +179,6 @@ export class ReclaimProofVerifier implements ProofVerifier {
   }
 }
 
-/** Whether a proof came from a Builder result (it names its provider). */
-export const isBuilderProof = (proof: unknown): boolean =>
-  !!proof &&
-  typeof proof === "object" &&
-  typeof (proof as { providerId?: unknown }).providerId === "string";
-
 /**
  * The e-Faktur invoice from a verified Builder result: the same envelope
  * checks as `ReclaimProofVerifier`, then the invoice's binding and shape.
