@@ -132,6 +132,63 @@ describe("topping up", () => {
     });
   });
 
+  it("shows a QRIS code in the app and adds the money once it is paid", async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      expect(String(url)).toBe("https://api.xendit.co/v3/payment_requests");
+      sent.push(JSON.parse(String(init?.body)));
+      return Response.json({
+        payment_request_id: "pr-qris-1",
+        status: "REQUIRES_ACTION",
+        actions: [
+          {
+            type: "PRESENT_TO_CUSTOMER",
+            descriptor: "QR_STRING",
+            value: "000201QRIS",
+          },
+        ],
+      });
+    });
+    const response = await t.call(USER, "POST", "/wallet/topups", {
+      amount: 250_000,
+      method: "qris",
+    });
+    vi.restoreAllMocks();
+    expect(response.status).toBe(201);
+    const topup = (await response.json()) as { id: string; qrString: string };
+    expect(topup).toMatchObject({
+      qrString: "000201QRIS",
+      paymentUrl: null,
+      accountNumber: null,
+    });
+    expect(sent[0]).toMatchObject({
+      channel_code: "QRIS",
+      request_amount: 250_000,
+    });
+    expect((await wallet()).transfers[0]).toMatchObject({
+      status: "pending",
+      qrString: "000201QRIS",
+    });
+    const paid = await xenditWebhook(t, {
+      event: "payment.capture",
+      data: {
+        reference_id: await reference(topup.id),
+        status: "SUCCEEDED",
+        request_amount: 250_000,
+      },
+    });
+    expect(paid.status).toBe(200);
+    expect((await wallet()).balance).toBe(250_000);
+  });
+
+  it("asks for a bank when topping up by virtual account", async () => {
+    const response = await t.call(USER, "POST", "/wallet/topups", {
+      amount: 250_000,
+      method: "va",
+    });
+    expect(response.status).toBe(400);
+  });
+
   it("never sends the payer back to someone else's site", async () => {
     const response = await t.call(USER, "POST", "/wallet/topups", {
       amount: 500_000,
