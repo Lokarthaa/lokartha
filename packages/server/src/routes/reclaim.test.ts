@@ -1,3 +1,4 @@
+import { isoDay, sampleInvoice } from "@lokartha/shared";
 import { ResultVerificationError } from "@reclaimprotocol/client";
 import { eq } from "drizzle-orm";
 import {
@@ -12,9 +13,11 @@ import {
 } from "vitest";
 import { directLoans, reclaimSessions, sourceProofs } from "../db/schema";
 import { seedKoperasi, type TestApp, testApp } from "../test/app";
+import { TEST_NOW_MS } from "../test/auth";
 import {
   DIRECT_OVERRIDES,
   demoIdentity,
+  holderName,
   sample,
   verifyIdentity,
 } from "../test/direct";
@@ -25,6 +28,7 @@ import {
   type FakeReclaim,
   fakeReclaim,
   personaOutcome,
+  proofOutcome,
   RECLAIM_TEST,
   resultDelivery,
   SESSION_ID,
@@ -650,6 +654,7 @@ describe("POST /webhooks/reclaim for a loan request", () => {
     expect(await progressOf(loan.id)).toEqual({
       bank: "received",
       qris: "none",
+      invoice: "none",
     });
     expect((await sessionRow())?.proofEnc).toEqual(expect.any(String));
 
@@ -657,6 +662,7 @@ describe("POST /webhooks/reclaim for a loan request", () => {
     expect(await progressOf(loan.id)).toEqual({
       bank: "received",
       qris: "waiting",
+      invoice: "none",
     });
     expect((await deliver(loan, "qris", QRIS_SESSION)).status).toBe(200);
     expect(await sessionRow(QRIS_SESSION)).toMatchObject({
@@ -681,6 +687,155 @@ describe("POST /webhooks/reclaim for a loan request", () => {
     const loan = await startedLoan();
     await deliver(loan, "qris", SESSION_ID);
     expect(await sessionRow()).toMatchObject({
+      status: "invalid",
+      failureReason: "UNKNOWN_PROVIDER",
+    });
+  });
+});
+
+describe("POST /webhooks/reclaim for an invoice request", () => {
+  const INVOICE_SESSION = "019e0000-0000-7000-8000-000000000003";
+
+  async function invoiceLoan() {
+    await verifyIdentity(t, WARUNG);
+    const created = await t.call(WARUNG, "POST", "/direct-loans", {
+      product: "invoice",
+      businessName: "Kafe Senja",
+      purpose: "Beli bahan baku",
+    });
+    expect(created.status).toBe(201);
+    const { id } = await json<{ id: string }>(created);
+    const [loan] = await t.db
+      .select()
+      .from(directLoans)
+      .where(eq(directLoans.id, id));
+    if (!loan) throw new Error("no loan");
+    return loan;
+  }
+  type Loan = Awaited<ReturnType<typeof invoiceLoan>>;
+
+  async function start(
+    loanId: string,
+    kind: "bank" | "invoice",
+    sessionId: string,
+  ) {
+    reclaim.start.mockResolvedValueOnce({
+      requestUrl: `https://verify.test/?sessionId=${sessionId}&api=2`,
+      sessionId,
+    });
+    const response = await t.call(
+      WARUNG,
+      "POST",
+      `/direct-loans/${loanId}/reclaim`,
+      { dataConsent: true, kind },
+    );
+    expect(response.status).toBe(201);
+  }
+
+  const invoiceData = (loan: Loan) =>
+    JSON.stringify(
+      sampleInvoice({
+        sample: "faktur_lancar",
+        sellerName: holderName(),
+        today: isoDay(TEST_NOW_MS),
+        serial: loan.applicationRef,
+      }),
+    );
+
+  const deliver = (
+    sessionId: string,
+    outcome: Parameters<typeof resultDelivery>[0][number],
+  ) => {
+    reclaim.receive.mockResolvedValue(
+      resultDelivery([outcome], "success", sessionId),
+    );
+    return callback(envelope("verification_success", sessionId));
+  };
+  const bankOf = (loan: Loan) =>
+    personaOutcome(
+      sample(),
+      "bank",
+      { applicationRef: loan.applicationRef, applicantRef: loan.applicantRef },
+      { providerId: RECLAIM_TEST.providers.bank },
+    );
+  const invoiceOf = (loan: Loan, applicantRef = loan.applicantRef) =>
+    proofOutcome({
+      providerId: RECLAIM_TEST.providers.invoice,
+      applicationRef: loan.applicationRef,
+      applicantRef,
+      data: invoiceData(loan),
+    });
+
+  const statusOf = async (id: string) =>
+    (
+      await json<{ borrowing: Array<{ id: string; status: string }> }>(
+        await t.call(WARUNG, "GET", "/direct-loans"),
+      )
+    ).borrowing.find((row) => row.id === id)?.status;
+
+  it("scores the request from the bank and the e-Faktur invoice", async () => {
+    const loan = await invoiceLoan();
+    await start(loan.id, "bank", SESSION_ID);
+    await start(loan.id, "invoice", INVOICE_SESSION);
+    expect((await deliver(SESSION_ID, bankOf(loan))).status).toBe(200);
+    expect(await statusOf(loan.id)).toBe("verifying");
+    expect((await deliver(INVOICE_SESSION, invoiceOf(loan))).status).toBe(200);
+    expect(await sessionRow(INVOICE_SESSION)).toMatchObject({
+      status: "success",
+      failureReason: null,
+    });
+    expect(await statusOf(loan.id)).toBe("offered");
+    const rows = await t.db.select().from(reclaimSessions);
+    expect(rows.map((row) => row.proofEnc)).toEqual([null, null]);
+  });
+
+  it("takes the invoice first, then the bank", async () => {
+    const loan = await invoiceLoan();
+    await start(loan.id, "invoice", INVOICE_SESSION);
+    await start(loan.id, "bank", SESSION_ID);
+    await deliver(INVOICE_SESSION, invoiceOf(loan));
+    expect(await statusOf(loan.id)).toBe("verifying");
+    await deliver(SESSION_ID, bankOf(loan));
+    expect(await statusOf(loan.id)).toBe("offered");
+  });
+
+  it("refuses an invoice bound to another applicant", async () => {
+    const loan = await invoiceLoan();
+    await start(loan.id, "invoice", INVOICE_SESSION);
+    await deliver(INVOICE_SESSION, invoiceOf(loan, "someone-else"));
+    expect(await sessionRow(INVOICE_SESSION)).toMatchObject({
+      status: "invalid",
+      failureReason: "WRONG_APPLICANT",
+    });
+  });
+
+  it("refuses an invoice session that answers with a bank proof", async () => {
+    const loan = await invoiceLoan();
+    await start(loan.id, "invoice", INVOICE_SESSION);
+    await deliver(INVOICE_SESSION, bankOf(loan));
+    expect(await sessionRow(INVOICE_SESSION)).toMatchObject({
+      status: "invalid",
+      failureReason: "UNKNOWN_PROVIDER",
+    });
+  });
+
+  it("refuses an invoice for a cash-flow request", async () => {
+    await verifyIdentity(t, WARUNG);
+    const created = await t.call(WARUNG, "POST", "/direct-loans", {
+      businessName: "Warung Bu Sari",
+      purpose: "Tambah stok dagangan",
+      amount: 5_000_000,
+      tenorDays: 28,
+    });
+    const { id } = await json<{ id: string }>(created);
+    const [loan] = await t.db
+      .select()
+      .from(directLoans)
+      .where(eq(directLoans.id, id));
+    if (!loan) throw new Error("no loan");
+    await start(loan.id, "invoice", INVOICE_SESSION);
+    await deliver(INVOICE_SESSION, invoiceOf(loan));
+    expect(await sessionRow(INVOICE_SESSION)).toMatchObject({
       status: "invalid",
       failureReason: "UNKNOWN_PROVIDER",
     });

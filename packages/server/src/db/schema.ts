@@ -100,6 +100,8 @@ export const COMMITMENT_KINDS = [
 /** The evidence kinds put on chain; iDeb never is. */
 export const ATTESTED_KINDS = ["bank", "qris", "payroll"] as const;
 export const PROOF_KINDS = ["bank", "qris", "payroll", "ideb"] as const;
+/** What a Reclaim session can prove: the proof kinds plus the e-Faktur invoice. */
+export const RECLAIM_SESSION_KINDS = [...PROOF_KINDS, "invoice"] as const;
 /** Which verifier accepted a proof: the registry's `verifierKind` 0 (dev witness) or 1 (Reclaim). */
 export const VERIFIER_KIND_DEV = 0;
 export const VERIFIER_KIND_RECLAIM = 1;
@@ -1370,7 +1372,7 @@ export const reclaimSessions = pgTable(
       "reclaim_sessions_purpose_check",
       inList("purpose", RECLAIM_PURPOSES),
     ),
-    check("reclaim_sessions_kind_check", inList("kind", PROOF_KINDS)),
+    check("reclaim_sessions_kind_check", inList("kind", RECLAIM_SESSION_KINDS)),
     check(
       "reclaim_sessions_status_check",
       inList("status", RECLAIM_SESSION_STATUSES),

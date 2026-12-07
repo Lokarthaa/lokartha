@@ -7,6 +7,7 @@ export {
   sampleInvoice,
 } from "./samples";
 export {
+  checkBuilderInvoice,
   INVOICE_PROVIDER,
   type InvoiceVerifyResult,
   signInvoiceProof,

@@ -50,6 +50,7 @@ import {
   walletEntries,
 } from "../db/schema";
 import { ApiError, InvalidRequest, NotFound } from "../errors";
+import { isBuilderProof, verifyBuilderInvoice } from "../integrations/reclaim";
 import { audit } from "./audit";
 import {
   type BookEvent,
@@ -1823,13 +1824,19 @@ async function provenInvoice(
     /** ASSUMPTION (demo): the bank source's key signs the sample e-Faktur. */
     witness: Address | undefined;
     key: Uint8Array;
+    /** Builder, when an e-Faktur provider is set up. */
+    reclaim?: NonNullable<ApiConfig["integrations"]["reclaim"]> | null;
   },
 ) {
   if (input.proof === undefined) throw new ApiError(422, "INVOICE_REQUIRED");
-  const result = await verifyInvoiceProof(input.proof, {
-    ...input.expected,
-    trustedWitnesses: input.witness ? [input.witness] : [],
-  });
+  // From a Builder session (e-Faktur provider), or a demo source's dev proof.
+  const result =
+    isBuilderProof(input.proof) && input.reclaim
+      ? verifyBuilderInvoice(input.reclaim, input.proof, input.expected)
+      : await verifyInvoiceProof(input.proof, {
+          ...input.expected,
+          trustedWitnesses: input.witness ? [input.witness] : [],
+        });
   if (!result.ok) throw new ApiError(422, result.reason);
   const { invoice } = result;
   const hmac = hmacHex(
@@ -1920,7 +1927,8 @@ export async function proveDirectIncome(
     config: Pick<
       ApiConfig,
       "devWitnesses" | "fingerprintKey" | "columnKey" | "jev"
-    >;
+    > &
+      Partial<Pick<ApiConfig, "integrations">>;
     nowMs: number;
     verifier: ProofVerifier;
     /** Witnesses to trust per source instead of the dev witnesses (real attestors). */
@@ -1992,6 +2000,7 @@ export async function proveDirectIncome(
               expected,
               witness: config.devWitnesses.bank,
               key: config.fingerprintKey,
+              reclaim: config.integrations?.reclaim ?? null,
             })
           : null;
       /** Settlement days from the QRIS proof, when one came. */

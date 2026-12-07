@@ -88,8 +88,8 @@ const Proof = z.strictObject({
 });
 const ReclaimStart = z.strictObject({
   dataConsent: z.boolean().optional(),
-  /** Which source to prove; a request needs both. */
-  kind: z.enum(["bank", "qris"]).default("bank"),
+  /** Which source to prove: bank and QRIS, or bank and the invoice. */
+  kind: z.enum(["bank", "qris", "invoice"]).default("bank"),
 });
 const SourceLink = z.strictObject({
   /** Which source the one link is for; without it `link` is the bank and `qrisLink` the QRIS. */
@@ -259,8 +259,17 @@ export const directLoanRoutes = ({
           role: "borrower",
           nowMs: clock.nowMs(),
         });
-        // Only the sample sources can check an invoice so far.
-        if (body.product === "invoice" && !config.demoIncome) {
+        // An invoice is checked by the sample sources, or by Builder once
+        // its bank and e-Faktur providers are set up.
+        const builderInvoice = Boolean(
+          config.integrations.reclaim?.providers.bank &&
+            config.integrations.reclaim.providers.invoice,
+        );
+        if (
+          body.product === "invoice" &&
+          !config.demoIncome &&
+          !builderInvoice
+        ) {
           throw new ApiError(409, "PROOF_PROVIDER_DISABLED");
         }
         const loan = await requestDirectLoan(c.var.db, {
@@ -360,8 +369,13 @@ export const directLoanRoutes = ({
         });
         const { reclaim } = config.integrations;
         const { dataConsent, kind } = await parseBody(c, ReclaimStart);
-        // Both providers, or the request could never be scored.
-        if (!reclaim?.providers.bank || !reclaim.providers.qris) {
+        // Every provider the request needs, or it could never be scored:
+        // bank and QRIS, or bank and the invoice.
+        const needed =
+          kind === "invoice"
+            ? [reclaim?.providers.bank, reclaim?.providers.invoice]
+            : [reclaim?.providers.bank, reclaim?.providers.qris];
+        if (!reclaim || needed.some((id) => !id)) {
           throw new ApiError(409, "PROOF_PROVIDER_DISABLED");
         }
         if (!dataConsent) throw new ApiError(409, "CONSENT_REQUIRED");

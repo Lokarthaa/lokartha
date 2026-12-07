@@ -167,10 +167,18 @@ describe("asking to finance an invoice", () => {
   });
 
   it("is closed while there is no way to check an invoice for real", async () => {
+    // No sample sources, and Builder has no e-Faktur provider.
     const own = await testApp({
       ...DIRECT_OVERRIDES,
       demoTools: false,
       demoIncome: false,
+      integrations: {
+        ...DIRECT_OVERRIDES.integrations,
+        reclaim: {
+          ...DIRECT_OVERRIDES.integrations.reclaim,
+          providers: { bank: "prov-bank", qris: "prov-qris" },
+        },
+      },
     });
     const response = await own.call(OWNER, "POST", "/direct-loans", {
       product: "invoice",
@@ -181,6 +189,23 @@ describe("asking to finance an invoice", () => {
       409,
       { error: "PROOF_PROVIDER_DISABLED" },
     ]);
+    await own.close();
+  });
+
+  it("opens once Builder can check the bank and the e-Faktur invoice", async () => {
+    const own = await testApp({
+      ...DIRECT_OVERRIDES,
+      demoTools: false,
+      demoIncome: false,
+    });
+    const response = await own.call(OWNER, "POST", "/direct-loans", {
+      product: "invoice",
+      businessName: "Kafe",
+      purpose: "Stok",
+    });
+    expect(await response.json()).not.toEqual({
+      error: "PROOF_PROVIDER_DISABLED",
+    });
     await own.close();
   });
 });

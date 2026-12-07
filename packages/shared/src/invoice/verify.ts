@@ -63,3 +63,51 @@ export async function verifyInvoiceProof(
       }
     : { ok: false, reason: "MALFORMED_DATA" };
 }
+
+/**
+ * The invoice inside a Reclaim Builder result, once the result itself was
+ * verified (attestor signatures, provider, session) by the Builder client:
+ * the same binding, freshness and shape checks as the dev proof above.
+ */
+export function checkBuilderInvoice(
+  claim: {
+    applicationRef: string;
+    applicantRef: string;
+    /** The provider's extracted `data` parameter: the invoice as JSON. */
+    data: string;
+    timestampS: number;
+    claimIdentifier: Hex;
+  },
+  expect: {
+    applicationRef: string;
+    applicantRef: string;
+    nowS: number;
+    maxAgeS?: number;
+  },
+): InvoiceVerifyResult {
+  const unbound = checkBinding(
+    {
+      applicationRef: claim.applicationRef,
+      applicantRef: claim.applicantRef,
+      data: claim.data,
+      month: null,
+    },
+    claim.timestampS,
+    expect,
+  );
+  if (unbound) return { ok: false, reason: unbound };
+  let data: unknown;
+  try {
+    data = JSON.parse(claim.data);
+  } catch {
+    return { ok: false, reason: "MALFORMED_DATA" };
+  }
+  const invoice = InvoiceEvidence.safeParse(data);
+  return invoice.success
+    ? {
+        ok: true,
+        invoice: invoice.data,
+        claimIdentifier: claim.claimIdentifier,
+      }
+    : { ok: false, reason: "MALFORMED_DATA" };
+}

@@ -18,8 +18,11 @@ import {
   reclaimSessions,
 } from "../db/schema";
 import { ApiError } from "../errors";
-import type { IntegrationsConfig } from "../integrations/config";
-import { ReclaimProofVerifier } from "../integrations/reclaim";
+import type { IntegrationsConfig, ReclaimKind } from "../integrations/config";
+import {
+  ReclaimProofVerifier,
+  verifyBuilderInvoice,
+} from "../integrations/reclaim";
 import { directExpectation, proveDirectIncome } from "./direct-loans";
 import { intakeProof, reclaimVerifier } from "./proof-intake";
 
@@ -34,7 +37,7 @@ export async function recordReclaimSession(
     id: string;
     purpose: "application" | "direct";
     targetId: string;
-    kind: SourceKind;
+    kind: ReclaimKind;
   },
 ): Promise<void> {
   await db.insert(reclaimSessions).values({ ...input, status: "pending" });
@@ -87,8 +90,11 @@ export interface ReclaimIntakeDeps {
   reclaim: ReclaimConfig;
 }
 
-/** The two sources a direct request is scored from. */
-const DIRECT_KINDS = ["bank", "qris"] as const;
+/**
+ * The sources a direct request is scored from: bank and QRIS for a cash-flow
+ * loan; bank and the e-Faktur invoice (QRIS when it comes) for an invoice.
+ */
+const DIRECT_KINDS = ["bank", "qris", "invoice"] as const;
 type DirectKind = (typeof DIRECT_KINDS)[number];
 
 const isDirectKind = (kind: string): kind is DirectKind =>
@@ -173,11 +179,20 @@ async function takeDirectProof(
   if (loan.status !== "verifying" || loan.incomeClaimId !== null) {
     return { status: "invalid", reason: "LOAN_NOT_OPEN" };
   }
-  const checked = await new ReclaimProofVerifier(reclaim, kind).verify(
-    proof,
-    directExpectation(loan, config, clock.nowMs()),
-  );
-  if (!checked.ok) return { status: "invalid", reason: checked.reason };
+  const expected = directExpectation(loan, config, clock.nowMs());
+  if (kind === "invoice") {
+    if (loan.product !== "invoice") {
+      return { status: "invalid", reason: "UNKNOWN_PROVIDER" };
+    }
+    const checked = verifyBuilderInvoice(reclaim, proof, expected);
+    if (!checked.ok) return { status: "invalid", reason: checked.reason };
+  } else {
+    const checked = await new ReclaimProofVerifier(reclaim, kind).verify(
+      proof,
+      expected,
+    );
+    if (!checked.ok) return { status: "invalid", reason: checked.reason };
+  }
   // Kept before looking for the other one, so of two deliveries at once at least one sees both.
   await db
     .update(reclaimSessions)
@@ -186,15 +201,25 @@ async function takeDirectProof(
   const kept = {
     bank: await keptProof(db, loanId, "bank"),
     qris: await keptProof(db, loanId, "qris"),
+    invoice: await keptProof(db, loanId, "invoice"),
   };
-  if (!kept.bank || !kept.qris) return { status: "success", reason: null };
+  const invoiceLoan = loan.product === "invoice";
+  const ready = invoiceLoan
+    ? kept.bank && kept.invoice
+    : kept.bank && kept.qris;
+  if (!ready || !kept.bank) return { status: "success", reason: null };
   try {
     await proveDirectIncome(
       { db, config, nowMs: clock.nowMs(), verifier: directVerifier(reclaim) },
       {
         loanId,
         proof: decryptJson(config.columnKey, kept.bank),
-        qrisProof: decryptJson(config.columnKey, kept.qris),
+        ...(kept.qris
+          ? { qrisProof: decryptJson(config.columnKey, kept.qris) }
+          : { withoutQris: true }),
+        ...(kept.invoice
+          ? { invoiceProof: decryptJson(config.columnKey, kept.invoice) }
+          : {}),
       },
     );
   } catch (error) {
@@ -341,7 +366,11 @@ export async function directSourceProgress(
     if (row.id.startsWith("link-") && !row.kept && !scored) return "none";
     return "received";
   };
-  return { bank: progress("bank"), qris: progress("qris") };
+  return {
+    bank: progress("bank"),
+    qris: progress("qris"),
+    invoice: progress("invoice"),
+  };
 }
 
 /**

@@ -96,7 +96,11 @@ describe("POST /direct-loans/:id/source-link", () => {
     expect(first.status).toBe(200);
     expect(await first.json()).toEqual({ status: "waiting", missing: "qris" });
     const mid = await t.call(WARUNG, "GET", `/direct-loans/${id}/reclaim`);
-    expect(await mid.json()).toEqual({ bank: "received", qris: "none" });
+    expect(await mid.json()).toEqual({
+      bank: "received",
+      qris: "none",
+      invoice: "none",
+    });
 
     const second = await post(id, {
       kind: "qris",
@@ -183,7 +187,11 @@ describe("POST /direct-loans/:id/source-link", () => {
     );
     // Nothing is kept, so neither source may show as "in".
     const after = await t.call(WARUNG, "GET", `/direct-loans/${id}/reclaim`);
-    expect(await after.json()).toEqual({ bank: "none", qris: "none" });
+    expect(await after.json()).toEqual({
+      bank: "none",
+      qris: "none",
+      invoice: "none",
+    });
   });
 
   it("refuses a bank link sent as the QRIS one", async () => {
