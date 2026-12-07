@@ -141,6 +141,8 @@ const MotionLink = motion.create(Link);
 const aktif = (pathname: string | null, href: string): boolean =>
   !!pathname &&
   (pathname === href ||
+    // A request under way belongs to the Ajukan tab.
+    (href === "/ajukan" && pathname === "/pengajuan") ||
     // "/lend" is not active on "/lend/jelajah", which has its own tab.
     (href !== "/lend" && href !== "/" && pathname.startsWith(`${href}/`)));
 
