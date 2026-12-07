@@ -1,16 +1,11 @@
 "use client";
 
 import { usePrivy } from "@privy-io/react-auth";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { ApiError, api } from "./api";
+import { bacaPeran, KUKI_PERAN, type PeranAkun, RUMAH } from "./peran-rumah";
 
-/** The one side an account uses. Chosen before signing in, kept by the server for good. */
-export type PeranAkun = "borrower" | "lender";
-
-export const RUMAH: Record<PeranAkun, string> = {
-  borrower: "/beranda",
-  lender: "/lend",
-};
+export { type PeranAkun, RUMAH };
 
 export const NAMA_PERAN: Record<PeranAkun, string> = {
   borrower: "Peminjam",
@@ -50,13 +45,13 @@ function hapusPeranTunda(): void {
   }
 }
 
-/** The side last seen in this tab, so the next page opens without waiting for /me. */
+/** The side last seen on this browser, so pages open without waiting for /me. */
 const KUNCI_PERAN = "lokartha.peran";
+const SEBULAN = 30 * 86_400;
 
 function peranTersimpan(): PeranAkun | null {
   try {
-    const nilai = sessionStorage.getItem(KUNCI_PERAN);
-    return nilai === "borrower" || nilai === "lender" ? nilai : null;
+    return bacaPeran(localStorage.getItem(KUNCI_PERAN));
   } catch {
     return null;
   }
@@ -64,12 +59,38 @@ function peranTersimpan(): PeranAkun | null {
 
 function simpanPeran(peran: PeranAkun | null): void {
   try {
-    if (peran) sessionStorage.setItem(KUNCI_PERAN, peran);
-    else sessionStorage.removeItem(KUNCI_PERAN);
+    if (peran) localStorage.setItem(KUNCI_PERAN, peran);
+    else localStorage.removeItem(KUNCI_PERAN);
   } catch {
     // Without storage every page asks the server, as before.
   }
+  // biome-ignore lint/suspicious/noDocumentCookie: a plain hint cookie, read by the landing page
+  document.cookie = peran
+    ? `${KUKI_PERAN}=${peran}; path=/; max-age=${SEBULAN}; samesite=lax`
+    : `${KUKI_PERAN}=; path=/; max-age=0; samesite=lax`;
 }
+
+/** Forgets the side on this browser; call it when signing out. */
+export function lupakanPeran(): void {
+  simpanPeran(null);
+}
+
+/**
+ * Whether Privy keeps a session on this browser. Without one nobody is signed
+ * in, so a page can say so at once instead of waiting for Privy to load.
+ */
+function adaSesi(): boolean {
+  try {
+    return (
+      localStorage.getItem("privy:refresh_token") !== null ||
+      localStorage.getItem("privy:token") !== null
+    );
+  } catch {
+    return true;
+  }
+}
+
+const useAwal = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 export type StatusPeran =
   | { status: "memuat" }
@@ -119,6 +140,17 @@ export function usePeranAkun(): StatusPeran & {
     },
     [getAccessToken],
   );
+
+  // Before Privy has loaded: no session means signed out, and a side seen
+  // before opens the page at once. Privy's answer below has the last word.
+  useAwal(() => {
+    if (!adaSesi()) {
+      setKeadaanMentah({ status: "keluar" });
+      return;
+    }
+    const tadi = peranTersimpan();
+    if (tadi) setKeadaanMentah({ status: "siap", peran: tadi });
+  }, []);
 
   useEffect(() => {
     if (!ready) return;

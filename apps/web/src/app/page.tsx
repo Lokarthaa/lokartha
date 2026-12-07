@@ -1,4 +1,6 @@
+import { cookies } from "next/headers";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { Ikon } from "@/components/d/ikon";
 import { LogoTanda } from "@/components/d/logo";
 import { Amplop } from "@/components/home/amplop";
@@ -22,6 +24,7 @@ import {
   WEEKS,
 } from "@/lib/landing";
 import { formatBps, formatHari, formatRupiah } from "@/lib/loan";
+import { bacaPeran, KUKI_PERAN, RUMAH } from "@/lib/peran-rumah";
 import { persen } from "@/lib/tanya";
 
 export async function generateMetadata() {
@@ -171,6 +174,9 @@ const logo = (
 );
 
 export default async function Home() {
+  // Signed in on this browser before: straight to their own home.
+  const peran = bacaPeran((await cookies()).get(KUKI_PERAN)?.value);
+  if (peran) redirect(RUMAH[peran]);
   const bahasa = await bahasaServer();
   const t = penerjemah(bahasa);
   const berikut = CONTOH?.rows[3] ?? CONTOH?.rows[0];

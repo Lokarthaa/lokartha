@@ -7,11 +7,21 @@ import type { Bahasa } from "../lib/bahasa";
 import { JARGON, visibleText } from "../test/plain-words";
 
 let bahasa = "id";
+let peran: string | undefined;
 vi.mock("next/headers", () => ({
   cookies: async () => ({
     get: (name: string) =>
-      name === "lk-bahasa" ? { name, value: bahasa } : undefined,
+      name === "lk-bahasa"
+        ? { name, value: bahasa }
+        : name === "lokartha-peran" && peran
+          ? { name, value: peran }
+          : undefined,
   }),
+}));
+vi.mock("next/navigation", () => ({
+  redirect: (to: string) => {
+    throw new Error(`redirect:${to}`);
+  },
 }));
 
 const { default: Home } = await import("./page");
@@ -46,5 +56,22 @@ describe("landing page", async () => {
   it("reads in English when English is chosen", () => {
     expect(english).toMatch(/Working capital, paid back weekly\./);
     expect(english).not.toMatch(/\b(dicicil|pinjaman|cicilan|pendana)\b/i);
+  });
+});
+
+describe("someone signed in on this browser", () => {
+  it.each([
+    ["borrower", "/beranda"],
+    ["lender", "/lend"],
+  ])("a %s goes straight home", async (side, home) => {
+    peran = side;
+    await expect(Home()).rejects.toThrow(`redirect:${home}`);
+    peran = undefined;
+  });
+
+  it("ignores a cookie that names no side", async () => {
+    peran = "admin";
+    await expect(Home()).resolves.toBeTruthy();
+    peran = undefined;
   });
 });

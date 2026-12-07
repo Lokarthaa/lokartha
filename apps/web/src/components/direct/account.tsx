@@ -8,6 +8,7 @@ import { Ikon } from "@/components/d/ikon";
 import { Layar } from "@/components/d/layar";
 import { Sakelar, useGerakKurang, useTema } from "@/components/d/tema";
 import type { PayoutAccountView } from "@/lib/api";
+import { lupakanPeran } from "@/lib/peran-akun";
 import { useApi } from "@/lib/use-api";
 import { Loading } from "../loading";
 import { Gerbang } from "./pilih-peran";
@@ -353,7 +354,14 @@ function Isi({ pendana }: { pendana: boolean }) {
           </span>
           <Ikon nama="lanjut" />
         </Link>
-        <button type="button" className="li" onClick={() => logout()}>
+        <button
+          type="button"
+          className="li"
+          onClick={() => {
+            lupakanPeran();
+            void logout();
+          }}
+        >
           <span className="ico" aria-hidden="true">
             <Ikon nama="keluar" />
           </span>
