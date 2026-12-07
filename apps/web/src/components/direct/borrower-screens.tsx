@@ -711,20 +711,28 @@ export function BankPicker({
   const t = useT();
   const [agreed, setAgreed] = useState(false);
   const [links, setLinks] = useState({ bank: "", qris: "" });
-  const [sending, setSending] = useState<(keyof SumberData)[]>(["bank"]);
+  const [sending, setSending] = useState<SumberLink[]>(["bank"]);
   const locked = busy !== null || !agreed;
-  const ready = (sumber: keyof SumberData) =>
+  const ready = (sumber: "bank" | "qris") =>
     links[sumber].trim() !== "" && progress?.[sumber] !== "received";
-  const next: keyof SumberData =
-    progress?.bank === "received" ? "qris" : "bank";
+  // The second source: QRIS sales, or the invoice for an invoice request.
+  const kedua: "qris" | "invoice" = product === "invoice" ? "invoice" : "qris";
+  const next: keyof SumberData = progress?.bank === "received" ? kedua : "bank";
   if (connect && busy === "connect") return <MembacaLink kinds={sending} />;
   return (
     <Bingkai
       judul={t("Hubungkan data usahamu", "Connect your business data")}
-      sub={t(
-        "Rekening bank dan penjualan QRIS, satu per satu.",
-        "Your bank account and QRIS sales, one at a time.",
-      )}
+      sub={
+        product === "invoice"
+          ? t(
+              "Rekening bank dan faktur dari e-Faktur, satu per satu.",
+              "Your bank account and your e-Faktur invoice, one at a time.",
+            )
+          : t(
+              "Rekening bank dan penjualan QRIS, satu per satu.",
+              "Your bank account and QRIS sales, one at a time.",
+            )
+      }
       langkah={2}
       {...(connect
         ? {
@@ -821,7 +829,7 @@ export function BankPicker({
         <div className="kartu p">
           <h2>{t("Dua data yang dibaca", "The two things we read")}</h2>
           <ul>
-            {(["bank", "qris"] as const).map((sumber) => (
+            {(["bank", kedua] as const).map((sumber) => (
               <li key={sumber}>
                 <b>{t(NAMA_SUMBER[sumber])}</b>:{" "}
                 {t(STATUS_SUMBER[progress?.[sumber] ?? "none"])}
@@ -829,10 +837,15 @@ export function BankPicker({
             ))}
           </ul>
           <p className="k redup">
-            {t(
-              "Halaman bank terbuka di tab baru. Kata sandimu tidak pernah sampai ke kami. Setelah selesai, kembali ke sini.",
-              "Your bank's page opens in a new tab. Your password never reaches us. When you're done, come back here.",
-            )}
+            {product === "invoice"
+              ? t(
+                  "Halaman bank atau e-Faktur terbuka di tab baru. Kata sandimu tidak pernah sampai ke kami. Setelah selesai, kembali ke sini.",
+                  "Your bank's or e-Faktur's page opens in a new tab. Your password never reaches us. When you're done, come back here.",
+                )
+              : t(
+                  "Halaman bank terbuka di tab baru. Kata sandimu tidak pernah sampai ke kami. Setelah selesai, kembali ke sini.",
+                  "Your bank's page opens in a new tab. Your password never reaches us. When you're done, come back here.",
+                )}
           </p>
           <button
             type="button"
@@ -914,19 +927,27 @@ export function BankPicker({
   );
 }
 
+/** The two sources a borrower can paste a link for. */
+type SumberLink = "bank" | "qris";
+
 /** Where each source proven on the portal stands. */
 export type SumberData = Record<
-  "bank" | "qris",
+  "bank" | "qris" | "invoice",
   "none" | "waiting" | "received" | "failed"
 >;
 
 const NAMA_SUMBER = {
   bank: { id: "Rekening bank", en: "Bank account" },
   qris: { id: "Penjualan QRIS", en: "QRIS sales" },
+  invoice: { id: "Faktur e-Faktur", en: "e-Faktur invoice" },
 } as const;
 const TOMBOL_SUMBER = {
   bank: { id: "Hubungkan rekening bank", en: "Connect your bank account" },
   qris: { id: "Hubungkan data QRIS", en: "Connect your QRIS sales" },
+  invoice: {
+    id: "Hubungkan faktur dari e-Faktur",
+    en: "Connect your invoice from e-Faktur",
+  },
 } as const;
 const STATUS_SUMBER = {
   none: { id: "belum dihubungkan", en: "not connected yet" },
@@ -961,12 +982,12 @@ function TempelLink({
 }: {
   sites: { bank: string; qris: string } | null;
   progress: SumberData | null;
-  links: Record<keyof SumberData, string>;
+  links: Record<"bank" | "qris", string>;
   disabled: boolean;
-  onLink: (kind: keyof SumberData, link: string) => void;
+  onLink: (kind: "bank" | "qris", link: string) => void;
 }) {
   const t = useT();
-  const tempel = async (sumber: keyof SumberData) => {
+  const tempel = async (sumber: SumberLink) => {
     try {
       onLink(sumber, (await navigator.clipboard.readText()).trim());
     } catch {
@@ -1100,7 +1121,7 @@ function useDetik(): number {
 }
 
 /** The stops a pasted link goes through, with when each starts (seconds). */
-function alurBaca(kind: keyof SumberData, t: Terjemah) {
+function alurBaca(kind: SumberLink, t: Terjemah) {
   return [
     {
       dari: 0,
@@ -1166,7 +1187,7 @@ function alurBaca(kind: keyof SumberData, t: Terjemah) {
  * server answers once, at the end, so the stops follow the clock; the
  * seconds are real. Several sources are read at the same time.
  */
-function MembacaLink({ kinds }: { kinds: (keyof SumberData)[] }) {
+function MembacaLink({ kinds }: { kinds: SumberLink[] }) {
   const t = useT();
   const detik = useDetik();
   const alur = alurBaca(kinds[0] ?? "bank", t);

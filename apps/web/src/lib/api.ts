@@ -536,7 +536,14 @@ export interface LendingParams {
   integrations: {
     didit: boolean;
     xendit: boolean;
-    reclaim: { bank: boolean; qris: boolean; payroll: boolean; ideb: boolean };
+    reclaim: {
+      bank: boolean;
+      qris: boolean;
+      payroll: boolean;
+      ideb: boolean;
+      /** The e-Faktur invoice, for an invoice request. */
+      invoice?: boolean;
+    };
   };
   /** The bank and QRIS sites a borrower copies data links from; null when links are off. */
   sourceSites: { bank: string; qris: string } | null;

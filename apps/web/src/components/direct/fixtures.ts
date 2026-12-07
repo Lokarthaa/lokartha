@@ -357,6 +357,22 @@ export const borrowerFixtures: Fixture[] = [
     primary: 0,
   },
   {
+    // Builder pages: the bank is in, the invoice comes from e-Faktur next.
+    name: "bank-picker-invoice-builder",
+    element: createElement(BankPicker, {
+      product: "invoice",
+      demo: false,
+      connect: false,
+      busy: null,
+      onSimulate: noop,
+      onConnect: noop,
+      onBack: noop,
+      progress: { bank: "received", qris: "none", invoice: "none" },
+      portal: { onOpen: noop, onCheck: noop },
+    }),
+    primary: 1,
+  },
+  {
     name: "offer",
     element: createElement(OfferCard, {
       loan: loan({ status: "offered" }),

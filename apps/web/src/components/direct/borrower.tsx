@@ -82,9 +82,13 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
   const { overview, wallet, error, busy, run, call } = useOverview();
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [connect, setConnect] = useState(false);
+  // Which requests the Reclaim Builder pages can prove: bank and QRIS for
+  // working capital, bank and the e-Faktur invoice for an invoice.
+  const [portal, setPortal] = useState({ cashflow: false, invoice: false });
   const [sumber, setSumber] = useState<SumberData>({
     bank: "none",
     qris: "none",
+    invoice: "none",
   });
   const [sourceSites, setSourceSites] =
     useState<LendingParams["sourceSites"]>(null);
@@ -137,8 +141,13 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
       .catch(() => setTelegram(null));
     call<LendingParams>("/lending/params")
       .then((params) => {
-        // Data comes in only as pasted links (zkFetch). The Reclaim portal
-        // route stays on the server but is not offered here.
+        // Builder pages are the way in; pasted links (zkFetch) stand in only
+        // where no Builder provider is set up.
+        const { reclaim } = params.integrations;
+        setPortal({
+          cashflow: reclaim.bank && reclaim.qris,
+          invoice: reclaim.bank && reclaim.invoice === true,
+        });
         setConnect(params.sourceSites !== null);
         setSourceSites(params.sourceSites);
         setDemoTools(params.demoTools);
@@ -152,9 +161,9 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
   )?.id;
 
   const loadSumber = useCallback(async () => {
-    if (!connect || !verifyingId) return;
+    if (!(connect || portal.cashflow || portal.invoice) || !verifyingId) return;
     setSumber(await call<SumberData>(`/direct-loans/${verifyingId}/reclaim`));
-  }, [call, connect, verifyingId]);
+  }, [call, connect, portal, verifyingId]);
   useEffect(() => {
     if (bankStep === "pick") loadSumber().catch(() => {});
   }, [bankStep, loadSumber]);
@@ -426,6 +435,7 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
       case "verify": {
         const id = current.loan.id;
         const invoice = current.loan.product === "invoice";
+        const lewatBuilder = invoice ? portal.invoice : portal.cashflow;
         screen =
           bankStep === "reading" ? (
             <ScoringCard invoice={invoice} />
@@ -433,8 +443,37 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
             <BankPicker
               product={current.loan.product}
               demo={demoIncome}
-              connect={connect && !invoice}
+              connect={connect && !invoice && !lewatBuilder}
               progress={sumber}
+              {...(lewatBuilder
+                ? {
+                    portal: {
+                      onOpen: (kind: keyof SumberData) => {
+                        // Opened on the press itself, or the browser blocks it.
+                        const tab = window.open("", "_blank");
+                        run("connect", async () => {
+                          try {
+                            const session = await call<{ requestUrl: string }>(
+                              `/direct-loans/${id}/reclaim`,
+                              { body: { dataConsent: true, kind } },
+                            );
+                            if (tab) {
+                              tab.opener = null;
+                              tab.location.href = session.requestUrl;
+                            } else {
+                              window.location.assign(session.requestUrl);
+                            }
+                          } catch (cause) {
+                            tab?.close();
+                            throw cause;
+                          }
+                          await loadSumber();
+                        });
+                      },
+                      onCheck: () => run("refresh", loadSumber),
+                    },
+                  }
+                : {})}
               busy={busy}
               onSimulate={(bank) =>
                 window.location.assign(
@@ -478,8 +517,8 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
           ) : (
             <VerifyCard
               loan={current.loan}
-              available={demoIncome || (connect && !invoice)}
-              connect={connect && !invoice}
+              available={demoIncome || lewatBuilder || (connect && !invoice)}
+              connect={lewatBuilder || (connect && !invoice)}
               busy={busy}
               onPickBank={() => setBankStep("pick")}
               onRefresh={() => run("refresh", async () => {})}
