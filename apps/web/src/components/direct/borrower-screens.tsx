@@ -1831,6 +1831,16 @@ export function ApplyForm({
           </div>
         </div>
         {perkiraan ? <div className="hp-saja">{perkiraan}</div> : null}
+        {quote ? (
+          <PratinjauMap
+            rows={quote.rows}
+            judul={businessName.trim() || t("Modal usaha", "Working capital")}
+            catatan={t(
+              "Perkiraan. Tanggal pasti ditentukan saat dana cair.",
+              "An estimate. The exact dates are set when the money is paid out.",
+            )}
+          />
+        ) : null}
         <div className="kartu p isi-tumpuk rapat">
           <div>
             <label className="lbl" htmlFor="nama-usaha">
@@ -2185,43 +2195,14 @@ export function OfferCard({
           )}
         </p>
       ) : null}
-      {rows.length > 0 ? (
-        <div className="berkas">
-          <div className="isi">
-            <div className="bag">
-              <b>{t("Jadwal cicilan", "Payment schedule")}</b>
-              <span className="chip c-l">
-                {t("Tiap 7 hari", "Every 7 days")}
-              </span>
-            </div>
-            <div className="slot-daftar">
-              {rows.slice(0, 4).map((row) => (
-                <div key={row.seq} className="slot">
-                  <span className="bul">{row.seq}</span>
-                  <span className="t">
-                    <b>
-                      {t("Cicilan", "Payment")} {row.seq}
-                    </b>
-                  </span>
-                  <span className="v">{formatRupiah(row.amount)}</span>
-                </div>
-              ))}
-            </div>
-            <p className="k redup">
-              {rows.length > 4
-                ? t(
-                    `dan ${rows.length - 4} cicilan berikutnya, tiap 7 hari. `,
-                    `and ${rows.length - 4} more payments, every 7 days. `,
-                  )
-                : ""}
-              {t(
-                "Tanggal pasti ditentukan saat dana cair.",
-                "The exact dates are set when the money is paid out.",
-              )}
-            </p>
-          </div>
-        </div>
-      ) : null}
+      <PratinjauMap
+        rows={rows}
+        judul={loan.businessName}
+        catatan={t(
+          "Tanggal pasti ditentukan saat dana cair.",
+          "The exact dates are set when the money is paid out.",
+        )}
+      />
       {loan.invoice ? null : (
         <KalauTelat cicilan={rows[0]?.amount ?? weekly} pokok={loan.amount} />
       )}
@@ -3191,6 +3172,61 @@ const sisaCicilan = (row: Installment): number =>
   row.principal + row.interest - row.paid;
 
 /** The installments as folder slots, colored and worded by their state. */
+/**
+ * The planned payments as the design's folder, before any money moves: one
+ * slot per week, the first marked as next. Dates are estimates until payout.
+ */
+function PratinjauMap({
+  rows,
+  judul,
+  catatan,
+}: {
+  rows: Array<{
+    seq: number;
+    dueDate: string;
+    principal: number;
+    interest: number;
+  }>;
+  judul: string;
+  catatan: ReactNode;
+}) {
+  const t = useT();
+  const { bahasa: bhs } = useBahasa();
+  const [pilih, setPilih] = useState<number | null>(null);
+  if (rows.length === 0) return null;
+  return (
+    <div className="kartu p peta-kartu pratinjau-map">
+      <div className="bag">
+        <b>{t("Jadwal cicilan", "Payment schedule")}</b>
+        <span className="chip c-l">{t("Tiap 7 hari", "Every 7 days")}</span>
+      </div>
+      <div className="peta-wadah">
+        <Map3D
+          judul={judul}
+          pilih={pilih}
+          onPilih={setPilih}
+          rows={rows.map((row, i) => ({
+            seq: row.seq,
+            tanggal: formatHari(row.dueDate, bhs),
+            jumlah: row.principal + row.interest,
+            keadaan: i === 0 ? "ini" : "belum",
+          }))}
+        />
+      </div>
+      <div className="chip-baris tengah">
+        <span className="chip c-p">
+          <Ikon nama="putar" />
+          {t("Geser untuk memutar", "Drag to rotate")}
+        </span>
+        <span className="chip c-p">
+          {t("Ketuk tab angka", "Tap a numbered tab")}
+        </span>
+      </div>
+      <p className="k redup">{catatan}</p>
+    </div>
+  );
+}
+
 function barisMap(rows: Installment[], today: string, bhs: Bahasa): BarisMap[] {
   const sorted = [...rows].sort((a, b) => a.seq - b.seq);
   const pertama = sorted.find((row) => row.status === "due");
