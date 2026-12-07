@@ -363,7 +363,7 @@ export function bankConnectPath(input: {
   const query = new URLSearchParams({
     bank: input.bank,
     product: input.product,
-    return: `${input.origin}/beranda`,
+    return: `${input.origin}/pengajuan`,
   });
   return `/api/demo-proof?${query}`;
 }

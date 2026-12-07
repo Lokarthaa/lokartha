@@ -331,7 +331,7 @@ describe("connecting a bank", () => {
         origin: "http://localhost:3001",
       }),
     ).toBe(
-      "/api/demo-proof?bank=CIMB+Niaga&product=invoice&return=http%3A%2F%2Flocalhost%3A3001%2Fberanda",
+      "/api/demo-proof?bank=CIMB+Niaga&product=invoice&return=http%3A%2F%2Flocalhost%3A3001%2Fpengajuan",
     );
   });
 });

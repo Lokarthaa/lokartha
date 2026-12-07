@@ -1,11 +1,12 @@
 "use client";
 
-import { usePrivy } from "@privy-io/react-auth";
 import { useEffect, useState } from "react";
+import { RUMAH, usePeranAkun } from "@/lib/peran-akun";
 
 /**
  * Someone already signed in has no use for the landing page: they go straight
- * to their own side (/mulai sends them to the right one). Renders nothing.
+ * to their own side's home, or to /mulai when they have not picked one yet.
+ * Renders nothing.
  */
 export function LangsungMasuk() {
   const [hidup, setHidup] = useState(false);
@@ -14,9 +15,15 @@ export function LangsungMasuk() {
 }
 
 function Cek() {
-  const { ready, authenticated } = usePrivy();
+  const akun = usePeranAkun();
+  const tujuan =
+    akun.status === "siap"
+      ? RUMAH[akun.peran]
+      : akun.status === "belum" || akun.status === "bentrok"
+        ? "/mulai"
+        : null;
   useEffect(() => {
-    if (ready && authenticated) window.location.replace("/mulai");
-  }, [ready, authenticated]);
+    if (tujuan) window.location.replace(tujuan);
+  }, [tujuan]);
   return null;
 }

@@ -38,6 +38,10 @@ const config: NextConfig = {
   outputFileTracingIncludes: {
     "/api/**": ["../../contracts/deployments/*.json"],
   },
+  // Old addresses still in reminders and bookmarks, each to the page that holds it now.
+  redirects: async () => [
+    { source: "/apply", destination: "/beranda", permanent: true },
+  ],
   // In demo mode the mock bank, QRIS, payroll and iDeb sites are served through this origin, so one
   // public URL reaches them too: a Reclaim provider must be able to open them from outside.
   rewrites: async () => {

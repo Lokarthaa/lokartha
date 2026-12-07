@@ -108,8 +108,8 @@ export function heroQuote(
 
 /** The amount and length the visitor typed on the landing, carried to sign-in. */
 export function applyHref(amount: number, weeks: number): string {
-  if (!amountInRange(amount)) return "/beranda";
-  return `/beranda?jumlah=${amount}&minggu=${weeks}`;
+  if (!amountInRange(amount)) return "/ajukan";
+  return `/ajukan?jumlah=${amount}&minggu=${weeks}`;
 }
 
 /** Reads them back from an address; null unless both are within the allowed range. */

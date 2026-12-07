@@ -4,5 +4,5 @@ import { judulHalaman } from "@/lib/bahasa-server";
 export const generateMetadata = () => judulHalaman("Ajukan", "Apply");
 
 export default function AjukanPage() {
-  return <DirectBorrower ajukan />;
+  return <DirectBorrower halaman="ajukan" />;
 }

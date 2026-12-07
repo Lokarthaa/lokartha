@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/components/d/bahasa";
-import { Layar, MENU_DITEKAN } from "@/components/d/layar";
+import { Layar } from "@/components/d/layar";
 import { ApiError, demoProof, type LendingParams } from "@/lib/api";
 import {
   bankConnectPath,
@@ -46,23 +46,36 @@ import type { Status as TelegramStatus } from "./telegram-panel";
 import { useOverview } from "./use-overview";
 import { WalletPanel } from "./wallet-panel";
 
+/**
+ * The borrower's three pages: `/beranda` (Home), `/ajukan` (a new request)
+ * and `/pengajuan` (the request being prepared or waiting for lenders).
+ */
+export type HalamanPeminjam = "beranda" | "ajukan" | "pengajuan";
+
+const JUDUL: Record<HalamanPeminjam, { id: string; en: string }> = {
+  beranda: { id: "Home", en: "Home" },
+  ajukan: { id: "Ajukan", en: "Apply" },
+  pengajuan: { id: "Pengajuan", en: "Your request" },
+};
+
 /** Level 1, the business side: identity, ask, wait for lenders, repay. */
-export function DirectBorrower({ ajukan = false }: { ajukan?: boolean }) {
+export function DirectBorrower({
+  halaman = "beranda",
+}: {
+  halaman?: HalamanPeminjam;
+}) {
   const t = useT();
   const { ready } = usePrivy();
   if (!ready) {
     return (
-      <Layar
-        peran="peminjam"
-        judul={ajukan ? t("Ajukan", "Apply") : t("Home", "Home")}
-      >
+      <Layar peran="peminjam" judul={t(JUDUL[halaman])}>
         <Loading label={t("Menyiapkan…", "Getting ready…")} />
       </Layar>
     );
   }
   return (
     <Gerbang peran="borrower">
-      <Borrowing ajukan={ajukan} />
+      <Borrowing halaman={halaman} />
     </Gerbang>
   );
 }
@@ -73,10 +86,13 @@ type IdentityStatus = "pending" | "verified" | "failed";
 const LEWATI_TG = "lokartha.lewati-pengingat";
 
 /**
- * `ajukan`: the Ajukan tab (design Peminjam-Ajukan), which goes straight to
- * choosing a loan; anything already under way lives on the Rak.
+ * One component for the three pages, so a request moves between them without
+ * reloading its data. `ajukan` goes straight to choosing a loan; a request
+ * under way lives on `/pengajuan`; Home summarises and links to it.
  */
-function Borrowing({ ajukan }: { ajukan: boolean }) {
+function Borrowing({ halaman }: { halaman: HalamanPeminjam }) {
+  const ajukan = halaman === "ajukan";
+  const lanjut = halaman === "pengajuan";
   const t = useT();
   const { getAccessToken } = usePrivy();
   const router = useRouter();
@@ -111,20 +127,6 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
   const [lewatiTg, setLewatiTg] = useState(false);
   /** On the welcome list: the borrower opened the identity step. */
   const [bukaIdentitas, setBukaIdentitas] = useState(false);
-  // An unfinished request opens from a button on Home, not by itself. Coming
-  // back from a provider (anything in the address) or from Ajukan goes straight on.
-  const [lanjut, setLanjut] = useState(
-    () => typeof window !== "undefined" && window.location.search !== "",
-  );
-  useEffect(() => {
-    // Leave no "go on" mark behind, so a reload shows Home again.
-    if (new URLSearchParams(window.location.search).has("lanjut")) {
-      window.history.replaceState({}, "", "/beranda");
-    }
-    const keHome = () => setLanjut(false);
-    window.addEventListener(MENU_DITEKAN, keHome);
-    return () => window.removeEventListener(MENU_DITEKAN, keHome);
-  }, []);
   const [tgBusy, setTgBusy] = useState(false);
   const [bukaTg, setBukaTg] = useState(false);
   useEffect(() => {
@@ -196,7 +198,7 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
     const code = new URLSearchParams(window.location.search).get("bank_code");
     if (!code) return;
     setBankCode(code);
-    window.history.replaceState({}, "", "/beranda");
+    window.history.replaceState({}, "", window.location.pathname);
   }, []);
 
   // Once the request is loaded, collect what the bank allowed and score it.
@@ -232,7 +234,7 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
           setIdentity(value.status);
           if (value.status !== "pending") {
             window.clearInterval(timer);
-            window.history.replaceState({}, "", "/beranda");
+            window.history.replaceState({}, "", window.location.pathname);
           }
         })
         .catch(() => {});
@@ -240,25 +242,37 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
     return () => window.clearInterval(timer);
   }, [call]);
 
-  // The Ajukan tab only cares about a request still being prepared: a funded loan
-  // does not stop the borrower from asking again.
+  // Ajukan only cares about a request still being prepared: a funded loan does
+  // not stop the borrower from asking again. Pengajuan shows that request, or
+  // how the last one ended.
   const untukStage = (loans: DirectLoan[]) =>
-    ajukan ? inProcess(loans) : loans;
-  const sedangJalan =
-    ajukan && overview
-      ? borrowerStage(untukStage(overview.borrowing), dismissed).stage !==
-        "apply"
-      : false;
+    ajukan || (lanjut && inProcess(loans).length > 0)
+      ? inProcess(loans)
+      : loans;
+  const tahap = overview
+    ? borrowerStage(untukStage(overview.borrowing), dismissed).stage
+    : null;
+  // Each page sends the borrower once to the page that holds what they have.
+  const pindah =
+    tahap === null
+      ? null
+      : ajukan && tahap !== "apply"
+        ? "/pengajuan"
+        : lanjut && tahap === "apply"
+          ? "/ajukan"
+          : lanjut &&
+              (tahap === "repaying" ||
+                tahap === "defaulted" ||
+                tahap === "repaid")
+            ? "/beranda"
+            : null;
   useEffect(() => {
-    if (sedangJalan) router.replace("/beranda?lanjut=1");
-  }, [sedangJalan, router]);
+    if (pindah) router.replace(pindah);
+  }, [pindah, router]);
 
-  if (!overview) {
+  if (!overview || pindah) {
     return (
-      <Layar
-        peran="peminjam"
-        judul={ajukan ? t("Ajukan", "Apply") : t("Home", "Home")}
-      >
+      <Layar peran="peminjam" judul={t(JUDUL[halaman])}>
         {error ? (
           <p className="notice error" role="alert">
             {error}
@@ -326,7 +340,7 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
       <RingkasProses
         loan={current.loan}
         stage={current.stage}
-        onLanjut={() => setLanjut(true)}
+        onLanjut={() => router.push("/pengajuan")}
       />
     );
   } else
@@ -380,7 +394,9 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
                     {
                       // A local http address cannot receive the provider's redirect.
                       body: here.startsWith("https://")
-                        ? { returnUrl: `${here}/beranda?kyc=done` }
+                        ? {
+                            returnUrl: `${here}${window.location.pathname}?kyc=done`,
+                          }
                         : {},
                     },
                   );
@@ -426,6 +442,7 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
           const send = (body: object) =>
             run("apply", async () => {
               await call("/direct-loans", { body });
+              router.push("/pengajuan");
             });
           screen =
             chosen === "invoice" ? (
@@ -728,10 +745,7 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
       {bankStep === "reading" && current.stage !== "verify" ? (
         <ScoringCard invoice={chosen === "invoice"} />
       ) : identity === null && current.stage === "apply" ? (
-        <Layar
-          peran="peminjam"
-          judul={ajukan ? t("Ajukan", "Apply") : t("Home", "Home")}
-        >
+        <Layar peran="peminjam" judul={t(JUDUL[halaman])}>
           {atas}
           <Loading label={t("Memuat…", "Loading…")} />
         </Layar>
