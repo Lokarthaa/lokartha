@@ -24,6 +24,7 @@ import { InvoiceConfirmView } from "./confirm-screens";
 import { JourneyBar } from "./journey";
 import { FundConfirm, LenderHome } from "./lender-screens";
 import { MetricsView } from "./metrics-view";
+import { SaldoRingkas } from "./saldo-ringkas";
 import { SendForm } from "./send-form";
 import { SignIn } from "./sign-in";
 import { UsdcTopupView } from "./usdc-topup";
@@ -749,6 +750,31 @@ export const borrowerFixtures: Fixture[] = [
       },
       busy: null,
       run,
+    }),
+    primary: 0,
+  },
+  {
+    name: "saldo-ringkas",
+    element: createElement(SaldoRingkas, {
+      wallet: {
+        balance: 5_740_245,
+        topupAvailable: true,
+        entries: [],
+        transfers: [
+          {
+            id: "t3",
+            kind: "withdraw",
+            status: "succeeded",
+            amount: 500_000,
+            qrString: null,
+            bank: "GOPAY",
+            accountHolder: "Sarah",
+            accountLast4: "5727",
+            failureCode: null,
+            createdAt: "2026-12-07T00:00:00.000Z",
+          },
+        ],
+      },
     }),
     primary: 0,
   },

@@ -42,9 +42,9 @@ import {
   WaitingCard,
 } from "./borrower-screens";
 import { Gerbang } from "./pilih-peran";
+import { SaldoRingkas } from "./saldo-ringkas";
 import type { Status as TelegramStatus } from "./telegram-panel";
 import { useOverview } from "./use-overview";
-import { WalletPanel } from "./wallet-panel";
 
 /**
  * The borrower's three pages: `/beranda` (Home), `/ajukan` (a new request)
@@ -693,7 +693,7 @@ function Borrowing({ halaman }: { halaman: HalamanPeminjam }) {
       !ajukan &&
       overview.borrowing.some((loan) => loan.status === "repaid")) ||
     lainJalan.length > 0 ||
-    showWallet(wallet, current.stage);
+    (halaman === "beranda" && showWallet(wallet, current.stage));
   const bawah = adaBawah ? (
     <>
       {current.stage === "apply" && chosen !== null ? (
@@ -730,13 +730,8 @@ function Borrowing({ halaman }: { halaman: HalamanPeminjam }) {
           </p>
         </Link>
       ) : null}
-      {showWallet(wallet, current.stage) ? (
-        <WalletPanel
-          wallet={wallet}
-          busy={busy}
-          run={run}
-          demoTools={demoTools}
-        />
+      {wallet && halaman === "beranda" && showWallet(wallet, current.stage) ? (
+        <SaldoRingkas wallet={wallet} />
       ) : null}
     </>
   ) : null;

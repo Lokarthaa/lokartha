@@ -1763,6 +1763,48 @@ a.button.mati {
   margin-top: 6px;
 }
 
+/* Saldo on the borrower's Home: the amount, this month, the latest movement */
+.saldo-ringkas {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.saldo-ringkas-atas {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.saldo-ringkas-atas .n {
+  font-size: 30px;
+  margin-top: 4px;
+}
+.saldo-ringkas-atas .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.saldo-ringkas-arus {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.saldo-ringkas-arus > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--meja);
+}
+.saldo-ringkas-arus .masuk {
+  color: var(--rumput-tua);
+}
+.saldo-ringkas-akhir {
+  margin: 0;
+}
+
 /* Isi saldo: amount, way to pay, then the code or account (design Balance) */
 .isi-saldo {
   display: flex;

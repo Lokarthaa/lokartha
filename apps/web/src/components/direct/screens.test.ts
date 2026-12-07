@@ -182,6 +182,14 @@ describe("the next thing to do is on screen", () => {
     expect(textOf("rejected-buyer")).toMatch(/pembeli/i);
   });
 
+  it("keeps Home's saldo short and sends top-ups to the Bayar tab", () => {
+    const text = textOf("saldo-ringkas");
+    expect(text).toContain("5.740.245");
+    expect(text).toMatch(/Keluar bulan ini/);
+    expect(text).toMatch(/Kirim ke Sarah/);
+    expect(text).not.toMatch(/Bayar pakai|Nominal/);
+  });
+
   it("tops up in the app, by QRIS or a bank transfer", () => {
     const text = textOf("saldo");
     expect(text).toMatch(/Bayar pakai/);
