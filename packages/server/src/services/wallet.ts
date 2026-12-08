@@ -46,6 +46,11 @@ export const QRIS_SOURCE = "QRIS";
 /** Marks a top-up that came from a USDC swap rather than from Xendit. */
 export const SWAP_SOURCE = "USDC";
 
+const HASH = /^0x[0-9a-fA-F]{64}$/;
+/** A transaction hash, or null for anything else (a payment provider's id). */
+export const chainHash = (value: string | null | undefined): string | null =>
+  value && HASH.test(value) ? value.toLowerCase() : null;
+
 export type WalletEntryKind = (typeof WALLET_ENTRY_KINDS)[number];
 
 export interface WalletView {
@@ -73,6 +78,8 @@ export interface WalletView {
     accountHolder: string | null;
     accountLast4: string | null;
     failureCode: string | null;
+    /** The chain transaction of an IDRX or USDC transfer; null otherwise. */
+    txHash: string | null;
     createdAt: string;
   }>;
 }
@@ -186,6 +193,7 @@ export async function walletView(
       accountHolder: row.accountHolder,
       accountLast4: row.accountLast4,
       failureCode: row.failureCode,
+      txHash: chainHash(row.providerId),
       createdAt: iso(row.createdAt),
     })),
   };

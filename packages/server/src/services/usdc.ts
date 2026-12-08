@@ -184,7 +184,12 @@ export async function settleSwap(
 export async function executeSwap(
   deps: SwapDeps,
   input: QuoteTerms & { signature: Hex },
-): Promise<{ id: string; status: string; repeated?: true }> {
+): Promise<{
+  id: string;
+  status: string;
+  txHash: string | null;
+  repeated?: true;
+}> {
   const gateway = requireGateway(deps.gateway);
   const nonce = quoteNonce(deps.quoteKey, input);
   const referenceId = `usdc-${nonce}`;
@@ -198,7 +203,12 @@ export async function executeSwap(
   // Sending the same signed quote again reports what happened to the first.
   const earlier = await find();
   if (earlier)
-    return { id: earlier.id, status: earlier.status, repeated: true };
+    return {
+      id: earlier.id,
+      status: earlier.status,
+      txHash: earlier.providerId,
+      repeated: true,
+    };
 
   if (input.validBefore <= Math.floor(deps.nowMs / 1000)) {
     throw new ApiError(409, "QUOTE_EXPIRED");
@@ -245,12 +255,18 @@ export async function executeSwap(
     // A twin request got there first.
     if (isUniqueViolation(error, ["wallet_transfers_reference_id_unique"])) {
       const twin = await find();
-      if (twin) return { id: twin.id, status: twin.status, repeated: true };
+      if (twin)
+        return {
+          id: twin.id,
+          status: twin.status,
+          txHash: twin.providerId,
+          repeated: true,
+        };
     }
     console.error("usdc transfer could not be sent", error);
     // Recorded means it may have reached the chain: the next read decides.
     if (!recorded) throw new ApiError(502, "USDC_TRANSFER_FAILED");
-    return { id: recorded.id, status: "pending" };
+    return { id: recorded.id, status: "pending", txHash: recorded.providerId };
   }
   if (!recorded) throw new Error("usdc transfer was sent but not recorded");
   const status = await settleSwap(deps.db, gateway, recorded, deps.nowMs, {
@@ -259,5 +275,5 @@ export async function executeSwap(
     console.error("usdc transfer could not be checked", error);
     return "pending" as const;
   });
-  return { id: recorded.id, status };
+  return { id: recorded.id, status, txHash: recorded.providerId };
 }
