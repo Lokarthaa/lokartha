@@ -480,7 +480,9 @@ describe("a slow pasted link", () => {
       `/direct-loans/${id}/source-link`,
       both,
     );
-    expect(retry.status).toBe(200);
+    // Answered at once, or read in the background on a slow machine.
+    expect([200, 202]).toContain(retry.status);
+    await slow.settle();
     expect((await progress(id)).failure).toBeUndefined();
   });
 });

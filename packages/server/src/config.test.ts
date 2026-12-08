@@ -98,6 +98,32 @@ describe("loadConfig", () => {
     });
   });
 
+  it("reads the on-chain switches from the environment", () => {
+    expect(loadConfig(VALID_ENV)).toMatchObject({
+      directOnchain: false,
+      saldoOnchain: false,
+      saldoOnchainSince: null,
+    });
+    const on = loadConfig({
+      ...VALID_ENV,
+      DIRECT_ONCHAIN: "true",
+      SALDO_ONCHAIN: "true",
+      SALDO_ONCHAIN_SINCE: "2026-12-09T03:15:00+07:00",
+    });
+    expect(on.directOnchain).toBe(true);
+    expect(on.saldoOnchain).toBe(true);
+    expect(on.saldoOnchainSince?.toISOString()).toBe(
+      "2026-12-08T20:15:00.000Z",
+    );
+    expect(() =>
+      loadConfig({
+        ...VALID_ENV,
+        DIRECT_ONCHAIN: "true",
+        SALDO_ONCHAIN: "true",
+      }),
+    ).toThrow(/SALDO_ONCHAIN/);
+  });
+
   it("applies defaults and parses optional lists", () => {
     const config = loadConfig(VALID_ENV);
     expect(config.databaseUrlIcs).toBeUndefined();
