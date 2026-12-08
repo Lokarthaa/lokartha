@@ -1218,36 +1218,6 @@ export function HubungkanSumber({
             </section>
           );
         })}
-        <section className="kartu tl-kartu" aria-labelledby="tl-judul-faktur">
-          <header className="tl-kepala">
-            <span className="ico l" aria-hidden="true">
-              <Ikon nama="dokumen" />
-            </span>
-            <span className="t">
-              <b id="tl-judul-faktur">
-                {t("Faktur e-Faktur", "e-Faktur invoice")}
-              </b>
-              <span>
-                {t(
-                  "Dipakai untuk pinjaman Tagihan, bukan pinjaman ini",
-                  "Used for invoice financing, not this loan",
-                )}
-              </span>
-            </span>
-            <span className="chip">{t("Tagihan", "Invoices")}</span>
-          </header>
-          {sites?.invoice ? (
-            <p className="k redup">
-              <a href={sites.invoice} target="_blank" rel="noopener noreferrer">
-                {t("Lihat situs e-Faktur", "See the e-Faktur site")}
-              </a>
-              {t(
-                ". Untuk memakainya, pilih “Tagihan” saat mengajukan.",
-                ". To use it, choose “Invoices” when you apply.",
-              )}
-            </p>
-          ) : null}
-        </section>
       </div>
       <p className="k redup">
         {t(
