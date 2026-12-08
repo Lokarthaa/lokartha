@@ -208,6 +208,13 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
       side="lender"
       status={identity ?? "pending"}
       busy={busy}
+      peringatan={
+        error ? (
+          <p className="notice error" role="alert">
+            {error}
+          </p>
+        ) : null
+      }
       onStart={() =>
         run("identity", async () => {
           const here = window.location.origin;

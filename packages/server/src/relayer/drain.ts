@@ -582,46 +582,31 @@ async function processJob(
 }
 
 /**
- * Runs `run` while holding the global drain lock, a session-level advisory
- * lock on a connection of its own, so it is released if this process dies.
- * Resolves undefined without running when another process holds the lock.
- * (PGlite has one connection, so there the call is only re-entrant.)
+ * Runs `run` while holding the global drain lock: a transaction-level advisory
+ * lock, taken in a transaction kept open until `run` ends. A session-level lock
+ * does not work behind a transaction-mode pooler (Supabase port 6543): each
+ * statement may run on another server connection, so the lock is shared with
+ * strangers and survives its unlock, and every later drain silently does
+ * nothing. A transaction pins one server connection, and its lock goes with
+ * the commit, the rollback, or the connection. Resolves undefined without
+ * running when another process holds the lock. (PGlite has one connection, so
+ * there the call is only re-entrant.)
  */
-async function withDrainLock<T>(
+export async function withDrainLock<T>(
   db: Db,
   run: () => Promise<T>,
 ): Promise<T | undefined> {
   const client = "$client" in db ? db.$client : undefined;
   if (typeof client === "function") {
-    const reserved = await (client as Sql).reserve();
-    // True while this session may still hold the lock (also if asking failed).
-    let mayHoldLock = true;
-    try {
-      const [row] = await reserved<
+    let result: T | undefined;
+    await (client as Sql).begin(async (tx) => {
+      const [row] = await tx<
         { locked: boolean }[]
-      >`select pg_try_advisory_lock(${DRAIN_LOCK_KEY}) as locked`;
-      if (!row?.locked) {
-        mayHoldLock = false;
-        return undefined;
-      }
-      try {
-        return await run();
-      } finally {
-        mayHoldLock =
-          !(await reserved`select pg_advisory_unlock(${DRAIN_LOCK_KEY})`
-            .then(() => true)
-            .catch(() => false));
-      }
-    } finally {
-      if (mayHoldLock) {
-        // Unlocking failed: end the session, so the pool never hands this
-        // connection, and the lock with it, to anyone else.
-        await reserved`select pg_terminate_backend(pg_backend_pid())`.catch(
-          () => {},
-        );
-      }
-      reserved.release();
-    }
+      >`select pg_try_advisory_xact_lock(${DRAIN_LOCK_KEY}) as locked`;
+      if (!row?.locked) return;
+      result = await run();
+    });
+    return result;
   }
   const [row] = rowsOf<{ locked: boolean }>(
     await db.execute(
