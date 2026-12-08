@@ -1,5 +1,6 @@
 import { readdirSync, realpathSync } from "node:fs";
 import { createRequire, Module, register } from "node:module";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -107,4 +108,16 @@ export async function preloadEsmForRequire(
     pkgRequire.cache[file] = entry;
   }
   return true;
+}
+
+/**
+ * zkFetch keeps its native attestation library (about 40 MB) in its own
+ * package folder, else in the user's cache folder. A serverless function can
+ * write to neither, so the cache goes to the temp folder, the one place it
+ * can: the library is downloaded once per running instance and reused after.
+ * A cache folder set by the host is left as it is.
+ */
+export function keepTeeLibraryInTemp(): void {
+  if (process.env.XDG_CACHE_HOME) return;
+  process.env.XDG_CACHE_HOME = tmpdir();
 }
