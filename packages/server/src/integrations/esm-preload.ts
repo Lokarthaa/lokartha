@@ -1,5 +1,5 @@
 import { readdirSync, realpathSync } from "node:fs";
-import { createRequire, Module } from "node:module";
+import { createRequire, Module, register } from "node:module";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -51,6 +51,33 @@ export function findPackageDir(pkg: string, base: string): string | null {
 }
 
 /**
+ * A module loader hook that does what newer Node does by itself: a `.js` file
+ * in a package not marked `"type": "module"` is loaded as ESM when its source
+ * has `import`/`export` statements (esprima-next ships its ESM build so).
+ * Vercel's functions run without that detection, so attestor-core's import
+ * of it fails without this.
+ */
+const DETECT_ESM = `
+import { readFile } from "node:fs/promises";
+const ESM = /^\\s*(import\\s*[{*\\w"']|export\\s)/m;
+export async function load(url, context, nextLoad) {
+  const result = await nextLoad(url, context);
+  if (result.format !== "commonjs" || !url.startsWith("file:")) return result;
+  const source = result.source ?? (await readFile(new URL(url)));
+  if (!ESM.test(String(source))) return result;
+  return { format: "module", source, shortCircuit: true };
+}
+`;
+
+let detecting = false;
+/** Turns the detection on once, where Node does not detect ESM by itself. */
+export function detectEsmSyntax(): void {
+  if (detecting) return;
+  detecting = true;
+  register(`data:text/javascript,${encodeURIComponent(DETECT_ESM)}`);
+}
+
+/**
  * Lets a CommonJS package `require()` ESM-only packages where Node refuses to
  * (Vercel's functions answer ERR_REQUIRE_ESM). Each module is imported the
  * ESM way first and its namespace put in the require cache under the path
@@ -65,6 +92,8 @@ export async function preloadEsmForRequire(
 ): Promise<boolean> {
   const features = process.features as { require_module?: boolean };
   if (features.require_module && !options.force) return false;
+  // Where require() cannot load ESM, ESM detection is off as well.
+  detectEsmSyntax();
   const dir = findPackageDir(pkg, options.base ?? process.cwd());
   if (dir === null) return false;
   const pkgRequire = createRequire(join(dir, "package.json"));
