@@ -847,6 +847,8 @@ export async function fundDirectLoan(
     nowMs: number;
     /** DIRECT_ONCHAIN: the mirror on DirectLoanBook (services/direct-chain.ts). */
     chain?: DirectChain | undefined;
+    /** SALDO_ONCHAIN: the money already reached custody (services/saldo-fund.ts). */
+    fromChain?: boolean;
   },
 ): Promise<DirectLoanView> {
   if (!input.riskAccepted) throw new ApiError(409, "CONSENT_REQUIRED");
@@ -894,7 +896,10 @@ export async function fundDirectLoan(
       throw new InvalidRequest();
     }
     await lockWallet(tx, input.userId);
-    if ((await walletBalance(tx, input.userId)) < input.amount) {
+    if (
+      !input.fromChain &&
+      (await walletBalance(tx, input.userId)) < input.amount
+    ) {
       throw new ApiError(409, "INSUFFICIENT_BALANCE");
     }
     return addShare(tx, {

@@ -87,9 +87,41 @@ export function useDanaiSaldo(): (
         if (!mintaTandaTangan(cause)) throw cause;
       }
       const via = "saldo";
-      await call(`/direct-loans/${loanId}/fund-wallet/reserve`, {
-        body: { amount, via },
-      });
+      try {
+        await call(`/direct-loans/${loanId}/fund-wallet/reserve`, {
+          body: { amount, via },
+        });
+      } catch (cause) {
+        // A request that is not on the loan book: the saldo wallet sends the
+        // money to Lokartha, and the share counts once it has arrived.
+        if (
+          !(cause instanceof ApiError && cause.code === "LOAN_NOT_ON_CHAIN")
+        ) {
+          throw cause;
+        }
+        const permit = await call<SaldoPermit>(
+          `/direct-loans/${loanId}/fund/permit`,
+          { body: { amount } },
+        );
+        const signature = await tandatangani(permit.typedData);
+        const { jobId } = await call<{ jobId: string }>(
+          `/direct-loans/${loanId}/fund/signed`,
+          {
+            body: {
+              amount,
+              riskAccepted: true,
+              authorization: {
+                validAfter: permit.validAfter,
+                validBefore: permit.validBefore,
+                nonce: permit.nonce,
+                signature,
+              },
+            },
+          },
+        );
+        await relayed(call, jobId);
+        return;
+      }
       const permit = await call<SaldoPermit & { salt: string }>(
         `/direct-loans/${loanId}/fund-wallet/permit`,
         { body: { amount, via } },

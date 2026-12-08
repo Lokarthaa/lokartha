@@ -4,6 +4,7 @@ import { submitConfirmed } from "../services/applications";
 import { recordConfirmed } from "../services/attestations";
 import { directChainHandlers } from "../services/direct-chain";
 import { poolStepConfirmed } from "../services/pool-chain";
+import { saldoFundedHandler } from "../services/saldo-fund";
 import { saldoRepaidHandler } from "../services/saldo-repay";
 import { type HandlerRegistry, registerHandler } from "./handlers";
 
@@ -51,6 +52,11 @@ export function registerJobHandlers(
         idrx: deployments.mockIdrx,
         custody,
       }),
+    );
+    registerHandler(
+      registry,
+      "saldoFund",
+      saldoFundedHandler({ idrx: deployments.mockIdrx, custody }),
     );
   }
 }
