@@ -112,6 +112,12 @@ export function transferTitle(
           `Withdraw to wallet •••• ${row.accountLast4 ?? ""}`,
         );
   }
+  if (row.bank === "QRIS_SIMULASI") {
+    return k(
+      `Bayar QRIS · ${row.accountHolder ?? ""} (simulasi)`,
+      `QRIS payment · ${row.accountHolder ?? ""} (simulation)`,
+    );
+  }
   if (row.kind === "topup") {
     return row.bank === "USDC"
       ? k("Isi saldo dari USDC", "Top up from USDC")

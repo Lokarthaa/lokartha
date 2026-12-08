@@ -37,6 +37,7 @@ import {
 import {
   MAX_TOPUP,
   MIN_TOPUP,
+  payQrisSimulated,
   refreshPendingTransfers,
   requestWithdrawal,
   simulateTopup,
@@ -55,6 +56,11 @@ const Topup = z.strictObject({
   bank: z.enum(VIRTUAL_ACCOUNT_BANKS).optional(),
   /** The app page the payment page sends the payer back to. */
   returnUrl: z.url().optional(),
+});
+
+const QrisPayment = z.strictObject({
+  payload: z.string().min(1).max(512),
+  amount: z.number().int().positive().max(MAX_TOPUP),
 });
 
 const Withdrawal = z.strictObject({
@@ -373,6 +379,20 @@ export const walletMoneyRoutes = ({
             accountNumber: body.accountNumber,
             accountHolder: body.accountHolder,
             ...(body.note ? { note: body.note } : {}),
+            nowMs: clock.nowMs(),
+          }),
+          201,
+        );
+      })
+      // Demo only: pay a merchant's QRIS from the saldo, as a simulation.
+      .post("/wallet/qris-simulasi", limitBody(), limiter, async (c) => {
+        if (!config.demoTools) throw new NotFound();
+        const body = await parseBody(c, QrisPayment);
+        return c.json(
+          await payQrisSimulated(c.var.db, {
+            userId: c.var.user.id,
+            payload: body.payload,
+            amount: body.amount,
             nowMs: clock.nowMs(),
           }),
           201,

@@ -38,6 +38,18 @@ describe.each(buyerFixtures)("buyer: $name", ({ element, primary }) => {
   });
 });
 
+describe("QRIS payment", () => {
+  it("says it is a simulation before anything is paid", () => {
+    const element = borrowerFixtures.find(
+      (row) => row.name === "bayar-qris",
+    )?.element;
+    const text = visibleText(renderToStaticMarkup(element as never));
+    expect(text).toContain("Simulasi untuk demo");
+    expect(text).toContain("tidak ada uang yang dikirim ke toko");
+    expect(text).toContain("Scan QRIS");
+  });
+});
+
 describe("borrower who applied before", () => {
   it("is told so, and can still apply", () => {
     const element = borrowerFixtures.find(

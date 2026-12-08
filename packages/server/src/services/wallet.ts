@@ -3,6 +3,7 @@ import {
   PAYOUT_DESTINATIONS,
   type PayoutDestination,
   payoutLimit,
+  readQris,
   type VirtualAccountBank,
   validPayoutNumber,
 } from "@lokartha/shared";
@@ -639,4 +640,50 @@ async function reconcilePayout(
       failureCode: "NOT_SENT",
     });
   }
+}
+
+/** Marks a simulated QRIS payment in `wallet_transfers.bank`. */
+export const QRIS_SIMULATION = "QRIS_SIMULASI";
+
+/**
+ * Demo only: "pays" a merchant's QRIS code from the saldo. No money leaves
+ * Lokartha and no merchant is paid: the saldo goes down and the history shows
+ * the merchant. The route serves it only with LENDING_DEMO_TOOLS on.
+ */
+export async function payQrisSimulated(
+  db: Db,
+  input: { userId: string; payload: string; amount: number; nowMs: number },
+): Promise<{ id: string; merchantName: string; amount: number }> {
+  const qris = readQris(input.payload);
+  if (!qris) throw new ApiError(422, "QRIS_INVALID");
+  if (qris.amount !== null && qris.amount !== input.amount) {
+    throw new InvalidRequest();
+  }
+  return db.transaction(async (tx) => {
+    await lockWallet(tx, input.userId);
+    if ((await walletBalance(tx, input.userId)) < input.amount) {
+      throw new ApiError(409, "INSUFFICIENT_BALANCE");
+    }
+    const [row] = await tx
+      .insert(walletTransfers)
+      .values({
+        userId: input.userId,
+        kind: "withdraw",
+        amount: input.amount,
+        status: "succeeded",
+        referenceId: reference(),
+        bank: QRIS_SIMULATION,
+        accountHolder: qris.merchantName.slice(0, 60),
+        createdAt: new Date(input.nowMs),
+      })
+      .returning();
+    if (!row) throw new Error("wallet transfer insert returned no row");
+    await debit(tx, {
+      userId: input.userId,
+      kind: "withdraw",
+      amount: input.amount,
+      transferId: row.id,
+    });
+    return { id: row.id, merchantName: qris.merchantName, amount: row.amount };
+  });
 }

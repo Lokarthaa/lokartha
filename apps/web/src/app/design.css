@@ -2441,3 +2441,49 @@ html.tema-pindah *::after {
   padding-left: 14px;
   border-left: 2px solid var(--garis);
 }
+.kartu-dompet-tombol.tiga {
+  grid-template-columns: repeat(3, 1fr);
+}
+.bayar-qris {
+  display: grid;
+  gap: 14px;
+}
+.bayar-qris-pilih {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.bayar-qris-pilih .button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.bayar-qris-kamera {
+  position: relative;
+  border-radius: 20px;
+  overflow: hidden;
+  background: #000;
+  aspect-ratio: 1;
+}
+.bayar-qris-kamera video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.bayar-qris-bingkai {
+  position: absolute;
+  inset: 18%;
+  border: 3px solid rgb(255 255 255 / 0.9);
+  border-radius: 18px;
+}
+.bayar-qris-tempel {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+}
+.bayar-qris-toko {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}

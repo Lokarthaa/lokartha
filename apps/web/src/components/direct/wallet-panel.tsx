@@ -13,6 +13,7 @@ import {
   type WalletView,
 } from "@/lib/wallet";
 import type { Run } from "../borrower/run";
+import { BayarQris } from "./bayar-qris";
 import { ISI_TERAKHIR, IsiSaldo, tagihanTerbuka } from "./isi-saldo";
 import { arusBulanIni } from "./saldo-ringkas";
 import { SendForm } from "./send-form";
@@ -38,7 +39,7 @@ export function WalletPanel({
   const { bahasa: bhs } = useBahasa();
   const t = useT();
   const call = useApi();
-  const [mode, setMode] = useState<"isi" | "tarik" | null>(
+  const [mode, setMode] = useState<"isi" | "tarik" | "bayar" | null>(
     // A code or account still waiting to be paid stays in view.
     () => awal ?? (wallet && tagihanTerbuka(wallet.transfers) ? "isi" : null),
   );
@@ -52,7 +53,7 @@ export function WalletPanel({
     (row) => row.status === "pending" && row.paymentUrl,
   );
   const [bukti, setBukti] = useState<{
-    jenis: "isi" | "tarik";
+    jenis: "isi" | "tarik" | "bayar";
     jumlah: number;
     selesai: boolean;
     nomor: string;
@@ -93,35 +94,47 @@ export function WalletPanel({
       {bukti ? (
         <TransaksiBerhasil
           judul={
-            bukti.jenis === "isi"
-              ? t("Saldo berhasil diisi", "Top-up successful")
-              : bukti.selesai
-                ? t("Penarikan berhasil", "Withdrawal successful")
-                : t("Penarikan sedang diproses", "Withdrawal on its way")
+            bukti.jenis === "bayar"
+              ? t(
+                  "Pembayaran QRIS berhasil (simulasi)",
+                  "QRIS payment done (simulation)",
+                )
+              : bukti.jenis === "isi"
+                ? t("Saldo berhasil diisi", "Top-up successful")
+                : bukti.selesai
+                  ? t("Penarikan berhasil", "Withdrawal successful")
+                  : t("Penarikan sedang diproses", "Withdrawal on its way")
           }
           jumlah={bukti.jumlah}
           pesan={
-            bukti.jenis === "isi"
+            bukti.jenis === "bayar"
               ? t(
-                  "Uangnya sudah masuk ke saldo Lokartha kamu.",
-                  "The money is in your Lokartha balance.",
+                  "Ini simulasi: saldomu berkurang, tapi tidak ada uang yang dikirim ke toko.",
+                  "This is a simulation: your balance went down, but no money was sent to the shop.",
                 )
-              : bukti.selesai
+              : bukti.jenis === "isi"
                 ? t(
-                    "Uangnya sudah dikirim ke rekeningmu.",
-                    "The money has been sent to your account.",
+                    "Uangnya sudah masuk ke saldo Lokartha kamu.",
+                    "The money is in your Lokartha balance.",
                   )
-                : t(
-                    "Uangnya sudah keluar dari saldo dan sedang dikirim bank. Biasanya masuk dalam beberapa menit.",
-                    "It has left your balance and the bank is sending it. It usually lands within minutes.",
-                  )
+                : bukti.selesai
+                  ? t(
+                      "Uangnya sudah dikirim ke rekeningmu.",
+                      "The money has been sent to your account.",
+                    )
+                  : t(
+                      "Uangnya sudah keluar dari saldo dan sedang dikirim bank. Biasanya masuk dalam beberapa menit.",
+                      "It has left your balance and the bank is sending it. It usually lands within minutes.",
+                    )
           }
           rincian={[
             [
               t("Jenis", "Type"),
-              bukti.jenis === "isi"
-                ? t("Isi saldo", "Top-up")
-                : t("Tarik ke rekening", "Withdraw to bank"),
+              bukti.jenis === "bayar"
+                ? t("Bayar QRIS (simulasi)", "QRIS payment (simulation)")
+                : bukti.jenis === "isi"
+                  ? t("Isi saldo", "Top-up")
+                  : t("Tarik ke rekening", "Withdraw to bank"),
             ],
             ...bukti.rincian,
           ]}
@@ -164,7 +177,11 @@ export function WalletPanel({
               </>
             ) : null}
           </p>
-          <div className="kartu-dompet-tombol">
+          <div
+            className={
+              demoTools ? "kartu-dompet-tombol tiga" : "kartu-dompet-tombol"
+            }
+          >
             <button
               type="button"
               className={mode === "isi" ? "btn btn-krem on" : "btn btn-kaca"}
@@ -183,6 +200,19 @@ export function WalletPanel({
               <Ikon nama="bank" />
               {tarikLabel ?? t("Tarik ke bank", "Withdraw")}
             </button>
+            {demoTools ? (
+              <button
+                type="button"
+                className={
+                  mode === "bayar" ? "btn btn-krem on" : "btn btn-kaca"
+                }
+                aria-pressed={mode === "bayar"}
+                onClick={() => setMode(mode === "bayar" ? null : "bayar")}
+              >
+                <Ikon nama="qris" />
+                {t("Bayar", "Pay")}
+              </button>
+            ) : null}
           </div>
         </div>
       </div>
@@ -207,7 +237,28 @@ export function WalletPanel({
         </div>
       ) : null}
 
-      {mode === null ? null : mode === "isi" ? (
+      {mode === "bayar" ? (
+        <BayarQris
+          saldo={balance}
+          busy={busy}
+          onBatal={() => setMode(null)}
+          onBayar={({ payload, amount, toko }) =>
+            run("bayar-qris", async () => {
+              const paid = await call<{ id: string }>("/wallet/qris-simulasi", {
+                body: { payload, amount },
+              });
+              setMode(null);
+              setBukti({
+                jenis: "bayar",
+                jumlah: amount,
+                selesai: true,
+                nomor: paid.id,
+                rincian: [[t("Ke", "To"), toko.merchantName]],
+              });
+            })
+          }
+        />
+      ) : mode === null ? null : mode === "isi" ? (
         wallet?.topupAvailable ? (
           <IsiSaldo
             wallet={wallet}

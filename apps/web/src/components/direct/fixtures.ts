@@ -1,6 +1,7 @@
 /** Every level 1 screen with sample data, for the render test and for previews. */
 import { createElement, type ReactElement } from "react";
 import type { DirectLoan } from "../../lib/direct";
+import { BayarQris } from "./bayar-qris";
 import {
   ApplyForm,
   BankPicker,
@@ -199,6 +200,16 @@ export const borrowerFixtures: Fixture[] = [
       ],
     }),
     primary: 0,
+  },
+  {
+    name: "bayar-qris",
+    element: createElement(BayarQris, {
+      saldo: 100_000,
+      busy: null,
+      onBayar: noop,
+      onBatal: noop,
+    }),
+    primary: 1,
   },
   {
     name: "choose-no-invoice",
