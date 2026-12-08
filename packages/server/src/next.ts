@@ -1,4 +1,5 @@
 import { waitUntil } from "@vercel/functions";
+import { RELAY_HEADER } from "./relay-header";
 import { runtime } from "./runtime";
 
 /** What one relayer pass after a request may spend. */
@@ -32,9 +33,14 @@ export function apiRoute(): (request: Request) => Promise<Response> {
     const url = new URL(request.url);
     url.pathname = url.pathname.slice(API_PREFIX.length) || "/";
     const response = await app.fetch(new Request(url, request));
-    // Vercel runs no long-lived relayer: a write may have queued a contract
-    // call, so send what is queued once the answer is out.
-    if (process.env.VERCEL === "1" && !READS.has(request.method)) {
+    // Vercel runs no long-lived relayer: send what is queued once the answer
+    // is out.
+    // A write may have queued a contract call; a read may ask for it too
+    // (a top-up found paid while the page polled: its mint is queued then).
+    if (
+      process.env.VERCEL === "1" &&
+      (!READS.has(request.method) || response.headers.has(RELAY_HEADER))
+    ) {
       waitUntil(
         import("./relayer/once").then(({ relayOnce }) =>
           relayOnce(RELAY_AFTER_REQUEST_MS),

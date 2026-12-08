@@ -173,3 +173,36 @@ export async function saldoProofs(
   }
   return found;
 }
+
+/**
+ * SALDO_ONCHAIN: whether a top-up of this user is paid but its mint to the
+ * saldo wallet is not confirmed yet. The wallet page asks the host to run the
+ * relayer then (next.ts), so the money does not wait for the next schedule.
+ */
+export async function saldoTopupsInFlight(
+  db: Db,
+  userId: string,
+  since: Date,
+): Promise<boolean> {
+  const [row] = await db
+    .select({ id: walletTransfers.id })
+    .from(walletTransfers)
+    .leftJoin(
+      relayerJobs,
+      eq(
+        relayerJobs.idempotencyKey,
+        sql`'saldo:' || ${walletTransfers.id}::text`,
+      ),
+    )
+    .where(
+      and(
+        eq(walletTransfers.userId, userId),
+        eq(walletTransfers.kind, "topup"),
+        eq(walletTransfers.status, "succeeded"),
+        gte(walletTransfers.createdAt, since),
+        or(isNull(relayerJobs.id), ne(relayerJobs.status, "confirmed")),
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
+}
