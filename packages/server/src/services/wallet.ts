@@ -60,6 +60,8 @@ export interface WalletView {
     id: string;
     kind: string;
     amount: number;
+    /** The loan this movement belongs to, if any. */
+    loanId: string | null;
     createdAt: string;
   }>;
   transfers: Array<{
@@ -181,6 +183,7 @@ export async function walletView(
       id: row.id,
       kind: row.kind,
       amount: row.amount,
+      loanId: row.loanId,
       createdAt: iso(row.createdAt),
     })),
     transfers: transfers.map((row) => ({
