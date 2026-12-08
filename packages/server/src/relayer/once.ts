@@ -9,6 +9,7 @@ import {
   reconcileDirectChain,
 } from "../services/direct-chain";
 import { poolChainOf, syncPoolLoans } from "../services/pool-chain";
+import { queueSaldoProofs } from "../services/saldo-chain";
 import { drain, type RelayerDeps } from "./drain";
 import { createHandlerRegistry } from "./handlers";
 import { reconcilePoolsSafely } from "./pool-reconciliation";
@@ -27,10 +28,12 @@ export async function relayOnce(budgetMs: number): Promise<void> {
     // POOL_ONCHAIN: queue what the ledger did since the last pass.
     const poolChain = poolChainOf(config);
     if (poolChain) await syncPoolLoans(db, poolChain);
+    const directChain = directChainOf(config);
+    // DIRECT_ONCHAIN: each settled saldo transfer gets custody's mint or burn.
+    if (directChain) await queueSaldoProofs(db, directChain);
     const result = await drain(deps);
     const total = Object.values(result).reduce((a, b) => a + b, 0);
     if (total > 0) logger.info("relayer_drained", { ...result });
-    const directChain = directChainOf(config);
     if (directChain) {
       await reconcileDirectChain(
         db,

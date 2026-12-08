@@ -14,6 +14,7 @@ import {
   walletTransfers,
 } from "../db/schema";
 import { IDRX_SOURCE } from "./idrx";
+import { saldoProofs } from "./saldo-chain";
 import { chainHash, SWAP_SOURCE } from "./wallet";
 
 export type OnchainKind =
@@ -24,7 +25,11 @@ export type OnchainKind =
   | "repay"
   | "deposit"
   | "withdraw"
-  | "swap";
+  | "swap"
+  /** A saldo top-up, minted to custody against it. */
+  | "topup"
+  /** Saldo paid out (bank, supplier, QRIS), burned from custody. */
+  | "payout";
 
 export interface OnchainTransaction {
   id: string;
@@ -186,39 +191,45 @@ export async function onchainTransactions(
     }
   }
 
-  // IDRX and USDC moved between the saldo and their wallet.
+  // Every saldo transfer: IDRX or USDC moved with their wallet carries its
+  // own hash; the rest have custody's mint or burn (services/saldo-chain.ts).
   const transfers = await db
     .select()
     .from(walletTransfers)
     .where(
       and(
         eq(walletTransfers.userId, userId),
-        inArray(walletTransfers.bank, [IDRX_SOURCE, SWAP_SOURCE]),
+        eq(walletTransfers.status, "succeeded"),
       ),
     )
     .orderBy(desc(walletTransfers.createdAt))
     .limit(LIMIT);
+  const proofs = await saldoProofs(
+    db,
+    transfers.filter((row) => !chainHash(row.providerId)).map((row) => row.id),
+  );
   for (const row of transfers) {
-    const txHash = chainHash(row.providerId);
-    if (!txHash) continue;
+    const own = chainHash(row.providerId);
+    const proof = own ? null : proofs.get(row.id);
+    if (!own && !proof) continue;
+    const onWallet = row.bank === IDRX_SOURCE || row.bank === SWAP_SOURCE;
     rows.push({
       id: row.id,
       kind:
         row.bank === SWAP_SOURCE
           ? "swap"
-          : row.kind === "topup"
-            ? "deposit"
-            : "withdraw",
+          : onWallet
+            ? row.kind === "topup"
+              ? "deposit"
+              : "withdraw"
+            : row.kind === "topup"
+              ? "topup"
+              : "payout",
       amount: row.amount,
       loanId: null,
       businessName: null,
-      status:
-        row.status === "succeeded"
-          ? "confirmed"
-          : row.status === "failed"
-            ? "failed"
-            : "pending",
-      txHash,
+      status: own ? "confirmed" : jobStatus(proof?.status ?? ""),
+      txHash: own ?? chainHash(proof?.txHash),
       createdAt: row.createdAt.toISOString(),
     });
   }
