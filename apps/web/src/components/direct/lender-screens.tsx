@@ -5,6 +5,7 @@ import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import { type Terjemah, useBahasa, useT } from "@/components/d/bahasa";
 import { type BarisBukti, TransaksiBerhasil } from "@/components/d/berhasil";
 import { Ikon } from "@/components/d/ikon";
+import { keBody } from "@/components/d/ke-body";
 import { Layar } from "@/components/d/layar";
 import { type Bahasa, LOKAL, type Teks } from "@/lib/bahasa";
 import { bacaCerita, namaPilihan } from "@/lib/cerita-usaha";
@@ -29,6 +30,9 @@ import {
 import { FUNDING_DAYS } from "@/lib/landing";
 import { formatBps, formatDay, formatHari, formatRupiah } from "@/lib/loan";
 import { CatatanPublik, type MuatCatatan } from "./catatan-publik";
+import { DekPengajuan, type KartuDek, useSimpanan } from "./dek-pengajuan";
+import { type KartuSaku, SakuPool } from "./saku-pool";
+import { KantongMini } from "./wallet-panel";
 
 /** Where a funding amount comes from. The lender picks exactly one. */
 export type SumberDana = "saldo" | "idrx" | "usdc";
@@ -1198,6 +1202,131 @@ function perMinggu(
 
 type Tampil = { jenis: "daftar" } | { jenis: "buka"; id: string };
 
+/** The example share the Explore deck estimates a return for. */
+const CONTOH_DANA = 500_000;
+
+/** What {@link CONTOH_DANA} in this request is likely to bring back, after the platform's part. */
+const contohKembali = (loan: DirectLoan): number =>
+  loan.amount > 0
+    ? Math.round((CONTOH_DANA * loan.lenderDue) / loan.amount)
+    : 0;
+
+/** The desktop column beside the Explore deck: the top request in full. */
+function RincianAtas({
+  loan,
+  chipSimpan,
+  onBuka,
+}: {
+  loan: DirectLoan | undefined;
+  chipSimpan: ReactNode;
+  onBuka: (id: string) => void;
+}) {
+  const t = useT();
+  if (!loan) return null;
+  const sisa = sisaHari(loan.fundingEndsAt);
+  const fakta: [string, string][] = loan.invoice
+    ? [
+        [t("Pembeli", "Buyer"), loan.invoice.buyerName],
+        [
+          t("Faktur jatuh tempo", "Invoice due"),
+          formatDay(loan.invoice.dueDate),
+        ],
+      ]
+    : loan.monthlyIncome
+      ? [
+          [
+            t("Uang masuk per bulan", "Money in per month"),
+            formatRupiah(loan.monthlyIncome),
+          ],
+        ]
+      : [];
+  return (
+    <aside className="dk-rail">
+      <div
+        className="dk-kartu"
+        style={{ display: "flex", flexDirection: "column", gap: 10 }}
+      >
+        <span className="kk b redup">{t(JENIS[loan.product].kata)}</span>
+        <h2 className="j j3" style={{ margin: 0 }}>
+          {loan.businessName}
+        </h2>
+        <span className="k redup">
+          {loan.invoice
+            ? t(
+                `Faktur ke ${loan.invoice.buyerName}`,
+                `Invoice to ${loan.invoice.buyerName}`,
+              )
+            : bacaCerita(loan.purpose).ringkas}
+        </span>
+        <div style={{ marginTop: 4 }}>
+          {fakta.map(([k, v]) => (
+            <div key={k} className="dk-baris">
+              <span>{k}</span>
+              <span>{v}</span>
+            </div>
+          ))}
+          <div className="dk-baris">
+            <span>{t("Bunga per tahun", "Interest a year")}</span>
+            <span>{formatBps(loan.aprBps)}</span>
+          </div>
+          <div className="dk-baris">
+            <span>{t("Pinjaman", "Loan")}</span>
+            <span>
+              {formatRupiah(loan.amount)} · {t(lamaPinjaman(loan))}
+            </span>
+          </div>
+          <div className="dk-baris">
+            <span>{t("Terkumpul", "Funded")}</span>
+            <span>
+              {persenTerkumpul(loan)}%
+              {sisa !== null
+                ? t(` · sisa ${sisa} hari`, ` · ${sisa} days left`)
+                : ""}
+            </span>
+          </div>
+        </div>
+        <div
+          style={{
+            background: "var(--rumput-muda)",
+            borderRadius: 16,
+            padding: 12,
+          }}
+        >
+          <p className="kk b" style={{ color: "var(--rumput-tua)" }}>
+            {t(
+              `Kalau kamu danai ${formatRupiah(CONTOH_DANA)} dan lunas tepat waktu`,
+              `If you fund ${formatRupiah(CONTOH_DANA)} and it's repaid on time`,
+            )}
+          </p>
+          <p className="b" style={{ marginTop: 4 }}>
+            ± {formatRupiah(contohKembali(loan))}
+          </p>
+          <p className="kk redup">
+            {t("perkiraan, bukan jaminan", "an estimate, not a guarantee")}
+          </p>
+        </div>
+        <div style={{ alignSelf: "flex-start" }}>{chipSimpan}</div>
+        <button
+          type="button"
+          className="btn btn-lebar"
+          onClick={() => onBuka(loan.id)}
+        >
+          {t("Lihat & danai", "View & fund")}
+        </button>
+      </div>
+      <div className="risiko">
+        <Ikon nama="info" />
+        <span>
+          {t(
+            "Uangmu bisa hilang. Tidak ada jaminan dan belum ada dana cadangan.",
+            "You can lose money. There is no collateral and no reserve fund yet.",
+          )}
+        </span>
+      </div>
+    </aside>
+  );
+}
+
 export function LenderHome({
   overview,
   saldo,
@@ -1264,6 +1393,15 @@ export function LenderHome({
   );
   /** Jelajah shows what can still be funded, or what is already full. */
   const [daftar, setDaftar] = useState<"terbuka" | "terdanai">("terbuka");
+  /** The request on top of the Explore deck, for the desktop details column. */
+  const [atasDek, setAtasDek] = useState<string | null>(null);
+  const simpanan = useSimpanan();
+  const [pesanDek, setPesanDek] = useState<string | null>(null);
+  useEffect(() => {
+    if (!pesanDek) return;
+    const id = setTimeout(() => setPesanDek(null), 2200);
+    return () => clearTimeout(id);
+  }, [pesanDek]);
   const { back } = lendingTotals(overview.lending);
   const lent = stillLent(overview.lending);
 
@@ -1401,36 +1539,7 @@ export function LenderHome({
 
   const rak = (
     <>
-      <div className="melayang inv plum rak-saldo">
-        <img
-          className="awan"
-          src="/d/awan-pink.svg"
-          alt=""
-          style={{ width: 260, right: -90, bottom: -90, opacity: 0.35 }}
-        />
-        <p className="k rak-saldo-label">
-          {t("Total asetmu di Lokartha", "Your total in Lokartha")}
-        </p>
-        <p className="n rak-saldo-angka">{formatRupiah(saldo + lent)}</p>
-        <div className="rak-saldo-rinci">
-          <span>
-            Siap dipakai <b>{formatRupiah(saldo)}</b>
-          </span>
-          <span>
-            {t("Sedang didanai", "Funding now")}
-            <b>{formatRupiah(lent)}</b>
-          </span>
-        </div>
-        <div className="rak-saldo-tombol">
-          <Link className="btn btn-krem" href="/saldo">
-            <Ikon nama="tambah" />
-            {t("Isi saldo", "Top up")}
-          </Link>
-          <Link className="btn btn-kaca" href="/saldo">
-            {t("Tarik", "Withdraw")}
-          </Link>
-        </div>
-      </div>
+      <KantongMini saldo={saldo} />
       <div className="kartu p rak-koin">
         <KoinTumpuk jumlah={koinBulanIni.length} />
         <div className="rak-koin-teks">
@@ -1469,6 +1578,133 @@ export function LenderHome({
     </>
   );
 
+  const kartuSaku: KartuSaku[] = [
+    ...overview.lending.map((loan): KartuSaku => {
+      const info = keadaan(loan);
+      const lunas = loan.installments.filter(
+        (row) => row.status === "paid",
+      ).length;
+      const n = loan.installments.length;
+      const sisa = sisaHari(loan.fundingEndsAt);
+      const batal = loan.status === "cancelled";
+      return {
+        id: loan.id,
+        nama: loan.businessName,
+        kota:
+          loan.product === "invoice"
+            ? t("Pendanaan faktur", "Invoice funding")
+            : t("Pinjaman usaha", "Business loan"),
+        jenis: loan.invoice
+          ? t(`${loan.tenorDays} hari`, `${loan.tenorDays} days`)
+          : t(
+              `${Math.round(loan.tenorDays / 7)} mgg`,
+              `${Math.round(loan.tenorDays / 7)} wks`,
+            ),
+        status: t(info.kata),
+        chip: info.chip,
+        share: batal
+          ? t(
+              `${formatRupiah(loan.myShare)} kembali ke saldomu`,
+              `${formatRupiah(loan.myShare)} refunded to your balance`,
+            )
+          : loan.status === "open"
+            ? t(
+                `Porsimu ${formatRupiah(loan.myShare)}${sisa !== null ? ` · sisa ${sisa} hari` : ""}`,
+                `Your share ${formatRupiah(loan.myShare)}${sisa !== null ? ` · ${sisa} days left` : ""}`,
+              )
+            : t(
+                `Porsimu ${formatRupiah(loan.myShare)} dari ${formatRupiah(loan.amount)}`,
+                `Your share ${formatRupiah(loan.myShare)} of ${formatRupiah(loan.amount)}`,
+              ),
+        sub: batal
+          ? t(
+              `Tidak terkumpul penuh dalam ${FUNDING_DAYS} hari`,
+              `Not fully funded within ${FUNDING_DAYS} days`,
+            )
+          : loan.status === "open"
+            ? t(
+                `${persenTerkumpul(loan)}% terkumpul`,
+                `${persenTerkumpul(loan)}% funded so far`,
+              )
+            : t(
+                `${lunas} dari ${n} cicilan kembali · ${formatRupiah(loan.received)}`,
+                `${lunas} of ${n} payments back · ${formatRupiah(loan.received)}`,
+              ),
+        prog: batal
+          ? 0
+          : loan.status === "open"
+            ? persenTerkumpul(loan)
+            : n > 0
+              ? (lunas / n) * 100
+              : 0,
+        latar: batal
+          ? "linear-gradient(160deg,#EEF1F6,#C9D0DB)"
+          : loan.product === "invoice"
+            ? "linear-gradient(160deg,#FFF1C7,#F5C84B)"
+            : "linear-gradient(160deg,#D6E6FF,#8DB8FF)",
+        ilus:
+          loan.product === "invoice"
+            ? "/d/ilus-faktur.svg"
+            : "/d/ilus-warung.svg",
+        mati: batal,
+        aksi: batal ? t("Lihat saldo", "See refund") : t("Buka", "Open"),
+        ...(batal
+          ? { href: "/saldo" }
+          : { onBuka: () => setTampil({ jenis: "buka", id: loan.id }) }),
+      };
+    }),
+    {
+      id: "baru",
+      nama: t("Cari usaha baru", "Find a new business"),
+      kota: t(
+        `${overview.open.length} usaha terbuka sekarang`,
+        `${overview.open.length} businesses open now`,
+      ),
+      jenis: t("Jelajah", "Explore"),
+      status: t("Baru", "New"),
+      chip: "c-u",
+      share: t(
+        `Danai sebagian mulai ${formatRupiah(MIN_CONTRIBUTION)}`,
+        `Fund a slice from ${formatRupiah(MIN_CONTRIBUTION)}`,
+      ),
+      sub: t(
+        "Geser pengajuan dari usaha di sekitarmu",
+        "Swipe through requests near you",
+      ),
+      prog: 0,
+      latar: "linear-gradient(160deg,#FBD8EE,#C7B3F5)",
+      ilus: "/d/ilus-patungan.svg",
+      aksi: t("Jelajah", "Explore"),
+      href: "/lend/jelajah",
+    },
+  ];
+  const catatanSaku = (
+    <div className="risiko">
+      <Ikon nama="awas" />
+      <span>
+        {t(
+          "Uang kembali sudah dipotong bagian platform. Uangmu bisa hilang: tidak ada jaminan dan belum ada dana cadangan.",
+          "Money back is after the platform's share. You can lose money: there is no collateral and no reserve fund yet.",
+        )}
+      </span>
+    </div>
+  );
+  // Wallet-funded loans keep their own card: money is taken out from there.
+  const dariWalletSaja = overview.lending.filter(
+    (loan) => (loan.myWalletShare ?? 0) > 0,
+  );
+  const kartuWallet = dariWalletSaja.map((loan) => (
+    <KartuDidanai
+      key={loan.id}
+      loan={loan}
+      onBuka={() => setTampil({ jenis: "buka", id: loan.id })}
+      klaim={klaim[loan.id]}
+      busy={busy}
+      langkah={langkah}
+      onAmbil={onAmbil}
+    />
+  ));
+
   const daftarDidanai = (
     <>
       <div className="bag">
@@ -1495,17 +1731,11 @@ export function LenderHome({
           </p>
         </div>
       ) : (
-        overview.lending.map((loan) => (
-          <KartuDidanai
-            key={loan.id}
-            loan={loan}
-            onBuka={() => setTampil({ jenis: "buka", id: loan.id })}
-            klaim={klaim[loan.id]}
-            busy={busy}
-            langkah={langkah}
-            onAmbil={onAmbil}
-          />
-        ))
+        <>
+          <SakuPool kartu={kartuSaku} />
+          {catatanSaku}
+          {kartuWallet}
+        </>
       )}
     </>
   );
@@ -1551,6 +1781,78 @@ export function LenderHome({
         </button>
       ))}
     </div>
+  );
+  const pakaiDek = bagian === "jelajah" && daftar === "terbuka";
+  const kartuDek: KartuDek[] = urut.map((loan) => {
+    const invoice = loan.product === "invoice";
+    const sisa = sisaHari(loan.fundingEndsAt);
+    const persen = persenTerkumpul(loan);
+    return {
+      id: loan.id,
+      jenis: t(JENIS[loan.product].kata),
+      chip: invoice ? "c-d" : "c-l",
+      latar: invoice
+        ? "linear-gradient(180deg,#FFE7A8,#FFF6DC)"
+        : "linear-gradient(180deg,#BFD8FF,#E6F0FF)",
+      ilus: invoice ? "/d/ilus-faktur.svg" : "/d/ilus-warung.svg",
+      nama: loan.businessName,
+      info: loan.invoice
+        ? t(
+            `Faktur ke ${loan.invoice.buyerName}`,
+            `Invoice to ${loan.invoice.buyerName}`,
+          )
+        : bacaCerita(loan.purpose).ringkas,
+      nominal: formatRupiah(loan.amount),
+      lama: t(lamaPinjaman(loan)),
+      persen,
+      terkumpul: t(`${persen}% terkumpul`, `${persen}% funded`),
+      sisa:
+        sisa === null
+          ? ""
+          : t(
+              `sisa ${sisa} hari`,
+              `${sisa} ${sisa === 1 ? "day" : "days"} left`,
+            ),
+      catatan: invoice
+        ? t(
+            "Pembayaran bergantung pada satu pembeli.",
+            "Repayment depends on a single buyer.",
+          )
+        : loan.monthlyIncome
+          ? t(
+              `Uang masuk rata-rata ${formatRupiah(loan.monthlyIncome)} per bulan.`,
+              `Money in averages ${formatRupiah(loan.monthlyIncome)} a month.`,
+            )
+          : t(
+              "Baca rinciannya sebelum mendanai.",
+              "Read the details before you fund.",
+            ),
+      est: `± ${formatRupiah(contohKembali(loan))} ${t("kembali", "back")}`,
+    };
+  });
+  const dek = (
+    <DekPengajuan
+      kartu={kartuDek}
+      simpan={simpanan.simpan}
+      onSimpan={(id, namaUsaha) => {
+        simpanan.tandai(id);
+        setPesanDek(
+          t(
+            `${namaUsaha} disimpan ke daftar pilihan`,
+            `Saved ${namaUsaha} to your shortlist`,
+          ),
+        );
+      }}
+      onBuka={(id) => setTampil({ jenis: "buka", id })}
+      onAtas={setAtasDek}
+      contoh={formatRupiah(CONTOH_DANA)}
+    />
+  );
+  const chipSimpan = (
+    <span className="chip c-d">
+      <Ikon nama="hati" />{" "}
+      {t(`${simpanan.jumlah} disimpan`, `${simpanan.jumlah} saved`)}
+    </span>
   );
   const jelajah = (
     <>
@@ -1602,6 +1904,11 @@ export function LenderHome({
             )}
           </p>
         </div>
+      ) : pakaiDek ? (
+        <>
+          <div className="bag">{chipSimpan}</div>
+          {dek}
+        </>
       ) : (
         urut.map((loan) => (
           <KartuPengajuan
@@ -1711,6 +2018,15 @@ export function LenderHome({
                 )}
               </p>
             </div>
+          ) : pakaiDek ? (
+            <div className="jelajah-dek-meja">
+              <div className="jelajah-dek-tengah">{dek}</div>
+              <RincianAtas
+                loan={urut.find((loan) => loan.id === atasDek) ?? urut[0]}
+                chipSimpan={chipSimpan}
+                onBuka={(id) => setTampil({ jenis: "buka", id })}
+              />
+            </div>
           ) : (
             <div className="jelajah-grid">
               {urut.map((loan) => (
@@ -1724,6 +2040,14 @@ export function LenderHome({
             </div>
           )}
         </div>
+        {pesanDek
+          ? keBody(
+              <div className="toast" role="status" style={{ zIndex: 400 }}>
+                <Ikon nama="hati" />
+                {pesanDek}
+              </div>,
+            )
+          : null}
         {children}
       </Layar>
     );
@@ -1767,24 +2091,8 @@ export function LenderHome({
         }
         rail={
           <>
-            <div className="melayang inv plum dk-saja rail-saldo">
-              <img
-                className="lk-awan"
-                src="/d/awan-pink.svg"
-                alt=""
-                aria-hidden="true"
-                style={{ width: 200, top: 0, opacity: 0.25 }}
-              />
-              <p className="k">{t("Saldo tersedia", "Available balance")}</p>
-              <p className="n rail-saldo-angka">{formatRupiah(saldo)}</p>
-              <div className="rail-saldo-tombol">
-                <Link className="btn btn-krem" href="/saldo">
-                  {t("Isi saldo", "Top up")}
-                </Link>
-                <Link className="btn btn-kaca" href="/saldo">
-                  {t("Tarik", "Withdraw")}
-                </Link>
-              </div>
+            <div className="dk-saja">
+              <KantongMini saldo={saldo} />
             </div>
             <div className="kartu dk-saja rail-angka4">
               <div>
@@ -1824,6 +2132,53 @@ export function LenderHome({
         </div>
         {identity ? <div className="dk-saja">{identity}</div> : null}
         {atas ? <div className="dk-saja">{atas}</div> : null}
+        <section className="dk-saja rak-didanai-meja" aria-labelledby="didanai">
+          <div className="dk-kartu rak-saku-meja">
+            <div className="dk-h">
+              <h2 id="didanai">{t("Yang kamu danai", "What you've funded")}</h2>
+              <span className="k redup">
+                {t(
+                  "Geser, pakai panah, atau tekan ← →",
+                  "Drag, use the arrows, or press ← →",
+                )}
+              </span>
+            </div>
+            {overview.lending.length === 0 ? (
+              <div className="kartu p kosong-kartu">
+                <b>
+                  {t(
+                    "Belum ada usaha yang kamu danai",
+                    "You haven't funded a business yet",
+                  )}
+                </b>
+                <p className="k redup">
+                  {t(
+                    <>
+                      Mulai dari {formatRupiah(MIN_CONTRIBUTION)} di halaman
+                      Jelajah.
+                    </>,
+                    <>
+                      Start from {formatRupiah(MIN_CONTRIBUTION)} on the Explore
+                      page.
+                    </>,
+                  )}
+                </p>
+              </div>
+            ) : (
+              <div style={{ maxWidth: 680, margin: "18px auto 0" }}>
+                <SakuPool kartu={kartuSaku} />
+              </div>
+            )}
+          </div>
+          {overview.lending.length > 0 ? (
+            <>
+              {catatanSaku}
+              {kartuWallet.length ? (
+                <div className="grid-didanai">{kartuWallet}</div>
+              ) : null}
+            </>
+          ) : null}
+        </section>
         <div className="kartu dk-saja rak-grafik">
           <div className="rak-grafik-koin">
             <KoinTumpuk jumlah={Math.min(5, koinBulanIni.length)} />
@@ -1870,48 +2225,6 @@ export function LenderHome({
             </p>
           </div>
         </div>
-        <section className="dk-saja rak-didanai-meja" aria-labelledby="didanai">
-          <div className="dk-h">
-            <h2 id="didanai">{t("Yang kamu danai", "What you've funded")}</h2>
-            <Link href="/lend/jelajah">{t("Cari lagi", "Find more")}</Link>
-          </div>
-          {overview.lending.length === 0 ? (
-            <div className="kartu p kosong-kartu">
-              <b>
-                {t(
-                  "Belum ada usaha yang kamu danai",
-                  "You haven't funded a business yet",
-                )}
-              </b>
-              <p className="k redup">
-                {t(
-                  <>
-                    Mulai dari {formatRupiah(MIN_CONTRIBUTION)} di halaman
-                    Jelajah.
-                  </>,
-                  <>
-                    Start from {formatRupiah(MIN_CONTRIBUTION)} on the Explore
-                    page.
-                  </>,
-                )}
-              </p>
-            </div>
-          ) : (
-            <div className="grid-didanai">
-              {overview.lending.map((loan) => (
-                <KartuDidanai
-                  key={loan.id}
-                  loan={loan}
-                  onBuka={() => setTampil({ jenis: "buka", id: loan.id })}
-                  klaim={klaim[loan.id]}
-                  busy={busy}
-                  langkah={langkah}
-                  onAmbil={onAmbil}
-                />
-              ))}
-            </div>
-          )}
-        </section>
         {children}
       </Layar>
     );

@@ -5,10 +5,12 @@ import { useT } from "@/components/d/bahasa";
 import { Layar } from "@/components/d/layar";
 import { NumberTicker } from "@/components/hantui/number-ticker";
 import type { LendingParams } from "@/lib/api";
+import { nextInstallment } from "@/lib/borrower";
 import { running } from "@/lib/direct";
-import { formatRupiah } from "@/lib/loan";
+import { formatHari, formatRupiah } from "@/lib/loan";
 import { Loading } from "../loading";
 import { BingkaiCtx, RepayingCard } from "./borrower-screens";
+import type { ItemBayar } from "./lembar-uang";
 import { Gerbang } from "./pilih-peran";
 import { useOverview } from "./use-overview";
 import { WalletPanel } from "./wallet-panel";
@@ -99,6 +101,48 @@ function Isi() {
       ) : null}
     </>
   );
+  // Each running loan's next payment, payable from the saldo or the gateway.
+  const cicilan: ItemBayar[] = semua.map((loan) => {
+    const next = nextInstallment(loan.installments);
+    const amount = (next?.amount ?? loan.outstanding) + loan.lateFee;
+    const seq = loan.installments
+      .filter((row) => row.status === "due")
+      .sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0]?.seq;
+    return {
+      id: `cicilan-${loan.id}`,
+      judul: seq
+        ? t(
+            `Cicilan ${seq} · ${loan.businessName}`,
+            `Payment ${seq} · ${loan.businessName}`,
+          )
+        : t(`Cicilan · ${loan.businessName}`, `Payment · ${loan.businessName}`),
+      sub: next
+        ? t(
+            `Jatuh tempo ${formatHari(next.dueDate, "id")}`,
+            `Due ${formatHari(next.dueDate, "en")}`,
+          )
+        : t("Sisa pinjaman", "Rest of the loan"),
+      ikon: "kalender",
+      warna: "var(--langit-muda)",
+      nominal: amount,
+      cicilan: {
+        amount,
+        onSaldo: async () => {
+          await call(`/direct-loans/${loan.id}/payments`, {
+            body: { amount },
+          });
+        },
+        onHalaman: async () => {
+          const { origin, pathname } = window.location;
+          const created = await call<{ paymentUrl: string }>(
+            `/direct-loans/${loan.id}/payments/checkout`,
+            { body: { amount, returnUrl: `${origin}${pathname}` } },
+          );
+          window.location.assign(created.paymentUrl);
+        },
+      },
+    };
+  });
   const bawah = (
     <>
       <div className="bag">
@@ -110,6 +154,7 @@ function Isi() {
         run={run}
         demoTools={demoTools}
         tarikLabel={t("Kirim ke bank", "Send to bank")}
+        bayarItems={cicilan}
       />
     </>
   );

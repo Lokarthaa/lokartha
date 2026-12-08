@@ -216,8 +216,8 @@ describe("the next thing to do is on screen", () => {
 
   it("tops up by going straight to the payment page", () => {
     const text = textOf("saldo");
-    expect(text).toMatch(/diarahkan ke halaman pembayaran/);
-    expect(text).toMatch(/Lanjut bayar/);
+    expect(text).toMatch(/halaman pembayaran/);
+    expect(text).toMatch(/Tahan untuk isi Rp500\.000/);
     expect(text).not.toMatch(/Bayar pakai/);
     expect(text).not.toMatch(/Bank tujuan/);
   });
