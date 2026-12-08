@@ -62,6 +62,7 @@ import {
   mirrorRepaid,
 } from "./direct-chain";
 import { jevExtractorOf } from "./jev";
+import { timed } from "./timing";
 import {
   credit,
   debit,
@@ -2077,15 +2078,17 @@ export async function proveDirectIncome(
         input.demo || input.sampleAccount || !identity?.nameEnc
           ? statement.accountHolderName
           : decryptJson<string>(config.columnKey, identity.nameEnc);
-      const features = await extractHistoryAsync(jevExtractorOf(config), {
-        statement,
-        applicant: {
-          ekycName,
-          applicationDate: addDays(statement.periodEnd, 1),
-          accountReusedByOtherApplicant:
-            !input.demo && !input.sampleAccount && elsewhere !== undefined,
-        },
-      });
+      const features = await timed("score:read-history", () =>
+        extractHistoryAsync(jevExtractorOf(config), {
+          statement,
+          applicant: {
+            ekycName,
+            applicationDate: addDays(statement.periodEnd, 1),
+            accountReusedByOtherApplicant:
+              !input.demo && !input.sampleAccount && elsewhere !== undefined,
+          },
+        }),
+      );
       const [defaulted] = await tx
         .select({ id: directLoans.id })
         .from(directLoans)
