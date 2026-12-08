@@ -453,6 +453,18 @@
   .layar[data-penuh] .layar-chip {
     align-self: center;
   }
+  .layar[data-penuh] .layar-isi,
+  .layar[data-penuh] .layar-aksi {
+    width: 100%;
+    max-width: 880px;
+    margin-inline: auto;
+  }
+  .layar[data-penuh] .layar-isi > p {
+    text-align: center;
+  }
+  .layar[data-penuh] .layar-aksi {
+    align-items: center;
+  }
 
   /* Small parts of the desktop boards that cards inside the page use. */
   .dk-kartu {

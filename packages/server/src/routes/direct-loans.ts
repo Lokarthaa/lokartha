@@ -61,6 +61,7 @@ import {
   takeLinkProof,
 } from "../services/reclaim-sessions";
 import { proveSourceLink } from "../services/source-link";
+import { timed } from "../services/timing";
 
 const { minPrincipal, maxPrincipal } = SEGMENT_PARAMS.micro;
 const { min: minTenorDays, max: maxTenorDays } = DIRECT_TENOR_DAYS;
@@ -374,9 +375,11 @@ export const directLoanRoutes = ({
             // Every attestor fetch starts at once: the wait is the slowest, not the sum.
             const extraProofs = Promise.all(
               extraKinds.map((extra) =>
-                proveSourceLink(
-                  { config, zkFetch },
-                  { kind: extra, link: extras?.[extra] as string, binding },
+                timed(`prove:${extra}`, () =>
+                  proveSourceLink(
+                    { config, zkFetch },
+                    { kind: extra, link: extras?.[extra] as string, binding },
+                  ),
                 ),
               ),
             );
@@ -400,7 +403,9 @@ export const directLoanRoutes = ({
             extraProofs.catch(() => {});
             if (kind !== undefined) {
               const [proven] = await Promise.all([
-                proveSourceLink({ config, zkFetch }, { kind, link, binding }),
+                timed(`prove:${kind}`, () =>
+                  proveSourceLink({ config, zkFetch }, { kind, link, binding }),
+                ),
                 extraProofs,
               ]);
               await keepExtras();
@@ -416,15 +421,19 @@ export const directLoanRoutes = ({
             }
             // Both attestor fetches run at once: the wait is the slower one, not the sum.
             const [proof, qrisProof] = await Promise.all([
-              proveSourceLink(
-                { config, zkFetch },
-                { kind: "bank", link, binding },
+              timed("prove:bank", () =>
+                proveSourceLink(
+                  { config, zkFetch },
+                  { kind: "bank", link, binding },
+                ),
               ),
               qrisLink === undefined
                 ? Promise.resolve(undefined)
-                : proveSourceLink(
-                    { config, zkFetch },
-                    { kind: "qris", link: qrisLink, binding },
+                : timed("prove:qris", () =>
+                    proveSourceLink(
+                      { config, zkFetch },
+                      { kind: "qris", link: qrisLink, binding },
+                    ),
                   ),
               extraProofs,
             ]);
@@ -437,29 +446,31 @@ export const directLoanRoutes = ({
             const attestors = config.reclaim?.attestors ?? [];
             // A credit history pasted first is read into the same score.
             const creditProof = await keptCreditProof(c.var.db, config, id);
-            const scored = await proveDirectIncome(
-              {
-                db: c.var.db,
-                config,
-                nowMs: clock.nowMs(),
-                verifier: reclaimVerifier(
-                  config.reclaim as NonNullable<ApiConfig["reclaim"]>,
-                  proof,
-                ),
-                trustedWitnesses: {
-                  bank: attestors,
-                  qris: attestors,
-                  payroll: attestors,
-                  ideb: attestors,
+            const scored = await timed("score", () =>
+              proveDirectIncome(
+                {
+                  db: c.var.db,
+                  config,
+                  nowMs: clock.nowMs(),
+                  verifier: reclaimVerifier(
+                    config.reclaim as NonNullable<ApiConfig["reclaim"]>,
+                    proof,
+                  ),
+                  trustedWitnesses: {
+                    bank: attestors,
+                    qris: attestors,
+                    payroll: attestors,
+                    ideb: attestors,
+                  },
                 },
-              },
-              {
-                loanId: id,
-                proof,
-                qrisProof,
-                ...(creditProof === undefined ? {} : { creditProof }),
-                sampleAccount: config.demoIncome,
-              },
+                {
+                  loanId: id,
+                  proof,
+                  qrisProof,
+                  ...(creditProof === undefined ? {} : { creditProof }),
+                  sampleAccount: config.demoIncome,
+                },
+              ),
             ).finally(() => dropKeptProofs(c.var.db, id));
             return scored;
           };

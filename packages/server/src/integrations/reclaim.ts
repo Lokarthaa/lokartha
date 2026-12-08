@@ -18,6 +18,7 @@ import type {
 import { getAddress, isAddress, isHex } from "viem";
 import { RECLAIM_SOURCE_PATHS } from "../config";
 import type { IntegrationsConfig, ReclaimKind } from "./config";
+import { preloadEsmForRequire, ZK_FETCH_ESM_DEPS } from "./esm-preload";
 
 type ReclaimConfig = NonNullable<IntegrationsConfig["reclaim"]>;
 
@@ -324,13 +325,22 @@ export function createZkFetcher(credentials: {
   let client: Promise<ZkFetchClient> | null = null;
   return {
     async prove(kind, url, binding) {
-      client ??= import("@reclaimprotocol/zk-fetch").then(
-        ({ ReclaimClient }) =>
-          new ReclaimClient(
-            credentials.appId,
-            credentials.appSecret,
-          ) as unknown as ZkFetchClient,
-      );
+      client ??= preloadEsmForRequire(
+        "@reclaimprotocol/zk-fetch",
+        ZK_FETCH_ESM_DEPS,
+      )
+        .then(() => import("@reclaimprotocol/zk-fetch"))
+        .then(
+          ({ ReclaimClient }) =>
+            new ReclaimClient(
+              credentials.appId,
+              credentials.appSecret,
+            ) as unknown as ZkFetchClient,
+        );
+      // A load that failed is tried again next time, not kept.
+      client.catch(() => {
+        client = null;
+      });
       return (await client).zkFetch(
         url.toString(),
         {

@@ -11,7 +11,10 @@ export async function extractHistoryAsync(
   extractor: AsyncFeatureExtractor,
   input: ExtractorInput,
 ): Promise<ExtractedFeatures> {
-  const recent = await extractor.extractAsync(input);
-  const older = await extractor.extractAsync(olderInput(input));
+  // Both halves at once: the wait is the slower model call, not the sum.
+  const [recent, older] = await Promise.all([
+    extractor.extractAsync(input),
+    extractor.extractAsync(olderInput(input)),
+  ]);
   return combineHistory(recent.features, older.features);
 }

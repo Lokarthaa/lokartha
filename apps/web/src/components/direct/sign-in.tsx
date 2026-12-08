@@ -8,7 +8,7 @@ import { Ikon } from "@/components/d/ikon";
 import { Logo } from "@/components/d/logo";
 import { TombolTema } from "@/components/d/tema";
 import type { Teks } from "@/lib/bahasa";
-import { readCarried } from "@/lib/landing";
+import { readCarried, tulisLama } from "@/lib/landing";
 import { formatRupiah } from "@/lib/loan";
 
 /** Borrowers and buyers sign in without a wallet; lenders may also use their own wallet. */
@@ -59,7 +59,7 @@ export function SignIn({ side }: { side: keyof typeof LOGIN_METHODS }) {
   });
   const [carried, setCarried] = useState<{
     amount: number;
-    weeks: number;
+    tenorDays: number;
   } | null>(null);
   useEffect(() => {
     setCarried(readCarried(window.location.search));
@@ -153,8 +153,8 @@ export function SignIn({ side }: { side: keyof typeof LOGIN_METHODS }) {
                 <Ikon nama="info" />
                 <span>
                   {t(
-                    `Kamu mau cek pinjaman ${formatRupiah(carried.amount)} untuk ${carried.weeks} minggu.`,
-                    `You want to check a loan of ${formatRupiah(carried.amount)} over ${carried.weeks} weeks.`,
+                    `Kamu mau cek pinjaman ${formatRupiah(carried.amount)} untuk ${tulisLama(carried.tenorDays, "id")}.`,
+                    `You want to check a loan of ${formatRupiah(carried.amount)} over ${tulisLama(carried.tenorDays, "en")}.`,
                   )}
                 </span>
               </div>

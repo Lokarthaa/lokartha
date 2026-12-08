@@ -1,0 +1,81 @@
+import { readdirSync, realpathSync } from "node:fs";
+import { createRequire, Module } from "node:module";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+/** The ESM-only packages zkFetch's CommonJS build loads with `require()`. */
+export const ZK_FETCH_ESM_DEPS = [
+  "@reclaimprotocol/tls",
+  "@reclaimprotocol/tls/webcrypto",
+  "@reclaimprotocol/attestor-core",
+] as const;
+
+// A plain `import()` of a computed URL, out of the bundler's sight: it must
+// run in Node as written. The body is fixed; only a file URL goes in.
+const importUrl = new Function("url", "return import(url)") as (
+  url: string,
+) => Promise<Record<string, unknown>>;
+
+/**
+ * Where `pkg` really lives. Next copies an external package it cannot reach
+ * from the app into `.next/node_modules/<scope>/<name>-<hash>`, so that is
+ * looked at too, next to plain resolution from the app and the API package.
+ */
+export function findPackageDir(pkg: string, base: string): string | null {
+  const [scope, name] = pkg.startsWith("@")
+    ? (pkg.split("/") as [string, string])
+    : ["", pkg];
+  const roots = [base, join(base, "apps/web"), join(base, "packages/server")];
+  for (const root of roots) {
+    try {
+      const manifest = createRequire(join(root, "noop.js")).resolve(
+        `${pkg}/package.json`,
+      );
+      return realpathSync(join(manifest, ".."));
+    } catch {
+      // Not reachable from here, or the package hides its manifest.
+    }
+    for (const next of [".next/node_modules", ".next/dev/node_modules"]) {
+      const dir = join(root, next, scope);
+      try {
+        const hit = readdirSync(dir).find((entry) =>
+          new RegExp(`^${name}-[0-9a-f]{8,}$`).test(entry),
+        );
+        if (hit) return realpathSync(join(dir, hit));
+      } catch {
+        // No such folder.
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Lets a CommonJS package `require()` ESM-only packages where Node refuses to
+ * (Vercel's functions answer ERR_REQUIRE_ESM). Each module is imported the
+ * ESM way first and its namespace put in the require cache under the path
+ * `require()` resolves it to, so the later `require()` takes it from there:
+ * the same object Node returns where it loads ESM from `require()` itself.
+ * Does nothing in that case, or when the package cannot be found.
+ */
+export async function preloadEsmForRequire(
+  pkg: string,
+  deps: readonly string[],
+  options: { force?: boolean; base?: string } = {},
+): Promise<boolean> {
+  const features = process.features as { require_module?: boolean };
+  if (features.require_module && !options.force) return false;
+  const dir = findPackageDir(pkg, options.base ?? process.cwd());
+  if (dir === null) return false;
+  const pkgRequire = createRequire(join(dir, "package.json"));
+  for (const dep of deps) {
+    const file = pkgRequire.resolve(dep);
+    if (pkgRequire.cache[file]) continue;
+    const entry = new Module(file);
+    entry.filename = file;
+    entry.exports = await importUrl(pathToFileURL(file).href);
+    entry.loaded = true;
+    pkgRequire.cache[file] = entry;
+  }
+  return true;
+}
