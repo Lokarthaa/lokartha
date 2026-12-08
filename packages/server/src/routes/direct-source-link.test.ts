@@ -365,3 +365,122 @@ describe("POST /direct-loans/:id/source-link", () => {
     expect(response.status).toBe(404);
   });
 });
+
+describe("a slow pasted link", () => {
+  let slow: TestApp;
+  beforeAll(async () => {
+    slow = await testApp(
+      { ...DIRECT_OVERRIDES, reclaim: RECLAIM_CONFIG },
+      TEST_NOW_MS,
+      undefined,
+      {
+        zkFetch: { prove: (...args) => prove(...args) },
+        sourceLinkWaitMs: 20,
+      },
+    );
+  });
+  afterAll(async () => {
+    await slow.close();
+  });
+  beforeEach(async () => {
+    await slow.reset();
+  });
+
+  async function applySlow(): Promise<string> {
+    await verifyIdentity(slow, WARUNG);
+    const response = await slow.call(WARUNG, "POST", "/direct-loans", {
+      businessName: "Warung Bu Sari",
+      purpose: "Tambah stok dagangan",
+      amount: 5_000_000,
+      tenorDays: 28,
+    });
+    return ((await response.json()) as { id: string }).id;
+  }
+  const progress = async (id: string) =>
+    (await (
+      await slow.call(WARUNG, "GET", `/direct-loans/${id}/reclaim`)
+    ).json()) as Record<string, string>;
+  const both = {
+    link: BANK_LINK,
+    qrisLink: QRIS_LINK,
+    dataConsent: true,
+  };
+
+  it("is read in the background and scores the request when done", async () => {
+    const id = await applySlow();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    prove = async (kind, url, binding) => {
+      await gate;
+      return signZkFetchProof(sample(), kind, url.toString(), binding);
+    };
+    const sent = await slow.call(
+      WARUNG,
+      "POST",
+      `/direct-loans/${id}/source-link`,
+      both,
+    );
+    expect(sent.status).toBe(202);
+    expect(await sent.json()).toEqual({ status: "reading" });
+    const during = await progress(id);
+    expect(during).toMatchObject({ bank: "reading", qris: "reading" });
+    expect(during.readingSince).toBeDefined();
+    // One read at a time.
+    const again = await slow.call(
+      WARUNG,
+      "POST",
+      `/direct-loans/${id}/source-link`,
+      both,
+    );
+    expect(again.status).toBe(409);
+
+    release();
+    await slow.settle();
+    const [row] = await slow.db
+      .select()
+      .from(directLoans)
+      .where(eq(directLoans.id, id));
+    expect(row?.incomeClaimId).not.toBeNull();
+    const after = await progress(id);
+    expect(after.readingSince).toBeUndefined();
+    expect(after.failure).toBeUndefined();
+  });
+
+  it("keeps the reason of a background read that failed, and takes the links again", async () => {
+    const id = await applySlow();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    prove = async () => {
+      await gate;
+      throw new Error("site answered 401");
+    };
+    const sent = await slow.call(
+      WARUNG,
+      "POST",
+      `/direct-loans/${id}/source-link`,
+      both,
+    );
+    expect(sent.status).toBe(202);
+    release();
+    await slow.settle();
+    expect(await progress(id)).toMatchObject({
+      bank: "failed",
+      failure: "SOURCE_LINK_EXPIRED",
+    });
+
+    prove = (kind, url, binding) =>
+      signZkFetchProof(sample(), kind, url.toString(), binding);
+    const retry = await slow.call(
+      WARUNG,
+      "POST",
+      `/direct-loans/${id}/source-link`,
+      both,
+    );
+    expect(retry.status).toBe(200);
+    expect((await progress(id)).failure).toBeUndefined();
+  });
+});

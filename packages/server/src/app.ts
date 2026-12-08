@@ -60,6 +60,10 @@ export interface AppDeps {
   reclaim?: ReclaimGateway;
   /** Koperasi pool figures; read from the configured chain when left out. */
   poolReader?: PoolReader;
+  /** Keeps work going after the answer (a slow pasted link); Vercel's waitUntil when left out. */
+  background?: (task: Promise<unknown>) => void;
+  /** How long a pasted link is waited for before it is read in the background. */
+  sourceLinkWaitMs?: number;
 }
 
 export function createApp(deps: AppDeps): App {
@@ -159,6 +163,10 @@ export function createApp(deps: AppDeps): App {
         deps.directBook ??
         directBookGateway(chainClients(deps.config.chain).public),
       ...(deps.reclaim ? { reclaim: deps.reclaim } : {}),
+      ...(deps.background ? { background: deps.background } : {}),
+      ...(deps.sourceLinkWaitMs !== undefined
+        ? { sourceLinkWaitMs: deps.sourceLinkWaitMs }
+        : {}),
     }),
   );
 

@@ -5,6 +5,7 @@ import {
   SEGMENT_PARAMS,
   VIRTUAL_ACCOUNT_BANKS,
 } from "@lokartha/shared";
+import { waitUntil } from "@vercel/functions";
 import { z } from "zod";
 import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
@@ -52,8 +53,11 @@ import { reclaimVerifier } from "../services/proof-intake";
 import {
   directSourceProgress,
   dropKeptProofs,
+  finishReading,
   keptCreditProof,
+  readingUnderway,
   recordReclaimSession,
+  startReading,
   takeLinkProof,
 } from "../services/reclaim-sessions";
 import { proveSourceLink } from "../services/source-link";
@@ -164,15 +168,30 @@ const loanId = (raw: string): string => {
 };
 
 /** Level 1: any verified user may borrow, and any other may lend. */
+/** A pasted link read within this answers at once; a slower one goes on in the background. */
+const SOURCE_LINK_WAIT_MS = 8_000;
+
+/** Keeps a task alive after the answer, on Vercel too. */
+const keepRunning = (task: Promise<unknown>): void => {
+  task.catch(() => {});
+  waitUntil(task);
+};
+
 export const directLoanRoutes = ({
   clock,
   config,
   book,
   zkFetch,
   reclaim: gateway = builderReclaim,
+  background = keepRunning,
+  sourceLinkWaitMs = SOURCE_LINK_WAIT_MS,
 }: {
   clock: Clock;
   config: ApiConfig;
+  /** Lets work go on after the answer is sent; Vercel's waitUntil when left out. */
+  background?: (task: Promise<unknown>) => void;
+  /** How long a pasted link is waited for before it is read in the background. */
+  sourceLinkWaitMs?: number;
   /** Fetches pasted links through an attestor; the configured client when left out. */
   zkFetch?: ZkFetcher | null;
   /** DirectLoanBook reads and receipts, for wallet lenders (stage 2). */
@@ -332,106 +351,165 @@ export const directLoanRoutes = ({
           ) {
             throw new InvalidRequest();
           }
-          // Every attestor fetch starts at once: the wait is the slowest, not the sum.
-          const extraProofs = Promise.all(
-            extraKinds.map((extra) =>
-              proveSourceLink(
-                { config, zkFetch },
-                { kind: extra, link: extras?.[extra] as string, binding },
-              ),
-            ),
-          );
-          // Kept before the score, as if pasted first.
-          const keepExtras = async () => {
-            const proofs = await extraProofs;
-            if (extraKinds.length === 0) return;
-            await recordDataConsent(c.var.db, {
+          if (
+            await readingUnderway(c.var.db, {
               loanId: id,
-              userId: c.var.user.id,
-              sources: [...extraKinds],
-            });
-            for (const [i, extra] of extraKinds.entries()) {
-              await takeLinkProof(
+              nowMs: clock.nowMs(),
+            })
+          ) {
+            throw new ApiError(409, "SOURCE_READING");
+          }
+          const reading = await startReading(c.var.db, {
+            loanId: id,
+            kinds: [
+              ...(kind !== undefined
+                ? [kind]
+                : qrisLink === undefined
+                  ? (["bank"] as const)
+                  : (["bank", "qris"] as const)),
+              ...extraKinds,
+            ],
+          });
+          const kerja = async () => {
+            // Every attestor fetch starts at once: the wait is the slowest, not the sum.
+            const extraProofs = Promise.all(
+              extraKinds.map((extra) =>
+                proveSourceLink(
+                  { config, zkFetch },
+                  { kind: extra, link: extras?.[extra] as string, binding },
+                ),
+              ),
+            );
+            // Kept before the score, as if pasted first.
+            const keepExtras = async () => {
+              const proofs = await extraProofs;
+              if (extraKinds.length === 0) return;
+              await recordDataConsent(c.var.db, {
+                loanId: id,
+                userId: c.var.user.id,
+                sources: [...extraKinds],
+              });
+              for (const [i, extra] of extraKinds.entries()) {
+                await takeLinkProof(
+                  { db: c.var.db, config, nowMs: clock.nowMs() },
+                  { loanId: id, kind: extra, proof: proofs[i] },
+                );
+              }
+            };
+            // A failed extra must not leave an unhandled rejection behind.
+            extraProofs.catch(() => {});
+            if (kind !== undefined) {
+              const [proven] = await Promise.all([
+                proveSourceLink({ config, zkFetch }, { kind, link, binding }),
+                extraProofs,
+              ]);
+              await keepExtras();
+              await recordDataConsent(c.var.db, {
+                loanId: id,
+                userId: c.var.user.id,
+                sources: [kind],
+              });
+              return takeLinkProof(
                 { db: c.var.db, config, nowMs: clock.nowMs() },
-                { loanId: id, kind: extra, proof: proofs[i] },
+                { loanId: id, kind, proof: proven, withoutQris },
               );
             }
-          };
-          // A failed extra must not leave an unhandled rejection behind.
-          extraProofs.catch(() => {});
-          if (kind !== undefined) {
-            const [proven] = await Promise.all([
-              proveSourceLink({ config, zkFetch }, { kind, link, binding }),
+            // Both attestor fetches run at once: the wait is the slower one, not the sum.
+            const [proof, qrisProof] = await Promise.all([
+              proveSourceLink(
+                { config, zkFetch },
+                { kind: "bank", link, binding },
+              ),
+              qrisLink === undefined
+                ? Promise.resolve(undefined)
+                : proveSourceLink(
+                    { config, zkFetch },
+                    { kind: "qris", link: qrisLink, binding },
+                  ),
               extraProofs,
             ]);
             await keepExtras();
             await recordDataConsent(c.var.db, {
               loanId: id,
               userId: c.var.user.id,
-              sources: [kind],
+              sources: qrisProof === undefined ? ["bank"] : ["bank", "qris"],
             });
-            return c.json(
-              await takeLinkProof(
-                { db: c.var.db, config, nowMs: clock.nowMs() },
-                { loanId: id, kind, proof: proven, withoutQris },
-              ),
-            );
-          }
-          // Both attestor fetches run at once: the wait is the slower one, not the sum.
-          const [proof, qrisProof] = await Promise.all([
-            proveSourceLink(
-              { config, zkFetch },
-              { kind: "bank", link, binding },
-            ),
-            qrisLink === undefined
-              ? Promise.resolve(undefined)
-              : proveSourceLink(
-                  { config, zkFetch },
-                  { kind: "qris", link: qrisLink, binding },
+            const attestors = config.reclaim?.attestors ?? [];
+            // A credit history pasted first is read into the same score.
+            const creditProof = await keptCreditProof(c.var.db, config, id);
+            const scored = await proveDirectIncome(
+              {
+                db: c.var.db,
+                config,
+                nowMs: clock.nowMs(),
+                verifier: reclaimVerifier(
+                  config.reclaim as NonNullable<ApiConfig["reclaim"]>,
+                  proof,
                 ),
-            extraProofs,
-          ]);
-          await keepExtras();
-          await recordDataConsent(c.var.db, {
-            loanId: id,
-            userId: c.var.user.id,
-            sources: qrisProof === undefined ? ["bank"] : ["bank", "qris"],
-          });
-          const attestors = config.reclaim?.attestors ?? [];
-          // A credit history pasted first is read into the same score.
-          const creditProof = await keptCreditProof(c.var.db, config, id);
-          const scored = await proveDirectIncome(
-            {
-              db: c.var.db,
-              config,
-              nowMs: clock.nowMs(),
-              verifier: reclaimVerifier(
-                config.reclaim as NonNullable<ApiConfig["reclaim"]>,
-                proof,
-              ),
-              trustedWitnesses: {
-                bank: attestors,
-                qris: attestors,
-                payroll: attestors,
-                ideb: attestors,
+                trustedWitnesses: {
+                  bank: attestors,
+                  qris: attestors,
+                  payroll: attestors,
+                  ideb: attestors,
+                },
               },
-            },
-            {
-              loanId: id,
-              proof,
-              qrisProof,
-              ...(creditProof === undefined ? {} : { creditProof }),
-              sampleAccount: config.demoIncome,
-            },
-          ).finally(() => dropKeptProofs(c.var.db, id));
-          return c.json(scored);
+              {
+                loanId: id,
+                proof,
+                qrisProof,
+                ...(creditProof === undefined ? {} : { creditProof }),
+                sampleAccount: config.demoIncome,
+              },
+            ).finally(() => dropKeptProofs(c.var.db, id));
+            return scored;
+          };
+          const job = kerja();
+          // A quick read answers as before; a slow one goes on in the
+          // background, and the borrower may leave the page meanwhile.
+          const quick = await Promise.race([
+            job.then(
+              (value) => ({ value }),
+              (error: unknown) => ({ error }),
+            ),
+            new Promise<null>((resolve) =>
+              setTimeout(() => resolve(null), sourceLinkWaitMs),
+            ),
+          ]);
+          if (quick !== null) {
+            await finishReading(c.var.db, {
+              ids: reading,
+              nowMs: clock.nowMs(),
+            });
+            if ("error" in quick) throw quick.error;
+            return c.json(quick.value);
+          }
+          background(
+            job.then(
+              () =>
+                finishReading(c.var.db, { ids: reading, nowMs: clock.nowMs() }),
+              (error: unknown) => {
+                console.warn(
+                  `background source read failed: ${error instanceof ApiError ? error.code : error instanceof Error ? error.name : "error"}`,
+                );
+                return finishReading(c.var.db, {
+                  ids: reading,
+                  nowMs: clock.nowMs(),
+                  failure:
+                    error instanceof ApiError
+                      ? error.code
+                      : "SOURCE_FETCH_FAILED",
+                });
+              },
+            ),
+          );
+          return c.json({ status: "reading" }, 202);
         },
       )
       /** Which of the two sources of a request have arrived through Reclaim. */
       .get("/direct-loans/:id/reclaim", async (c) => {
         const id = loanId(c.req.param("id"));
         await directBinding(c.var.db, { loanId: id, userId: c.var.user.id });
-        return c.json(await directSourceProgress(c.var.db, id));
+        return c.json(await directSourceProgress(c.var.db, id, clock.nowMs()));
       })
       /** Starts a zkTLS check of one source of the borrower's income; the proof arrives at the webhook. */
       .post("/direct-loans/:id/reclaim", limitBody(), limiter, async (c) => {

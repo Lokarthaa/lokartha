@@ -5,7 +5,7 @@ import {
   type SourceKind,
 } from "@lokartha/shared";
 import type { ResultProofOutcome } from "@reclaimprotocol/client";
-import { and, desc, eq, isNotNull, ne } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, like, ne } from "drizzle-orm";
 import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
 import { decryptJson, encryptJson } from "../crypto";
@@ -97,7 +97,7 @@ export interface ReclaimIntakeDeps {
  * score when it arrives first, pay slips only show lenders more evidence.
  */
 const DIRECT_KINDS = ["bank", "qris", "invoice", "payroll", "ideb"] as const;
-type DirectKind = (typeof DIRECT_KINDS)[number];
+export type DirectKind = (typeof DIRECT_KINDS)[number];
 
 const isDirectKind = (kind: string): kind is DirectKind =>
   (DIRECT_KINDS as readonly string[]).includes(kind);
@@ -369,19 +369,104 @@ export async function takeLinkProof(
   }
 }
 
-export type SourceProgress = "none" | "waiting" | "received" | "failed";
+export type SourceProgress =
+  | "none"
+  | "waiting"
+  | "reading"
+  | "received"
+  | "failed";
+
+/** Marks a pasted link being read in the background. */
+const READ_PREFIX = "read-";
+/** A read the server lost (a restart, a timeout) counts as failed after this. */
+export const READ_STALE_MS = 5 * 60_000;
+
+/**
+ * Records that these sources are being read, so the borrower can leave and
+ * come back to the same screen. Rows are only ever added or updated: the app's
+ * database role cannot delete them.
+ */
+export async function startReading(
+  db: Db,
+  input: { loanId: string; kinds: readonly DirectKind[] },
+): Promise<string[]> {
+  const ids = input.kinds.map(() => `${READ_PREFIX}${randomUUID()}`);
+  if (ids.length > 0) {
+    await db.insert(reclaimSessions).values(
+      input.kinds.map((kind, i) => ({
+        id: ids[i] as string,
+        purpose: "direct",
+        targetId: input.loanId,
+        kind,
+        status: "pending",
+      })),
+    );
+  }
+  return ids;
+}
+
+/** Ends a background read, with its reason when it failed. */
+export async function finishReading(
+  db: Db,
+  input: { ids: readonly string[]; failure?: string; nowMs: number },
+): Promise<void> {
+  if (input.ids.length === 0) return;
+  await db
+    .update(reclaimSessions)
+    .set(
+      input.failure === undefined
+        ? { status: "success", updatedAt: new Date(input.nowMs) }
+        : {
+            status: "error",
+            failureReason: input.failure,
+            updatedAt: new Date(input.nowMs),
+          },
+    )
+    .where(inArray(reclaimSessions.id, [...input.ids]));
+}
+
+/** Whether a read of this request is still under way. */
+export async function readingUnderway(
+  db: Db,
+  input: { loanId: string; nowMs: number },
+): Promise<boolean> {
+  const rows = await db
+    .select({ createdAt: reclaimSessions.createdAt })
+    .from(reclaimSessions)
+    .where(
+      and(
+        eq(reclaimSessions.purpose, "direct"),
+        eq(reclaimSessions.targetId, input.loanId),
+        eq(reclaimSessions.status, "pending"),
+        like(reclaimSessions.id, `${READ_PREFIX}%`),
+      ),
+    );
+  return rows.some(
+    (row) => input.nowMs - row.createdAt.getTime() < READ_STALE_MS,
+  );
+}
 
 /** Where each source of a direct request stands, from its newest session. */
 export async function directSourceProgress(
   db: Db,
   loanId: string,
-): Promise<Record<DirectKind, SourceProgress>> {
+  nowMs: number,
+): Promise<
+  Record<DirectKind, SourceProgress> & {
+    /** When the read under way started. */
+    readingSince?: string;
+    /** Why the last background read failed. */
+    failure?: string;
+  }
+> {
   const rows = await db
     .select({
       id: reclaimSessions.id,
       kind: reclaimSessions.kind,
       status: reclaimSessions.status,
       kept: isNotNull(reclaimSessions.proofEnc),
+      createdAt: reclaimSessions.createdAt,
+      failureReason: reclaimSessions.failureReason,
     })
     .from(reclaimSessions)
     .where(
@@ -396,9 +481,17 @@ export async function directSourceProgress(
     .from(directLoans)
     .where(eq(directLoans.id, loanId));
   const scored = loan?.incomeClaimId != null;
+  const fresh = (row: { createdAt: Date }) =>
+    nowMs - row.createdAt.getTime() < READ_STALE_MS;
+  // A finished read says nothing on its own: the proof rows it left do.
+  const done = (row: { id: string; status: string }) =>
+    row.id.startsWith(READ_PREFIX) && row.status === "success";
   const progress = (kind: DirectKind): SourceProgress => {
-    const row = rows.find((item) => item.kind === kind);
+    const row = rows.find((item) => item.kind === kind && !done(item));
     if (row === undefined) return "none";
+    if (row.id.startsWith(READ_PREFIX)) {
+      return row.status === "pending" && fresh(row) ? "reading" : "failed";
+    }
     if (row.status === "pending") return "waiting";
     if (row.status !== "success") return "failed";
     // A pasted link whose proof was dropped without scoring (the check
@@ -406,7 +499,21 @@ export async function directSourceProgress(
     if (row.id.startsWith("link-") && !row.kept && !scored) return "none";
     return "received";
   };
+  const reads = rows.filter((row) => row.id.startsWith(READ_PREFIX));
+  const underway = reads.filter(
+    (row) => row.status === "pending" && fresh(row),
+  );
+  const last = reads[0];
+  const failure =
+    underway.length > 0 || last === undefined || last.status === "success"
+      ? undefined
+      : last.status === "pending"
+        ? "SOURCE_FETCH_FAILED"
+        : (last.failureReason ?? "SOURCE_FETCH_FAILED");
+  const since = underway.at(-1)?.createdAt;
   return {
+    ...(since ? { readingSince: since.toISOString() } : {}),
+    ...(failure ? { failure } : {}),
     bank: progress("bank"),
     qris: progress("qris"),
     invoice: progress("invoice"),
