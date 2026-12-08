@@ -52,6 +52,8 @@ contracts:
   - name: MockIDRX
     abi_file_path: abis/MockIDRX.json
     events:
+      - event: AuthorizationCanceled
+      - event: AuthorizationUsed
       - event: OffRampBurn
       - event: PoolMint
       - event: Redeemed
