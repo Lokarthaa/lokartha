@@ -6,6 +6,7 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {IAttestationRegistry} from "./interfaces/IAttestationRegistry.sol";
+import {Authorization, IERC3009} from "./interfaces/IERC3009.sol";
 import {IRoleRegistry} from "./interfaces/IRoleRegistry.sol";
 import {IShareLedger, LokarthaCreditSFT} from "./LokarthaCreditSFT.sol";
 import {Limits, Roles} from "./types/LokarthaTypes.sol";
@@ -57,6 +58,10 @@ contract InvoiceBook is IShareLedger, ReentrancyGuard {
     uint256 public constant FUNDING_WINDOW = 7 days;
     /// @notice Smallest share, unless it is all that is left.
     uint256 public constant MIN_CONTRIBUTION = 100_000 * Limits.RUPIAH;
+    /// @notice Tag of a signed funding, part of its EIP-3009 nonce (see {intentNonce}).
+    bytes32 public constant FUND_INTENT = keccak256("Lokartha.InvoiceBook.fund");
+    /// @notice Tag of a signed repayment, part of its EIP-3009 nonce (see {intentNonce}).
+    bytes32 public constant REPAY_INTENT = keccak256("Lokartha.InvoiceBook.repay");
     /// @notice Smallest and largest advance: 70% of an invoice of Rp25 million to Rp150 million.
     uint256 public constant MIN_ADVANCE = 17_500_000 * Limits.RUPIAH;
     uint256 public constant MAX_ADVANCE = 105_000_000 * Limits.RUPIAH;
@@ -249,8 +254,38 @@ contract InvoiceBook is IShareLedger, ReentrancyGuard {
     /// @param amount At least {MIN_CONTRIBUTION}, unless it is exactly what is left; never more than is left.
     /// @return tokenId The share token.
     function fund(bytes32 id, uint256 amount) external nonReentrant returns (uint256 tokenId) {
+        asset.safeTransferFrom(msg.sender, address(this), amount);
+        tokenId = _fund(id, msg.sender, amount);
+    }
+
+    /// @notice {fund} for `lender`, paid by their signed EIP-3009 transfer to this contract and sent by anyone
+    ///         (Lokartha's relayer). The nonce must be `intentNonce(FUND_INTENT, id, auth.salt)`.
+    /// @param id Invoice to fund.
+    /// @param lender Wallet that signed; it gets the share token.
+    /// @param amount As for {fund}.
+    /// @param auth The lender's signed transfer.
+    /// @return tokenId The share token.
+    function fundWithAuthorization(bytes32 id, address lender, uint256 amount, Authorization calldata auth)
+        external
+        nonReentrant
+        returns (uint256 tokenId)
+    {
+        _pull(lender, amount, intentNonce(FUND_INTENT, id, auth.salt), auth);
+        tokenId = _fund(id, lender, amount);
+    }
+
+    /// @notice The EIP-3009 nonce a signed funding or repayment must carry.
+    /// @param intent {FUND_INTENT} or {REPAY_INTENT}.
+    /// @param id Invoice.
+    /// @param salt Chosen by the signer.
+    /// @return The nonce.
+    function intentNonce(bytes32 intent, bytes32 id, bytes32 salt) public view returns (bytes32) {
+        return keccak256(abi.encode(intent, address(this), id, salt));
+    }
+
+    function _fund(bytes32 id, address lender, uint256 amount) private returns (uint256 tokenId) {
         Invoice storage inv = _open(id);
-        if (msg.sender == inv.borrower) revert SelfFunding();
+        if (lender == inv.borrower) revert SelfFunding();
         // forge-lint: disable-next-line(block-timestamp)
         if (block.timestamp > inv.fundingEnds) revert FundingClosed();
         uint256 left = inv.advance - inv.funded;
@@ -258,11 +293,10 @@ contract InvoiceBook is IShareLedger, ReentrancyGuard {
         if (amount < MIN_CONTRIBUTION && amount != left) revert BelowMinimum();
 
         inv.funded += amount;
-        asset.safeTransferFrom(msg.sender, address(this), amount);
-        tokenId = shares.mint(msg.sender, uint256(id), amount);
+        tokenId = shares.mint(lender, uint256(id), amount);
         _settled[tokenId] = 0;
         // forge-lint: disable-next-line(reentrancy-events)
-        emit Funded(id, msg.sender, tokenId, amount, inv.funded);
+        emit Funded(id, lender, tokenId, amount, inv.funded);
 
         if (inv.funded == inv.advance) {
             inv.status = Status.Active;
@@ -298,16 +332,27 @@ contract InvoiceBook is IShareLedger, ReentrancyGuard {
     /// @notice Returns a share of a cancelled or expired invoice to its holder and destroys the token.
     /// @param tokenId A share token of that invoice. Only its holder may call.
     function refund(uint256 tokenId) external nonReentrant {
+        if (shares.ownerOf(tokenId) != msg.sender) revert NotAllowed();
+        _refund(tokenId);
+    }
+
+    /// @notice {refund} sent by anyone; the money only ever goes to the token's holder.
+    /// @param tokenId A share token of a cancelled or expired invoice.
+    function refundFor(uint256 tokenId) external nonReentrant {
+        _refund(tokenId);
+    }
+
+    function _refund(uint256 tokenId) private {
         bytes32 id = bytes32(shares.slotOf(tokenId));
         Invoice storage inv = _invoices[id];
         if (inv.status != Status.Cancelled && inv.status != Status.Expired) revert WrongStatus(inv.status);
-        if (shares.ownerOf(tokenId) != msg.sender) revert NotAllowed();
+        address holder = shares.ownerOf(tokenId);
         uint256 amount = shares.balanceOf(tokenId);
         inv.funded -= amount;
         shares.burn(tokenId);
-        asset.safeTransfer(msg.sender, amount);
+        asset.safeTransfer(holder, amount);
         // forge-lint: disable-next-line(reentrancy-events)
-        emit Refunded(id, msg.sender, tokenId, amount);
+        emit Refunded(id, holder, tokenId, amount);
     }
 
     // ------------------------------------------------------------------ paying back
@@ -317,6 +362,32 @@ contract InvoiceBook is IShareLedger, ReentrancyGuard {
     /// @param id Active or defaulted invoice.
     /// @param amount Up to what is still due.
     function repay(bytes32 id, uint256 amount) external nonReentrant {
+        _recordRepayment(id, msg.sender, amount);
+        asset.safeTransferFrom(msg.sender, address(this), amount);
+    }
+
+    /// @notice {repay} paid by `payer`'s signed EIP-3009 transfer, sent by anyone. The nonce must be
+    ///         `intentNonce(REPAY_INTENT, id, auth.salt)`.
+    /// @param id Active or defaulted invoice.
+    /// @param payer Wallet that signed: the business, or the buyer.
+    /// @param amount Up to what is still due.
+    /// @param auth The payer's signed transfer.
+    function repayWithAuthorization(bytes32 id, address payer, uint256 amount, Authorization calldata auth)
+        external
+        nonReentrant
+    {
+        _recordRepayment(id, payer, amount);
+        _pull(payer, amount, intentNonce(REPAY_INTENT, id, auth.salt), auth);
+    }
+
+    function _pull(address from, uint256 amount, bytes32 nonce, Authorization calldata auth) private {
+        IERC3009(address(asset))
+            .receiveWithAuthorization(
+                from, address(this), amount, auth.validAfter, auth.validBefore, nonce, auth.signature
+            );
+    }
+
+    function _recordRepayment(bytes32 id, address payer, uint256 amount) private {
         Invoice storage inv = _invoices[id];
         if (inv.status != Status.Active && inv.status != Status.Defaulted) revert WrongStatus(inv.status);
         if (amount == 0 || amount > inv.totalDue - inv.repaid) revert ExceedsRemaining();
@@ -327,13 +398,12 @@ contract InvoiceBook is IShareLedger, ReentrancyGuard {
         inv.perValue += toLenders * SCALE / inv.advance;
         // The only external call comes last, after state is final.
         // forge-lint: disable-next-line(reentrancy-events)
-        emit Repaid(id, msg.sender, amount, inv.repaid);
+        emit Repaid(id, payer, amount, inv.repaid);
         if (inv.repaid == inv.totalDue) {
             inv.status = Status.Repaid;
             // forge-lint: disable-next-line(reentrancy-events)
             emit Closed(id);
         }
-        asset.safeTransferFrom(msg.sender, address(this), amount);
     }
 
     /// @notice Marks an invoice in default once it is more than 90 days past its due date. Anyone.

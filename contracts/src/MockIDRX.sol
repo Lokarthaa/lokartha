@@ -2,7 +2,10 @@
 pragma solidity 0.8.38;
 
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import {ERC20Permit} from "@openzeppelin/contracts/token/ERC20/extensions/ERC20Permit.sol";
+import {SignatureChecker} from "@openzeppelin/contracts/utils/cryptography/SignatureChecker.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {IERC3009} from "./interfaces/IERC3009.sol";
 import {IPoolRegistry} from "./interfaces/IPoolRegistry.sol";
 import {IKoperasiPool} from "./interfaces/IKoperasiPool.sol";
 import {MintKind, Roles} from "./types/LokarthaTypes.sol";
@@ -15,7 +18,27 @@ import {MintKind, Roles} from "./types/LokarthaTypes.sol";
 ///      tokens to cash out ({redeem}); both are for level 1 direct loans, which do not use a pool.
 ///      Every bridge reference is single-use across deposits, repayments and burns. Transfers into
 ///      registered pools are blocked so balances can only reach a pool through {mintToPool}.
-contract MockIDRX is ERC20, ReentrancyGuard {
+///      The saldo of every user is their balance here, in their own wallet. They never pay gas: they sign,
+///      and Lokartha's relayer sends the signed message ({permit}, {transferWithAuthorization},
+///      {receiveWithAuthorization}, {redeemWithAuthorization}). Signatures may come from an EOA or an
+///      EIP-1271 smart wallet.
+contract MockIDRX is ERC20, ERC20Permit, IERC3009, ReentrancyGuard {
+    /// @notice EIP-3009 transfer anyone may submit.
+    bytes32 public constant TRANSFER_WITH_AUTHORIZATION_TYPEHASH = keccak256(
+        "TransferWithAuthorization(address from,address to,uint256 value,uint256 validAfter,uint256 validBefore,bytes32 nonce)"
+    );
+    /// @notice EIP-3009 transfer only the payee may submit.
+    bytes32 public constant RECEIVE_WITH_AUTHORIZATION_TYPEHASH = keccak256(
+        "ReceiveWithAuthorization(address from,address to,uint256 value,uint256 validAfter,uint256 validBefore,bytes32 nonce)"
+    );
+    /// @notice EIP-3009 cancellation of an unused nonce.
+    bytes32 public constant CANCEL_AUTHORIZATION_TYPEHASH =
+        keccak256("CancelAuthorization(address authorizer,bytes32 nonce)");
+    /// @notice A signed cash-out: the holder's tokens are burned for a Rupiah payout.
+    bytes32 public constant REDEEM_WITH_AUTHORIZATION_TYPEHASH = keccak256(
+        "RedeemWithAuthorization(address holder,uint256 amount,uint256 validAfter,uint256 validBefore,bytes32 nonce)"
+    );
+
     /// @notice Address allowed to set the registry, once.
     address public immutable deployer;
 
@@ -47,6 +70,16 @@ contract MockIDRX is ERC20, ReentrancyGuard {
     error PoolNotAWallet();
     /// @notice The redemption is not waiting for a payout.
     error RedemptionNotPending();
+    /// @notice The signed message is not valid yet.
+    error AuthorizationNotYetValid();
+    /// @notice The signed message ran out.
+    error AuthorizationExpired();
+    /// @notice The nonce was already used or cancelled.
+    error AuthorizationAlreadyUsed();
+    /// @notice The signature is not the signer's.
+    error InvalidSignature();
+    /// @notice Only the payee may submit a receive authorization.
+    error CallerNotPayee();
 
     /// @notice The registry was set.
     /// @param registry The registry address.
@@ -79,6 +112,10 @@ contract MockIDRX is ERC20, ReentrancyGuard {
     event RedemptionSettled(bytes32 indexed redemptionId);
     /// @notice The payout failed and the tokens were returned to the holder.
     event RedemptionReversed(bytes32 indexed redemptionId, address indexed holder, uint256 amount);
+    /// @notice A signed message was used.
+    event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce);
+    /// @notice A signed message was cancelled before use.
+    event AuthorizationCanceled(address indexed authorizer, bytes32 indexed nonce);
 
     /// @notice Where a redemption stands.
     enum RedemptionStatus {
@@ -100,8 +137,10 @@ contract MockIDRX is ERC20, ReentrancyGuard {
     /// @notice Redemptions by id.
     mapping(bytes32 redemptionId => Redemption) public redemptionOf;
 
+    mapping(address authorizer => mapping(bytes32 nonce => bool)) private _authorizationUsed;
+
     /// @param deployer_ Address allowed to call {setRegistry} once.
-    constructor(address deployer_) ERC20("Mock IDRX", "mIDRX") {
+    constructor(address deployer_) ERC20("Mock IDRX", "mIDRX") ERC20Permit("Mock IDRX") {
         if (deployer_ == address(0)) revert ZeroAddress();
         deployer = deployer_;
     }
@@ -171,14 +210,99 @@ contract MockIDRX is ERC20, ReentrancyGuard {
     /// @param amount Amount to burn, in token units.
     /// @return redemptionId Id the off-ramp pays against.
     function redeem(uint256 amount) external returns (bytes32 redemptionId) {
-        IPoolRegistry reg = registry;
-        if (address(reg) == address(0)) revert RegistryNotSet();
-        if (reg.isPool(msg.sender)) revert PoolNotAWallet();
+        return _redeem(msg.sender, amount);
+    }
 
-        redemptionId = keccak256(abi.encode(msg.sender, redemptions[msg.sender]++));
-        redemptionOf[redemptionId] = Redemption(msg.sender, amount, RedemptionStatus.Pending);
-        _burn(msg.sender, amount);
-        emit Redeemed(msg.sender, amount, redemptionId);
+    /// @notice {redeem} on the holder's signature, sent by anyone (Lokartha's relayer), so a cash-out or a
+    ///         payment to a supplier needs no gas from the holder.
+    /// @param holder Address whose tokens are burned; it signed the message.
+    /// @param amount Amount to burn, in token units.
+    /// @param validAfter The message is valid after this time (seconds).
+    /// @param validBefore The message is valid before this time (seconds).
+    /// @param nonce Unique per holder, chosen by the signer.
+    /// @param signature EOA or EIP-1271 signature over the EIP-712 message.
+    /// @return redemptionId Id the off-ramp pays against.
+    function redeemWithAuthorization(
+        address holder,
+        uint256 amount,
+        uint256 validAfter,
+        uint256 validBefore,
+        bytes32 nonce,
+        bytes calldata signature
+    ) external returns (bytes32 redemptionId) {
+        _useAuthorization(
+            holder,
+            keccak256(abi.encode(REDEEM_WITH_AUTHORIZATION_TYPEHASH, holder, amount, validAfter, validBefore, nonce)),
+            validAfter,
+            validBefore,
+            nonce,
+            signature
+        );
+        return _redeem(holder, amount);
+    }
+
+    // ------------------------------------------------------------------ EIP-3009
+
+    /// @inheritdoc IERC3009
+    function transferWithAuthorization(
+        address from,
+        address to,
+        uint256 value,
+        uint256 validAfter,
+        uint256 validBefore,
+        bytes32 nonce,
+        bytes calldata signature
+    ) external {
+        _useAuthorization(
+            from,
+            keccak256(
+                abi.encode(TRANSFER_WITH_AUTHORIZATION_TYPEHASH, from, to, value, validAfter, validBefore, nonce)
+            ),
+            validAfter,
+            validBefore,
+            nonce,
+            signature
+        );
+        _transfer(from, to, value);
+    }
+
+    /// @inheritdoc IERC3009
+    function receiveWithAuthorization(
+        address from,
+        address to,
+        uint256 value,
+        uint256 validAfter,
+        uint256 validBefore,
+        bytes32 nonce,
+        bytes calldata signature
+    ) external {
+        if (msg.sender != to) revert CallerNotPayee();
+        _useAuthorization(
+            from,
+            keccak256(abi.encode(RECEIVE_WITH_AUTHORIZATION_TYPEHASH, from, to, value, validAfter, validBefore, nonce)),
+            validAfter,
+            validBefore,
+            nonce,
+            signature
+        );
+        _transfer(from, to, value);
+    }
+
+    /// @notice Cancels an unused signed message.
+    /// @param authorizer Who signed the message being cancelled; it signs this cancellation too.
+    /// @param nonce Nonce of the message.
+    /// @param signature EOA or EIP-1271 signature over the cancellation.
+    function cancelAuthorization(address authorizer, bytes32 nonce, bytes calldata signature) external {
+        if (_authorizationUsed[authorizer][nonce]) revert AuthorizationAlreadyUsed();
+        // Marked first; a bad signature reverts the whole call, the mark with it.
+        _authorizationUsed[authorizer][nonce] = true;
+        emit AuthorizationCanceled(authorizer, nonce);
+        _checkSignature(authorizer, keccak256(abi.encode(CANCEL_AUTHORIZATION_TYPEHASH, authorizer, nonce)), signature);
+    }
+
+    /// @inheritdoc IERC3009
+    function authorizationState(address authorizer, bytes32 nonce) external view returns (bool) {
+        return _authorizationUsed[authorizer][nonce];
     }
 
     /// @notice Records that the Rupiah payout of a redemption went through. BRIDGE only. After this the
@@ -217,6 +341,44 @@ contract MockIDRX is ERC20, ReentrancyGuard {
             revert TransferToPoolNotAllowed();
         }
         super._update(from, to, value);
+    }
+
+    function _redeem(address holder, uint256 amount) private returns (bytes32 redemptionId) {
+        IPoolRegistry reg = registry;
+        if (address(reg) == address(0)) revert RegistryNotSet();
+        if (reg.isPool(holder)) revert PoolNotAWallet();
+
+        redemptionId = keccak256(abi.encode(holder, redemptions[holder]++));
+        redemptionOf[redemptionId] = Redemption(holder, amount, RedemptionStatus.Pending);
+        _burn(holder, amount);
+        // The only external calls before this are views on the registry.
+        // forge-lint: disable-next-line(reentrancy-events)
+        emit Redeemed(holder, amount, redemptionId);
+    }
+
+    function _useAuthorization(
+        address authorizer,
+        bytes32 structHash,
+        uint256 validAfter,
+        uint256 validBefore,
+        bytes32 nonce,
+        bytes calldata signature
+    ) private {
+        // forge-lint: disable-next-line(block-timestamp)
+        if (block.timestamp <= validAfter) revert AuthorizationNotYetValid();
+        // forge-lint: disable-next-line(block-timestamp)
+        if (block.timestamp >= validBefore) revert AuthorizationExpired();
+        if (_authorizationUsed[authorizer][nonce]) revert AuthorizationAlreadyUsed();
+        // Marked first; a bad signature reverts the whole call, the mark with it.
+        _authorizationUsed[authorizer][nonce] = true;
+        emit AuthorizationUsed(authorizer, nonce);
+        _checkSignature(authorizer, structHash, signature);
+    }
+
+    function _checkSignature(address signer, bytes32 structHash, bytes calldata signature) private view {
+        if (!SignatureChecker.isValidSignatureNow(signer, _hashTypedDataV4(structHash), signature)) {
+            revert InvalidSignature();
+        }
     }
 
     function _requireBridge() private view returns (IPoolRegistry reg) {

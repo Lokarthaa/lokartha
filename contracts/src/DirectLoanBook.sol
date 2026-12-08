@@ -6,6 +6,7 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {IAttestationRegistry} from "./interfaces/IAttestationRegistry.sol";
+import {Authorization, IERC3009} from "./interfaces/IERC3009.sol";
 import {IRoleRegistry} from "./interfaces/IRoleRegistry.sol";
 import {LoanMath} from "./libraries/LoanMath.sol";
 import {Limits, Roles} from "./types/LokarthaTypes.sol";
@@ -58,6 +59,10 @@ contract DirectLoanBook is ReentrancyGuard {
     uint256 public constant MIN_CONTRIBUTION = 100_000 * Limits.RUPIAH;
     /// @notice The platform's part of the borrower's yearly rate, in basis points (PRD v3 5.2).
     uint256 public constant PLATFORM_FEE_BPS = 150;
+    /// @notice Tag of a signed funding, part of its EIP-3009 nonce (see {intentNonce}).
+    bytes32 public constant FUND_INTENT = keccak256("Lokartha.DirectLoanBook.fund");
+    /// @notice Tag of a signed repayment, part of its EIP-3009 nonce (see {intentNonce}).
+    bytes32 public constant REPAY_INTENT = keccak256("Lokartha.DirectLoanBook.repay");
 
     /// @notice Token loans are paid in.
     IERC20 public immutable asset;
@@ -213,30 +218,34 @@ contract DirectLoanBook is ReentrancyGuard {
     /// @param id Loan to fund.
     /// @param amount At least {MIN_CONTRIBUTION}, unless it is exactly what is left; never more than is left.
     function fund(bytes32 id, uint256 amount) external nonReentrant {
-        Loan storage loan = _open(id);
-        // forge-lint: disable-next-line(block-timestamp)
-        if (block.timestamp > loan.fundingEnds) revert FundingClosed();
-        if (msg.sender == loan.borrower) revert SelfFunding();
-
-        uint256 left = loan.principal - loan.funded;
-        if (amount == 0 || amount > left) revert ExceedsRemaining();
-        if (amount < MIN_CONTRIBUTION && amount != left) revert BelowMinimum();
-
-        shareOf[id][msg.sender] += amount;
-        loan.funded += amount;
-        bool full = loan.funded == loan.principal;
-        if (full) {
-            loan.status = Status.Active;
-            // forge-lint: disable-next-line(unsafe-typecast)
-            loan.startedAt = uint64(block.timestamp);
-        }
-        emit Funded(id, msg.sender, amount, loan.funded);
-
+        bool full = _recordFunding(id, msg.sender, amount);
         asset.safeTransferFrom(msg.sender, address(this), amount);
-        if (full) {
-            emit Activated(id, loan.borrower, loan.principal);
-            asset.safeTransfer(loan.borrower, loan.principal);
-        }
+        _activateIfFull(id, full);
+    }
+
+    /// @notice {fund} for `lender`, paid by their signed EIP-3009 transfer to this contract. Anyone may send it
+    ///         (Lokartha's relayer), so the lender needs no gas. The transfer's nonce must be
+    ///         `intentNonce(FUND_INTENT, id, salt)`: a signature for one loan cannot fund another, or repay one.
+    /// @param id Loan to fund.
+    /// @param lender Wallet that signed and is credited with the share.
+    /// @param amount As for {fund}.
+    /// @param auth The lender's signed transfer.
+    function fundWithAuthorization(bytes32 id, address lender, uint256 amount, Authorization calldata auth)
+        external
+        nonReentrant
+    {
+        bool full = _recordFunding(id, lender, amount);
+        _pull(lender, amount, intentNonce(FUND_INTENT, id, auth.salt), auth);
+        _activateIfFull(id, full);
+    }
+
+    /// @notice The EIP-3009 nonce a signed funding or repayment must carry.
+    /// @param intent {FUND_INTENT} or {REPAY_INTENT}.
+    /// @param id Loan.
+    /// @param salt Chosen by the signer.
+    /// @return The nonce.
+    function intentNonce(bytes32 intent, bytes32 id, bytes32 salt) public view returns (bytes32) {
+        return keccak256(abi.encode(intent, address(this), id, salt));
     }
 
     /// @notice Withdraws an open request before it is full. The borrower or an operator.
@@ -262,13 +271,14 @@ contract DirectLoanBook is ReentrancyGuard {
     ///         lender can never block the others.
     /// @param id Cancelled loan.
     function refund(bytes32 id) external nonReentrant {
-        Loan storage loan = _loans[id];
-        if (loan.status != Status.Cancelled) revert WrongStatus(loan.status);
-        uint256 amount = shareOf[id][msg.sender];
-        if (amount == 0) revert NothingToClaim();
-        shareOf[id][msg.sender] = 0;
-        emit Refunded(id, msg.sender, amount);
-        asset.safeTransfer(msg.sender, amount);
+        _refund(id, msg.sender);
+    }
+
+    /// @notice {refund} for `lender`, sent by anyone; the money only ever goes to the lender.
+    /// @param id Cancelled loan.
+    /// @param lender Lender being paid back.
+    function refundFor(bytes32 id, address lender) external nonReentrant {
+        _refund(id, lender);
     }
 
     // ------------------------------------------------------------------ repaying
@@ -278,17 +288,22 @@ contract DirectLoanBook is ReentrancyGuard {
     /// @param id Loan being repaid, active or in default.
     /// @param amount At most what is still owed.
     function repay(bytes32 id, uint256 amount) external nonReentrant {
-        Loan storage loan = _loans[id];
-        if (loan.status != Status.Active && loan.status != Status.Defaulted) revert WrongStatus(loan.status);
-        if (amount == 0 || amount > loan.totalDue - loan.repaid) revert ExceedsRemaining();
-
-        loan.repaid += amount;
-        emit Repaid(id, msg.sender, amount, loan.repaid);
-        if (loan.repaid == loan.totalDue) {
-            loan.status = Status.Repaid;
-            emit Closed(id);
-        }
+        _recordRepayment(id, msg.sender, amount);
         asset.safeTransferFrom(msg.sender, address(this), amount);
+    }
+
+    /// @notice {repay} paid by `payer`'s signed EIP-3009 transfer, sent by anyone. The nonce must be
+    ///         `intentNonce(REPAY_INTENT, id, salt)`.
+    /// @param id Loan being repaid, active or in default.
+    /// @param payer Wallet that signed; usually the borrower.
+    /// @param amount At most what is still owed.
+    /// @param auth The payer's signed transfer.
+    function repayWithAuthorization(bytes32 id, address payer, uint256 amount, Authorization calldata auth)
+        external
+        nonReentrant
+    {
+        _recordRepayment(id, payer, amount);
+        _pull(payer, amount, intentNonce(REPAY_INTENT, id, auth.salt), auth);
     }
 
     /// @notice Marks a loan in default once its oldest unpaid installment is more than 90 days late
@@ -334,13 +349,14 @@ contract DirectLoanBook is ReentrancyGuard {
     /// @notice Takes what the caller is owed so far.
     /// @param id Loan.
     function claim(bytes32 id) external nonReentrant {
-        uint256 amount = claimable(id, msg.sender);
-        if (amount == 0) revert NothingToClaim();
-        claimedBy[id][msg.sender] += amount;
-        // State is updated first and the token call comes after; nonReentrant guards both.
-        // forge-lint: disable-next-line(reentrancy-events)
-        emit Claimed(id, msg.sender, amount);
-        asset.safeTransfer(msg.sender, amount);
+        _claim(id, msg.sender);
+    }
+
+    /// @notice {claim} for `lender`, sent by anyone; the money only ever goes to the lender.
+    /// @param id Loan.
+    /// @param lender Lender being paid.
+    function claimFor(bytes32 id, address lender) external nonReentrant {
+        _claim(id, lender);
     }
 
     /// @notice What the platform can take out now: whatever was repaid above what lenders are owed.
@@ -371,6 +387,78 @@ contract DirectLoanBook is ReentrancyGuard {
     }
 
     // ------------------------------------------------------------------ internal
+
+    /// @dev Checks a funding and records the share; returns whether the loan is now full.
+    function _recordFunding(bytes32 id, address lender, uint256 amount) private returns (bool full) {
+        Loan storage loan = _open(id);
+        // forge-lint: disable-next-line(block-timestamp)
+        if (block.timestamp > loan.fundingEnds) revert FundingClosed();
+        if (lender == loan.borrower) revert SelfFunding();
+
+        uint256 left = loan.principal - loan.funded;
+        if (amount == 0 || amount > left) revert ExceedsRemaining();
+        if (amount < MIN_CONTRIBUTION && amount != left) revert BelowMinimum();
+
+        shareOf[id][lender] += amount;
+        loan.funded += amount;
+        full = loan.funded == loan.principal;
+        if (full) {
+            loan.status = Status.Active;
+            // forge-lint: disable-next-line(unsafe-typecast)
+            loan.startedAt = uint64(block.timestamp);
+        }
+        emit Funded(id, lender, amount, loan.funded);
+    }
+
+    /// @dev Takes `amount` from `from` on their signed transfer to this contract.
+    function _pull(address from, uint256 amount, bytes32 nonce, Authorization calldata auth) private {
+        IERC3009(address(asset))
+            .receiveWithAuthorization(
+                from, address(this), amount, auth.validAfter, auth.validBefore, nonce, auth.signature
+            );
+    }
+
+    /// @dev Pays the principal to the borrower once the loan is full.
+    function _activateIfFull(bytes32 id, bool full) private {
+        if (!full) return;
+        Loan storage loan = _loans[id];
+        // forge-lint: disable-next-line(reentrancy-events)
+        emit Activated(id, loan.borrower, loan.principal);
+        asset.safeTransfer(loan.borrower, loan.principal);
+    }
+
+    function _recordRepayment(bytes32 id, address payer, uint256 amount) private {
+        Loan storage loan = _loans[id];
+        if (loan.status != Status.Active && loan.status != Status.Defaulted) revert WrongStatus(loan.status);
+        if (amount == 0 || amount > loan.totalDue - loan.repaid) revert ExceedsRemaining();
+
+        loan.repaid += amount;
+        emit Repaid(id, payer, amount, loan.repaid);
+        if (loan.repaid == loan.totalDue) {
+            loan.status = Status.Repaid;
+            emit Closed(id);
+        }
+    }
+
+    function _refund(bytes32 id, address lender) private {
+        Loan storage loan = _loans[id];
+        if (loan.status != Status.Cancelled) revert WrongStatus(loan.status);
+        uint256 amount = shareOf[id][lender];
+        if (amount == 0) revert NothingToClaim();
+        shareOf[id][lender] = 0;
+        emit Refunded(id, lender, amount);
+        asset.safeTransfer(lender, amount);
+    }
+
+    function _claim(bytes32 id, address lender) private {
+        uint256 amount = claimable(id, lender);
+        if (amount == 0) revert NothingToClaim();
+        claimedBy[id][lender] += amount;
+        // State is updated first and the token call comes after; nonReentrant guards both.
+        // forge-lint: disable-next-line(reentrancy-events)
+        emit Claimed(id, lender, amount);
+        asset.safeTransfer(lender, amount);
+    }
 
     function _existing(bytes32 id) private view returns (Loan storage loan) {
         loan = _loans[id];
