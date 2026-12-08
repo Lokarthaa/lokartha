@@ -451,6 +451,7 @@ export function IdentityCard({
   onStart,
   onRefresh,
   onDemo,
+  peringatan,
 }: {
   side?: "borrower" | "lender";
   status: "pending" | "verified" | "failed";
@@ -458,6 +459,8 @@ export function IdentityCard({
   onStart: () => void;
   onRefresh: () => void;
   onDemo?: () => void;
+  /** The lender screen's error notice; the borrower's comes with Bingkai. */
+  peringatan?: ReactNode;
 }) {
   const t = useT();
   const gagal = status === "failed";
@@ -475,9 +478,9 @@ export function IdentityCard({
           : t("Mulai cek identitas", "Start the ID check")}
     </button>
   );
-  // The ID card art: a demo can skip the whole check without a provider, so a
-  // presenter triple-clicks (or triple-taps) the card, or uses the hidden
-  // button below it. No visible "skip" is shown to the room.
+  // The ID card art: a demo can skip the whole check without a provider. A
+  // lender gets a visible button; a borrower triple-clicks (or triple-taps) the
+  // card, or uses the hidden button below it, so no "skip" is shown to the room.
   const visual = gagal ? (
     <div className="awas kyc-awas" role="alert">
       <Ikon nama="awas" />
@@ -496,7 +499,7 @@ export function IdentityCard({
   ) : (
     <div className="kyc-visual">
       <KartuKtp onDemo={onDemo && busy === null ? onDemo : undefined} />
-      {onDemo ? (
+      {onDemo && side === "borrower" ? (
         <button
           type="button"
           className="lewati-demo"
@@ -569,18 +572,37 @@ export function IdentityCard({
   );
   if (side === "lender") {
     return (
-      <section className="task isi-tumpuk rapat">
-        <h2 className="j j3">{t("Cek identitas", "ID check")}</h2>
-        <p className="redup">
-          {t(
-            "Supaya semua orang di Lokartha terbukti nyata, sebelum kamu bisa mendanai.",
-            "So everyone on Lokartha is a proven real person, before you can fund.",
-          )}
-        </p>
-        {visual}
-        {rincian}
-        {mulai}
-      </section>
+      <Layar
+        peran="pendana"
+        judul={t("Cek identitas", "ID check")}
+        sub={t(
+          "Supaya semua orang di Lokartha terbukti nyata, sebelum kamu bisa mendanai.",
+          "So everyone on Lokartha is a proven real person, before you can fund.",
+        )}
+        rail={<div className="kyc-rincian">{rincian}</div>}
+        aksi={
+          <>
+            {mulai}
+            {onDemo ? (
+              <button
+                type="button"
+                className="button btn btn-garis btn-lebar"
+                disabled={busy !== null}
+                onClick={onDemo}
+              >
+                {busy === "identity-demo"
+                  ? t("Memeriksa…", "Checking…")
+                  : t("Pakai KTP demo", "Use a demo ID")}
+              </button>
+            ) : null}
+          </>
+        }
+      >
+        <div className="isi-tumpuk">
+          {peringatan}
+          <div className="kyc-utama">{visual}</div>
+        </div>
+      </Layar>
     );
   }
   return (

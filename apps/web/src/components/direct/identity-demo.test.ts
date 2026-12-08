@@ -46,4 +46,22 @@ describe("hidden demo skip on the ID check", () => {
     // The audience sees no skip: the control carries no readable label.
     expect(visibleText(demo)).not.toMatch(/lewati|skip|demo|contoh/i);
   });
+
+  it("shows a lender a labelled demo button, only when allowed", () => {
+    const lender = (onDemo?: () => void) =>
+      visibleText(
+        renderToStaticMarkup(
+          createElement(IdentityCard, {
+            side: "lender",
+            status: "pending" as const,
+            busy: null,
+            onStart: () => {},
+            onRefresh: () => {},
+            ...(onDemo ? { onDemo } : {}),
+          }),
+        ),
+      );
+    expect(lender(() => {})).toContain("Pakai KTP demo");
+    expect(lender()).not.toContain("Pakai KTP demo");
+  });
 });
