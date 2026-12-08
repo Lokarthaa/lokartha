@@ -35,6 +35,8 @@ export interface WalletTransfer {
   accountHolder: string | null;
   accountLast4: string | null;
   failureCode: string | null;
+  /** The chain transaction of an IDRX or USDC transfer; null otherwise. */
+  txHash?: string | null;
   createdAt: string;
 }
 

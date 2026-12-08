@@ -11,6 +11,7 @@ import { useBahasa, useT } from "@/components/d/bahasa";
 import { Ikon } from "@/components/d/ikon";
 import { keBody } from "@/components/d/ke-body";
 import { LogoTanda } from "@/components/d/logo";
+import { hashShort, txUrl } from "@/lib/direct";
 import { formatRupiah } from "@/lib/loan";
 
 /** One line on the receipt, e.g. ["Ke", "BCA ·· 1234"]. */
@@ -86,6 +87,8 @@ export function TransaksiBerhasil({
   label,
   cap,
   warna = "hijau",
+  txHash,
+  awam = false,
 }: {
   /** Kept for older callers; the badge draws itself in place of a wait. */
   langsung?: boolean;
@@ -103,6 +106,10 @@ export function TransaksiBerhasil({
   /** The word stamped on the receipt. */
   cap?: string;
   warna?: WarnaBukti;
+  /** The chain transaction behind it: linked to the explorer, with its hash. */
+  txHash?: string | null;
+  /** Plain words for a borrower: no hash, only "see the proof". */
+  awam?: boolean;
 }) {
   const t = useT();
   const { bahasa } = useBahasa();
@@ -169,7 +176,14 @@ export function TransaksiBerhasil({
     hour: "2-digit",
     minute: "2-digit",
   });
-  const semua: BarisBukti[] = [...rincian, [t("Waktu", "Time"), tanggal]];
+  const urlTx = txUrl(txHash);
+  const semua: BarisBukti[] = [
+    ...rincian,
+    [t("Waktu", "Time"), tanggal],
+    ...(urlTx && txHash && !awam
+      ? ([[t("Hash transaksi", "Tx hash"), hashShort(txHash)]] as BarisBukti[])
+      : []),
+  ];
   const ref = nomor ? pendekNomor(nomor) : null;
   const samar = (nilai: string) =>
     sembunyi && /Rp/.test(nilai) ? TERSAMAR : nilai;
@@ -179,6 +193,9 @@ export function TransaksiBerhasil({
     `${labelTampil}: ${totalTeks}`,
     ...semua.map(([k, v]) => `${k}: ${samar(v)}`),
     ...(ref ? [`Ref ${ref}`] : []),
+    ...(urlTx
+      ? [`${t("Bukti transaksi", "Transaction proof")}: ${urlTx}`]
+      : []),
   ].join("\n");
   const w = WARNA[warna];
   const e = 1 - (1 - n) ** 3;
@@ -330,6 +347,19 @@ export function TransaksiBerhasil({
                   {t("Salin bukti", "Copy receipt")}
                 </button>
               </div>
+              {urlTx ? (
+                <a
+                  className="sx-btn garis"
+                  href={urlTx}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <Ikon nama="tautan" />
+                  {awam
+                    ? t("Lihat bukti transaksi", "See the transaction proof")
+                    : t("Lihat transaksi di BaseScan", "View on BaseScan")}
+                </a>
+              ) : null}
               <label className="sx-cek">
                 <input
                   type="checkbox"

@@ -546,6 +546,36 @@ export function tokenRecordUrl(
   return `https://sepolia.basescan.org/token/${sft}?a=${tokenId}`;
 }
 
+/** The Base Sepolia explorer page of one transaction, if `hash` is one. */
+export function txUrl(hash: string | null | undefined): string | null {
+  if (!hash || !/^0x[0-9a-fA-F]{64}$/.test(hash)) return null;
+  return `https://sepolia.basescan.org/tx/${hash}`;
+}
+
+/** A hash cut to its ends, e.g. 0x1a2b…9f8e. */
+export const hashShort = (hash: string): string =>
+  `${hash.slice(0, 6)}…${hash.slice(-4)}`;
+
+/** One on-chain transaction of the caller (GET /onchain-transactions). */
+export interface OnchainTransaction {
+  id: string;
+  kind:
+    | "fund"
+    | "claim"
+    | "refund"
+    | "create"
+    | "repay"
+    | "deposit"
+    | "withdraw"
+    | "swap";
+  amount: number | null;
+  loanId: string | null;
+  businessName: string | null;
+  status: "confirmed" | "pending" | "failed";
+  txHash: string | null;
+  createdAt: string;
+}
+
 /** The last six digits of a share token's number, as the card shows it. */
 export const tokenShort = (tokenId: string): string => tokenId.slice(-6);
 

@@ -2278,11 +2278,14 @@ export function DanaBerhasil({
   usaha,
   jumlah,
   sumber = "saldo",
+  txHash,
   onTutup,
 }: {
   usaha: string;
   jumlah: number;
   sumber?: SumberDana;
+  /** The wallet's or the swap's transaction; null for a saldo share. */
+  txHash?: string | null;
   onTutup: () => void;
 }) {
   const t = useT();
@@ -2318,6 +2321,7 @@ export function DanaBerhasil({
         </>,
       )}
       tombol={t("Lihat rak saya", "See my shelf")}
+      txHash={txHash ?? null}
       onTutup={onTutup}
     />
   );

@@ -4,6 +4,7 @@ import { usePrivy } from "@privy-io/react-auth";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/components/d/bahasa";
+import { TransaksiBerhasil } from "@/components/d/berhasil";
 import { Layar } from "@/components/d/layar";
 import type { LendingParams } from "@/lib/api";
 import {
@@ -130,6 +131,14 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
     usaha: string;
     jumlah: number;
     sumber: SumberDana;
+    txHash: string | null;
+  } | null>(null);
+  // Shown after returns or a refund went to the wallet.
+  const [diambil, setDiambil] = useState<{
+    usaha: string;
+    jumlah: number;
+    jenis: "claim" | "refund";
+    txHash: string;
   } | null>(null);
   const [klaim, setKlaim] = useState<Record<string, WalletClaimable>>({});
   // What each wallet-funded loan can hand back now, read from the book.
@@ -258,7 +267,7 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
     id: string,
     amount: number,
     sumber?: SumberDana,
-  ): Promise<void> => {
+  ): Promise<string | null> => {
     const loan: DirectLoan | undefined = overview.open.find(
       (row) => row.id === id,
     );
@@ -267,7 +276,7 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
       await call(`/direct-loans/${id}/fund`, {
         body: { amount, riskAccepted: true },
       });
-      return;
+      return null;
     }
     if (sumber === "usdc") {
       if (!walletSendiri || !usdc) {
@@ -280,7 +289,7 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
       }
       await pastikanTerhubung(call, walletSendiri);
       try {
-        await danaiPakaiUsdc(call, walletSendiri, {
+        return await danaiPakaiUsdc(call, walletSendiri, {
           chainId: usdc.chainId,
           loanId: id,
           rupiah: amount,
@@ -289,7 +298,6 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
       } finally {
         setLangkah(null);
       }
-      return;
     }
     if (
       sumber === "idrx" &&
@@ -315,7 +323,7 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
       await call(`/direct-loans/${id}/fund`, {
         body: { amount, riskAccepted: true },
       });
-      return;
+      return null;
     }
     // On the public book: straight from the wallet, the saldo stays as it is.
     if (
@@ -328,7 +336,7 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
       await pastikanTerhubung(call, walletSendiri);
       const info = await infoIdrx(walletSendiri.address);
       try {
-        await danaiDariWallet(call, walletSendiri, {
+        const { txHash } = await danaiDariWallet(call, walletSendiri, {
           chainId: info.chainId,
           token: info.token,
           book: loan.chain.bookAddress as `0x${string}`,
@@ -337,10 +345,10 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
           rupiah: amount,
           onLangkah: setLangkah,
         });
+        return txHash;
       } finally {
         setLangkah(null);
       }
-      return;
     }
     // "Ya, danai" is only pressable after agreeing to the risk.
     // Short on saldo but holding IDRX in the connected wallet: bring the difference over first.
@@ -349,7 +357,7 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
     if (kurang > 0 && walletSendiri && diWallet < kurang && usdc) {
       await pastikanTerhubung(call, walletSendiri);
       try {
-        await danaiPakaiUsdc(call, walletSendiri, {
+        return await danaiPakaiUsdc(call, walletSendiri, {
           chainId: usdc.chainId,
           loanId: id,
           rupiah: amount,
@@ -358,7 +366,6 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
       } finally {
         setLangkah(null);
       }
-      return;
     }
     if (kurang > 0 && walletSendiri) {
       await pastikanTerhubung(call, walletSendiri);
@@ -375,6 +382,7 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
     await call(`/direct-loans/${id}/fund`, {
       body: { amount, riskAccepted: true },
     });
+    return null;
   };
 
   return (
@@ -408,6 +416,8 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
             jenis,
             onLangkah: setLangkah,
           };
+          let jumlah = 0;
+          let txHash: string | null = null;
           try {
             if (loan.product === "invoice") {
               // An invoice is taken out per proof the wallet holds now.
@@ -417,16 +427,24 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
                     ? token.refundable.rupiah
                     : token.claimable.rupiah;
                 if (ada <= 0) continue;
-                await ambilKeWallet(call, walletSendiri, {
+                txHash = await ambilKeWallet(call, walletSendiri, {
                   ...tujuan,
                   tokenId: token.tokenId,
                 });
+                jumlah += ada;
               }
             } else {
-              await ambilKeWallet(call, walletSendiri, tujuan);
+              const ada = klaim[id];
+              jumlah =
+                (jenis === "refund" ? ada?.refundable.rupiah : ada?.rupiah) ??
+                0;
+              txHash = await ambilKeWallet(call, walletSendiri, tujuan);
             }
           } finally {
             setLangkah(null);
+          }
+          if (txHash) {
+            setDiambil({ usaha: loan.businessName, jumlah, jenis, txHash });
           }
         })
       }
@@ -440,16 +458,50 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
         run(`fund:${id}`, async () => {
           const usaha =
             overview.open.find((row) => row.id === id)?.businessName ?? "";
-          await danai(id, amount, sumber);
-          setBerhasil({ usaha, jumlah: amount, sumber: sumber ?? "saldo" });
+          const txHash = await danai(id, amount, sumber);
+          setBerhasil({
+            usaha,
+            jumlah: amount,
+            sumber: sumber ?? "saldo",
+            txHash,
+          });
         })
       }
     >
+      {diambil ? (
+        <TransaksiBerhasil
+          judul={
+            diambil.jenis === "claim"
+              ? t("Hasil masuk ke wallet", "Returns sent to your wallet")
+              : t("Dana kembali ke wallet", "Refund sent to your wallet")
+          }
+          jumlah={diambil.jumlah}
+          pesan={t(
+            `Dari ${diambil.usaha}. Uangnya sudah ada di wallet-mu.`,
+            `From ${diambil.usaha}. The money is in your wallet.`,
+          )}
+          label={t("Diterima", "Received")}
+          rincian={[
+            [
+              t("Jenis", "Type"),
+              diambil.jenis === "claim"
+                ? t("Ambil hasil", "Take returns")
+                : t("Ambil dana kembali", "Take refund"),
+            ],
+            [t("Usaha", "Business"), diambil.usaha],
+            [t("Ke", "To"), "Wallet"],
+          ]}
+          txHash={diambil.txHash}
+          tombol={t("Selesai", "Done")}
+          onTutup={() => setDiambil(null)}
+        />
+      ) : null}
       {berhasil ? (
         <DanaBerhasil
           usaha={berhasil.usaha}
           jumlah={berhasil.jumlah}
           sumber={berhasil.sumber}
+          txHash={berhasil.txHash}
           onTutup={() => setBerhasil(null)}
         />
       ) : null}

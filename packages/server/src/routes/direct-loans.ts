@@ -56,6 +56,7 @@ import {
   relayWalletTake,
   walletRelayStatus,
 } from "../services/direct-relay";
+import { onchainTransactions } from "../services/onchain-proof";
 import { reclaimVerifier } from "../services/proof-intake";
 import {
   directSourceProgress,
@@ -870,6 +871,10 @@ export const directLoanRoutes = ({
         });
         return c.json({ ok: true });
       })
+      /** The caller's on-chain transactions, each with its hash for the explorer. */
+      .get("/onchain-transactions", limiter, async (c) =>
+        c.json(await onchainTransactions(c.var.db, c.var.user.id)),
+      )
       .get("/direct-metrics", async (c) => {
         if (!c.var.user.isAdmin) throw new NotFound();
         return c.json(await directMetrics(c.var.db, clock.nowMs()));

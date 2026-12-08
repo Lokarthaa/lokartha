@@ -3,6 +3,7 @@
 import { useWallets } from "@privy-io/react-auth";
 import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/components/d/bahasa";
+import { TransaksiBerhasil } from "@/components/d/berhasil";
 import { formatRupiah } from "@/lib/loan";
 import { useApi } from "@/lib/use-api";
 import {
@@ -191,6 +192,12 @@ export function UsdcTopup({
   const [quote, setQuote] = useState<Quote | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [bukti, setBukti] = useState<{
+    idr: number;
+    usdc: number;
+    selesai: boolean;
+    txHash: string | null;
+  } | null>(null);
 
   const load = useCallback(async () => {
     const query = from ? `?from=${from}` : "";
@@ -215,71 +222,104 @@ export function UsdcTopup({
   }
 
   return (
-    <UsdcTopupView
-      wallets={wallets.map((row) => row.address)}
-      from={from}
-      onFrom={(address) => {
-        setChosen(address);
-        setQuote(null);
-      }}
-      info={info}
-      raw={raw}
-      onRaw={(value) => {
-        setRaw(value);
-        setQuote(null);
-        setMessage(null);
-      }}
-      quote={quote}
-      busy={busy}
-      message={message}
-      onQuote={() =>
-        attempt(async () => {
-          const units = usdcUnits(raw);
-          if (!from || units === null) return;
-          await load();
-          const priced = await call<Omit<Quote, "from" | "units">>(
-            "/wallet/usdc/quotes",
-            { body: { from, units } },
-          );
-          setQuote({ ...priced, from, units });
-        })
-      }
-      onSwap={() =>
-        attempt(async () => {
-          if (!wallet || !quote || !info) return;
-          await wallet.switchChain(info.chainId);
-          const provider = await wallet.getEthereumProvider();
-          const signature = await provider.request({
-            method: "eth_signTypedData_v4",
-            params: [quote.from, JSON.stringify(quote.typedData)],
-          });
-          // The server refuses any field beyond the quoted terms and the signature.
-          const { from: payer, units, idr, validBefore } = quote;
-          const result = await call<{ status: string }>("/wallet/usdc/swaps", {
-            body: { from: payer, units, idr, validBefore, signature },
-          });
-          setQuote(null);
-          setRaw("");
-          setMessage(
-            result.status === "succeeded"
+    <>
+      {bukti ? (
+        <TransaksiBerhasil
+          judul={
+            bukti.selesai
+              ? t("USDC berhasil ditukar", "USDC swapped")
+              : t("Penukaran terkirim", "Swap sent")
+          }
+          jumlah={bukti.idr}
+          pesan={
+            bukti.selesai
               ? t(
-                  `Berhasil. ${formatRupiah(quote.idr)} masuk saldo.`,
-                  `Done. ${formatRupiah(quote.idr)} went into your balance.`,
+                  `${formatRupiah(bukti.idr)} sudah masuk saldo.`,
+                  `${formatRupiah(bukti.idr)} is in your balance.`,
                 )
-              : result.status === "failed"
-                ? t(
-                    "Penukaran gagal. USDC kamu tidak berpindah.",
-                    "The swap failed. Your USDC didn't move.",
-                  )
-                : t(
-                    "Sedang diproses. Saldo masuk sendiri setelah selesai.",
-                    "Processing. Your balance updates once it's done.",
-                  ),
-          );
-          onDone();
-          await load();
-        })
-      }
-    />
+              : t(
+                  "Saldo bertambah sendiri begitu jaringan selesai memprosesnya.",
+                  "Your balance updates once the network has processed it.",
+                )
+          }
+          label={t("Masuk ke saldo", "Added to balance")}
+          rincian={[
+            [t("Cara", "Method"), t("Tukar USDC", "USDC swap")],
+            [t("Dari", "From"), `${bukti.usdc} USDC`],
+          ]}
+          txHash={bukti.txHash}
+          tombol={t("Selesai", "Done")}
+          onTutup={() => setBukti(null)}
+        />
+      ) : null}
+      <UsdcTopupView
+        wallets={wallets.map((row) => row.address)}
+        from={from}
+        onFrom={(address) => {
+          setChosen(address);
+          setQuote(null);
+        }}
+        info={info}
+        raw={raw}
+        onRaw={(value) => {
+          setRaw(value);
+          setQuote(null);
+          setMessage(null);
+        }}
+        quote={quote}
+        busy={busy}
+        message={message}
+        onQuote={() =>
+          attempt(async () => {
+            const units = usdcUnits(raw);
+            if (!from || units === null) return;
+            await load();
+            const priced = await call<Omit<Quote, "from" | "units">>(
+              "/wallet/usdc/quotes",
+              { body: { from, units } },
+            );
+            setQuote({ ...priced, from, units });
+          })
+        }
+        onSwap={() =>
+          attempt(async () => {
+            if (!wallet || !quote || !info) return;
+            await wallet.switchChain(info.chainId);
+            const provider = await wallet.getEthereumProvider();
+            const signature = await provider.request({
+              method: "eth_signTypedData_v4",
+              params: [quote.from, JSON.stringify(quote.typedData)],
+            });
+            // The server refuses any field beyond the quoted terms and the signature.
+            const { from: payer, units, idr, validBefore } = quote;
+            const result = await call<{
+              status: string;
+              txHash?: string | null;
+            }>("/wallet/usdc/swaps", {
+              body: { from: payer, units, idr, validBefore, signature },
+            });
+            setQuote(null);
+            setRaw("");
+            if (result.status === "failed") {
+              setMessage(
+                t(
+                  "Penukaran gagal. USDC kamu tidak berpindah.",
+                  "The swap failed. Your USDC didn't move.",
+                ),
+              );
+            } else {
+              setBukti({
+                idr: quote.idr,
+                usdc: units / 1_000_000,
+                selesai: result.status === "succeeded",
+                txHash: result.txHash ?? null,
+              });
+            }
+            onDone();
+            await load();
+          })
+        }
+      />
+    </>
   );
 }

@@ -356,7 +356,7 @@ export const walletMoneyRoutes = ({
               nowMs: clock.nowMs(),
               chain: directChainOf(config),
             });
-            return c.json({ status: "funded", loan });
+            return c.json({ status: "funded", loan, txHash: swap.txHash });
           } catch (error) {
             // The loan filled up meanwhile: the Rupiah stays in the saldo.
             if (error instanceof ApiError && error.status === 409) {
