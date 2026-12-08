@@ -15,6 +15,7 @@ import "./layar.css";
 import "./beranda.css";
 import "./dk.css";
 import "./gerak.css";
+import "./dompet.css";
 
 // One family for everything: titles, text, buttons and figures.
 const sans = Plus_Jakarta_Sans({

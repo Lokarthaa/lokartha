@@ -693,7 +693,8 @@ export const borrowerFixtures: Fixture[] = [
       busy: null,
       run,
     }),
-    primary: 1,
+    // The sheet's action is a button held down, not a primary button.
+    primary: 0,
   },
   {
     name: "saldo-pending",

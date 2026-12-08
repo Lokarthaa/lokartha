@@ -145,6 +145,7 @@ export {
 export * from "./lending";
 export { fromUnits, isoDate, rupiah, toUnits, UNITS_PER_RUPIAH } from "./money";
 export {
+  MIN_PAYOUT,
   PAYOUT_DESTINATION_CODES,
   PAYOUT_DESTINATIONS,
   type PayoutDestination,

@@ -216,26 +216,19 @@ describe("the next thing to do is on screen", () => {
 
   it("tops up by going straight to the payment page", () => {
     const text = textOf("saldo");
-    expect(text).toMatch(/diarahkan ke halaman pembayaran/);
-    expect(text).toMatch(/Lanjut bayar/);
+    expect(text).toMatch(/halaman pembayaran/);
+    expect(text).toMatch(/Tahan untuk isi Rp500\.000/);
     expect(text).not.toMatch(/Bayar pakai/);
     expect(text).not.toMatch(/Bank tujuan/);
   });
 
-  it("shows the code to scan until the top-up is paid", () => {
-    const text = textOf("saldo-qris");
-    expect(text).toMatch(/Menunggu pembayaran/);
-    expect(text).toContain("250.000");
-    expect(text).toMatch(/scan kode ini/);
-    expect(text).toMatch(/Mode tes/);
-    expect(text).not.toMatch(/Bayar pakai/);
-  });
-
-  it("shows the account to transfer to, without a test button outside test mode", () => {
-    const text = textOf("saldo-transfer-bank");
-    expect(text).toContain("8808123456789012");
-    expect(text).toMatch(/Transfer ke rekening BCA/);
-    expect(text).not.toMatch(/Mode tes/);
+  it("never brings back an old in-app code or account; top-ups use the payment page", () => {
+    for (const name of ["saldo-qris", "saldo-transfer-bank"]) {
+      const text = textOf(name);
+      expect(text).not.toMatch(/Menunggu pembayaran|scan kode ini/);
+      expect(text).not.toContain("8808123456789012");
+      expect(text).toMatch(/Isi saldo/);
+    }
   });
 
   it("offers the way back to an unfinished payment", () => {
