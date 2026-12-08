@@ -18,7 +18,11 @@ import type {
 import { getAddress, isAddress, isHex } from "viem";
 import { RECLAIM_SOURCE_PATHS } from "../config";
 import type { IntegrationsConfig, ReclaimKind } from "./config";
-import { preloadEsmForRequire, ZK_FETCH_ESM_DEPS } from "./esm-preload";
+import {
+  keepTeeLibraryInTemp,
+  preloadEsmForRequire,
+  ZK_FETCH_ESM_DEPS,
+} from "./esm-preload";
 
 type ReclaimConfig = NonNullable<IntegrationsConfig["reclaim"]>;
 
@@ -325,6 +329,7 @@ export function createZkFetcher(credentials: {
   let client: Promise<ZkFetchClient> | null = null;
   return {
     async prove(kind, url, binding) {
+      keepTeeLibraryInTemp();
       client ??= preloadEsmForRequire(
         "@reclaimprotocol/zk-fetch",
         ZK_FETCH_ESM_DEPS,

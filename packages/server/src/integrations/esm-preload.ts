@@ -1,5 +1,6 @@
-import { readdirSync, realpathSync } from "node:fs";
+import { mkdtempSync, readdirSync, realpathSync } from "node:fs";
 import { createRequire, Module, register } from "node:module";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -107,4 +108,18 @@ export async function preloadEsmForRequire(
     pkgRequire.cache[file] = entry;
   }
   return true;
+}
+
+/**
+ * zkFetch keeps its native attestation library (about 40 MB) in its own
+ * package folder, else in the user's cache folder. A serverless function can
+ * write to neither, so there, and only there, the cache goes to a private
+ * folder (mode 0700) in the temp folder: the library is downloaded once per
+ * running instance and reused after. zkFetch itself checks the file's sha256
+ * before it loads it. A cache folder set by the host is left as it is.
+ */
+export function keepTeeLibraryInTemp(): void {
+  if (process.env.XDG_CACHE_HOME) return;
+  if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME) return;
+  process.env.XDG_CACHE_HOME = mkdtempSync(join(tmpdir(), "zkfetch-cache-"));
 }
