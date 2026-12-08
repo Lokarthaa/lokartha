@@ -86,6 +86,10 @@ export function useOverview() {
         await action();
       } catch (cause) {
         setError(borrowerErrorMessage(cause));
+        // Nothing moved: the buttons come back at once, the data refreshes behind.
+        setBusy(null);
+        load().catch(() => {});
+        return;
       }
       try {
         await load();
@@ -103,5 +107,8 @@ export function useOverview() {
     load().catch(() => {});
   }, [load]);
 
-  return { overview, wallet, error, busy, run, call, reload };
+  /** Hides the last error, e.g. when the borrower steps back to another screen. */
+  const clearError = useCallback(() => setError(null), []);
+
+  return { overview, wallet, error, busy, run, call, reload, clearError };
 }

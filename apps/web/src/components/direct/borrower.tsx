@@ -88,7 +88,8 @@ function Borrowing({ halaman }: { halaman: HalamanPeminjam }) {
   const t = useT();
   const { getAccessToken } = usePrivy();
   const router = useRouter();
-  const { overview, wallet, error, busy, run, call } = useOverview();
+  const { overview, wallet, error, busy, run, call, clearError } =
+    useOverview();
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [connect, setConnect] = useState(false);
   // Which requests the Reclaim Builder pages can prove: bank and QRIS for
@@ -110,6 +111,11 @@ function Borrowing({ halaman }: { halaman: HalamanPeminjam }) {
   const [demoIncome, setDemoIncome] = useState(false);
   const [chosen, setChosen] = useState<DirectLoan["product"] | null>(null);
   const [bankStep, setBankStep] = useState<"pick" | "reading" | null>(null);
+  // An error belongs to the screen it happened on: moving on or back hides it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the steps are the trigger
+  useEffect(() => {
+    clearError();
+  }, [bankStep, connect, chosen, clearError]);
   /** What the mock bank sent the browser back with, until it is used. */
   const [bankCode, setBankCode] = useState<string | null>(null);
   /** Telegram reminders: undefined while loading, null when not offered. */
