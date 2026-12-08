@@ -83,8 +83,6 @@ export function IsiSaldo({
   const t = useT();
   const call = useApi();
   const [amount, setAmount] = useState(String(500_000));
-  const [metode, setMetode] = useState<"page" | "qris" | "va">("page");
-  const [bank, setBank] = useState<VirtualAccountBank>("BCA");
   const [baru, setBaru] = useState<Tagihan | null>(null);
   const [tutup, setTutup] = useState<string | null>(null);
   const nominal = Number(digitsOf(amount)) || 0;
@@ -161,86 +159,12 @@ export function IsiSaldo({
         </p>
       </div>
 
-      <fieldset className="isi-metode">
-        <legend className="lbl">{t("Bayar pakai", "Pay with")}</legend>
-        <button
-          type="button"
-          className={metode === "page" ? "opsi on" : "opsi"}
-          aria-pressed={metode === "page"}
-          onClick={() => setMetode("page")}
-        >
-          <span className="ico r" aria-hidden="true">
-            <Ikon nama="dompet" />
-          </span>
-          <span className="opsi-teks">
-            <b>{t("Halaman pembayaran", "Payment page")}</b>
-            <span className="k redup">
-              {t(
-                "Pilih sendiri: QRIS, transfer bank, dompet digital, atau gerai",
-                "Choose: QRIS, bank transfer, e-wallet, or a store",
-              )}
-            </span>
-          </span>
-          <span className="radio" aria-hidden="true" />
-        </button>
-        <legend className="lbl">{t("Bayar pakai", "Pay with")}</legend>
-        <button
-          type="button"
-          className={metode === "qris" ? "opsi on" : "opsi"}
-          aria-pressed={metode === "qris"}
-          onClick={() => setMetode("qris")}
-        >
-          <span className="ico n" aria-hidden="true">
-            <Ikon nama="qris" />
-          </span>
-          <span className="opsi-teks">
-            <b>QRIS</b>
-            <span className="k redup">
-              {t(
-                "Scan dari aplikasi bank atau dompet digital",
-                "Scan from any banking or e-money app",
-              )}
-            </span>
-          </span>
-          <span className="radio" aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          className={metode === "va" ? "opsi on" : "opsi"}
-          aria-pressed={metode === "va"}
-          onClick={() => setMetode("va")}
-        >
-          <span className="ico l" aria-hidden="true">
-            <Ikon nama="bank" />
-          </span>
-          <span className="opsi-teks">
-            <b>{t("Transfer bank", "Bank transfer")}</b>
-            <span className="k redup">
-              {t("Ke nomor rekening khusus", "To a one-off account number")}
-            </span>
-          </span>
-          <span className="radio" aria-hidden="true" />
-        </button>
-      </fieldset>
-
-      {metode === "va" ? (
-        <fieldset className="isi-bank">
-          <legend className="lbl">{t("Bank tujuan", "Bank")}</legend>
-          <div className="dompet-cepat">
-            {BANK_VA.map((pilihan) => (
-              <button
-                key={pilihan.kode}
-                type="button"
-                className={bank === pilihan.kode ? "chip c-n" : "chip"}
-                aria-pressed={bank === pilihan.kode}
-                onClick={() => setBank(pilihan.kode)}
-              >
-                {pilihan.nama}
-              </button>
-            ))}
-          </div>
-        </fieldset>
-      ) : null}
+      <p className="bantu">
+        {t(
+          "Setelah ini kamu diarahkan ke halaman pembayaran untuk memilih cara bayar: QRIS, transfer bank, dompet digital, atau gerai. Saldo bertambah sendiri begitu pembayaran masuk.",
+          "Next you're taken to the payment page to choose how to pay: QRIS, bank transfer, e-wallet, or a store. Your balance grows on its own once the payment arrives.",
+        )}
+      </p>
 
       <button
         type="button"
@@ -249,38 +173,27 @@ export function IsiSaldo({
         onClick={() =>
           run("topup", async () => {
             const { origin, pathname } = window.location;
-            const created = await call<
-              Tagihan & { paymentUrl?: string | null }
-            >("/wallet/topups", {
-              body:
-                metode === "page"
-                  ? {
-                      amount: nominal,
-                      method: "page",
-                      returnUrl: `${origin}${pathname}`,
-                    }
-                  : metode === "qris"
-                    ? { amount: nominal, method: "qris" }
-                    : { amount: nominal, method: "va", bank },
-            });
-            if (metode === "page" && created.paymentUrl) {
-              // Paid on the gateway's page; coming back shows the result.
-              window.sessionStorage.setItem(ISI_TERAKHIR, created.id);
-              window.location.assign(created.paymentUrl);
-              return;
-            }
-            setTutup(null);
-            setBaru(created);
+            const created = await call<{ id: string; paymentUrl: string }>(
+              "/wallet/topups",
+              {
+                body: {
+                  amount: nominal,
+                  method: "page",
+                  returnUrl: `${origin}${pathname}`,
+                },
+              },
+            );
+            // Paid on the gateway's page; coming back shows the result.
+            window.sessionStorage.setItem(ISI_TERAKHIR, created.id);
+            window.location.assign(created.paymentUrl);
           })
         }
       >
         {busy === "topup"
-          ? metode === "page"
-            ? t("Membuka halaman pembayaran…", "Opening the payment page…")
-            : t("Menyiapkan…", "Preparing…")
+          ? t("Membuka halaman pembayaran…", "Opening the payment page…")
           : t(
-              `Isi ${formatRupiah(nominal)}`,
-              `Top up ${formatRupiah(nominal)}`,
+              `Lanjut bayar ${formatRupiah(nominal)}`,
+              `Continue to pay ${formatRupiah(nominal)}`,
             )}
       </button>
     </div>

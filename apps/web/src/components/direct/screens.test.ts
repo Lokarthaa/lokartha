@@ -202,11 +202,12 @@ describe("the next thing to do is on screen", () => {
     expect(text).not.toMatch(/Bayar pakai|Nominal/);
   });
 
-  it("tops up in the app, by QRIS or a bank transfer", () => {
+  it("tops up by going straight to the payment page", () => {
     const text = textOf("saldo");
-    expect(text).toMatch(/Bayar pakai/);
-    expect(text).toMatch(/QRIS/);
-    expect(text).toMatch(/Transfer bank/);
+    expect(text).toMatch(/diarahkan ke halaman pembayaran/);
+    expect(text).toMatch(/Lanjut bayar/);
+    expect(text).not.toMatch(/Bayar pakai/);
+    expect(text).not.toMatch(/Bank tujuan/);
   });
 
   it("shows the code to scan until the top-up is paid", () => {
