@@ -58,6 +58,11 @@ export interface ApiConfig {
    * (docs/ONCHAIN.md). Off by default: nothing is queued and nothing changes.
    */
   directOnchain: boolean;
+  /**
+   * The saldo is the IDRX in each user's Lokartha wallet (`users.saldo_address`),
+   * not the wallet_entries ledger. Off until the cutover mints the old balances.
+   */
+  saldoOnchain?: boolean;
   /** The AI feature extractor (JEV); absent or null means rules only. */
   jev?: JevConfig | null;
   /** The Envio indexer's GraphQL endpoint (apps/indexer); absent hides the public record. */
@@ -234,6 +239,7 @@ const EnvSchema = z.object({
   LENDING_DEMO_TOOLS: z.string().optional(),
   DEMO_INCOME_SOURCES: z.string().optional(),
   DIRECT_ONCHAIN: z.string().optional(),
+  SALDO_ONCHAIN: z.string().optional(),
   ENVIO_GRAPHQL_URL: z.url({ message: "must be a URL" }).optional(),
   POOL_ONCHAIN: z.string().optional(),
   CHAIN_RPC_URL: z.url({ message: "must be a URL" }),
@@ -448,6 +454,7 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
       values.LENDING_DEMO_TOOLS === "true" ||
       values.DEMO_INCOME_SOURCES === "true",
     directOnchain: values.DIRECT_ONCHAIN === "true",
+    saldoOnchain: values.SALDO_ONCHAIN === "true",
     jev: jevConfigFromEnv(env),
     envioUrl: values.ENVIO_GRAPHQL_URL ?? null,
     poolOnchain: values.POOL_ONCHAIN === "true",

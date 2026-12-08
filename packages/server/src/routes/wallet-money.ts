@@ -24,6 +24,7 @@ import {
 import {
   creditDeposit,
   requireIdrx,
+  saldoOnChain,
   settleWalletPayouts,
   withdrawToWallet,
 } from "../services/idrx";
@@ -170,7 +171,22 @@ export const walletMoneyRoutes = ({
             nowMs,
           });
         }
-        return c.json(await walletView(c.var.db, config, c.var.user.id));
+        const view = await walletView(c.var.db, config, c.var.user.id);
+        if (!config.saldoOnchain) {
+          return c.json({ ...view, onchain: false });
+        }
+        // The chain is the saldo: the ledger above is only its history.
+        const chain = await saldoOnChain(
+          c.var.db,
+          requireIdrx(idrx),
+          c.var.user.id,
+        );
+        return c.json({
+          ...view,
+          balance: chain.balance,
+          saldoAddress: chain.address,
+          onchain: true,
+        });
       })
       /** The MockIDRX in a wallet, and where to send it to count as saldo. */
       .get("/wallet/idrx", async (c) => {

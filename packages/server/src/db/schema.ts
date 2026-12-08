@@ -140,6 +140,9 @@ export const users = pgTable(
     // EIP-55 checksummed, set once by a signed challenge (never replaced by the user).
     walletAddress: text("wallet_address"),
     walletBoundAt: timestamp("wallet_bound_at", { withTimezone: true }),
+    // The user's Lokartha wallet (Privy embedded): the saldo is the IDRX it
+    // holds. Set once by a signed challenge, like `wallet_address`.
+    saldoAddress: text("saldo_address"),
     // Borrower or lender, set once on the first sign-in; null until chosen.
     role: text("role"),
     roleSetAt: timestamp("role_set_at", { withTimezone: true }),
@@ -153,6 +156,9 @@ export const users = pgTable(
     // One user per address, whatever the casing it was written in.
     uniqueIndex("users_wallet_address_lower_key").on(
       sql`lower(${t.walletAddress})`,
+    ),
+    uniqueIndex("users_saldo_address_lower_key").on(
+      sql`lower(${t.saldoAddress})`,
     ),
   ],
 );

@@ -29,6 +29,25 @@ async function boundWallet(db: Db, userId: string) {
 }
 
 /**
+ * The saldo as the chain holds it: the IDRX in the user's Lokartha wallet, in
+ * whole Rupiah. Zero until that wallet is bound.
+ */
+export async function saldoOnChain(
+  db: Db,
+  gateway: IdrxGateway,
+  userId: string,
+): Promise<{ address: string | null; balance: number }> {
+  const [row] = await db
+    .select({ saldoAddress: users.saldoAddress })
+    .from(users)
+    .where(eq(users.id, userId));
+  if (!row?.saldoAddress) return { address: null, balance: 0 };
+  const address = getAddress(row.saldoAddress);
+  const units = await gateway.balanceOf(address);
+  return { address, balance: Number(units / UNITS_PER_RUPIAH) };
+}
+
+/**
  * Counts an IDRX transfer the user made from their bound wallet into custody as saldo. Safe to
  * repeat: one transaction is credited once, and a repeat reports the first answer.
  */
