@@ -281,10 +281,15 @@ function DetailGerak({
         ) : awam ? null : (
           <p className="k redup gerak-catatan">
             {gerak.kind === "topup" || gerak.kind === "withdraw"
-              ? t(
-                  "Diproses payment gateway, jadi tidak ada transaksi onchain untuk ini.",
-                  "Handled by the payment gateway, so there's no on-chain transaction for this.",
-                )
+              ? gerak.status
+                ? t(
+                    "Bukti onchain dibuat setelah transaksinya berhasil.",
+                    "The on-chain proof is made once this succeeds.",
+                  )
+                : t(
+                    "Bukti onchain sedang dibuat. Biasanya muncul dalam semenit; buka lagi nanti.",
+                    "The on-chain proof is being made. It usually shows within a minute; check back soon.",
+                  )
               : t(
                   "Belum ada transaksi onchain untuk ini. Kalau pengajuannya tercatat di buku publik, buktinya muncul di sini setelah diproses.",
                   "No on-chain transaction for this yet. If the request is on the public book, its proof shows here once processed.",
