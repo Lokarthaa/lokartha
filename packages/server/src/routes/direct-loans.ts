@@ -9,7 +9,7 @@ import { z } from "zod";
 import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
 import type { Db } from "../db/client";
-import { ApiError, NotFound } from "../errors";
+import { ApiError, InvalidRequest, NotFound } from "../errors";
 import { limitBody, ownReturnUrl, parseBody, rateLimit } from "../http";
 import type { ZkFetcher } from "../integrations/reclaim";
 import { builderReclaim, type ReclaimGateway } from "../integrations/reclaim";
@@ -112,6 +112,16 @@ const SourceLink = z.strictObject({
   dataConsent: z.boolean().optional(),
   /** With `kind: "bank"`: score from the bank alone instead of waiting for QRIS. */
   withoutQris: z.boolean().optional(),
+  /**
+   * Extra sources sent along with the bank or QRIS link: proved at the same
+   * time, and kept before the score so the credit history counts in it.
+   */
+  extras: z
+    .strictObject({
+      ideb: z.string().min(1).max(2048).optional(),
+      payroll: z.string().min(1).max(2048).optional(),
+    })
+    .optional(),
 });
 const Acceptance = z.strictObject({ accept: z.literal(true) });
 const Repayment = z.strictObject({
@@ -310,14 +320,51 @@ export const directLoanRoutes = ({
             loanId: id,
             userId: c.var.user.id,
           });
-          const { kind, link, qrisLink, dataConsent, withoutQris } =
+          const { kind, link, qrisLink, dataConsent, withoutQris, extras } =
             await parseBody(c, SourceLink);
           if (!dataConsent) throw new ApiError(409, "CONSENT_REQUIRED");
+          const extraKinds = (["ideb", "payroll"] as const).filter(
+            (extra) => extras?.[extra] !== undefined,
+          );
+          if (
+            extraKinds.length > 0 &&
+            (kind === "ideb" || kind === "payroll")
+          ) {
+            throw new InvalidRequest();
+          }
+          // Every attestor fetch starts at once: the wait is the slowest, not the sum.
+          const extraProofs = Promise.all(
+            extraKinds.map((extra) =>
+              proveSourceLink(
+                { config, zkFetch },
+                { kind: extra, link: extras?.[extra] as string, binding },
+              ),
+            ),
+          );
+          // Kept before the score, as if pasted first.
+          const keepExtras = async () => {
+            const proofs = await extraProofs;
+            if (extraKinds.length === 0) return;
+            await recordDataConsent(c.var.db, {
+              loanId: id,
+              userId: c.var.user.id,
+              sources: [...extraKinds],
+            });
+            for (const [i, extra] of extraKinds.entries()) {
+              await takeLinkProof(
+                { db: c.var.db, config, nowMs: clock.nowMs() },
+                { loanId: id, kind: extra, proof: proofs[i] },
+              );
+            }
+          };
+          // A failed extra must not leave an unhandled rejection behind.
+          extraProofs.catch(() => {});
           if (kind !== undefined) {
-            const proven = await proveSourceLink(
-              { config, zkFetch },
-              { kind, link, binding },
-            );
+            const [proven] = await Promise.all([
+              proveSourceLink({ config, zkFetch }, { kind, link, binding }),
+              extraProofs,
+            ]);
+            await keepExtras();
             await recordDataConsent(c.var.db, {
               loanId: id,
               userId: c.var.user.id,
@@ -342,7 +389,9 @@ export const directLoanRoutes = ({
                   { config, zkFetch },
                   { kind: "qris", link: qrisLink, binding },
                 ),
+            extraProofs,
           ]);
+          await keepExtras();
           await recordDataConsent(c.var.db, {
             loanId: id,
             userId: c.var.user.id,

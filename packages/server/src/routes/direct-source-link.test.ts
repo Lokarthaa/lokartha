@@ -117,6 +117,53 @@ describe("POST /direct-loans/:id/source-link", () => {
     expect(await after.json()).toMatchObject({ ideb: "received" });
   });
 
+  it("proves a credit history sent along with the bank and QRIS at the same time", async () => {
+    const id = await apply();
+    const started: string[] = [];
+    let allStarted: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      allStarted = resolve;
+    });
+    prove = async (kind, url, binding) => {
+      started.push(kind);
+      if (started.length === 3) allStarted();
+      // Each proof ends only once all three have begun: one after another would hang.
+      await Promise.race([
+        gate,
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error("proved one at a time")), 2_000),
+        ),
+      ]);
+      return signZkFetchProof(sample(), kind, url.toString(), binding);
+    };
+    const scored = await post(id, {
+      link: BANK_LINK,
+      qrisLink: QRIS_LINK,
+      dataConsent: true,
+      extras: { ideb: IDEB_LINK },
+    });
+    expect(scored.status).toBe(200);
+    expect([...started].sort()).toEqual(["bank", "ideb", "qris"]);
+    const [row] = await t.db
+      .select()
+      .from(directLoans)
+      .where(eq(directLoans.id, id));
+    expect(row?.incomeClaimId).not.toBeNull();
+    const after = await t.call(WARUNG, "GET", `/direct-loans/${id}/reclaim`);
+    expect(await after.json()).toMatchObject({ ideb: "received" });
+  });
+
+  it("refuses extras sent with an extra source", async () => {
+    const id = await apply();
+    const response = await post(id, {
+      kind: "ideb",
+      link: IDEB_LINK,
+      dataConsent: true,
+      extras: { payroll: IDEB_LINK },
+    });
+    expect(response.status).toBe(400);
+  });
+
   it("names a link pasted in another source's box", async () => {
     const id = await apply();
     const response = await post(id, {
