@@ -2,6 +2,8 @@
 
 import {
   buildSchedule,
+  GRADE_APR_BPS,
+  ICS_RULES_V1,
   installmentCount,
   PAYOUT_DESTINATION_CODES,
   PAYOUT_DESTINATIONS,
@@ -2444,11 +2446,29 @@ function KalauTelat({ cicilan, pokok }: { cicilan: number; pokok: number }) {
 }
 
 /** The terms the borrower is offered; nothing is listed until agreed. */
-/** The rating of a business the way the borrower can read it: the score first, then what it means. */
+/** Where each rating starts, as the system itself sets it (PRD §4.2). */
+const MULAI_NILAI = ICS_RULES_V1.grades;
+const PERINGKAT = ["A", "B", "C", "D"] as const;
+const RENTANG: Record<(typeof PERINGKAT)[number], string> = {
+  A: `${MULAI_NILAI.A}–100`,
+  B: `${MULAI_NILAI.B}–${MULAI_NILAI.A - 1}`,
+  C: `${MULAI_NILAI.C}–${MULAI_NILAI.B - 1}`,
+  D: `< ${MULAI_NILAI.C}`,
+};
+
+/**
+ * The step between reading the data and the offer (PRD §6.1, step 4): the
+ * score out of 100, the rating A to D with what it sets, and where this
+ * business stands among the four.
+ */
 function HasilNilai({ loan }: { loan: DirectLoan }) {
   const t = useT();
   if (loan.score === null || loan.grade === null) return null;
   const skor = Math.max(0, Math.min(100, Math.round(loan.score)));
+  const persen: number | undefined =
+    loan.grade === "D"
+      ? undefined
+      : ICS_RULES_V1.limit.percentOfMonthlyLowerByGrade[loan.grade];
   return (
     <section
       className="kartu p hasil-nilai"
@@ -2457,13 +2477,24 @@ function HasilNilai({ loan }: { loan: DirectLoan }) {
       <h2 id="hasil-nilai-judul" className="k">
         {t("Hasil penilaian usahamu", "Your business check result")}
       </h2>
-      <p className="hasil-nilai-angka">
-        <b>{skor}</b>
-        <span> / 100</span>
-        <span className={`chip hasil-nilai-${loan.grade}`}>
-          {t(GRADE_WORD[loan.grade])}
+      <div className="hasil-nilai-atas">
+        <span
+          className={`hasil-nilai-huruf hasil-nilai-${loan.grade}`}
+          aria-hidden="true"
+        >
+          {loan.grade}
         </span>
-      </p>
+        <p className="hasil-nilai-angka">
+          <b>{skor}</b>
+          <span> / 100</span>
+        </p>
+        <span className="chip c-r hasil-nilai-kata">
+          {t(
+            `Peringkat ${loan.grade}: ${GRADE_WORD[loan.grade].id}`,
+            `Rating ${loan.grade}: ${GRADE_WORD[loan.grade].en}`,
+          )}
+        </span>
+      </div>
       <div
         className="hasil-nilai-bar"
         role="img"
@@ -2471,11 +2502,32 @@ function HasilNilai({ loan }: { loan: DirectLoan }) {
       >
         <span style={{ width: `${skor}%` }} />
       </div>
+      <ol className="hasil-nilai-tangga">
+        {PERINGKAT.map((huruf) => (
+          <li
+            key={huruf}
+            aria-current={huruf === loan.grade ? "true" : undefined}
+          >
+            <b>{huruf}</b>
+            <span>{RENTANG[huruf]}</span>
+            <span>
+              {huruf === "D"
+                ? t("belum bisa", "not yet")
+                : `${percent(GRADE_APR_BPS[huruf])}/${t("thn", "yr")}`}
+            </span>
+          </li>
+        ))}
+      </ol>
       <p className="k redup">
-        {t(
-          `Dihitung dari pemasukan, kestabilan, dan kebiasaan usahamu. Makin tinggi nilainya, makin kecil bunganya. Bungamu ${percent(loan.aprBps)} per tahun.`,
-          `Worked out from your income, how steady it is, and your business habits. The higher it is, the lower the interest. Yours is ${percent(loan.aprBps)} a year.`,
-        )}
+        {persen === undefined
+          ? t(
+              "Peringkat ini belum bisa mendapat pinjaman.",
+              "This rating can't get a loan yet.",
+            )
+          : t(
+              `Dihitung dari pemasukan, kestabilan, dan kebiasaan usahamu. Peringkat ${loan.grade} boleh meminjam sampai ${persen}% dari rata-rata pemasukan sebulan, dengan biaya ${percent(loan.aprBps)} per tahun.`,
+              `Worked out from your income, how steady it is, and your business habits. Rating ${loan.grade} may borrow up to ${persen}% of your average monthly income, at ${percent(loan.aprBps)} a year.`,
+            )}
       </p>
     </section>
   );
