@@ -19,6 +19,7 @@ import {
 } from "../db/schema";
 import { ApiError } from "../errors";
 import { type TestApp, testApp } from "../test/app";
+import { signTestToken, TEST_NOW_S } from "../test/auth";
 import {
   DIRECT_OVERRIDES,
   demoIdentity,
@@ -140,6 +141,87 @@ const code = (promise: Promise<unknown>) =>
       error instanceof ApiError ? error.code : String(error),
   );
 
+describe("the identity check", () => {
+  it("sends the user back to PUBLIC_APP_URL, whatever address the page was opened at", async () => {
+    const sent: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      sent.push(String(init?.body));
+      return Response.json({
+        session_id: "sess-1",
+        url: "https://verify.didit.me/s/1",
+        status: "Not Started",
+      });
+    });
+    const tunnel = "https://lama.ngrok-free.dev";
+    const response = await t.app.request("/identity/session", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${await signTestToken(WARUNG, { nowS: TEST_NOW_S })}`,
+        "Content-Type": "application/json",
+        Origin: tunnel,
+      },
+      body: JSON.stringify({ returnUrl: `${tunnel}/beranda?kyc=done` }),
+    });
+    expect(response.status).toBe(201);
+    expect(JSON.parse(sent[0] ?? "{}").callback).toBe(
+      "https://lokartha.test/beranda?kyc=done",
+    );
+  });
+});
+
+describe("an identity check whose webhook never arrived", () => {
+  const decision = (vendor: string, status = "Approved") => ({
+    session_id: "x",
+    status,
+    vendor_data: vendor,
+    id_verifications: [
+      { status, full_name: holderName(), document_number: "3201010101010001" },
+    ],
+  });
+  const start = async () => {
+    stubProviders({
+      "verification.didit.me/v3/session/": {
+        session_id: "sess-last",
+        url: "https://verify.didit.me/s/1",
+        status: "Not Started",
+      },
+    });
+    expect((await t.call(WARUNG, "POST", "/identity/session", {})).status).toBe(
+      201,
+    );
+    vi.restoreAllMocks();
+  };
+  const status = async (path = "/identity") =>
+    ((await (await t.call(WARUNG, "GET", path)).json()) as { status: string })
+      .status;
+
+  it("asks Didit and records an approved check", async () => {
+    await start();
+    const me = `direct:${await t.userId(WARUNG)}`;
+    stubProviders({ "/session/sess-last/decision/": decision(me) });
+    expect(await status()).toBe("verified");
+  });
+
+  it("counts the check Didit sent the browser back from, even an earlier one", async () => {
+    await start();
+    const me = `direct:${await t.userId(WARUNG)}`;
+    stubProviders({
+      "/session/sess-early/decision/": decision(me),
+      "/session/sess-last/decision/": decision(me, "In Progress"),
+    });
+    expect(await status("/identity?session=sess-early")).toBe("verified");
+  });
+
+  it("ignores a check started for someone else", async () => {
+    await start();
+    stubProviders({
+      "/session/sess-other/decision/": decision("direct:someone-else"),
+      "/session/sess-last/decision/": decision("x", "In Progress"),
+    });
+    expect(await status("/identity?session=sess-other")).toBe("pending");
+  });
+});
+
 describe("asking for a loan", () => {
   it("needs a verified identity first", async () => {
     await expectError(
@@ -170,7 +252,7 @@ describe("asking for a loan", () => {
     ["too much", { amount: 25_000_001 }],
     ["fractions of a Rupiah", { amount: 5_000_000.5 }],
     ["too short", { tenorDays: 13 }],
-    ["too long", { tenorDays: 91 }],
+    ["a mistyped term of more than ten years", { tenorDays: 3_651 }],
     ["no business name", { businessName: "  " }],
     ["no purpose", { purpose: "" }],
   ])("refuses %s", async (_name, patch) => {
@@ -180,6 +262,16 @@ describe("asking for a loan", () => {
       400,
       "INVALID_REQUEST",
     );
+  });
+
+  it("takes a term of any length, such as a year paid monthly", async () => {
+    await verifyIdentity(t, WARUNG);
+    const response = await t.call(WARUNG, "POST", "/direct-loans", {
+      ...request,
+      tenorDays: 365,
+      everyDays: 30,
+    });
+    expect(response.status).toBe(201);
   });
 
   it("allows one request being prepared or collecting at a time", async () => {
@@ -358,6 +450,27 @@ describe("funding by one or more lenders", () => {
     expect(await balance(WARUNG)).toBe(5_000_000);
     expect((await overview(LENDER)).lending[0]?.myShare).toBe(3_000_000);
     expect((await overview(LENDER)).open).toEqual([]);
+  });
+
+  it("splits the loan by the spacing the borrower chose", async () => {
+    const { id } = await apply(WARUNG, {
+      ...request,
+      tenorDays: 60,
+      everyDays: 30,
+    });
+    const loan = (await proveIncome(t, id)) as unknown as Loan & {
+      everyDays: number;
+    };
+    expect(loan.everyDays).toBe(30);
+    await giveMoney(t, LENDER, loan.amount);
+    const full = await json<Loan>(await fund(loan.id, loan.amount));
+    expect(full.status).toBe("active");
+    expect(full.installments).toHaveLength(2);
+    const [row] = await t.db
+      .select({ days: directLoans.installmentDays })
+      .from(directLoans)
+      .where(eq(directLoans.id, id));
+    expect(row?.days).toBe(30);
   });
 
   it("refuses more than is needed, too little, or more than the wallet holds", async () => {

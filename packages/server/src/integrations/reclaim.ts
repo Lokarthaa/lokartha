@@ -265,8 +265,10 @@ export function diagnoseSourceLink(
   }
   if (url.origin !== origin) return "SOURCE_LINK_ORIGIN";
   if (url.pathname !== RECLAIM_SOURCE_PATHS[kind]) {
-    const other = kind === "bank" ? "qris" : "bank";
-    return url.pathname === RECLAIM_SOURCE_PATHS[other]
+    // The link of another source, pasted in the wrong box.
+    return Object.values(RECLAIM_SOURCE_PATHS).includes(
+      url.pathname as (typeof RECLAIM_SOURCE_PATHS)[ZkFetchKind],
+    )
       ? "SOURCE_LINK_WRONG_SOURCE"
       : "SOURCE_LINK_PATH";
   }

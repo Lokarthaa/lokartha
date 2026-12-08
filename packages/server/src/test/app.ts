@@ -115,6 +115,8 @@ export interface TestApp {
   ): Promise<Response>;
   /** Id of the user for `did`, created on first sight like a real login. */
   userId(did: string): Promise<string>;
+  /** Waits for work the app left running after its answer (a slow pasted link). */
+  settle(): Promise<void>;
 }
 
 /**
@@ -138,11 +140,13 @@ export async function testApp(
       | "reclaim"
       | "poolReader"
       | "rate"
+      | "sourceLinkWaitMs"
     >
   > = {},
 ): Promise<TestApp> {
   const t: TestDb = await testDb();
   const clock = fixedClock(nowMs);
+  const running: Promise<unknown>[] = [];
   const nowS = Math.floor(nowMs / 1000);
   const app = createApp({
     config: { ...testConfig, ...overrides },
@@ -156,6 +160,9 @@ export async function testApp(
       idrPerUsdc: 16_000,
       updatedAt: new Date(nowMs).toISOString(),
     }),
+    background: (task) => {
+      running.push(task.catch(() => {}));
+    },
     ...deps,
   });
 
@@ -197,6 +204,9 @@ export async function testApp(
     close: t.close,
     call,
     callForm,
+    async settle() {
+      while (running.length > 0) await running.shift();
+    },
     async userId(did) {
       await call(did, "GET", "/me");
       const [row] = await t.db

@@ -70,6 +70,7 @@ describe("the on-chain amounts", () => {
             principal,
             aprBps,
             tenorDays: weeks * 7,
+            installmentDays: 7,
           });
           expect(plan.ok, `${principal} ${aprBps} ${weeks}`).toBe(true);
         }
@@ -89,6 +90,7 @@ describe("the on-chain amounts", () => {
         principal: 5_000_000,
         aprBps: 1_200,
         tenorDays: 7,
+        installmentDays: 7,
       }),
     ).toEqual({ ok: false, reason: "TERM_OUT_OF_RANGE" });
     expect(
@@ -97,6 +99,7 @@ describe("the on-chain amounts", () => {
         principal: 5_000_000,
         aprBps: 1_200,
         tenorDays: 28,
+        installmentDays: 7,
       }),
     ).toEqual({ ok: false, reason: "INVOICE_NOT_MIRRORED" });
   });

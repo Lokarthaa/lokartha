@@ -16,7 +16,10 @@ import {
 } from "./verifier";
 
 /** The sources a pasted link can prove, and what the proof must have fetched. */
-export type ZkFetchKind = Extract<SourceKind, "bank" | "qris">;
+export type ZkFetchKind = Extract<
+  SourceKind,
+  "bank" | "qris" | "payroll" | "ideb"
+>;
 
 /**
  * The response patterns of each source. The whole JSON document is captured
@@ -25,6 +28,8 @@ export type ZkFetchKind = Extract<SourceKind, "bank" | "qris">;
 const PATTERNS: Record<ZkFetchKind, string> = {
   bank: '(?<data>\\{"accountHolderName".*\\})',
   qris: '(?<data>\\{"merchantName".*\\})',
+  payroll: '(?<data>\\{"employerName".*\\})',
+  ideb: '(?<data>\\{"facilities".*\\})',
 };
 
 /** The matches and redactions to ask zkFetch for, and to demand back in the proof. */

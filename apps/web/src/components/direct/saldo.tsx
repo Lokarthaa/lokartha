@@ -17,15 +17,7 @@ import { WalletPanel } from "./wallet-panel";
 
 /** The lender's saldo: top up, withdraw, and what moved (design Pendana-Saldo). */
 export function SaldoPendana() {
-  const t = useT();
-  const { ready } = usePrivy();
-  if (!ready) {
-    return (
-      <Layar peran="pendana" judul={t("Saldo", "Balance")}>
-        <Loading label={t("Menyiapkan…", "Getting ready…")} />
-      </Layar>
-    );
-  }
+  // Gerbang opens at once with the side seen before; Privy need not have loaded.
   return (
     <Gerbang peran="lender">
       <Saldo />

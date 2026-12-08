@@ -110,6 +110,8 @@ export interface DirectLoanView {
   amount: number;
   aprBps: number;
   tenorDays: number;
+  /** Days between installments (7 weekly, 30 monthly, the term for one payment). */
+  everyDays: number;
   /** Principal plus interest over the whole term. */
   totalDue: number;
   /** What lenders get of that: the platform keeps 1,5 points of the rate. */
@@ -180,9 +182,9 @@ const daysBetween = (from: string, to: string): number =>
       86_400_000,
   );
 
-/** Weekly installments, or for an invoice everything on its due date. */
+/** Installments as often as the borrower chose, or for an invoice everything on its due date. */
 function scheduleOf(
-  loan: Pick<LoanRow, "principal" | "aprBps" | "tenorDays">,
+  loan: Pick<LoanRow, "principal" | "aprBps" | "tenorDays" | "installmentDays">,
   startDate: string,
   invoice?: Pick<InvoiceRow, "dueDate">,
 ) {
@@ -200,6 +202,7 @@ function scheduleOf(
     aprBps: loan.aprBps,
     tenorDays: loan.tenorDays,
     repayment: "weekly",
+    everyDays: loan.installmentDays,
     startDate,
   });
 }
@@ -387,6 +390,7 @@ function view(
       invoice && ["open", "offered", "confirming"].includes(status)
         ? Math.max(0, daysBetween(today, invoice.dueDate))
         : loan.tenorDays,
+    everyDays: invoice ? Math.max(1, loan.tenorDays) : loan.installmentDays,
     totalDue,
     lenderDue: lenderDue(totalDue - interest, interest, loan.aprBps),
     lateFee: owedFee,
@@ -484,60 +488,64 @@ async function views(
     .orderBy(asc(directInstallments.seq));
   const today = isoDay(nowMs);
   await settleDefault(db, loans, rows, today, nowMs);
-  const contributions = await db
-    .select()
-    .from(directContributions)
-    .where(
-      and(
-        inArray(directContributions.loanId, ids),
-        isNull(directContributions.reversedAt),
-      ),
-    );
-  const invoices = await db
-    .select()
-    .from(directInvoices)
-    .where(inArray(directInvoices.loanId, ids));
-  const returns = await db
-    .select({ loanId: walletEntries.loanId, amount: walletEntries.amount })
-    .from(walletEntries)
-    .where(
-      and(
-        eq(walletEntries.userId, viewerId),
-        eq(walletEntries.kind, "return"),
-        inArray(walletEntries.loanId, ids),
-      ),
-    );
-  const repayments = await repaymentsOf(db, ids);
   // What else each borrower has funded, for lenders to weigh.
   const borrowerIds = [...new Set(loans.map((loan) => loan.borrowerUserId))];
-  const funded = await db
-    .select({
-      id: directLoans.id,
-      borrowerUserId: directLoans.borrowerUserId,
-      status: directLoans.status,
-      principal: directLoans.principal,
-    })
-    .from(directLoans)
-    .where(
-      and(
-        inArray(directLoans.borrowerUserId, borrowerIds),
-        inArray(directLoans.status, ["active", "defaulted", "repaid"]),
-      ),
-    );
-  // A wallet share's returns are owed in the book, not paid into the saldo.
-  const book = await db
-    .select({
-      loanId: directBookEntries.loanId,
-      kind: directBookEntries.kind,
-      amount: directBookEntries.amount,
-    })
-    .from(directBookEntries)
-    .where(
-      and(
-        eq(directBookEntries.lenderUserId, viewerId),
-        inArray(directBookEntries.loanId, ids),
-      ),
-    );
+  // Independent reads go out together: the wait is the slowest, not the sum.
+  const [contributions, invoices, returns, repayments, funded, book] =
+    await Promise.all([
+      db
+        .select()
+        .from(directContributions)
+        .where(
+          and(
+            inArray(directContributions.loanId, ids),
+            isNull(directContributions.reversedAt),
+          ),
+        ),
+      db
+        .select()
+        .from(directInvoices)
+        .where(inArray(directInvoices.loanId, ids)),
+      db
+        .select({ loanId: walletEntries.loanId, amount: walletEntries.amount })
+        .from(walletEntries)
+        .where(
+          and(
+            eq(walletEntries.userId, viewerId),
+            eq(walletEntries.kind, "return"),
+            inArray(walletEntries.loanId, ids),
+          ),
+        ),
+      repaymentsOf(db, ids),
+      db
+        .select({
+          id: directLoans.id,
+          borrowerUserId: directLoans.borrowerUserId,
+          status: directLoans.status,
+          principal: directLoans.principal,
+        })
+        .from(directLoans)
+        .where(
+          and(
+            inArray(directLoans.borrowerUserId, borrowerIds),
+            inArray(directLoans.status, ["active", "defaulted", "repaid"]),
+          ),
+        ),
+      // A wallet share's returns are owed in the book, not paid into the saldo.
+      db
+        .select({
+          loanId: directBookEntries.loanId,
+          kind: directBookEntries.kind,
+          amount: directBookEntries.amount,
+        })
+        .from(directBookEntries)
+        .where(
+          and(
+            eq(directBookEntries.lenderUserId, viewerId),
+            inArray(directBookEntries.loanId, ids),
+          ),
+        ),
+    ]);
   const bookOf = (loanId: string, kinds: string[]) =>
     sum(
       book
@@ -632,47 +640,43 @@ export async function directOverview(db: Db, userId: string, nowMs: number) {
       .where(where)
       .orderBy(desc(directLoans.createdAt), desc(directLoans.id))
       .limit(LIST_LIMIT);
-  const funded = await db
-    .select({ loanId: directContributions.loanId })
-    .from(directContributions)
-    .where(
-      and(
-        eq(directContributions.lenderUserId, userId),
-        isNull(directContributions.reversedAt),
+  const [funded, mine, listed] = await Promise.all([
+    db
+      .select({ loanId: directContributions.loanId })
+      .from(directContributions)
+      .where(
+        and(
+          eq(directContributions.lenderUserId, userId),
+          isNull(directContributions.reversedAt),
+        ),
       ),
-    );
-  const lending = await list(
-    inArray(
-      directLoans.id,
-      funded.length > 0
-        ? funded.map((row) => row.loanId)
-        : ["00000000-0000-4000-8000-000000000000"],
+    list(eq(directLoans.borrowerUserId, userId)),
+    list(
+      and(
+        eq(directLoans.status, "open"),
+        ne(directLoans.borrowerUserId, userId),
+      ),
     ),
+  ]);
+  const lending =
+    funded.length > 0
+      ? await list(
+          inArray(
+            directLoans.id,
+            funded.map((row) => row.loanId),
+          ),
+        )
+      : [];
+  // One list after another: each may expire or default its own loans.
+  const borrowing = await views(db, mine, userId, nowMs);
+  const open = (await views(db, listed, userId, nowMs)).filter(
+    (loan) =>
+      loan.status === "open" &&
+      (!loan.invoice || loan.tenorDays >= INVOICE_CLOSES_DAYS),
   );
   return {
-    borrowing: await views(
-      db,
-      await list(eq(directLoans.borrowerUserId, userId)),
-      userId,
-      nowMs,
-    ),
-    open: (
-      await views(
-        db,
-        await list(
-          and(
-            eq(directLoans.status, "open"),
-            ne(directLoans.borrowerUserId, userId),
-          ),
-        ),
-        userId,
-        nowMs,
-      )
-    ).filter(
-      (loan) =>
-        loan.status === "open" &&
-        (!loan.invoice || loan.tenorDays >= INVOICE_CLOSES_DAYS),
-    ),
+    borrowing,
+    open,
     lending: await views(db, lending, userId, nowMs),
   };
 }
@@ -685,7 +689,13 @@ export async function requestDirectLoan(
     purpose: string;
     nowMs: number;
   } & (
-    | { product?: "cashflow"; amount: number; tenorDays: number }
+    | {
+        product?: "cashflow";
+        amount: number;
+        tenorDays: number;
+        /** Days between installments; weekly when left out. */
+        everyDays?: number;
+      }
     // The invoice, once checked, sets the amount and term.
     | { product: "invoice" }
   ),
@@ -711,6 +721,11 @@ export async function requestDirectLoan(
                 requested: input.amount,
                 principal: input.amount,
                 tenorDays: input.tenorDays,
+                // A spacing longer than the term is one payment at its end.
+                installmentDays: Math.min(
+                  input.everyDays ?? 7,
+                  input.tenorDays,
+                ),
               }),
           aprBps: GRADE_APR_BPS.C,
           createdAt: new Date(input.nowMs),
@@ -2128,6 +2143,7 @@ export async function proveDirectIncome(
           ...shared,
           requested: loan.requested,
           tenorDays: loan.tenorDays,
+          everyDays: loan.installmentDays,
         });
       }
       const rejected = score.rejectReason !== null;

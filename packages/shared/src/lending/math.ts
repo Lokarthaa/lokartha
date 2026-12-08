@@ -36,9 +36,27 @@ export function daysBetweenIso(from: string, to: string): number {
   );
 }
 
+/** How often an installment falls due, in days: the borrower picks it. */
+export const INSTALLMENT_EVERY = {
+  /** Every day. */
+  min: 1,
+  /** No gap may be longer than this, unless it is one payment at the end. */
+  max: 90,
+  /** What a request without a choice gets. */
+  default: 7,
+} as const;
+
+/** Number of installments a term splits into at a given spacing. */
+export function installmentCount(tenorDays: number, everyDays: number): number {
+  if (everyDays !== 7 && everyDays >= tenorDays) return 1;
+  return Math.max(1, Math.ceil(tenorDays / Math.max(1, everyDays)));
+}
+
 /**
  * Repayment plan in whole Rupiah. Weekly: equal annuity installments at the
- * weekly rate APR/52, the last one absorbing rounding. Bullet: principal plus
+ * weekly rate APR/52, the last one absorbing rounding. `everyDays` spaces the
+ * installments by any number of days instead (rate APR × days / 365); a
+ * spacing as long as the term is one payment at the end. Bullet: principal plus
  * simple interest for the term, due on the last day. `waiveInterestFirst`
  * installments carry no interest (reconditioning, §7.2).
  */
@@ -48,11 +66,14 @@ export function buildSchedule(input: {
   tenorDays: number;
   repayment: "weekly" | "bullet";
   startDate: string;
+  /** Days between installments; weekly when left out. */
+  everyDays?: number;
   waiveInterestFirst?: number;
 }): Installment[] {
   const { principal, aprBps, tenorDays, repayment, startDate } = input;
   const waive = input.waiveInterestFirst ?? 0;
-  if (repayment === "bullet") {
+  const every = Math.max(1, Math.round(input.everyDays ?? 7));
+  if (repayment === "bullet" || (every !== 7 && every >= tenorDays)) {
     const interest =
       waive > 0
         ? 0
@@ -67,8 +88,10 @@ export function buildSchedule(input: {
       },
     ];
   }
-  const n = Math.max(1, Math.ceil(tenorDays / 7));
-  const rate = aprBps / BPS / 52;
+  const n = installmentCount(tenorDays, every);
+  // Weekly keeps its APR/52 so older schedules stay exactly as they were.
+  const rate =
+    every === 7 ? aprBps / BPS / 52 : (aprBps / BPS) * (every / DAYS_PER_YEAR);
   const payment =
     rate === 0 ? principal / n : (principal * rate) / (1 - (1 + rate) ** -n);
   const rows: Installment[] = [];
@@ -85,7 +108,11 @@ export function buildSchedule(input: {
     remaining -= principalPart;
     rows.push({
       seq,
-      dueDate: addDaysIso(startDate, seq * 7),
+      // Weekly dates run on whole weeks; any other spacing ends on the term's last day.
+      dueDate: addDaysIso(
+        startDate,
+        every === 7 ? seq * 7 : Math.min(seq * every, tenorDays),
+      ),
       principal: principalPart,
       interest,
       amount: principalPart + interest,

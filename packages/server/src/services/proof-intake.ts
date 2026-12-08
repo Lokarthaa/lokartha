@@ -179,6 +179,8 @@ export function reclaimVerifier(
     sources: {
       bank: { url: `${reclaim.origin}${RECLAIM_SOURCE_PATHS.bank}` },
       qris: { url: `${reclaim.origin}${RECLAIM_SOURCE_PATHS.qris}` },
+      payroll: { url: `${reclaim.origin}${RECLAIM_SOURCE_PATHS.payroll}` },
+      ideb: { url: `${reclaim.origin}${RECLAIM_SOURCE_PATHS.ideb}` },
     },
   });
 }

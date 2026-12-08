@@ -15,11 +15,13 @@ import {
   defaultContribution,
   expectedBack,
   fundsFromWallet,
+  lamaPinjam,
   lenderRateBps,
   lendingTotals,
   MIN_CONTRIBUTION,
   publicRecordUrl,
   stillLent,
+  tiapCicilan,
   tokenRecordUrl,
   tokenShort,
   type WalletClaimable,
@@ -64,14 +66,15 @@ const persenTerkumpul = (loan: DirectLoan): number =>
     ? Math.min(100, Math.round((loan.funded / loan.amount) * 100))
     : 0;
 
-/** "8 minggu", or "45 hari" for an invoice, which is paid in one go. */
-const lamaPinjaman = (loan: DirectLoan): Teks =>
-  loan.invoice
-    ? { id: `${loan.tenorDays} hari`, en: `${loan.tenorDays} days` }
-    : {
-        id: `${Math.round(loan.tenorDays / 7)} minggu`,
-        en: `${Math.round(loan.tenorDays / 7)} weeks`,
-      };
+/** "8 minggu · tiap minggu", or "45 hari" for an invoice, which is paid in one go. */
+const lamaPinjaman = (loan: DirectLoan): Teks => {
+  if (loan.invoice) {
+    return { id: `${loan.tenorDays} hari`, en: `${loan.tenorDays} days` };
+  }
+  const lama = lamaPinjam(loan.tenorDays);
+  const tiap = tiapCicilan(loan.everyDays ?? 7, loan.tenorDays);
+  return { id: `${lama.id} · ${tiap.id}`, en: `${lama.en} · ${tiap.en}` };
+};
 
 /** The lender's part of one installment, after the platform's part. */
 const bagianCicilan = (

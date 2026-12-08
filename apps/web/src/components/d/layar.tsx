@@ -1,12 +1,13 @@
 "use client";
 
-import { usePrivy } from "@privy-io/react-auth";
 import { motion } from "motion/react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
+import { useNamaPendek } from "@/lib/nama-pendek";
 import { TombolBahasa, useT } from "./bahasa";
 import { Ikon, type NamaIkon } from "./ikon";
+import { Kilat } from "./kilat";
 import { Logo } from "./logo";
 import { TombolTema } from "./tema";
 
@@ -68,23 +69,6 @@ export const MENU_LEBAR: Record<Peran, Tautan[]> = {
   ],
 };
 
-/** The signed-in person's first name and initial, for the top bar's chip. */
-function useNamaPendek(): { nama: string; huruf: string } | null {
-  const { ready, authenticated, user } = usePrivy();
-  if (!ready || !authenticated || !user) return null;
-  const penuh =
-    user.google?.name ??
-    user.email?.address?.split("@")[0] ??
-    user.google?.email?.split("@")[0] ??
-    null;
-  if (!penuh) return { nama: "", huruf: "?" };
-  const [depan = penuh, kedua] = penuh.trim().split(/\s+/);
-  return {
-    nama: kedua ? `${depan} ${kedua.charAt(0).toUpperCase()}.` : depan,
-    huruf: depan.charAt(0).toUpperCase(),
-  };
-}
-
 /** Told when a menu item is pressed, even the page already open (e.g. Home). */
 export const MENU_DITEKAN = "lokartha-menu";
 const kabarMenu = () => window.dispatchEvent(new Event(MENU_DITEKAN));
@@ -141,6 +125,8 @@ const MotionLink = motion.create(Link);
 const aktif = (pathname: string | null, href: string): boolean =>
   !!pathname &&
   (pathname === href ||
+    // A request under way belongs to the Ajukan tab.
+    (href === "/ajukan" && pathname === "/pengajuan") ||
     // "/lend" is not active on "/lend/jelajah", which has its own tab.
     (href !== "/lend" && href !== "/" && pathname.startsWith(`${href}/`)));
 
@@ -493,6 +479,7 @@ export function Layar({
           })}
         </MotionNav>
       ) : null}
+      <Kilat />
     </div>
   );
 }

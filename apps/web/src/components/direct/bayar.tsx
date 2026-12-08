@@ -1,6 +1,5 @@
 "use client";
 
-import { usePrivy } from "@privy-io/react-auth";
 import { useEffect, useState } from "react";
 import { useT } from "@/components/d/bahasa";
 import { Layar } from "@/components/d/layar";
@@ -28,16 +27,7 @@ function useKepala() {
 
 /** The borrower's Bayar tab: the installment due, and money in or out of the saldo. */
 export function Bayar() {
-  const t = useT();
-  const KEPALA = useKepala();
-  const { ready } = usePrivy();
-  if (!ready) {
-    return (
-      <Layar peran="peminjam" {...KEPALA} hias="matahari">
-        <Loading label={t("Menyiapkan…", "Getting ready…")} />
-      </Layar>
-    );
-  }
+  // Gerbang opens at once with the side seen before; Privy need not have loaded.
   return (
     <Gerbang peran="borrower">
       <Isi />

@@ -19,6 +19,7 @@ import { ApiError, InvalidRequest, NotFound } from "../errors";
 import {
   createInvoice,
   createPayout,
+  createQrisPayment,
   createVirtualAccount,
   findPayout,
   getInvoice,
@@ -39,6 +40,8 @@ export const MAX_TOPUP = 200_000_000;
 export const CHECKOUT_SOURCE = "CHECKOUT";
 /** Prefix of `bank` on a top-up made by virtual account. */
 export const VA_SOURCE = "VA:";
+/** Marks a top-up paid by scanning a QRIS code shown in the app. */
+export const QRIS_SOURCE = "QRIS";
 /** Marks a top-up that came from a USDC swap rather than from Xendit. */
 export const SWAP_SOURCE = "USDC";
 
@@ -207,6 +210,8 @@ export async function startTopup(
     userId: string;
     amount: number;
     bank?: VirtualAccountBank;
+    /** A QRIS code shown in the app, paid from any bank or e-wallet app. */
+    qris?: boolean;
     /** The app page the payment page sends the payer back to. */
     returnUrl?: string;
     /** Says what the money pays for; a plain top-up when left out. */
@@ -219,6 +224,8 @@ export async function startTopup(
   bank: VirtualAccountBank | null;
   accountNumber: string | null;
   paymentUrl: string | null;
+  /** The QRIS payload to draw as a code; null for the other ways. */
+  qrString: string | null;
 }> {
   const xendit = xenditOf(config);
   const ref = input.referenceId ?? reference();
@@ -230,7 +237,11 @@ export async function startTopup(
   let providerId: string;
   /** The page address or the account number: what the payer uses. */
   let code: string;
-  if (input.bank) {
+  if (input.qris) {
+    const qr = await createQrisPayment(xendit.secretKey, request);
+    providerId = qr.paymentRequestId;
+    code = qr.qrString;
+  } else if (input.bank) {
     const account = await createVirtualAccount(xendit.secretKey, {
       ...request,
       bank: input.bank,
@@ -255,16 +266,22 @@ export async function startTopup(
       referenceId: ref,
       providerId,
       qrString: code,
-      bank: input.bank ? `${VA_SOURCE}${input.bank}` : CHECKOUT_SOURCE,
+      bank: input.qris
+        ? QRIS_SOURCE
+        : input.bank
+          ? `${VA_SOURCE}${input.bank}`
+          : CHECKOUT_SOURCE,
     })
     .returning();
   if (!row) throw new Error("wallet transfer insert returned no row");
+  const page = !input.qris && !input.bank;
   return {
     id: row.id,
     amount: row.amount,
-    bank: input.bank ?? null,
-    accountNumber: input.bank ? code : null,
-    paymentUrl: input.bank ? null : code,
+    bank: input.qris ? null : (input.bank ?? null),
+    accountNumber: input.bank && !input.qris ? code : null,
+    paymentUrl: page ? code : null,
+    qrString: input.qris ? code : null,
   };
 }
 

@@ -1,3 +1,4 @@
+import { cookies } from "next/headers";
 import Link from "next/link";
 import { Ikon } from "@/components/d/ikon";
 import { LogoTanda } from "@/components/d/logo";
@@ -6,7 +7,6 @@ import { CaraKerja } from "@/components/home/cara-kerja";
 import { HeroHp } from "@/components/home/hero-hp";
 import { Hitung } from "@/components/home/hitung";
 import { LandingAtas } from "@/components/home/landing-atas";
-import { LangsungMasuk } from "@/components/home/langsung-masuk";
 import { Muncul } from "@/components/home/muncul";
 import { Taman } from "@/components/home/taman";
 import { penerjemah, type Teks } from "@/lib/bahasa";
@@ -22,6 +22,7 @@ import {
   WEEKS,
 } from "@/lib/landing";
 import { formatBps, formatHari, formatRupiah } from "@/lib/loan";
+import { bacaPeran, KUKI_PERAN } from "@/lib/peran-rumah";
 import { persen } from "@/lib/tanya";
 
 export async function generateMetadata() {
@@ -171,6 +172,9 @@ const logo = (
 );
 
 export default async function Home() {
+  // Signed in on this browser before: the landing stays, with their own
+  // chip in the top bar that takes them home.
+  const peran = bacaPeran((await cookies()).get(KUKI_PERAN)?.value);
   const bahasa = await bahasaServer();
   const t = penerjemah(bahasa);
   const berikut = CONTOH?.rows[3] ?? CONTOH?.rows[0];
@@ -179,7 +183,6 @@ export default async function Home() {
     : 0;
   return (
     <main id="isi" className="landing halaman lp">
-      <LangsungMasuk />
       <Muncul />
       <section id="atas" className="langit lp-langit" aria-labelledby="judul">
         <img className="awan lp-awan-1" src="/d/awan-1.svg" alt="" />
@@ -195,7 +198,7 @@ export default async function Home() {
         <img className="ilus lp-warung" src="/d/ilus-warung.svg" alt="" />
 
         <div className="wrap lp-kepala">
-          <LandingAtas />
+          <LandingAtas peran={peran} />
         </div>
 
         <div className="wrap lp-hero">

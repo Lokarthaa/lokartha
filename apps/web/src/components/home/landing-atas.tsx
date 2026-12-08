@@ -7,6 +7,7 @@ import { Ikon } from "@/components/d/ikon";
 import { Logo } from "@/components/d/logo";
 import { TombolTema } from "@/components/d/tema";
 import { BottomSheet } from "@/components/hantui/bottom-sheet";
+import type { PeranAkun } from "@/lib/peran-rumah";
 import { gerakDikurangi, gulirKe } from "./gulir";
 import { TombolMasuk } from "./tombol-masuk";
 
@@ -57,7 +58,7 @@ function useMelayang(): boolean {
  * on screen, and once the hero scrolls away the whole bar floats on top of
  * the page as a frosted strip.
  */
-export function LandingAtas() {
+export function LandingAtas({ peran }: { peran?: PeranAkun | null }) {
   const t = useT();
   const [buka, setBuka] = useState(false);
   const aktif = useBagianAktif();
@@ -111,7 +112,10 @@ export function LandingAtas() {
       <div className="landing-kanan">
         <TombolBahasa />
         <TombolTema />
-        <TombolMasuk className="btn btn-krem btn-k landing-masuk" />
+        <TombolMasuk
+          className="btn btn-krem btn-k landing-masuk"
+          peran={peran}
+        />
         <button
           type="button"
           className="bk landing-menu"
@@ -170,6 +174,7 @@ export function LandingAtas() {
         </nav>
         <TombolMasuk
           className="btn btn-lebar"
+          peran={peran}
           onSebelum={() => setBuka(false)}
         />
       </BottomSheet>

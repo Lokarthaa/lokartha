@@ -41,6 +41,56 @@ describe("buildSchedule", () => {
     });
   });
 
+  it("spaces installments by any number of days", () => {
+    const monthly = buildSchedule({
+      principal: 6_000_000,
+      aprBps: 1_200,
+      tenorDays: 90,
+      repayment: "weekly",
+      everyDays: 30,
+      startDate: "2026-01-01",
+    });
+    expect(monthly.map((row) => row.dueDate)).toEqual([
+      "2026-01-31",
+      "2026-03-02",
+      "2026-04-01",
+    ]);
+    expect(monthly.reduce((sum, row) => sum + row.principal, 0)).toBe(
+      6_000_000,
+    );
+    const daily = buildSchedule({
+      principal: 1_000_000,
+      aprBps: 1_200,
+      tenorDays: 30,
+      repayment: "weekly",
+      everyDays: 1,
+      startDate: "2026-01-01",
+    });
+    expect(daily).toHaveLength(30);
+    const fortnight = buildSchedule({
+      principal: 1_000_000,
+      aprBps: 1_200,
+      tenorDays: 30,
+      repayment: "weekly",
+      everyDays: 14,
+      startDate: "2026-01-01",
+    });
+    expect(fortnight.at(-1)?.dueDate).toBe("2026-01-31");
+  });
+
+  it("makes one payment at the end when the spacing covers the term", () => {
+    const rows = buildSchedule({
+      principal: 1_000_000,
+      aprBps: 1_200,
+      tenorDays: 60,
+      repayment: "weekly",
+      everyDays: 60,
+      startDate: "2026-01-01",
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.dueDate).toBe("2026-03-02");
+  });
+
   it("waives interest on the first installments when reconditioned", () => {
     const rows = buildSchedule({
       principal: 2_000_000,

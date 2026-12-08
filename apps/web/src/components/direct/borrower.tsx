@@ -3,9 +3,9 @@
 import { usePrivy } from "@privy-io/react-auth";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/components/d/bahasa";
-import { Layar, MENU_DITEKAN } from "@/components/d/layar";
+import { Layar } from "@/components/d/layar";
 import { ApiError, demoProof, type LendingParams } from "@/lib/api";
 import {
   bankConnectPath,
@@ -25,8 +25,10 @@ import {
   ChooseProduct,
   DefaultedCard,
   ExpiredCard,
+  HubungkanSumber,
   IdentityCard,
   InvoiceApplyForm,
+  MembacaLink,
   MulaiLangkah,
   OfferCard,
   PengingatLangkah,
@@ -37,31 +39,37 @@ import {
   RingkasProses,
   ScoringCard,
   type SumberData,
+  sedangDibaca,
   VerifyCard,
   WaitingCard,
 } from "./borrower-screens";
 import { Gerbang } from "./pilih-peran";
+import { SaldoRingkas } from "./saldo-ringkas";
 import type { Status as TelegramStatus } from "./telegram-panel";
 import { useOverview } from "./use-overview";
-import { WalletPanel } from "./wallet-panel";
+
+/**
+ * The borrower's three pages: `/beranda` (Home), `/ajukan` (a new request)
+ * and `/pengajuan` (the request being prepared or waiting for lenders).
+ */
+export type HalamanPeminjam = "beranda" | "ajukan" | "pengajuan";
+
+const JUDUL: Record<HalamanPeminjam, { id: string; en: string }> = {
+  beranda: { id: "Home", en: "Home" },
+  ajukan: { id: "Ajukan", en: "Apply" },
+  pengajuan: { id: "Pengajuan", en: "Your request" },
+};
 
 /** Level 1, the business side: identity, ask, wait for lenders, repay. */
-export function DirectBorrower({ ajukan = false }: { ajukan?: boolean }) {
-  const t = useT();
-  const { ready } = usePrivy();
-  if (!ready) {
-    return (
-      <Layar
-        peran="peminjam"
-        judul={ajukan ? t("Ajukan", "Apply") : t("Home", "Home")}
-      >
-        <Loading label={t("Menyiapkan…", "Getting ready…")} />
-      </Layar>
-    );
-  }
+export function DirectBorrower({
+  halaman = "beranda",
+}: {
+  halaman?: HalamanPeminjam;
+}) {
+  // Gerbang opens at once with the side seen before; Privy need not have loaded.
   return (
     <Gerbang peran="borrower">
-      <Borrowing ajukan={ajukan} />
+      <Borrowing halaman={halaman} />
     </Gerbang>
   );
 }
@@ -72,19 +80,27 @@ type IdentityStatus = "pending" | "verified" | "failed";
 const LEWATI_TG = "lokartha.lewati-pengingat";
 
 /**
- * `ajukan`: the Ajukan tab (design Peminjam-Ajukan), which goes straight to
- * choosing a loan; anything already under way lives on the Rak.
+ * One component for the three pages, so a request moves between them without
+ * reloading its data. `ajukan` goes straight to choosing a loan; a request
+ * under way lives on `/pengajuan`; Home summarises and links to it.
  */
-function Borrowing({ ajukan }: { ajukan: boolean }) {
+function Borrowing({ halaman }: { halaman: HalamanPeminjam }) {
+  const ajukan = halaman === "ajukan";
+  const lanjut = halaman === "pengajuan";
   const t = useT();
   const { getAccessToken } = usePrivy();
   const router = useRouter();
-  const { overview, wallet, error, busy, run, call } = useOverview();
+  const { overview, wallet, error, busy, run, call, clearError, reload } =
+    useOverview();
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [connect, setConnect] = useState(false);
   // Which requests the Reclaim Builder pages can prove: bank and QRIS for
   // working capital, bank and the e-Faktur invoice for an invoice.
   const [portal, setPortal] = useState({ cashflow: false, invoice: false });
+  /** Each source that can also be connected on a verification page. */
+  const [portalSumber, setPortalSumber] = useState<
+    Partial<Record<"bank" | "qris" | "payroll" | "ideb", boolean>>
+  >({});
   const [sumber, setSumber] = useState<SumberData>({
     bank: "none",
     qris: "none",
@@ -97,6 +113,11 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
   const [demoIncome, setDemoIncome] = useState(false);
   const [chosen, setChosen] = useState<DirectLoan["product"] | null>(null);
   const [bankStep, setBankStep] = useState<"pick" | "reading" | null>(null);
+  // An error belongs to the screen it happened on: moving on or back hides it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the steps are the trigger
+  useEffect(() => {
+    clearError();
+  }, [bankStep, connect, chosen, clearError]);
   /** What the mock bank sent the browser back with, until it is used. */
   const [bankCode, setBankCode] = useState<string | null>(null);
   /** Telegram reminders: undefined while loading, null when not offered. */
@@ -106,20 +127,6 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
   const [lewatiTg, setLewatiTg] = useState(false);
   /** On the welcome list: the borrower opened the identity step. */
   const [bukaIdentitas, setBukaIdentitas] = useState(false);
-  // An unfinished request opens from a button on Home, not by itself. Coming
-  // back from a provider (anything in the address) or from Ajukan goes straight on.
-  const [lanjut, setLanjut] = useState(
-    () => typeof window !== "undefined" && window.location.search !== "",
-  );
-  useEffect(() => {
-    // Leave no "go on" mark behind, so a reload shows Home again.
-    if (new URLSearchParams(window.location.search).has("lanjut")) {
-      window.history.replaceState({}, "", "/beranda");
-    }
-    const keHome = () => setLanjut(false);
-    window.addEventListener(MENU_DITEKAN, keHome);
-    return () => window.removeEventListener(MENU_DITEKAN, keHome);
-  }, []);
   const [tgBusy, setTgBusy] = useState(false);
   const [bukaTg, setBukaTg] = useState(false);
   useEffect(() => {
@@ -139,21 +146,43 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
     call<TelegramStatus>("/me/telegram")
       .then(setTelegram)
       .catch(() => setTelegram(null));
-    call<LendingParams>("/lending/params")
-      .then((params) => {
-        // Builder pages are the way in; pasted links (zkFetch) stand in only
-        // where no Builder provider is set up.
-        const { reclaim } = params.integrations;
-        setPortal({
-          cashflow: reclaim.bank && reclaim.qris,
-          invoice: reclaim.bank && reclaim.invoice === true,
+    // What can be offered depends on these settings: a failed read (a server
+    // restarting, a dropped connection) is tried again instead of leaving
+    // every source looking unavailable.
+    let batal = false;
+    let jeda: number | undefined;
+    const baca = (coba: number) => {
+      call<LendingParams>("/lending/params")
+        .then((params) => {
+          if (batal) return;
+          // Builder pages are the way in; pasted links (zkFetch) stand in only
+          // where no Builder provider is set up.
+          const { reclaim } = params.integrations;
+          setPortal({
+            cashflow: reclaim.bank && reclaim.qris,
+            invoice: reclaim.bank && reclaim.invoice === true,
+          });
+          setPortalSumber({
+            bank: reclaim.bank,
+            qris: reclaim.qris,
+            payroll: reclaim.payroll,
+            ideb: reclaim.ideb,
+          });
+          setConnect(params.sourceSites !== null);
+          setSourceSites(params.sourceSites);
+          setDemoTools(params.demoTools);
+          setDemoIncome(params.demoIncome);
+        })
+        .catch(() => {
+          if (batal || coba >= 6) return;
+          jeda = window.setTimeout(() => baca(coba + 1), 1_000 * (coba + 1));
         });
-        setConnect(params.sourceSites !== null);
-        setSourceSites(params.sourceSites);
-        setDemoTools(params.demoTools);
-        setDemoIncome(params.demoIncome);
-      })
-      .catch(() => {});
+    };
+    baca(0);
+    return () => {
+      batal = true;
+      window.clearTimeout(jeda);
+    };
   }, [call, loadIdentity]);
 
   const verifyingId = overview?.borrowing.find(
@@ -167,6 +196,27 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
   useEffect(() => {
     if (bankStep === "pick") loadSumber().catch(() => {});
   }, [bankStep, loadSumber]);
+  // A read may be going on in the background (the page was left and opened
+  // again): ask where the sources stand as soon as there is a request.
+  useEffect(() => {
+    if (verifyingId) loadSumber().catch(() => {});
+  }, [verifyingId, loadSumber]);
+  const dibaca = sedangDibaca(sumber).length > 0;
+  const tadiDibaca = useRef(false);
+  useEffect(() => {
+    if (dibaca) {
+      tadiDibaca.current = true;
+      const id = window.setInterval(() => loadSumber().catch(() => {}), 3_000);
+      return () => window.clearInterval(id);
+    }
+    if (tadiDibaca.current) {
+      // Done: the loans move on to the offer by themselves (and tell it);
+      // a failed read opens the links again with its reason.
+      tadiDibaca.current = false;
+      reload();
+      if (sumber.failure) setBankStep("pick");
+    }
+  }, [dibaca, loadSumber, reload, sumber.failure]);
 
   const confirmingId = overview?.borrowing.find(
     (loan) => loan.status === "confirming",
@@ -185,7 +235,7 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
     const code = new URLSearchParams(window.location.search).get("bank_code");
     if (!code) return;
     setBankCode(code);
-    window.history.replaceState({}, "", "/beranda");
+    window.history.replaceState({}, "", window.location.pathname);
   }, []);
 
   // Once the request is loaded, collect what the bank allowed and score it.
@@ -212,16 +262,24 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
     if (new URLSearchParams(window.location.search).get("kyc") !== "done") {
       return;
     }
+    // Didit names the check it sends the browser back from; the server asks
+    // Didit about it, in case its message never reached us.
+    const sesi = new URLSearchParams(window.location.search).get(
+      "verificationSessionId",
+    );
+    const alamat = sesi
+      ? `/identity?session=${encodeURIComponent(sesi)}`
+      : "/identity";
     let tries = 0;
     const timer = window.setInterval(() => {
       tries += 1;
       if (tries >= 15) window.clearInterval(timer);
-      call<{ status: IdentityStatus }>("/identity")
+      call<{ status: IdentityStatus }>(alamat)
         .then((value) => {
           setIdentity(value.status);
           if (value.status !== "pending") {
             window.clearInterval(timer);
-            window.history.replaceState({}, "", "/beranda");
+            window.history.replaceState({}, "", window.location.pathname);
           }
         })
         .catch(() => {});
@@ -229,25 +287,37 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
     return () => window.clearInterval(timer);
   }, [call]);
 
-  // The Ajukan tab only cares about a request still being prepared: a funded loan
-  // does not stop the borrower from asking again.
+  // Ajukan only cares about a request still being prepared: a funded loan does
+  // not stop the borrower from asking again. Pengajuan shows that request, or
+  // how the last one ended.
   const untukStage = (loans: DirectLoan[]) =>
-    ajukan ? inProcess(loans) : loans;
-  const sedangJalan =
-    ajukan && overview
-      ? borrowerStage(untukStage(overview.borrowing), dismissed).stage !==
-        "apply"
-      : false;
+    ajukan || (lanjut && inProcess(loans).length > 0)
+      ? inProcess(loans)
+      : loans;
+  const tahap = overview
+    ? borrowerStage(untukStage(overview.borrowing), dismissed).stage
+    : null;
+  // Each page sends the borrower once to the page that holds what they have.
+  const pindah =
+    tahap === null
+      ? null
+      : ajukan && tahap !== "apply"
+        ? "/pengajuan"
+        : lanjut && tahap === "apply"
+          ? "/ajukan"
+          : lanjut &&
+              (tahap === "repaying" ||
+                tahap === "defaulted" ||
+                tahap === "repaid")
+            ? "/beranda"
+            : null;
   useEffect(() => {
-    if (sedangJalan) router.replace("/beranda?lanjut=1");
-  }, [sedangJalan, router]);
+    if (pindah) router.replace(pindah);
+  }, [pindah, router]);
 
-  if (!overview) {
+  if (!overview || pindah) {
     return (
-      <Layar
-        peran="peminjam"
-        judul={ajukan ? t("Ajukan", "Apply") : t("Home", "Home")}
-      >
+      <Layar peran="peminjam" judul={t(JUDUL[halaman])}>
         {error ? (
           <p className="notice error" role="alert">
             {error}
@@ -315,7 +385,7 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
       <RingkasProses
         loan={current.loan}
         stage={current.stage}
-        onLanjut={() => setLanjut(true)}
+        onLanjut={() => router.push("/pengajuan")}
       />
     );
   } else
@@ -369,7 +439,9 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
                     {
                       // A local http address cannot receive the provider's redirect.
                       body: here.startsWith("https://")
-                        ? { returnUrl: `${here}/beranda?kyc=done` }
+                        ? {
+                            returnUrl: `${here}${window.location.pathname}?kyc=done`,
+                          }
                         : {},
                     },
                   );
@@ -415,6 +487,7 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
           const send = (body: object) =>
             run("apply", async () => {
               await call("/direct-loans", { body });
+              router.push("/pengajuan");
             });
           screen =
             chosen === "invoice" ? (
@@ -436,40 +509,96 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
         const id = current.loan.id;
         const invoice = current.loan.product === "invoice";
         const lewatBuilder = invoice ? portal.invoice : portal.cashflow;
+        const bukaPortal = (kind: keyof SumberData) => {
+          // Opened on the press itself, or the browser blocks it.
+          const tab = window.open("", "_blank");
+          run("connect", async () => {
+            try {
+              const session = await call<{ requestUrl: string }>(
+                `/direct-loans/${id}/reclaim`,
+                { body: { dataConsent: true, kind } },
+              );
+              if (tab) {
+                tab.opener = null;
+                tab.location.href = session.requestUrl;
+              } else {
+                window.location.assign(session.requestUrl);
+              }
+            } catch (cause) {
+              tab?.close();
+              throw cause;
+            }
+            await loadSumber();
+          });
+        };
         screen =
           bankStep === "reading" ? (
             <ScoringCard invoice={invoice} />
+          ) : dibaca && !invoice ? (
+            <MembacaLink
+              kinds={sedangDibaca(sumber)}
+              sejak={sumber.readingSince as string}
+            />
+          ) : bankStep === "pick" && connect && !invoice ? (
+            <HubungkanSumber
+              busy={busy}
+              sites={sourceSites}
+              progress={sumber}
+              portal={portalSumber}
+              onPortal={bukaPortal}
+              onBack={() => setBankStep(null)}
+              onSend={(links, tanpaQris) =>
+                run("connect", async () => {
+                  const kirim = (kind: string, link: string, more = {}) =>
+                    call(`/direct-loans/${id}/source-link`, {
+                      body: { kind, link, dataConsent: true, ...more },
+                    });
+                  // Extras ride along with the bank or QRIS link: the server
+                  // proves them all at once and counts the credit history.
+                  const extras = Object.fromEntries(
+                    (["ideb", "payroll"] as const)
+                      .filter((kind) => links[kind])
+                      .map((kind) => [kind, links[kind] as string]),
+                  );
+                  const ikut = Object.keys(extras).length > 0 ? { extras } : {};
+                  if (links.bank && links.qris) {
+                    await call(`/direct-loans/${id}/source-link`, {
+                      body: {
+                        link: links.bank,
+                        qrisLink: links.qris,
+                        dataConsent: true,
+                        ...ikut,
+                      },
+                    });
+                  } else if (links.bank) {
+                    await kirim("bank", links.bank, {
+                      ...(tanpaQris ? { withoutQris: true } : {}),
+                      ...ikut,
+                    });
+                  } else if (links.qris) {
+                    await kirim("qris", links.qris, ikut);
+                  } else {
+                    // Only extras: each is kept until the bank arrives.
+                    await Promise.all(
+                      Object.entries(extras).map(([kind, link]) =>
+                        kirim(kind, link),
+                      ),
+                    );
+                  }
+                  // The screen moves to the offer by itself once scored.
+                  await loadSumber();
+                })
+              }
+            />
           ) : bankStep === "pick" ? (
             <BankPicker
               product={current.loan.product}
               demo={demoIncome}
-              connect={connect && !invoice && !lewatBuilder}
               progress={sumber}
               {...(lewatBuilder
                 ? {
                     portal: {
-                      onOpen: (kind: keyof SumberData) => {
-                        // Opened on the press itself, or the browser blocks it.
-                        const tab = window.open("", "_blank");
-                        run("connect", async () => {
-                          try {
-                            const session = await call<{ requestUrl: string }>(
-                              `/direct-loans/${id}/reclaim`,
-                              { body: { dataConsent: true, kind } },
-                            );
-                            if (tab) {
-                              tab.opener = null;
-                              tab.location.href = session.requestUrl;
-                            } else {
-                              window.location.assign(session.requestUrl);
-                            }
-                          } catch (cause) {
-                            tab?.close();
-                            throw cause;
-                          }
-                          await loadSumber();
-                        });
-                      },
+                      onOpen: bukaPortal,
                       onCheck: () => run("refresh", loadSumber),
                     },
                   }
@@ -483,34 +612,6 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
                     origin: window.location.origin,
                   }),
                 )
-              }
-              sites={sourceSites}
-              onConnect={(links) =>
-                run("connect", async () => {
-                  await call(`/direct-loans/${id}/source-link`, {
-                    body:
-                      links.bank && links.qris
-                        ? {
-                            link: links.bank,
-                            qrisLink: links.qris,
-                            dataConsent: true,
-                          }
-                        : links.bank
-                          ? {
-                              kind: "bank",
-                              link: links.bank,
-                              dataConsent: true,
-                              withoutQris: true,
-                            }
-                          : {
-                              kind: "qris",
-                              link: links.qris,
-                              dataConsent: true,
-                            },
-                  });
-                  // The screen moves to the offer by itself once both are in.
-                  await loadSumber();
-                })
               }
               onBack={() => setBankStep(null)}
             />
@@ -651,7 +752,7 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
       !ajukan &&
       overview.borrowing.some((loan) => loan.status === "repaid")) ||
     lainJalan.length > 0 ||
-    showWallet(wallet, current.stage);
+    (halaman === "beranda" && showWallet(wallet, current.stage));
   const bawah = adaBawah ? (
     <>
       {current.stage === "apply" && chosen !== null ? (
@@ -688,13 +789,8 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
           </p>
         </Link>
       ) : null}
-      {showWallet(wallet, current.stage) ? (
-        <WalletPanel
-          wallet={wallet}
-          busy={busy}
-          run={run}
-          demoTools={demoTools}
-        />
+      {wallet && halaman === "beranda" && showWallet(wallet, current.stage) ? (
+        <SaldoRingkas wallet={wallet} />
       ) : null}
     </>
   ) : null;
@@ -703,10 +799,7 @@ function Borrowing({ ajukan }: { ajukan: boolean }) {
       {bankStep === "reading" && current.stage !== "verify" ? (
         <ScoringCard invoice={chosen === "invoice"} />
       ) : identity === null && current.stage === "apply" ? (
-        <Layar
-          peran="peminjam"
-          judul={ajukan ? t("Ajukan", "Apply") : t("Home", "Home")}
-        >
+        <Layar peran="peminjam" judul={t(JUDUL[halaman])}>
           {atas}
           <Loading label={t("Memuat…", "Loading…")} />
         </Layar>

@@ -545,8 +545,15 @@ export interface LendingParams {
       invoice?: boolean;
     };
   };
-  /** The bank and QRIS sites a borrower copies data links from; null when links are off. */
-  sourceSites: { bank: string; qris: string } | null;
+  /** The sites a borrower copies data links from; null when links are off. */
+  sourceSites: {
+    bank: string;
+    qris: string;
+    payroll?: string;
+    ideb?: string;
+    /** The e-Faktur site, for an invoice request. */
+    invoice?: string;
+  } | null;
   payoutBanks: Array<{ code: string; name: string }>;
 }
 
@@ -579,19 +586,23 @@ Object.assign(MESSAGES, {
   WRONG_SEGMENT: "Faktur hanya untuk pengajuan segmen usaha kecil.",
   KYC_PROVIDER_DISABLED: "Verifikasi Didit belum dikonfigurasi.",
   PROOF_PROVIDER_DISABLED: "Membaca data lewat link belum bisa dipakai.",
+  PROOF_PORTAL_UNAVAILABLE:
+    "Halaman verifikasi sedang tidak bisa dibuka. Pakai cara tempel link di kotaknya.",
   SOURCE_LINK_ORIGIN:
     "Link ini bukan dari situs yang didaftarkan di server. Buka situsnya lewat tombol “Buka situs…” di bawah kolom, lalu salin link dari sana.",
   SOURCE_LINK_WRONG_SOURCE:
-    "Ini link sumber yang lain. Ganti pilihan di atas (bank atau QRIS) supaya cocok dengan link yang kamu tempel.",
+    "Ini link sumber yang lain. Tempel di kotak sumber yang sesuai (rekening, QRIS, riwayat pinjaman, atau slip gaji).",
   SOURCE_LINK_PATH:
     "Ini bukan link data. Salin “Link untuk dibagikan”, bukan alamat halaman.",
   SOURCE_LINK_NO_TOKEN:
     "Link terpotong: bagian akhirnya (kode setelah “t=”) hilang. Salin lagi seluruh link.",
   SOURCE_LINK_INVALID:
-    "Link tidak dikenali. Salin lagi “Link untuk dibagikan” dari situs bank atau QRIS-mu.",
+    "Link tidak dikenali. Salin lagi “Link untuk dibagikan” dari situs sumbernya.",
   SOURCE_LINK_EXPIRED:
     "Link ini sudah kedaluwarsa (berlaku 15 menit). Buka situsnya, salin “Link untuk dibagikan” yang baru, lalu kirim lagi.",
   SOURCE_FETCH_FAILED:
     "Data dari link belum terbaca. Link mungkin sudah lewat 15 menit; ambil link baru lalu coba lagi.",
+  SOURCE_READING:
+    "Data yang kamu kirim tadi masih dibaca. Tunggu saja, hasilnya muncul sendiri begitu selesai.",
   PAYMENT_PROVIDER_DISABLED: "Pembayaran Xendit belum dikonfigurasi.",
 });

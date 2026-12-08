@@ -1,25 +1,20 @@
 "use client";
 
 import { PAYOUT_DESTINATIONS, type PayoutDestination } from "@lokartha/shared";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useBahasa, useT } from "@/components/d/bahasa";
 import { type BarisBukti, TransaksiBerhasil } from "@/components/d/berhasil";
 import { Ikon } from "@/components/d/ikon";
 import { formatDay, formatRupiah } from "@/lib/loan";
 import { useApi } from "@/lib/use-api";
-import { TOPUP, transferTitle, type WalletView } from "@/lib/wallet";
+import {
+  transferTitle,
+  type WalletTransfer,
+  type WalletView,
+} from "@/lib/wallet";
 import type { Run } from "../borrower/run";
-import { digitsOf } from "../ui/rupiah-input";
+import { IsiSaldo } from "./isi-saldo";
 import { SendForm } from "./send-form";
-
-const titik = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 0 });
-
-/** The quick amounts under the field, as the design shows them. */
-const CEPAT = [
-  { nilai: 100_000, kata: "Rp100rb" },
-  { nilai: 500_000, kata: "Rp500rb" },
-  { nilai: 1_000_000, kata: "Rp1jt" },
-];
 
 /** The top-up we sent the visitor to pay, checked when they come back. */
 const ISI_TERAKHIR = "lokartha-isi-terakhir";
@@ -46,13 +41,10 @@ export function WalletPanel({
   const t = useT();
   const call = useApi();
   const [mode, setMode] = useState<"isi" | "tarik">("isi");
-  const [amount, setAmount] = useState(String(500_000));
-  const topup = Number(digitsOf(amount)) || 0;
   const balance = wallet?.balance ?? 0;
   const unpaid = wallet?.transfers.find(
     (row) => row.status === "pending" && row.paymentUrl,
   );
-  const salah = topup < TOPUP.min || topup > TOPUP.max;
   const [bukti, setBukti] = useState<{
     jenis: "isi" | "tarik";
     jumlah: number;
@@ -77,6 +69,18 @@ export function WalletPanel({
       rincian: [],
     });
   }, [wallet]);
+
+  const onLunas = useCallback(
+    (row: WalletTransfer) =>
+      setBukti({
+        jenis: "isi",
+        jumlah: row.amount,
+        selesai: true,
+        nomor: row.id,
+        rincian: [],
+      }),
+    [],
+  );
 
   return (
     <section className="dompet" aria-labelledby="saldo">
@@ -174,84 +178,13 @@ export function WalletPanel({
 
       {mode === "isi" ? (
         wallet?.topupAvailable ? (
-          <div className="dompet-isi">
-            <div className="kartu p">
-              <label className="lbl" htmlFor="isi-saldo">
-                {t("Nominal", "Amount")}
-              </label>
-              <input
-                id="isi-saldo"
-                className="inp"
-                inputMode="numeric"
-                autoComplete="off"
-                value={topup ? titik.format(topup) : ""}
-                aria-invalid={salah}
-                aria-describedby="isi-saldo-bantu"
-                onChange={(event) => setAmount(digitsOf(event.target.value))}
-              />
-              <div className="dompet-cepat">
-                {CEPAT.map((pilihan) => (
-                  <button
-                    key={pilihan.nilai}
-                    type="button"
-                    className={topup === pilihan.nilai ? "chip c-n" : "chip"}
-                    aria-pressed={topup === pilihan.nilai}
-                    onClick={() => setAmount(String(pilihan.nilai))}
-                  >
-                    {pilihan.kata}
-                  </button>
-                ))}
-              </div>
-              <p className="bantu" id="isi-saldo-bantu">
-                {t(
-                  <>
-                    {formatRupiah(TOPUP.min)} sampai {formatRupiah(TOPUP.max)}.
-                    Di halaman berikutnya kamu pilih sendiri cara bayarnya.
-                  </>,
-                  <>
-                    {formatRupiah(TOPUP.min)} to {formatRupiah(TOPUP.max)}. On
-                    the next page you choose how to pay.
-                  </>,
-                )}
-              </p>
-              {demoTools ? (
-                <p className="bantu">
-                  {t(
-                    "Mode tes: di halaman bayar ada tombol untuk pura-pura membayar.",
-                    "Test mode: the payment page has a button to pretend to pay.",
-                  )}
-                </p>
-              ) : null}
-            </div>
-            <button
-              type="button"
-              className="button primary btn btn-lebar"
-              disabled={busy !== null || salah}
-              onClick={() =>
-                run("topup", async () => {
-                  const { origin, pathname } = window.location;
-                  const created = await call<{
-                    id: string;
-                    paymentUrl: string;
-                  }>("/wallet/topups", {
-                    body: {
-                      amount: topup,
-                      returnUrl: `${origin}${pathname}`,
-                    },
-                  });
-                  window.sessionStorage.setItem(ISI_TERAKHIR, created.id);
-                  window.location.assign(created.paymentUrl);
-                })
-              }
-            >
-              {busy === "topup"
-                ? t("Membuka…", "Opening…")
-                : t(
-                    `Isi ${formatRupiah(topup)}`,
-                    `Top up ${formatRupiah(topup)}`,
-                  )}
-            </button>
-          </div>
+          <IsiSaldo
+            wallet={wallet}
+            busy={busy}
+            run={run}
+            demoTools={demoTools}
+            onLunas={onLunas}
+          />
         ) : (
           <p className="info">
             {t("Isi saldo belum tersedia.", "Top-ups aren't available yet.")}

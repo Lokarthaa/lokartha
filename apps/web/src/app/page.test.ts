@@ -7,11 +7,21 @@ import type { Bahasa } from "../lib/bahasa";
 import { JARGON, visibleText } from "../test/plain-words";
 
 let bahasa = "id";
+let peran: string | undefined;
 vi.mock("next/headers", () => ({
   cookies: async () => ({
     get: (name: string) =>
-      name === "lk-bahasa" ? { name, value: bahasa } : undefined,
+      name === "lk-bahasa"
+        ? { name, value: bahasa }
+        : name === "lokartha-peran" && peran
+          ? { name, value: peran }
+          : undefined,
   }),
+}));
+vi.mock("next/navigation", () => ({
+  redirect: (to: string) => {
+    throw new Error(`redirect:${to}`);
+  },
 }));
 
 const { default: Home } = await import("./page");
@@ -46,5 +56,37 @@ describe("landing page", async () => {
   it("reads in English when English is chosen", () => {
     expect(english).toMatch(/Working capital, paid back weekly\./);
     expect(english).not.toMatch(/\b(dicicil|pinjaman|cicilan|pendana)\b/i);
+  });
+});
+
+const markup = async () =>
+  renderToStaticMarkup(
+    createElement(BahasaTetap, {
+      bahasa: "id",
+      // biome-ignore lint/correctness/noChildrenProp: createElement's typing wants children in props here.
+      children: (await Home()) as ReactElement,
+    }),
+  );
+
+describe("someone signed in on this browser", () => {
+  it.each([
+    ["borrower", "/beranda"],
+    ["lender", "/lend"],
+  ])(
+    "a %s keeps the landing, with a chip to their home",
+    async (side, home) => {
+      peran = side;
+      const html = await markup();
+      peran = undefined;
+      expect(html).toContain(`class="lp-akun" href="${home}"`);
+      expect(html).not.toMatch(/href="\/mulai">Masuk/);
+    },
+  );
+
+  it("ignores a cookie that names no side", async () => {
+    peran = "admin";
+    const html = await markup();
+    peran = undefined;
+    expect(html).not.toContain("lp-akun");
   });
 });

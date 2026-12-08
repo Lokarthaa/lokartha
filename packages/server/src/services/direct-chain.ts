@@ -177,7 +177,10 @@ export type MirrorPlan =
  * total is the database schedule's own, so both sides owe the same.
  */
 export function mirrorPlan(
-  loan: Pick<LoanRow, "product" | "principal" | "aprBps" | "tenorDays">,
+  loan: Pick<
+    LoanRow,
+    "product" | "principal" | "aprBps" | "tenorDays" | "installmentDays"
+  >,
 ): MirrorPlan {
   if (loan.product !== "cashflow") {
     return { ok: false, reason: "INVOICE_NOT_MIRRORED" };
@@ -197,6 +200,9 @@ export function mirrorPlan(
     aprBps: loan.aprBps,
     tenorDays: loan.tenorDays,
     repayment: "weekly",
+    // The book caps the total at the weekly annuity; a slower plan that owes
+    // more is left off the chain (TOTAL_DUE_OUT_OF_RANGE).
+    everyDays: loan.installmentDays,
     // The amounts do not depend on the start date.
     startDate: "2026-01-05",
   });

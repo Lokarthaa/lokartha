@@ -66,13 +66,18 @@ export function heroQuote(
   amount: number,
   weeks: number,
   today: string,
+  /** A term in days and the days between installments, when not whole weeks paid weekly. */
+  plan?: { tenorDays: number; everyDays: number },
 ): HeroQuote | null {
   if (!amountInRange(amount)) return null;
+  const tenorDays = plan?.tenorDays ?? weeks * 7;
+  const everyDays = plan?.everyDays ?? 7;
   const schedule = buildSchedule({
     principal: amount,
     aprBps: RATES.worst,
-    tenorDays: weeks * 7,
+    tenorDays,
     repayment: "weekly",
+    everyDays,
     startDate: today,
   });
   const sim = simulateLoan({
@@ -81,6 +86,8 @@ export function heroQuote(
     grade: "C",
     lateDays: 1,
     startDate: today,
+    tenorDays,
+    everyDays,
   });
   return {
     rows: schedule.map((row) => ({
@@ -101,8 +108,8 @@ export function heroQuote(
 
 /** The amount and length the visitor typed on the landing, carried to sign-in. */
 export function applyHref(amount: number, weeks: number): string {
-  if (!amountInRange(amount)) return "/beranda";
-  return `/beranda?jumlah=${amount}&minggu=${weeks}`;
+  if (!amountInRange(amount)) return "/ajukan";
+  return `/ajukan?jumlah=${amount}&minggu=${weeks}`;
 }
 
 /** Reads them back from an address; null unless both are within the allowed range. */

@@ -1,6 +1,7 @@
 /** Level 1 lending (a business borrows straight from a lender): types and pure helpers. */
 import {
   buildSchedule,
+  DIRECT_TENOR_DAYS,
   GRADE_APR_BPS,
   lateFee,
   PLATFORM_FEE_BPS,
@@ -35,6 +36,8 @@ export interface DirectLoan {
   amount: number;
   aprBps: number;
   tenorDays: number;
+  /** Days between installments; missing from an older server means weekly. */
+  everyDays?: number;
   totalDue: number;
   /** What lenders get of it; the platform keeps 1,5 points of the rate. */
   lenderDue: number;
@@ -200,6 +203,59 @@ export function directQuote(
   };
 }
 
+/** The term a borrower can pick, in days: a short floor, no real ceiling. */
+export const TENOR_DAYS = DIRECT_TENOR_DAYS;
+
+/** The ready-made spacings of installments; any other number of days can be typed. */
+export const CICILAN_TIAP = [
+  { hari: 1, id: "Harian", en: "Daily" },
+  { hari: 7, id: "Mingguan", en: "Weekly" },
+  { hari: 14, id: "2 minggu sekali", en: "Every 2 weeks" },
+  { hari: 30, id: "Bulanan", en: "Monthly" },
+] as const;
+
+/** "every week", "every 3 days", "once at the end": how often a plan is paid. */
+export function tiapCicilan(
+  everyDays: number,
+  tenorDays: number,
+): { id: string; en: string } {
+  if (everyDays >= tenorDays && everyDays !== 7) {
+    return { id: "sekali di akhir", en: "once at the end" };
+  }
+  if (everyDays === 1) return { id: "tiap hari", en: "every day" };
+  if (everyDays === 7) return { id: "tiap minggu", en: "every week" };
+  if (everyDays === 30) return { id: "tiap bulan", en: "every month" };
+  if (everyDays % 7 === 0) {
+    return {
+      id: `tiap ${everyDays / 7} minggu`,
+      en: `every ${everyDays / 7} weeks`,
+    };
+  }
+  return { id: `tiap ${everyDays} hari`, en: `every ${everyDays} days` };
+}
+
+/** "/week", "/day", "/payment": the unit after one installment's amount. */
+export function perCicilan(
+  everyDays: number,
+  tenorDays: number,
+): { id: string; en: string } {
+  if (everyDays >= tenorDays && everyDays !== 7) {
+    return { id: " sekali bayar", en: " in one payment" };
+  }
+  if (everyDays === 1) return { id: "/hari", en: "/day" };
+  if (everyDays === 7) return { id: "/minggu", en: "/week" };
+  if (everyDays === 30) return { id: "/bulan", en: "/month" };
+  return { id: "/cicilan", en: "/payment" };
+}
+
+/** "12 minggu", "45 hari": a term in the words a borrower uses. */
+export function lamaPinjam(tenorDays: number): { id: string; en: string } {
+  if (tenorDays % 7 === 0) {
+    return { id: `${tenorDays / 7} minggu`, en: `${tenorDays / 7} weeks` };
+  }
+  return { id: `${tenorDays} hari`, en: `${tenorDays} days` };
+}
+
 /** The grades a request can get, with the yearly rate each pays (PRD §4.2). */
 export const SIM_GRADES = ["A", "B", "C"] as const;
 export type SimGrade = (typeof SIM_GRADES)[number];
@@ -232,13 +288,18 @@ export function simulateLoan(input: {
   grade: SimGrade;
   lateDays: number;
   startDate?: string;
+  /** The term in days, when it is not whole weeks. */
+  tenorDays?: number;
+  /** Days between installments; weekly when left out. */
+  everyDays?: number;
 }): Simulation {
   const aprBps = GRADE_APR_BPS[input.grade];
   const schedule = buildSchedule({
     principal: input.amount,
     aprBps,
-    tenorDays: input.weeks * 7,
+    tenorDays: input.tenorDays ?? input.weeks * 7,
     repayment: "weekly",
+    everyDays: input.everyDays ?? 7,
     startDate: input.startDate ?? new Date().toISOString().slice(0, 10),
   });
   const total = schedule.reduce((sum, row) => sum + row.amount, 0);
@@ -299,7 +360,7 @@ export function bankConnectPath(input: {
   const query = new URLSearchParams({
     bank: input.bank,
     product: input.product,
-    return: `${input.origin}/beranda`,
+    return: `${input.origin}/pengajuan`,
   });
   return `/api/demo-proof?${query}`;
 }

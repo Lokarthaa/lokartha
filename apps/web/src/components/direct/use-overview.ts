@@ -1,8 +1,13 @@
 "use client";
 
+import { usePrivy } from "@privy-io/react-auth";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { bahasaAktif } from "@/lib/bahasa";
 import { borrowerErrorMessage } from "@/lib/borrower-copy";
 import type { DirectOverview } from "@/lib/direct";
+import { kabarBaru, umumkan } from "@/lib/kabar-kilat";
+import { bacaTerakhir, tulisTerakhir } from "@/lib/terakhir";
+import { tokenCepat } from "@/lib/token-cepat";
 import { useApi } from "@/lib/use-api";
 import type { WalletView } from "@/lib/wallet";
 import type { Run } from "../borrower/run";
@@ -13,26 +18,58 @@ const POLL_MS = 5_000;
 /**
  * Loads the loans and the saldo, reloads after each action, and keeps checking
  * while the tab is visible and nothing is in progress, so a paid top-up or a new
- * share shows up by itself.
+ * share shows up by itself. It opens with the last answer this tab saw, so
+ * moving between pages or reloading shows it at once and refreshes it behind.
  */
 export function useOverview() {
   const call = useApi();
-  const [overview, setOverview] = useState<DirectOverview | null>(null);
-  const [wallet, setWallet] = useState<WalletView | null>(null);
+  // Before Privy loads, the kept token says whose page this is.
+  const akun = usePrivy().user?.id ?? tokenCepat(Date.now())?.sub ?? "";
+  const tadi = bacaTerakhir(akun);
+  const [overview, setOverviewMentah] = useState<DirectOverview | null>(
+    () => tadi?.overview ?? null,
+  );
+  const [wallet, setWalletMentah] = useState<WalletView | null>(
+    () => tadi?.wallet ?? null,
+  );
+  const setOverview = useCallback(
+    (baru: DirectOverview) => {
+      // What changed since the last read (even one before a reload) is told
+      // at once: a score out, money from a lender.
+      umumkan(
+        kabarBaru(bacaTerakhir(akun)?.overview ?? null, baru),
+        bahasaAktif(),
+      );
+      tulisTerakhir({
+        akun,
+        overview: baru,
+        wallet: bacaTerakhir(akun)?.wallet ?? null,
+      });
+      setOverviewMentah(baru);
+    },
+    [akun],
+  );
+  const setWallet = useCallback(
+    (baru: WalletView) => {
+      const ada = bacaTerakhir(akun);
+      if (ada) tulisTerakhir({ ...ada, wallet: baru });
+      setWalletMentah(baru);
+    },
+    [akun],
+  );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const busyRef = useRef(busy);
   busyRef.current = busy;
 
   const load = useCallback(async () => {
-    const [loans, saldo] = await Promise.all([
-      call<DirectOverview>("/direct-loans"),
-      // A saldo that cannot be read must not hide the loans.
-      call<WalletView>("/wallet").catch(() => null),
-    ]);
-    setOverview(loans);
-    if (saldo) setWallet(saldo);
-  }, [call]);
+    // Both are asked at once; the loans show without waiting for the saldo,
+    // and a saldo that cannot be read must not hide them.
+    const saldo = call<WalletView>("/wallet").catch(() => null);
+    setOverview(await call<DirectOverview>("/direct-loans"));
+    const dibaca = await saldo;
+    if (dibaca) setWallet(dibaca);
+  }, [call, setOverview, setWallet]);
 
   useEffect(() => {
     load().catch((cause) => setError(borrowerErrorMessage(cause)));
@@ -57,6 +94,10 @@ export function useOverview() {
         await action();
       } catch (cause) {
         setError(borrowerErrorMessage(cause));
+        // Nothing moved: the buttons come back at once, the data refreshes behind.
+        setBusy(null);
+        load().catch(() => {});
+        return;
       }
       try {
         await load();
@@ -74,5 +115,8 @@ export function useOverview() {
     load().catch(() => {});
   }, [load]);
 
-  return { overview, wallet, error, busy, run, call, reload };
+  /** Hides the last error, e.g. when the borrower steps back to another screen. */
+  const clearError = useCallback(() => setError(null), []);
+
+  return { overview, wallet, error, busy, run, call, reload, clearError };
 }

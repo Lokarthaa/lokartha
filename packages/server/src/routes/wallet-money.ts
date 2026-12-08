@@ -1,4 +1,8 @@
-import { PAYOUT_DESTINATIONS, type PayoutDestination } from "@lokartha/shared";
+import {
+  PAYOUT_DESTINATIONS,
+  type PayoutDestination,
+  VIRTUAL_ACCOUNT_BANKS,
+} from "@lokartha/shared";
 import { type Address, type Hex, isAddress } from "viem";
 import { z } from "zod";
 import type { Clock } from "../clock";
@@ -43,6 +47,12 @@ import {
 
 const Topup = z.strictObject({
   amount: z.number().int().min(MIN_TOPUP).max(MAX_TOPUP),
+  /**
+   * How the money comes in: a QRIS code shown in the app (any bank or
+   * e-wallet app scans it), a virtual account at `bank`, or Xendit's page.
+   */
+  method: z.enum(["qris", "va", "page"]).default("page"),
+  bank: z.enum(VIRTUAL_ACCOUNT_BANKS).optional(),
   /** The app page the payment page sends the payer back to. */
   returnUrl: z.url().optional(),
 });
@@ -199,11 +209,16 @@ export const walletMoneyRoutes = ({
         },
       )
       .post("/wallet/topups", limitBody(), limiter, async (c) => {
-        const { amount, returnUrl } = await parseBody(c, Topup);
+        const { amount, returnUrl, method, bank } = await parseBody(c, Topup);
+        if (method === "va" && !bank) {
+          return c.json({ error: "INVALID_REQUEST" }, 400);
+        }
         return c.json(
           await startTopup(c.var.db, config, {
             userId: c.var.user.id,
             amount,
+            ...(method === "qris" ? { qris: true } : {}),
+            ...(method === "va" && bank ? { bank } : {}),
             ...(returnUrl
               ? {
                   returnUrl: ownReturnUrl(

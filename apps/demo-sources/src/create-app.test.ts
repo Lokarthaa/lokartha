@@ -271,12 +271,24 @@ describe("shared data link", () => {
     );
   });
 
-  it("does not show a link on services that cannot be shared", async () => {
+  it("shows a link on the credit history too, and it opens the report", async () => {
     const { app } = harness();
     const cookie = await login(app, "ideb", "warung_qris_lancar");
-    expect(await (await get(app, "/ideb/", cookie)).text()).not.toContain(
-      'class="share-link"',
-    );
+    const html = await (await get(app, "/ideb/", cookie)).text();
+    const link = /class="share-link"[^>]*value="([^"]+)"/.exec(html)?.[1];
+    expect(link).toContain("/ideb/api/report?");
+    const url = new URL((link ?? "").replaceAll("&amp;", "&"));
+    const res = await get(app, `${url.pathname}${url.search}`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toHaveProperty("facilities");
+  });
+
+  it("shows no link where the account has no data", async () => {
+    const { app } = harness();
+    const cookie = await login(app, "hr", "warung_qris_lancar");
+    const html = await (await get(app, "/hr/", cookie)).text();
+    expect(html).not.toContain('class="share-link"');
+    expect(html).toContain("Belum ada data untuk dibagikan");
   });
 });
 

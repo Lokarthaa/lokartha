@@ -655,6 +655,8 @@ describe("POST /webhooks/reclaim for a loan request", () => {
       bank: "received",
       qris: "none",
       invoice: "none",
+      payroll: "none",
+      ideb: "none",
     });
     expect((await sessionRow())?.proofEnc).toEqual(expect.any(String));
 
@@ -663,6 +665,8 @@ describe("POST /webhooks/reclaim for a loan request", () => {
       bank: "received",
       qris: "waiting",
       invoice: "none",
+      payroll: "none",
+      ideb: "none",
     });
     expect((await deliver(loan, "qris", QRIS_SESSION)).status).toBe(200);
     expect(await sessionRow(QRIS_SESSION)).toMatchObject({

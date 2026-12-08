@@ -59,12 +59,29 @@ const MESSAGES: Record<string, string> = {
   WRONG_SEGMENT: "Tagihan hanya untuk pinjaman usaha kecil.",
   KYC_PROVIDER_DISABLED: "Cek identitas otomatis sedang tidak tersedia.",
   PROOF_PROVIDER_DISABLED: "Sumber data ini sedang tidak tersedia.",
+  PROOF_PORTAL_UNAVAILABLE:
+    "Halaman verifikasi sedang tidak bisa dibuka. Pakai cara tempel link di kotaknya.",
   PAYMENT_PROVIDER_DISABLED: "Cara bayar ini sedang tidak tersedia.",
   DEMO_NOT_CONFIGURED: "Data contoh sedang tidak tersedia.",
   DEMO_LOGIN_FAILED: "Data contoh sedang tidak tersedia.",
   DEMO_PROOF_FAILED: "Data contoh gagal diambil. Coba lagi.",
   BANK_CODE_EXPIRED:
     "Izin dari bank sudah kedaluwarsa. Pilih bank dan izinkan lagi.",
+  SOURCE_LINK_ORIGIN:
+    "Link ini bukan dari situs yang kami kenal. Buka situsnya lewat tombol di bawah kolom, lalu salin link dari sana.",
+  SOURCE_LINK_WRONG_SOURCE:
+    "Ini link untuk kotak lain. Tempel di kotak yang sesuai.",
+  SOURCE_LINK_PATH:
+    "Ini bukan link data. Salin “Link untuk dibagikan”, bukan alamat halaman.",
+  SOURCE_LINK_NO_TOKEN: "Link terpotong. Salin lagi seluruh link sampai akhir.",
+  SOURCE_LINK_INVALID:
+    "Link tidak dikenali. Salin lagi “Link untuk dibagikan” dari situsnya.",
+  SOURCE_LINK_EXPIRED:
+    "Link ini sudah kedaluwarsa (berlaku 15 menit). Ambil link baru dari situsnya.",
+  SOURCE_FETCH_FAILED:
+    "Data dari link belum terbaca. Ambil link baru dari situsnya lalu coba lagi.",
+  SOURCE_READING:
+    "Data yang kamu kirim tadi masih dicek. Tunggu saja, hasilnya muncul sendiri begitu selesai.",
 };
 
 const FALLBACK_EN = "Something went wrong. Try again in a moment.";
@@ -120,12 +137,29 @@ const MESSAGES_EN: Record<string, string> = {
   WRONG_SEGMENT: "Invoices are only for small business loans.",
   KYC_PROVIDER_DISABLED: "Automatic ID checks aren't available right now.",
   PROOF_PROVIDER_DISABLED: "This data source isn't available right now.",
+  PROOF_PORTAL_UNAVAILABLE:
+    "The verification page can't open right now. Paste the link in its box instead.",
   PAYMENT_PROVIDER_DISABLED: "This payment method isn't available right now.",
   DEMO_NOT_CONFIGURED: "Sample data isn't available right now.",
   DEMO_LOGIN_FAILED: "Sample data isn't available right now.",
   DEMO_PROOF_FAILED: "Couldn't get the sample data. Try again.",
   BANK_CODE_EXPIRED:
     "The bank's permission expired. Pick your bank and allow it again.",
+  SOURCE_LINK_ORIGIN:
+    "This link isn't from a site we know. Open the site with the button under the box, then copy the link from there.",
+  SOURCE_LINK_WRONG_SOURCE:
+    "This link belongs in another box. Paste it in the right one.",
+  SOURCE_LINK_PATH:
+    "This isn't a data link. Copy the “Share link”, not the page address.",
+  SOURCE_LINK_NO_TOKEN: "The link is cut off. Copy the whole link again.",
+  SOURCE_LINK_INVALID:
+    "We don't recognize this link. Copy the “Share link” from the site again.",
+  SOURCE_LINK_EXPIRED:
+    "This link has expired (it lasts 15 minutes). Get a new one from the site.",
+  SOURCE_FETCH_FAILED:
+    "We couldn't read the data from the link. Get a new link from the site and try again.",
+  SOURCE_READING:
+    "What you sent is still being checked. Just wait; the result shows up by itself when it's done.",
 };
 
 export function borrowerErrorMessage(

@@ -170,7 +170,12 @@ ${parts.next ? `<input type="hidden" name="next" value="${escapeHtml(parts.next)
 
 /** The block that shows a link the owner can hand to another service. */
 function shareBlock(url: string | undefined): string {
-  if (!url) return "";
+  if (!url) {
+    return `<section class="share">
+<strong>Belum ada data untuk dibagikan</strong>
+<p class="muted">Akun ini tidak punya data di layanan ini, jadi tidak ada link untuk ditempel.</p>
+</section>`;
+  }
   return `<section class="share">
 <strong>Link untuk dibagikan</strong>
 <p class="muted">Tempel link ini di Lokartha supaya datamu terbaca. Link berlaku 15 menit.</p>

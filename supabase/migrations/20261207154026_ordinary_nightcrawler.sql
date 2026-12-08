@@ -1,0 +1,1 @@
+ALTER TABLE "direct_loans" ADD COLUMN "installment_days" integer DEFAULT 7 NOT NULL;

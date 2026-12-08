@@ -5,9 +5,12 @@ import type { UsdcSwap } from "./usdc";
 /** CoinGecko's public price endpoint, usable without a key. */
 const URL_USDC_IDR =
   "https://api.coingecko.com/api/v3/simple/price?ids=usd-coin&vs_currencies=idr&include_last_updated_at=true";
-const TIMEOUT_MS = 10_000;
+/** A page waits on this answer, so a slow CoinGecko is given up on quickly. */
+const TIMEOUT_MS = 4_000;
 /** The keyless limit is shared per address, so an answer is reused briefly. */
 const REUSE_MS = 60_000;
+/** After a failed read, ask again only after this, so pages do not each wait on it. */
+const RETRY_MS = 30_000;
 /** Older than this and the rate is no longer "live". */
 const MAX_AGE_S = 3_600;
 /** A rate outside this range is a broken answer, not a market move. */
@@ -22,9 +25,13 @@ export type RateSource = () => Promise<UsdcRate>;
 
 export function usdcRateSource(clock: Clock): RateSource {
   let held: { rate: UsdcRate; atMs: number } | null = null;
+  let failedAtMs: number | null = null;
   return async () => {
     const nowMs = clock.nowMs();
     if (held && nowMs - held.atMs < REUSE_MS) return held.rate;
+    if (failedAtMs !== null && nowMs - failedAtMs < RETRY_MS) {
+      throw new ApiError(503, "RATE_UNAVAILABLE");
+    }
     let answer: { idr?: number; last_updated_at?: number } | undefined;
     try {
       const response = await fetch(URL_USDC_IDR, {
@@ -46,8 +53,10 @@ export function usdcRateSource(clock: Clock): RateSource {
       idr > PLAUSIBLE.max ||
       nowMs / 1000 - updated > MAX_AGE_S
     ) {
+      failedAtMs = nowMs;
       throw new ApiError(503, "RATE_UNAVAILABLE");
     }
+    failedAtMs = null;
     const rate = {
       idrPerUsdc: idr,
       updatedAt: new Date(updated * 1000).toISOString(),

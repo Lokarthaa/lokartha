@@ -339,8 +339,15 @@ export function createApp(
       const variant = variantOf(c.req.query("variant"), persona);
       const seed = seedOf(c.req.query("seed")) ?? config.personaSeed;
       const dataPath = service.endpoints[0]?.path;
+      // Every source hands out a link its owner can paste into Lokartha, as
+      // long as it has data for them (a shop owner may have no pay slips).
+      const hasData = payloadFor(
+        service.kind,
+        shown(personaData(variant, seed)),
+        undefined,
+      ).ok;
       const shareUrl =
-        (service.kind === "bank" || service.kind === "qris") && dataPath
+        dataPath && hasData
           ? `${config.publicBaseUrl ?? new URL(c.req.url).origin}/${service.prefix}${dataPath}?${new URLSearchParams(
               {
                 variant,

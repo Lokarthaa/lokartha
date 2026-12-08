@@ -5,7 +5,7 @@ import {
   type SourceKind,
 } from "@lokartha/shared";
 import type { ResultProofOutcome } from "@reclaimprotocol/client";
-import { and, desc, eq, isNotNull, ne } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, like, ne } from "drizzle-orm";
 import type { Clock } from "../clock";
 import type { ApiConfig } from "../config";
 import { decryptJson, encryptJson } from "../crypto";
@@ -93,9 +93,11 @@ export interface ReclaimIntakeDeps {
 /**
  * The sources a direct request is scored from: bank and QRIS for a cash-flow
  * loan; bank and the e-Faktur invoice (QRIS when it comes) for an invoice.
+ * The credit history (iDeb) and pay slips are extras: iDeb is read into the
+ * score when it arrives first, pay slips only show lenders more evidence.
  */
-const DIRECT_KINDS = ["bank", "qris", "invoice"] as const;
-type DirectKind = (typeof DIRECT_KINDS)[number];
+const DIRECT_KINDS = ["bank", "qris", "invoice", "payroll", "ideb"] as const;
+export type DirectKind = (typeof DIRECT_KINDS)[number];
 
 const isDirectKind = (kind: string): kind is DirectKind =>
   (DIRECT_KINDS as readonly string[]).includes(kind);
@@ -106,7 +108,10 @@ function directVerifier(reclaim: ReclaimConfig): ProofVerifier {
     verify(proof, expect) {
       const providerId = (proof as Partial<ResultProofOutcome> | null)
         ?.providerId;
-      const kind = providerId === reclaim.providers.qris ? "qris" : "bank";
+      const kind =
+        (["qris", "ideb", "payroll"] as const).find(
+          (each) => providerId === reclaim.providers[each],
+        ) ?? "bank";
       return new ReclaimProofVerifier(reclaim, kind).verify(proof, expect);
     },
   };
@@ -134,7 +139,17 @@ async function keptProof(
   return row?.proofEnc ?? null;
 }
 
-const dropKeptProofs = (db: Db, loanId: string) =>
+/** The credit history pasted before the bank statement, ready for the score. */
+export async function keptCreditProof(
+  db: Db,
+  config: Pick<ApiConfig, "columnKey">,
+  loanId: string,
+): Promise<unknown> {
+  const kept = await keptProof(db, loanId, "ideb");
+  return kept ? decryptJson(config.columnKey, kept) : undefined;
+}
+
+export const dropKeptProofs = (db: Db, loanId: string) =>
   db
     .update(reclaimSessions)
     .set({ proofEnc: null })
@@ -202,7 +217,12 @@ async function takeDirectProof(
     bank: await keptProof(db, loanId, "bank"),
     qris: await keptProof(db, loanId, "qris"),
     invoice: await keptProof(db, loanId, "invoice"),
+    ideb: await keptProof(db, loanId, "ideb"),
   };
+  // An extra source waits for the scoring sources; it never scores alone.
+  if (kind === "payroll" || kind === "ideb") {
+    return { status: "success", reason: null };
+  }
   const invoiceLoan = loan.product === "invoice";
   const ready = invoiceLoan
     ? kept.bank && kept.invoice
@@ -217,6 +237,9 @@ async function takeDirectProof(
         ...(kept.qris
           ? { qrisProof: decryptJson(config.columnKey, kept.qris) }
           : { withoutQris: true }),
+        ...(kept.ideb
+          ? { creditProof: decryptJson(config.columnKey, kept.ideb) }
+          : {}),
         ...(kept.invoice
           ? {
               invoiceProof: decryptJson(config.columnKey, kept.invoice),
@@ -273,7 +296,12 @@ export async function takeLinkProof(
     throw new ApiError(409, "LOAN_NOT_OPEN");
   }
   const attestors = reclaim.attestors;
-  const trustedWitnesses = { bank: attestors, qris: attestors };
+  const trustedWitnesses = {
+    bank: attestors,
+    qris: attestors,
+    payroll: attestors,
+    ideb: attestors,
+  };
   const verifier = reclaimVerifier(reclaim, proof);
   const checked = await verifier.verify(
     proof,
@@ -300,10 +328,15 @@ export async function takeLinkProof(
     status: "success",
     proofEnc: encryptJson(config.columnKey, proof),
   });
+  // An extra source is kept until the bank statement scores the request.
+  if (kind === "payroll" || kind === "ideb") {
+    return { status: "waiting", missing: "bank" };
+  }
   const other: DirectKind = kind === "bank" ? "qris" : "bank";
   const kept = {
     bank: await keptProof(db, loanId, "bank"),
     qris: await keptProof(db, loanId, "qris"),
+    ideb: await keptProof(db, loanId, "ideb"),
   };
   const alone = input.withoutQris === true && kind === "bank";
   if (!kept[kind] || (!kept[other] && !alone)) {
@@ -317,6 +350,9 @@ export async function takeLinkProof(
         proof: decryptJson(config.columnKey, kept.bank as string),
         qrisProof: kept.qris
           ? decryptJson(config.columnKey, kept.qris)
+          : undefined,
+        creditProof: kept.ideb
+          ? decryptJson(config.columnKey, kept.ideb)
           : undefined,
         withoutQris: alone,
         // Only in demo mode: the sample sources have made-up owners.
@@ -333,19 +369,104 @@ export async function takeLinkProof(
   }
 }
 
-export type SourceProgress = "none" | "waiting" | "received" | "failed";
+export type SourceProgress =
+  | "none"
+  | "waiting"
+  | "reading"
+  | "received"
+  | "failed";
+
+/** Marks a pasted link being read in the background. */
+const READ_PREFIX = "read-";
+/** A read the server lost (a restart, a timeout) counts as failed after this. */
+export const READ_STALE_MS = 5 * 60_000;
+
+/**
+ * Records that these sources are being read, so the borrower can leave and
+ * come back to the same screen. Rows are only ever added or updated: the app's
+ * database role cannot delete them.
+ */
+export async function startReading(
+  db: Db,
+  input: { loanId: string; kinds: readonly DirectKind[] },
+): Promise<string[]> {
+  const ids = input.kinds.map(() => `${READ_PREFIX}${randomUUID()}`);
+  if (ids.length > 0) {
+    await db.insert(reclaimSessions).values(
+      input.kinds.map((kind, i) => ({
+        id: ids[i] as string,
+        purpose: "direct",
+        targetId: input.loanId,
+        kind,
+        status: "pending",
+      })),
+    );
+  }
+  return ids;
+}
+
+/** Ends a background read, with its reason when it failed. */
+export async function finishReading(
+  db: Db,
+  input: { ids: readonly string[]; failure?: string; nowMs: number },
+): Promise<void> {
+  if (input.ids.length === 0) return;
+  await db
+    .update(reclaimSessions)
+    .set(
+      input.failure === undefined
+        ? { status: "success", updatedAt: new Date(input.nowMs) }
+        : {
+            status: "error",
+            failureReason: input.failure,
+            updatedAt: new Date(input.nowMs),
+          },
+    )
+    .where(inArray(reclaimSessions.id, [...input.ids]));
+}
+
+/** Whether a read of this request is still under way. */
+export async function readingUnderway(
+  db: Db,
+  input: { loanId: string; nowMs: number },
+): Promise<boolean> {
+  const rows = await db
+    .select({ createdAt: reclaimSessions.createdAt })
+    .from(reclaimSessions)
+    .where(
+      and(
+        eq(reclaimSessions.purpose, "direct"),
+        eq(reclaimSessions.targetId, input.loanId),
+        eq(reclaimSessions.status, "pending"),
+        like(reclaimSessions.id, `${READ_PREFIX}%`),
+      ),
+    );
+  return rows.some(
+    (row) => input.nowMs - row.createdAt.getTime() < READ_STALE_MS,
+  );
+}
 
 /** Where each source of a direct request stands, from its newest session. */
 export async function directSourceProgress(
   db: Db,
   loanId: string,
-): Promise<Record<DirectKind, SourceProgress>> {
+  nowMs: number,
+): Promise<
+  Record<DirectKind, SourceProgress> & {
+    /** When the read under way started. */
+    readingSince?: string;
+    /** Why the last background read failed. */
+    failure?: string;
+  }
+> {
   const rows = await db
     .select({
       id: reclaimSessions.id,
       kind: reclaimSessions.kind,
       status: reclaimSessions.status,
       kept: isNotNull(reclaimSessions.proofEnc),
+      createdAt: reclaimSessions.createdAt,
+      failureReason: reclaimSessions.failureReason,
     })
     .from(reclaimSessions)
     .where(
@@ -360,9 +481,17 @@ export async function directSourceProgress(
     .from(directLoans)
     .where(eq(directLoans.id, loanId));
   const scored = loan?.incomeClaimId != null;
+  const fresh = (row: { createdAt: Date }) =>
+    nowMs - row.createdAt.getTime() < READ_STALE_MS;
+  // A finished read says nothing on its own: the proof rows it left do.
+  const done = (row: { id: string; status: string }) =>
+    row.id.startsWith(READ_PREFIX) && row.status === "success";
   const progress = (kind: DirectKind): SourceProgress => {
-    const row = rows.find((item) => item.kind === kind);
+    const row = rows.find((item) => item.kind === kind && !done(item));
     if (row === undefined) return "none";
+    if (row.id.startsWith(READ_PREFIX)) {
+      return row.status === "pending" && fresh(row) ? "reading" : "failed";
+    }
     if (row.status === "pending") return "waiting";
     if (row.status !== "success") return "failed";
     // A pasted link whose proof was dropped without scoring (the check
@@ -370,10 +499,26 @@ export async function directSourceProgress(
     if (row.id.startsWith("link-") && !row.kept && !scored) return "none";
     return "received";
   };
+  const reads = rows.filter((row) => row.id.startsWith(READ_PREFIX));
+  const underway = reads.filter(
+    (row) => row.status === "pending" && fresh(row),
+  );
+  const last = reads[0];
+  const failure =
+    underway.length > 0 || last === undefined || last.status === "success"
+      ? undefined
+      : last.status === "pending"
+        ? "SOURCE_FETCH_FAILED"
+        : (last.failureReason ?? "SOURCE_FETCH_FAILED");
+  const since = underway.at(-1)?.createdAt;
   return {
+    ...(since ? { readingSince: since.toISOString() } : {}),
+    ...(failure ? { failure } : {}),
     bank: progress("bank"),
     qris: progress("qris"),
     invoice: progress("invoice"),
+    payroll: progress("payroll"),
+    ideb: progress("ideb"),
   };
 }
 

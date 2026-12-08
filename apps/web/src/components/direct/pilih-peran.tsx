@@ -9,6 +9,7 @@ import type { Teks } from "@/lib/bahasa";
 import { MIN_CONTRIBUTION } from "@/lib/landing";
 import { formatRupiah } from "@/lib/loan";
 import {
+  lupakanPeran,
   NAMA_PERAN,
   NAMA_PERAN_EN,
   type PeranAkun,
@@ -217,7 +218,10 @@ function Bentrok({
       <button
         type="button"
         className="button btn btn-lebar"
-        onClick={() => void logout()}
+        onClick={() => {
+          lupakanPeran();
+          void logout();
+        }}
       >
         {t("Keluar dan pakai akun lain", "Sign out and use another account")}
       </button>

@@ -8,6 +8,7 @@ import {
   ChooseProduct,
   DefaultedCard,
   ExpiredCard,
+  HubungkanSumber,
   IdentityCard,
   InvoiceApplyForm,
   OfferCard,
@@ -23,6 +24,7 @@ import { InvoiceConfirmView } from "./confirm-screens";
 import { JourneyBar } from "./journey";
 import { FundConfirm, LenderHome } from "./lender-screens";
 import { MetricsView } from "./metrics-view";
+import { SaldoRingkas } from "./saldo-ringkas";
 import { SendForm } from "./send-form";
 import { SignIn } from "./sign-in";
 import { UsdcTopupView } from "./usdc-topup";
@@ -305,27 +307,32 @@ export const borrowerFixtures: Fixture[] = [
     element: createElement(BankPicker, {
       product: "cashflow",
       demo: true,
-      connect: false,
       busy: null,
       onSimulate: noop,
-      onConnect: noop,
       onBack: noop,
     }),
     primary: 0,
   },
   {
     name: "bank-picker-connected",
-    element: createElement(BankPicker, {
-      product: "cashflow",
-      demo: false,
-      connect: true,
+    element: createElement(HubungkanSumber, {
       busy: null,
-      onSimulate: noop,
-      onConnect: noop,
+      onSend: noop,
+      onPortal: noop,
       onBack: noop,
+      portal: { bank: true },
+      progress: {
+        bank: "none",
+        qris: "none",
+        invoice: "none",
+        ideb: "received",
+      },
       sites: {
         bank: "https://sumber.example/bank",
         qris: "https://sumber.example/qris",
+        payroll: "https://sumber.example/hr",
+        ideb: "https://sumber.example/ideb",
+        invoice: "https://sumber.example/efaktur",
       },
     }),
     primary: 1,
@@ -335,10 +342,8 @@ export const borrowerFixtures: Fixture[] = [
     element: createElement(BankPicker, {
       product: "cashflow",
       demo: false,
-      connect: false,
       busy: null,
       onSimulate: noop,
-      onConnect: noop,
       onBack: noop,
     }),
     primary: 0,
@@ -348,10 +353,8 @@ export const borrowerFixtures: Fixture[] = [
     element: createElement(BankPicker, {
       product: "invoice",
       demo: true,
-      connect: false,
       busy: null,
       onSimulate: noop,
-      onConnect: noop,
       onBack: noop,
     }),
     primary: 0,
@@ -362,10 +365,8 @@ export const borrowerFixtures: Fixture[] = [
     element: createElement(BankPicker, {
       product: "invoice",
       demo: false,
-      connect: false,
       busy: null,
       onSimulate: noop,
-      onConnect: noop,
       onBack: noop,
       progress: { bank: "received", qris: "none", invoice: "none" },
       portal: { onOpen: noop, onCheck: noop },
@@ -695,6 +696,87 @@ export const borrowerFixtures: Fixture[] = [
       run,
     }),
     primary: 1,
+  },
+  {
+    name: "saldo-qris",
+    element: createElement(WalletPanel, {
+      wallet: {
+        balance: 0,
+        topupAvailable: true,
+        entries: [],
+        transfers: [
+          {
+            id: "t2",
+            kind: "topup",
+            status: "pending",
+            amount: 250_000,
+            qrString: "00020101021226660014ID.CO.QRIS.WWW",
+            bank: "QRIS",
+            accountHolder: null,
+            accountLast4: null,
+            failureCode: null,
+            createdAt: "2026-12-07T00:00:00.000Z",
+          },
+        ],
+      },
+      busy: null,
+      run,
+      demoTools: true,
+    }),
+    primary: 0,
+  },
+  {
+    name: "saldo-transfer-bank",
+    element: createElement(WalletPanel, {
+      wallet: {
+        balance: 0,
+        topupAvailable: true,
+        entries: [],
+        transfers: [
+          {
+            id: "t2",
+            kind: "topup",
+            status: "pending",
+            amount: 250_000,
+            qrString: null,
+            accountNumber: "8808123456789012",
+            bank: "BCA",
+            accountHolder: null,
+            accountLast4: null,
+            failureCode: null,
+            createdAt: "2026-12-07T00:00:00.000Z",
+          },
+        ],
+      },
+      busy: null,
+      run,
+    }),
+    primary: 0,
+  },
+  {
+    name: "saldo-ringkas",
+    element: createElement(SaldoRingkas, {
+      wallet: {
+        balance: 5_740_245,
+        topupAvailable: true,
+        entries: [],
+        transfers: [
+          {
+            id: "t3",
+            kind: "withdraw",
+            status: "succeeded",
+            amount: 500_000,
+            qrString: null,
+            bank: "GOPAY",
+            accountHolder: "Sarah",
+            accountLast4: "5727",
+            failureCode: null,
+            createdAt: "2026-12-07T00:00:00.000Z",
+          },
+        ],
+      },
+    }),
+    primary: 0,
   },
   {
     name: "identity-lender",

@@ -349,6 +349,82 @@ function realisticEvents(): Item[] {
     ),
   );
 
+  // Level 1 books: a loan raised, run and closed, and an invoice whose
+  // position is claimed. Chain A watches the books at the zero address.
+  const book = (
+    contract: string,
+    name: string,
+    p: Record<string, unknown>,
+    block: number,
+  ) =>
+    e.push({
+      contract,
+      event: name,
+      params: p,
+      srcAddress: ZERO,
+      block: { number: block, timestamp: T0 + block * 6 * 3_600 },
+    });
+  const L1 = bytes32(0xd1);
+  book(
+    "DirectLoanBook",
+    "LoanCreated",
+    {
+      id: L1,
+      borrower: STRANGER,
+      principal: 1_000n,
+      totalDue: 1_050n,
+      aprBps: 2400n,
+      termWeeks: 4n,
+      fundingEnds: 1_800_000_000n,
+    },
+    70,
+  );
+  book(
+    "DirectLoanBook",
+    "Funded",
+    { id: L1, lender: FEE, amount: 1_000n, funded: 1_000n },
+    71,
+  );
+  book(
+    "DirectLoanBook",
+    "Activated",
+    { id: L1, borrower: STRANGER, principal: 1_000n },
+    72,
+  );
+  book(
+    "DirectLoanBook",
+    "Repaid",
+    { id: L1, payer: STRANGER, amount: 1_050n, repaid: 1_050n },
+    73,
+  );
+  book("DirectLoanBook", "Closed", { id: L1 }, 74);
+  book(
+    "InvoiceBook",
+    "InvoiceCreated",
+    {
+      id: L1,
+      borrower: STRANGER,
+      advance: 800n,
+      totalDue: 820n,
+      aprBps: 1800n,
+      termDays: 30n,
+      fundingEnds: 1_800_000_000n,
+    },
+    70,
+  );
+  book(
+    "InvoiceBook",
+    "Funded",
+    { id: L1, lender: FEE, tokenId: 1n, amount: 800n, funded: 800n },
+    71,
+  );
+  book(
+    "InvoiceBook",
+    "Claimed",
+    { tokenId: 1n, holder: FEE, amount: 820n },
+    75,
+  );
+
   // Real logs carry their own index within the block; give each event one so
   // entity ids do not depend on how a batch is cut.
   const seen = new Map<number, number>();

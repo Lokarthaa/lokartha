@@ -2278,3 +2278,37 @@ html.tema-pindah *::after {
   display: grid;
   gap: 8px;
 }
+/* A number of days typed by hand, under a row of ready-made choices. */
+.isian-satuan {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+}
+.isian-satuan input.inp {
+  width: 88px;
+  flex: none;
+  text-align: center;
+}
+.isian-satuan select.inp {
+  flex: 1;
+  min-width: 0;
+  max-width: 220px;
+  cursor: pointer;
+}
+.isian-hari {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-weight: 700;
+}
+.isian-hari .inp {
+  width: 88px;
+  text-align: center;
+}
+.isian-hari .bantu {
+  flex-basis: 100%;
+  margin-top: 0;
+}
