@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  type CSSProperties,
   type PointerEvent,
   type ReactNode,
   useEffect,
@@ -12,8 +13,13 @@ import { useT } from "./bahasa";
 import { Ikon } from "./ikon";
 import { LogoTanda } from "./logo";
 
-/** One of the three cards peeking out of the wallet pocket. */
+/** One of the cards peeking out of the wallet pocket. */
 export interface KartuKantong {
+  /**
+   * What the card is: the account's bank or QRIS (borrower), a business the
+   * lender funded, or the account's own Lokartha card, drawn like a real card.
+   */
+  jenis: "rekening" | "qris" | "usaha" | "saya";
   judul: string;
   kecil?: string;
   merek: ReactNode;
@@ -74,12 +80,13 @@ export function KantongDompet({
   onIsi,
   onTarik,
   mini = false,
-  awal = 2,
+  awal: awalDiminta,
   aksi,
 }: {
   /** Links in place of the top-up and withdraw buttons. */
   aksi?: ReactNode;
-  kartu: [KartuKantong, KartuKantong, KartuKantong];
+  /** From the back of the pocket to the front; the last one leads. */
+  kartu: KartuKantong[];
   saldo: number;
   sembunyi: boolean;
   onSembunyi: () => void;
@@ -87,14 +94,27 @@ export function KantongDompet({
   onTarik?: () => void;
   /** The smaller pocket on the lender's Home. */
   mini?: boolean;
-  awal?: 0 | 1 | 2;
+  /** The card in front at first: the last one when left out. */
+  awal?: number;
 }) {
   const t = useT();
+  const awal = Math.min(awalDiminta ?? kartu.length - 1, kartu.length - 1);
   /** Card indices from the back of the pocket to the front. */
   const [urut, setUrut] = useState<number[]>(() => [
-    ...[0, 1, 2].filter((i) => i !== awal),
+    ...kartu.map((_, i) => i).filter((i) => i !== awal),
     awal,
   ]);
+  // Cards come and go (a new business funded): keep the order, add the rest.
+  const banyak = kartu.length;
+  useEffect(() => {
+    setUrut((u) => {
+      const ada = u.filter((i) => i < banyak);
+      const baru = Array.from({ length: banyak }, (_, i) => i).filter(
+        (i) => !ada.includes(i),
+      );
+      return baru.length || ada.length !== u.length ? [...baru, ...ada] : u;
+    });
+  }, [banyak]);
   const pilih = urut[urut.length - 1] ?? awal;
   /** The front card pulled up out of the pocket to read it. */
   const [keluar, setKeluar] = useState(false);
@@ -153,6 +173,7 @@ export function KantongDompet({
       className={mini ? "wl wl-mini" : "wl"}
       role="group"
       aria-label={t("Dompetmu", "Your balance")}
+      style={{ "--n": Math.max(0, kartu.length - 1) } as CSSProperties}
     >
       {kartu.map((k, i) => {
         const slot = urut.indexOf(i);
@@ -169,7 +190,7 @@ export function KantongDompet({
           <button
             key={k.label}
             type="button"
-            className={`wl-kartu k${i}${depan ? " on" : ""}${terbang === i ? " terbang" : ""}`}
+            className={`wl-kartu k-${k.jenis}${k.jenis === "usaha" ? ` u${i % 5}` : ""}${depan ? " on" : ""}${terbang === i ? " terbang" : ""}`}
             aria-pressed={depan}
             aria-label={
               depan
@@ -181,6 +202,7 @@ export function KantongDompet({
               zIndex: terbang === i ? 4 : slot + 1,
               transform: `translateY(calc(var(--kt) * ${slot}${naik} + ${ditarik}px)) rotate(${putar}deg)`,
               transition: seret?.i === i ? "none" : undefined,
+              animationDelay: `${0.05 + slot * 0.08}s`,
             }}
             onPointerDown={onTurun(i)}
             onPointerMove={onGerak(i)}
@@ -191,27 +213,19 @@ export function KantongDompet({
               tukar(i);
             }}
           >
-            <span className="wl-baris">
-              {i === 2 ? (
-                <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <LogoTanda ukuran={22} />
-                  {k.judul}
+            {k.jenis === "saya" ? (
+              <IsiKartuSaya kartu={k} />
+            ) : (
+              <>
+                <span className="wl-baris">
+                  <span>
+                    {k.judul} {k.kecil ? <small>{k.kecil}</small> : null}
+                  </span>
+                  <span className="wl-merek">{k.merek}</span>
                 </span>
-              ) : (
-                <span>
-                  {k.judul} {k.kecil ? <small>{k.kecil}</small> : null}
-                </span>
-              )}
-              <span
-                className="wl-merek"
-                style={
-                  i === 2 ? { fontStyle: "normal", fontSize: 14 } : undefined
-                }
-              >
-                {k.merek}
-              </span>
-            </span>
-            <span className="wl-no">{k.nomor}</span>
+                <span className="wl-no">{k.nomor}</span>
+              </>
+            )}
           </button>
         );
       })}
@@ -262,6 +276,74 @@ export function KantongDompet({
         </div>
       </div>
     </div>
+  );
+}
+
+/** The account's own card, laid out like a real payment card. */
+function IsiKartuSaya({ kartu }: { kartu: KartuKantong }) {
+  return (
+    <>
+      <span className="wl-baris">
+        <span className="ks-logo">
+          <LogoTanda ukuran={22} />
+          {kartu.judul}
+        </span>
+        <NirSentuh />
+      </span>
+      <Chip />
+      <span className="ks-no">{kartu.nomor}</span>
+      <span className="ks-bawah">
+        <span className="ks-nama">{kartu.merek}</span>
+        {kartu.kecil ? <span className="ks-jenis">{kartu.kecil}</span> : null}
+      </span>
+    </>
+  );
+}
+
+/** The gold contact chip of a payment card. */
+function Chip() {
+  return (
+    <svg
+      className="ks-chip"
+      viewBox="0 0 46 34"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect x="0.5" y="0.5" width="45" height="33" rx="6" fill="url(#ksEmas)" />
+      <defs>
+        <linearGradient id="ksEmas" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#f6e3a1" />
+          <stop offset=".5" stopColor="#d4ad4f" />
+          <stop offset="1" stopColor="#f2d98a" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M15 1v10M31 1v10M15 23v10M31 23v10M1 12h14q3 0 3 3v4q0 3-3 3H1M45 12H31q-3 0-3 3v4q0 3 3 3h14M18 17h10"
+        fill="none"
+        stroke="rgba(90,62,10,.45)"
+        strokeWidth="1.2"
+      />
+    </svg>
+  );
+}
+
+/** The contactless waves. */
+function NirSentuh() {
+  return (
+    <svg
+      className="ks-nfc"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        d="M8 7.5a6.5 6.5 0 0 1 0 9M11.5 5a10 10 0 0 1 0 14M15 2.5a13.5 13.5 0 0 1 0 19"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+    </svg>
   );
 }
 

@@ -32,7 +32,7 @@ import { formatBps, formatDay, formatHari, formatRupiah } from "@/lib/loan";
 import { CatatanPublik, type MuatCatatan } from "./catatan-publik";
 import { DekPengajuan, type KartuDek, useSimpanan } from "./dek-pengajuan";
 import { type KartuSaku, SakuPool } from "./saku-pool";
-import { KantongMini } from "./wallet-panel";
+import { KantongMini, usahaDariPinjaman } from "./wallet-panel";
 
 /** Where a funding amount comes from. The lender picks exactly one. */
 export type SumberDana = "saldo" | "idrx" | "usdc";
@@ -1539,7 +1539,7 @@ export function LenderHome({
 
   const rak = (
     <>
-      <KantongMini saldo={saldo} />
+      <KantongMini saldo={saldo} usaha={usahaDariPinjaman(overview.lending)} />
       <div className="kartu p rak-koin">
         <KoinTumpuk jumlah={koinBulanIni.length} />
         <div className="rak-koin-teks">
@@ -2092,7 +2092,10 @@ export function LenderHome({
         rail={
           <>
             <div className="dk-saja">
-              <KantongMini saldo={saldo} />
+              <KantongMini
+                saldo={saldo}
+                usaha={usahaDariPinjaman(overview.lending)}
+              />
             </div>
             <div className="kartu dk-saja rail-angka4">
               <div>

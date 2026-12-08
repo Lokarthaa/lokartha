@@ -236,7 +236,7 @@ describe("the next thing to do is on screen", () => {
   it("offers the way back to an unfinished payment", () => {
     expect(textOf("saldo-pending")).toMatch(/Lanjutkan bayar/);
     // The same page can be a top-up or a loan payment.
-    expect(textOf("saldo-pending")).toMatch(/belum diselesaikan/);
+    expect(textOf("saldo-pending")).toMatch(/belum dibayar/);
     expect(textOf("saldo-pending")).toContain("250.000");
     expect(textOf("saldo")).not.toMatch(/Lanjutkan bayar/);
   });

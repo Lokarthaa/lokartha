@@ -19,7 +19,12 @@ import { KantongDompet, type KartuKantong } from "@/components/d/kantong";
 import { keBody } from "@/components/d/ke-body";
 import { useIzinSaldo } from "@/components/saldo-wallet-bind";
 import type { Bahasa } from "@/lib/bahasa";
-import { hashShort, type OnchainTransaction, txUrl } from "@/lib/direct";
+import {
+  type DirectLoan,
+  hashShort,
+  type OnchainTransaction,
+  txUrl,
+} from "@/lib/direct";
 import { formatDay, formatRupiah } from "@/lib/loan";
 import { useNamaPendek } from "@/lib/nama-pendek";
 import { useApi } from "@/lib/use-api";
@@ -284,16 +289,16 @@ function DetailGerak({
             {gerak.kind === "topup" || gerak.kind === "withdraw"
               ? gerak.status
                 ? t(
-                    "Bukti onchain dibuat setelah transaksinya berhasil.",
-                    "The on-chain proof is made once this succeeds.",
+                    "Buktinya muncul setelah transaksinya berhasil.",
+                    "The proof shows once this goes through.",
                   )
                 : t(
-                    "Bukti onchain sedang dibuat. Biasanya muncul dalam semenit; buka lagi nanti.",
-                    "The on-chain proof is being made. It usually shows within a minute; check back soon.",
+                    "Buktinya lagi dibuat, biasanya kurang dari semenit.",
+                    "The proof is on its way, usually within a minute.",
                   )
               : t(
-                  "Belum ada transaksi onchain untuk ini. Kalau pengajuannya tercatat di buku publik, buktinya muncul di sini setelah diproses.",
-                  "No on-chain transaction for this yet. If the request is on the public book, its proof shows here once processed.",
+                  "Belum ada bukti untuk transaksi ini.",
+                  "No proof for this one yet.",
                 )}
           </p>
         )}
@@ -351,64 +356,148 @@ interface Rekening {
   pemilik: string;
 }
 
-/** The three cards in the wallet pocket, filled with this account's details. */
+/** A business the lender put money into, as a card in the pocket. */
+export interface UsahaDidanai {
+  id: string;
+  nama: string;
+  /** The lender's own share, in Rupiah. */
+  jumlah: number;
+  status: DirectLoan["status"];
+}
+
+/** How many business cards the pocket holds before it sums up the rest. */
+const KARTU_USAHA = 5;
+
+/** The lender's funded businesses, for the pocket (cancelled ones left out). */
+export function usahaDariPinjaman(lending: DirectLoan[]): UsahaDidanai[] {
+  return lending
+    .filter((loan) => loan.myShare > 0 && loan.status !== "cancelled")
+    .map((loan) => ({
+      id: loan.id,
+      nama: loan.businessName,
+      jumlah: loan.myShare,
+      status: loan.status,
+    }));
+}
+
+function kataStatus(t: Terjemah, status: DirectLoan["status"]): string {
+  switch (status) {
+    case "open":
+      return t("Lagi dikumpulkan", "Still filling up");
+    case "active":
+      return t("Lagi berjalan", "Running");
+    case "repaid":
+      return t("Lunas, yay!", "Paid off, yay!");
+    case "defaulted":
+      return t("Telat bayar", "Paying late");
+    default:
+      return "";
+  }
+}
+
+/** One card per funded business, the rest summed up on the last one. */
+function kartuUsaha(t: Terjemah, usaha: UsahaDidanai[]): KartuKantong[] {
+  const tampil =
+    usaha.length > KARTU_USAHA ? usaha.slice(0, KARTU_USAHA - 1) : usaha;
+  const sisa = usaha.slice(tampil.length);
+  const kartu: KartuKantong[] = tampil.map((u) => ({
+    jenis: "usaha",
+    judul: u.nama,
+    merek: formatRupiah(u.jumlah),
+    nomor: kataStatus(t, u.status),
+    label: t(
+      `${u.nama}, kamu danai ${formatRupiah(u.jumlah)}`,
+      `${u.nama}, you funded ${formatRupiah(u.jumlah)}`,
+    ),
+    ket: t(
+      `Kamu danai ${u.nama} ${formatRupiah(u.jumlah)}.`,
+      `You funded ${u.nama} ${formatRupiah(u.jumlah)}.`,
+    ),
+  }));
+  if (sisa.length) {
+    const total = sisa.reduce((jumlah, u) => jumlah + u.jumlah, 0);
+    kartu.push({
+      jenis: "usaha",
+      judul: t(`+${sisa.length} usaha lain`, `+${sisa.length} more`),
+      merek: formatRupiah(total),
+      nomor: t("Lihat semuanya di Portofolio", "See them all in Portfolio"),
+      label: t(
+        `${sisa.length} usaha lain, ${formatRupiah(total)}`,
+        `${sisa.length} more businesses, ${formatRupiah(total)}`,
+      ),
+      ket: t(
+        `Plus ${sisa.length} usaha lain senilai ${formatRupiah(total)}.`,
+        `Plus ${sisa.length} more worth ${formatRupiah(total)}.`,
+      ),
+    });
+  }
+  return kartu;
+}
+
+/**
+ * The cards in the wallet pocket. A lender's pocket holds a card for every
+ * business they funded; a borrower's holds their bank and QRIS. The
+ * account's own Lokartha card is always in front.
+ */
 function kartuDompet(
   t: Terjemah,
   rekening: Rekening | null,
   nama: string,
   idDompet: string,
   ketSaldo?: string,
-): [KartuKantong, KartuKantong, KartuKantong] {
+  usaha?: UsahaDidanai[],
+): KartuKantong[] {
+  const saya: KartuKantong = {
+    jenis: "saya",
+    judul: "Lokartha",
+    kecil: t("SALDO", "BALANCE"),
+    merek: nama,
+    nomor: `•••• •••• •••• ${idDompet}`,
+    label: t("Kartu saldo Lokartha-mu", "Your Lokartha balance card"),
+    ket: ketSaldo ?? t("Siap dipakai kapan aja.", "Ready whenever you are."),
+  };
+  if (usaha) return [...kartuUsaha(t, usaha), saya];
   return [
     {
-      judul: t("Rekening", "Linked bank"),
-      kecil: t("TARIK", "WITHDRAWALS"),
+      jenis: "rekening",
+      judul: t("Rekening", "Bank"),
+      kecil: t("TARIK", "WITHDRAW"),
       merek: rekening?.bank ?? "—",
       nomor: rekening
-        ? `•••• •••• ${rekening.akhir} · ${rekening.pemilik}`
-        : t("Diatur saat pertama tarik", "Set on your first withdrawal"),
+        ? `•••• ${rekening.akhir} · ${rekening.pemilik}`
+        : t("Dipilih saat pertama tarik", "Picked on your first withdrawal"),
       label: rekening
         ? t(
             `Rekening ${rekening.bank} akhiran ${rekening.akhir}`,
-            `Linked bank account ${rekening.bank} ending ${rekening.akhir}`,
+            `${rekening.bank} account ending ${rekening.akhir}`,
           )
         : t("Rekening untuk tarik", "Bank account for withdrawals"),
       ket: rekening
         ? t(
-            `${rekening.bank} ••••${rekening.akhir} tujuan penarikanmu.`,
-            `${rekening.bank} ••••${rekening.akhir} is where withdrawals land.`,
+            `Uang yang ditarik masuk ke ${rekening.bank} ••••${rekening.akhir}.`,
+            `Withdrawals go to ${rekening.bank} ••••${rekening.akhir}.`,
           )
         : t(
-            "Pilih rekening tujuan saat pertama kali tarik.",
-            "Pick the account on your first withdrawal.",
+            "Rekeningnya dipilih saat pertama tarik.",
+            "You pick it on your first withdrawal.",
           ),
     },
     {
-      judul: t("QRIS & dompet digital", "QRIS & e-wallet"),
+      jenis: "qris",
+      judul: "QRIS",
       kecil: t("ISI", "TOP UP"),
       merek: "QRIS",
       nomor: t(
-        "Aplikasi bank apa pun · dompet digital apa pun",
-        "Any bank app · any e-wallet",
+        "Dari aplikasi bank atau dompet digital",
+        "From any bank or e-wallet",
       ),
-      label: t("Isi saldo lewat QRIS", "QRIS and e-wallet top up"),
+      label: t("Isi saldo lewat QRIS", "Top up with QRIS"),
       ket: t(
-        "Isi saldo dari aplikasi bank atau dompet digital lewat QRIS.",
-        "Top up from any bank app or e-wallet via QRIS.",
+        "Isi saldo dari aplikasi bank atau dompet digital apa aja.",
+        "Top up from any bank app or e-wallet.",
       ),
     },
-    {
-      judul: "Lokartha",
-      merek: nama,
-      nomor: `${t("ID Dompet", "Balance ID")} •••• ${idDompet}`,
-      label: t("Kartu saldo Lokartha", "Lokartha balance card"),
-      ket:
-        ketSaldo ??
-        t(
-          "Siap untuk mendanai usaha atau bayar cicilan.",
-          "Ready to fund businesses or pay installments.",
-        ),
-    },
+    saya,
   ];
 }
 
@@ -438,8 +527,11 @@ export function WalletPanel({
   tarikLabel,
   bayarItems = [],
   ketSaldo,
+  usaha,
   awam = false,
 }: {
+  /** A lender's funded businesses: one card each in the pocket. */
+  usaha?: UsahaDidanai[];
   /** Plain words for a borrower: the proof is a link, never a hash. */
   awam?: boolean;
   /** The sheet open at first: none, so the wallet card leads. */
@@ -510,8 +602,8 @@ export function WalletPanel({
     window.sessionStorage.removeItem(ISI_TERAKHIR);
     if (row.status !== "succeeded") return;
     setBukti({
-      judul: t("Saldo berhasil diisi", "Top-up successful"),
-      pesan: t("Saldomu siap dipakai.", "Your balance is ready to use."),
+      judul: t("Yay, saldo masuk!", "Yay, money in!"),
+      pesan: t("Langsung bisa dipakai.", "Ready to use right away."),
       label: t("Masuk ke saldo", "Added to balance"),
       cap: t("BERHASIL", "SUCCESS"),
       warna: "hijau",
@@ -523,8 +615,8 @@ export function WalletPanel({
         [t("Saldo baru", "New balance"), formatRupiah(wallet.balance)],
       ],
       catatan: t(
-        "Simpan bukti ini untuk catatanmu.",
-        "Keep this receipt for your records.",
+        "Bukti ini juga ada di riwayatmu.",
+        "This receipt is in your history too.",
       ),
     });
   }, [wallet, t]);
@@ -551,7 +643,7 @@ export function WalletPanel({
         }
       : null;
 
-  const kartu = kartuDompet(t, rekening, nama, idDompet, ketSaldo);
+  const kartu = kartuDompet(t, rekening, nama, idDompet, ketSaldo, usaha);
 
   // QRIS leads, as in an e-wallet; then what the page adds (installments,
   // funding), then paying a supplier's account.
@@ -559,10 +651,7 @@ export function WalletPanel({
     {
       id: "qris",
       judul: t("Scan QRIS", "Scan QRIS"),
-      sub: t(
-        "Scan QRIS toko, bayar dari saldo",
-        "Scan a shop's QRIS, pay from your balance",
-      ),
+      sub: t("Scan, bayar pakai saldo", "Scan and pay with your balance"),
       ikon: "qris",
       warna: "var(--daisy-muda)",
       onPilih: () => {
@@ -581,10 +670,10 @@ export function WalletPanel({
             await c.onSaldo();
             setLembar(null);
             setBukti({
-              judul: t("Cicilan terbayar", "Installment paid"),
+              judul: t("Yay, cicilan terbayar!", "Yay, installment paid!"),
               pesan: t(
-                "Dibayar dari saldomu dan langsung diteruskan ke pendana.",
-                "Paid from your balance and passed straight to the lenders.",
+                "Langsung diteruskan ke pendana.",
+                "Passed straight to your lenders.",
               ),
               label: t("Dibayar", "Paid"),
               cap: t("LUNAS", "PAID"),
@@ -608,8 +697,8 @@ export function WalletPanel({
       id: "supplier",
       judul: t("Bayar supplier", "Pay a supplier"),
       sub: t(
-        "Kirim ke rekening bank atau dompet digital",
-        "Send to a bank account or e-wallet",
+        "Ke rekening bank atau dompet digital",
+        "To a bank account or e-wallet",
       ),
       ikon: "kirim",
       warna: "var(--rumput-muda)",
@@ -725,14 +814,14 @@ export function WalletPanel({
           <p>
             {t(
               <>
-                Pembayaran {formatRupiah(unpaid.amount)} belum diselesaikan.{" "}
-                <a href={unpaid.paymentUrl as string}>Lanjutkan bayar</a>. Kalau
-                sudah bayar, saldo masuk sendiri.
+                Isi saldo {formatRupiah(unpaid.amount)} belum dibayar.{" "}
+                <a href={unpaid.paymentUrl as string}>Lanjutkan bayar</a>,
+                saldonya masuk otomatis.
               </>,
               <>
-                The {formatRupiah(unpaid.amount)} payment isn't finished.{" "}
-                <a href={unpaid.paymentUrl as string}>Continue paying</a>. Once
-                you've paid, your balance updates by itself.
+                Your {formatRupiah(unpaid.amount)} top-up isn't paid yet.{" "}
+                <a href={unpaid.paymentUrl as string}>Finish paying</a> and it
+                lands by itself.
               </>,
             )}
           </p>
@@ -762,10 +851,10 @@ export function WalletPanel({
                 );
             setQris(false);
             setBukti({
-              judul: t("Pembayaran QRIS berhasil", "QRIS payment done"),
+              judul: t("Yay, sudah dibayar!", "Yay, paid!"),
               pesan: t(
-                `Pembayaran ke ${toko.merchantName} selesai.`,
-                `Your payment to ${toko.merchantName} is done.`,
+                `${toko.merchantName} sudah terima uangnya.`,
+                `${toko.merchantName} got the money.`,
               ),
               label: t("Jumlah dibayar", "Amount paid"),
               cap: t("LUNAS", "PAID"),
@@ -792,14 +881,14 @@ export function WalletPanel({
       ) : null}
 
       <div className="bag hp-saja">
-        <h2>{t("Aktivitas", "Activity")}</h2>
+        <h2>{t("Riwayat", "History")}</h2>
         <button type="button" className="link" onClick={mutasi}>
           {t("Mutasi", "Statement")}
         </button>
       </div>
       <div className="kartu p dk-kartu dompet-aktivitas">
         <div className="dk-h dk-saja">
-          <h2>{t("Aktivitas", "Activity")}</h2>
+          <h2>{t("Riwayat", "History")}</h2>
           <button
             type="button"
             className="btn btn-k btn-garis"
@@ -894,19 +983,13 @@ export function WalletPanel({
               className="k redup"
               style={{ textAlign: "center", padding: "16px 0" }}
             >
-              {t("Belum ada apa-apa di sini.", "Nothing here yet.")}
+              {t(
+                "Belum ada transaksi. Yuk isi saldo dulu!",
+                "No activity yet. Top up to get started!",
+              )}
             </p>
           ) : null}
         </div>
-      </div>
-      <div className="info hp-saja">
-        <Ikon nama="aman" />
-        <span>
-          {t(
-            "Isi saldo, tarik, dan bayar diproses mitra payment gateway berizin. Lokartha tidak pernah melihat PIN bank atau data kartumu.",
-            "Top-ups, withdrawals and payments run through our licensed payment gateway partner. Lokartha never sees your bank PIN or card details.",
-          )}
-        </span>
       </div>
 
       {lembar ? (
@@ -951,8 +1034,8 @@ export function WalletPanel({
             const selesai = sent.status === "succeeded";
             setBukti({
               judul: selesai
-                ? t("Pembayaran berhasil", "Payment successful")
-                : t("Pembayaran dikirim", "Payment sent"),
+                ? t("Yay, uang terkirim!", "Yay, money sent!")
+                : t("Uangnya lagi dikirim", "Money on its way"),
               pesan: selesai
                 ? t(
                     `Uangnya sudah masuk ke ${ke.accountHolder}.`,
@@ -1003,8 +1086,11 @@ export function WalletPanel({
             const selesai = sent.status === "succeeded";
             setBukti({
               judul: selesai
-                ? t("Penarikan berhasil", "Withdrawal successful")
-                : t("Penarikan dikirim", "Withdrawal sent"),
+                ? t(
+                    "Yay, uang sampai di rekeningmu!",
+                    "Yay, it's in your bank!",
+                  )
+                : t("Uangnya lagi dikirim", "Money on its way"),
               pesan: selesai
                 ? t(
                     "Uangnya sudah dikirim ke rekeningmu.",
@@ -1027,8 +1113,8 @@ export function WalletPanel({
                 [t("Biaya", "Fee"), "Rp0"],
               ],
               catatan: t(
-                "Belum masuk dalam 2 hari kerja? Hubungi tim kami.",
-                "Didn't arrive in 2 business days? Contact the team.",
+                "Belum masuk dalam 2 hari kerja? Kabari kami ya.",
+                "Not there in 2 business days? Let us know.",
               ),
             });
             await run("tarik", async () => {});
@@ -1130,15 +1216,6 @@ export function RailDompet() {
           </div>
         </div>
       </div>
-      <div className="info">
-        <Ikon nama="aman" />
-        <span>
-          {t(
-            "Isi saldo, tarik, dan bayar diproses mitra payment gateway berizin. Lokartha tidak pernah melihat PIN bank atau data kartumu.",
-            "Top-ups, withdrawals and payments run through our licensed payment gateway partner. Lokartha never sees your bank PIN or card details.",
-          )}
-        </span>
-      </div>
     </>
   );
 }
@@ -1147,7 +1224,14 @@ export function RailDompet() {
  * The small wallet pocket on the lender's Home (and its desktop column),
  * from the design's Lender home frames: balance, top up, open the wallet.
  */
-export function KantongMini({ saldo }: { saldo: number }) {
+export function KantongMini({
+  saldo,
+  usaha,
+}: {
+  saldo: number;
+  /** The lender's funded businesses: one card each. */
+  usaha?: UsahaDidanai[];
+}) {
   const t = useT();
   const { user } = usePrivy();
   const saya = useNamaPendek();
@@ -1169,7 +1253,8 @@ export function KantongMini({ saldo }: { saldo: number }) {
         rekening,
         saya?.nama || t("Kamu", "You"),
         (user?.id ?? "").slice(-4).toUpperCase() || "••••",
-        t("Siap untuk mendanai usaha.", "Ready to fund businesses."),
+        t("Siap buat danai usaha.", "Ready to fund businesses."),
+        usaha,
       )}
       saldo={saldo}
       sembunyi={sembunyi}
