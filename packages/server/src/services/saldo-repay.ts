@@ -99,7 +99,7 @@ export async function relayRepayment(
 }
 
 /** What the mined transfer moved from `from` to custody, in token units. */
-function movedToCustody(
+export function movedToCustody(
   receipt: JobReceipt,
   token: Address,
   from: Address,

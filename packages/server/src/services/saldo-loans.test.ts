@@ -35,6 +35,7 @@ import {
 } from "./direct-loans";
 import { cutoverKey, queueCutoverMints } from "./saldo-cutover";
 import { queueLedgerForwards } from "./saldo-forward";
+import { relayCustodyFunding, saldoFundedHandler } from "./saldo-fund";
 import { relayRepayment, saldoRepaidHandler } from "./saldo-repay";
 import { credit } from "./wallet";
 
@@ -513,5 +514,138 @@ describe("the cutover", () => {
       .set({ saldoAddress: LENDER_WALLET })
       .where(eq(users.id, lender));
     expect(await queueCutoverMints(t.db, chain, SINCE, NOW_MS)).toBe(1);
+  });
+});
+
+describe("funding a request off the book from the saldo wallet", () => {
+  const funded = saldoFundedHandler(chain, { nowMs: () => NOW_MS });
+
+  /** A request opened before the cutover: open, but not on the book. */
+  async function legacyOpen() {
+    await t.admin
+      .update(directLoans)
+      .set({
+        status: "open",
+        acceptedAt: new Date(NOW_MS),
+        listedAt: new Date(NOW_MS),
+      })
+      .where(eq(directLoans.id, loanId));
+  }
+  async function send(rupiah: number, nonce: `0x${string}`) {
+    const { jobId } = await relayCustodyFunding(
+      t.db,
+      { token: chain.idrx, custody: chain.custody },
+      {
+        loanId,
+        userId: lender,
+        amount: rupiah,
+        riskAccepted: true,
+        authorization: { ...authorization, nonce },
+        nowMs: NOW_MS,
+      },
+    );
+    const [job] = await t.admin
+      .select()
+      .from(relayerJobs)
+      .where(eq(relayerJobs.id, jobId));
+    if (!job) throw new Error("no job");
+    await t.db.transaction((tx) =>
+      funded(tx, job as JobRow, {
+        blockNumber: 1,
+        status: "success",
+        logs: [
+          {
+            address: chain.idrx,
+            eventName: "Transfer",
+            args: {
+              from: LENDER_WALLET,
+              to: chain.custody,
+              value: String(BigInt(rupiah) * 100n),
+            },
+          },
+        ],
+      }),
+    );
+    return job;
+  }
+
+  it("records the share once the transfer to custody is mined", async () => {
+    await legacyOpen();
+    const job = await send(1_000_000, `0x${"01".repeat(32)}`);
+    expect(job).toMatchObject({
+      kind: "saldoFund",
+      functionName: "transferWithAuthorization",
+    });
+    expect(((job.args ?? []) as unknown[]).slice(0, 2)).toEqual([
+      LENDER_WALLET,
+      chain.custody,
+    ]);
+    const shares = await t.admin
+      .select()
+      .from(directContributions)
+      .where(eq(directContributions.loanId, loanId));
+    expect(shares.map((row) => [row.lenderUserId, row.amount])).toEqual([
+      [lender, 1_000_000],
+    ]);
+  });
+
+  it("sends the money back when the request closed meanwhile", async () => {
+    await legacyOpen();
+    const { jobId } = await relayCustodyFunding(
+      t.db,
+      { token: chain.idrx, custody: chain.custody },
+      {
+        loanId,
+        userId: lender,
+        amount: 1_000_000,
+        riskAccepted: true,
+        authorization: { ...authorization, nonce: `0x${"02".repeat(32)}` },
+        nowMs: NOW_MS,
+      },
+    );
+    // Closed while the transfer was on its way.
+    await t.admin
+      .update(directLoans)
+      .set({ status: "cancelled" })
+      .where(eq(directLoans.id, loanId));
+    const [job] = await t.admin
+      .select()
+      .from(relayerJobs)
+      .where(eq(relayerJobs.id, jobId));
+    await t.db.transaction((tx) =>
+      funded(tx, job as JobRow, {
+        blockNumber: 1,
+        status: "success",
+        logs: [
+          {
+            address: chain.idrx,
+            eventName: "Transfer",
+            args: {
+              from: LENDER_WALLET,
+              to: chain.custody,
+              value: "100000000",
+            },
+          },
+        ],
+      }),
+    );
+    expect(
+      await t.admin
+        .select()
+        .from(directContributions)
+        .where(eq(directContributions.loanId, loanId)),
+    ).toEqual([]);
+    const [back] = await t.admin
+      .select()
+      .from(relayerJobs)
+      .where(eq(relayerJobs.idempotencyKey, `saldo-fund-back:${jobId}`));
+    expect(back?.args).toEqual([LENDER_WALLET, "100000000"]);
+  });
+
+  it("refuses a request that is on the book", async () => {
+    await accept();
+    await expect(send(1_000_000, `0x${"04".repeat(32)}`)).rejects.toMatchObject(
+      { code: "LOAN_ON_CHAIN" },
+    );
   });
 });

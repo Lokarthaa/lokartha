@@ -45,6 +45,8 @@ export const JOB_KINDS = [
   "saldoRelay",
   // A borrower's signed payment from their saldo wallet (services/saldo-repay.ts).
   "saldoRepay",
+  // A lender's signed funding of a request off the book (services/saldo-fund.ts).
+  "saldoFund",
 ] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 

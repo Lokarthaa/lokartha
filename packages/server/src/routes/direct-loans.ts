@@ -70,6 +70,10 @@ import {
   startReading,
   takeLinkProof,
 } from "../services/reclaim-sessions";
+import {
+  custodyFundingPermit,
+  relayCustodyFunding,
+} from "../services/saldo-fund";
 import { relayRepayment, repaymentPermit } from "../services/saldo-repay";
 import { proveSourceLink } from "../services/source-link";
 import { timed } from "../services/timing";
@@ -116,6 +120,9 @@ const SignedPayment = z.strictObject({
         /^0x[0-9a-fA-F]{130,2048}$/,
       ) as unknown as z.ZodType<`0x${string}`>,
   }),
+});
+const SignedCustodyFunding = SignedPayment.extend({
+  riskAccepted: z.literal(true),
 });
 const Proof = z.strictObject({
   proof: z.unknown(),
@@ -960,6 +967,70 @@ export const directLoanRoutes = ({
             chain,
           }),
         ),
+      )
+      /** SALDO_ONCHAIN: what the saldo wallet signs to fund a request off the book. */
+      .post(
+        "/direct-loans/:id/fund/permit",
+        limitBody(),
+        limiter,
+        async (c) => {
+          if (!config.saldoOnchain || !chain) {
+            throw new ApiError(409, "SALDO_NOT_ONCHAIN");
+          }
+          const id = loanId(c.req.param("id"));
+          const { amount } = await parseBody(c, Payment);
+          await requireRole(c.var.db, {
+            userId: c.var.user.id,
+            role: "lender",
+            nowMs: clock.nowMs(),
+          });
+          return c.json(
+            await custodyFundingPermit(
+              c.var.db,
+              requireIdrx(idrx),
+              chain.custody,
+              {
+                loanId: id,
+                userId: c.var.user.id,
+                amount,
+                nowMs: clock.nowMs(),
+              },
+            ),
+          );
+        },
+      )
+      /** SALDO_ONCHAIN: the relayer sends the signed funding; it counts once mined. */
+      .post(
+        "/direct-loans/:id/fund/signed",
+        limitBody(),
+        limiter,
+        async (c) => {
+          if (!config.saldoOnchain || !chain) {
+            throw new ApiError(409, "SALDO_NOT_ONCHAIN");
+          }
+          const id = loanId(c.req.param("id"));
+          const body = await parseBody(c, SignedCustodyFunding);
+          await requireRole(c.var.db, {
+            userId: c.var.user.id,
+            role: "lender",
+            nowMs: clock.nowMs(),
+          });
+          return c.json(
+            await relayCustodyFunding(
+              c.var.db,
+              { token: chain.idrx, custody: chain.custody },
+              {
+                loanId: id,
+                userId: c.var.user.id,
+                amount: body.amount,
+                riskAccepted: body.riskAccepted,
+                authorization: body.authorization,
+                nowMs: clock.nowMs(),
+              },
+            ),
+            202,
+          );
+        },
       )
       /** SALDO_ONCHAIN: what the borrower's saldo wallet signs to pay now. */
       .post(
