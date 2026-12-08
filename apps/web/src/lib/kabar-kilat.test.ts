@@ -38,6 +38,7 @@ function loan(patch: Partial<DirectLoan>): DirectLoan {
 const overview = (...borrowing: DirectLoan[]): DirectOverview => ({
   borrowing,
   open: [],
+  filled: [],
   lending: [],
 });
 

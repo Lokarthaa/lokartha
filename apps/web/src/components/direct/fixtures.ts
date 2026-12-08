@@ -802,6 +802,15 @@ export const lenderFixtures: Fixture[] = [
     element: createElement(LenderHome, {
       overview: {
         borrowing: [],
+        filled: [
+          loan({
+            id: "terdanai-1",
+            businessName: "Toko Kain Bu Wati",
+            status: "active",
+            amount: 8_000_000,
+            funded: 8_000_000,
+          }),
+        ],
         open: [
           loan({ aprBps: 900 }),
           loan({
@@ -852,6 +861,7 @@ export const lenderFixtures: Fixture[] = [
     element: createElement(LenderHome, {
       overview: {
         borrowing: [],
+        filled: [],
         open: [
           loan({
             id: "l5",
@@ -922,6 +932,7 @@ export const lenderFixtures: Fixture[] = [
     element: createElement(LenderHome, {
       overview: {
         borrowing: [],
+        filled: [],
         open: [invoiceLoan({ funded: 20_000_000 })],
         lending: [{ ...invoiceActive, myShare: 5_600_000 }],
       },
@@ -939,6 +950,7 @@ export const lenderFixtures: Fixture[] = [
     element: createElement(LenderHome, {
       overview: {
         borrowing: [],
+        filled: [],
         open: [],
         lending: [
           {
@@ -995,7 +1007,7 @@ export const lenderFixtures: Fixture[] = [
   {
     name: "home-without-saldo",
     element: createElement(LenderHome, {
-      overview: { borrowing: [], open: [loan()], lending: [] },
+      overview: { borrowing: [], open: [loan()], filled: [], lending: [] },
       saldo: 0,
       busy: null,
       onFund: noop,
@@ -1006,7 +1018,7 @@ export const lenderFixtures: Fixture[] = [
   {
     name: "empty",
     element: createElement(LenderHome, {
-      overview: { borrowing: [], open: [], lending: [] },
+      overview: { borrowing: [], open: [], filled: [], lending: [] },
       saldo: 0,
       busy: null,
       onFund: noop,
@@ -1061,7 +1073,7 @@ export const lenderFixtures: Fixture[] = [
   {
     name: "home-unverified",
     element: createElement(LenderHome, {
-      overview: { borrowing: [], open: [loan()], lending: [] },
+      overview: { borrowing: [], open: [loan()], filled: [], lending: [] },
       saldo: 5_000_000,
       busy: null,
       verified: false,

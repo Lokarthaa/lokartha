@@ -2965,3 +2965,83 @@ a.button.mati {
     transform: none;
   }
 }
+
+/* The business check result on the offer (components/direct/borrower-screens.tsx). */
+.hasil-nilai {
+  display: grid;
+  gap: 12px;
+}
+.hasil-nilai-atas {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.hasil-nilai-huruf {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 18px;
+  font-size: 30px;
+  font-weight: 800;
+  background: var(--langit-muda);
+  color: var(--tinta);
+}
+.hasil-nilai-huruf.hasil-nilai-A {
+  background: var(--rumput-muda);
+}
+.hasil-nilai-huruf.hasil-nilai-D {
+  background: var(--meja);
+}
+.hasil-nilai-angka {
+  margin: 0;
+}
+.hasil-nilai-angka b {
+  font-size: 40px;
+  line-height: 1;
+  font-weight: 800;
+}
+.hasil-nilai-angka span {
+  font-size: 16px;
+  opacity: 0.6;
+}
+.hasil-nilai-kata {
+  margin-left: auto;
+}
+.hasil-nilai-bar {
+  height: 10px;
+  border-radius: 999px;
+  background: var(--meja);
+  overflow: hidden;
+}
+.hasil-nilai-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--rumput, #8bc34a);
+}
+.hasil-nilai-tangga {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.hasil-nilai-tangga li {
+  display: grid;
+  gap: 2px;
+  justify-items: center;
+  padding: 10px 6px;
+  border-radius: 14px;
+  background: var(--meja);
+  font-size: 12px;
+  text-align: center;
+}
+.hasil-nilai-tangga li b {
+  font-size: 18px;
+}
+.hasil-nilai-tangga li[aria-current="true"] {
+  background: var(--tinta);
+  color: var(--kartu);
+}

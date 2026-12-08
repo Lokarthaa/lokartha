@@ -87,6 +87,7 @@ interface Loan {
 interface Overview {
   borrowing: Loan[];
   open: Loan[];
+  filled: Loan[];
   lending: Loan[];
 }
 
@@ -450,6 +451,22 @@ describe("funding by one or more lenders", () => {
     expect(await balance(WARUNG)).toBe(5_000_000);
     expect((await overview(LENDER)).lending[0]?.myShare).toBe(3_000_000);
     expect((await overview(LENDER)).open).toEqual([]);
+  });
+
+  it("lets another lender look at a request that is already full, not fund it", async () => {
+    const loan = await listed();
+    await giveMoney(t, LENDER, 5_000_000);
+    await giveMoney(t, SECOND, 1_000_000);
+    expect((await overview(SECOND)).filled).toEqual([]);
+
+    await fund(loan.id, 5_000_000);
+    const seen = (await overview(SECOND)).filled;
+    expect(seen.map((row) => row.id)).toEqual([loan.id]);
+    expect(seen[0]).toMatchObject({ status: "active", funded: 5_000_000 });
+    // It is no longer open to fund, and the borrower does not see their own here.
+    expect((await overview(SECOND)).open).toEqual([]);
+    expect((await overview(WARUNG)).filled).toEqual([]);
+    expect((await fund(loan.id, 1_000_000, SECOND)).status).not.toBe(200);
   });
 
   it("splits the loan by the spacing the borrower chose", async () => {
