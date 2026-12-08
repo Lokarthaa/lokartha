@@ -4,6 +4,10 @@ import { runtime } from "./runtime";
 /** What one relayer pass after a request may spend. */
 const RELAY_AFTER_REQUEST_MS = 120_000;
 const READS = new Set(["GET", "HEAD", "OPTIONS"]);
+/** A page polls this while it waits for the relayer to send its transaction. */
+const RELAY_POLL_PREFIX = "/wallet-relay/";
+/** What one drain started by such a poll may spend. */
+const RELAY_ON_POLL_MS = 45_000;
 
 /** Path prefix the Next.js app serves the API under. */
 export const API_PREFIX = "/api";
@@ -34,6 +38,17 @@ export function apiRoute(): (request: Request) => Promise<Response> {
       waitUntil(
         import("./relayer/once").then(({ relayOnce }) =>
           relayOnce(RELAY_AFTER_REQUEST_MS),
+        ),
+      );
+    } else if (
+      process.env.VERCEL === "1" &&
+      url.pathname.startsWith(RELAY_POLL_PREFIX)
+    ) {
+      // A page waiting on a relayed transaction: make sure the queue moves even
+      // when the drain after the write did not get to it.
+      waitUntil(
+        import("./relayer/once").then(({ drainOnce }) =>
+          drainOnce(RELAY_ON_POLL_MS),
         ),
       );
     }

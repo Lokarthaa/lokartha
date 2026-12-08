@@ -22,20 +22,7 @@ import { registerJobHandlers } from "./register";
  */
 export async function relayOnce(budgetMs: number): Promise<void> {
   const { config, db } = await runtime();
-  const clients = chainClients(config.chain);
-  const handlers = createHandlerRegistry();
-  registerJobHandlers(
-    handlers,
-    config.chain.deployments,
-    privateKeyToAccount(config.chain.keys.bridge).address,
-  );
-  const deps: RelayerDeps = {
-    db,
-    clients,
-    clock: systemClock,
-    handlers,
-    signal: AbortSignal.timeout(budgetMs),
-  };
+  const deps = await relayerDeps(budgetMs);
   try {
     // POOL_ONCHAIN: queue what the ledger did since the last pass.
     const poolChain = poolChainOf(config);
@@ -48,7 +35,7 @@ export async function relayOnce(budgetMs: number): Promise<void> {
       await reconcileDirectChain(
         db,
         directChain,
-        directBookGateway(clients.public),
+        directBookGateway(deps.clients.public),
         systemClock.nowMs(),
       );
     }
@@ -58,4 +45,40 @@ export async function relayOnce(budgetMs: number): Promise<void> {
     });
   }
   await reconcilePoolsSafely(db, config.chain, systemClock.nowMs());
+}
+
+/** What a drain needs, built from the process-wide runtime. */
+async function relayerDeps(budgetMs: number): Promise<RelayerDeps> {
+  const { config, db } = await runtime();
+  const clients = chainClients(config.chain);
+  const handlers = createHandlerRegistry();
+  registerJobHandlers(
+    handlers,
+    config.chain.deployments,
+    privateKeyToAccount(config.chain.keys.bridge).address,
+  );
+  return {
+    db,
+    clients,
+    clock: systemClock,
+    handlers,
+    signal: AbortSignal.timeout(budgetMs),
+  };
+}
+
+/**
+ * Only sends what is queued: no mirror or pool checks, so it is cheap enough
+ * to run while a page waits on a relayed transaction. A drain already running
+ * makes it a no-op.
+ */
+export async function drainOnce(budgetMs: number): Promise<void> {
+  try {
+    const result = await drain(await relayerDeps(budgetMs));
+    const total = Object.values(result).reduce((a, b) => a + b, 0);
+    if (total > 0) logger.info("relayer_drained", { ...result });
+  } catch (error) {
+    logger.error("relayer_drain_failed", {
+      errorName: error instanceof Error ? error.name : "unknown",
+    });
+  }
 }
