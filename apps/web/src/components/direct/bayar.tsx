@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useT } from "@/components/d/bahasa";
 import { Layar } from "@/components/d/layar";
 import { NumberTicker } from "@/components/hantui/number-ticker";
+import { useBayarCicilan } from "@/components/saldo-wallet-bind";
 import type { LendingParams } from "@/lib/api";
 import { nextInstallment } from "@/lib/borrower";
 import { running } from "@/lib/direct";
@@ -42,6 +43,7 @@ function Isi() {
   const t = useT();
   const KEPALA = useKepala();
   const { overview, wallet, error, busy, run, call } = useOverview();
+  const bayarCicilan = useBayarCicilan();
   const [demoTools, setDemoTools] = useState(false);
   const [pilih, setPilih] = useState<string | null>(null);
   useEffect(() => {
@@ -129,9 +131,7 @@ function Isi() {
       cicilan: {
         amount,
         onSaldo: async () => {
-          await call(`/direct-loans/${loan.id}/payments`, {
-            body: { amount },
-          });
+          await bayarCicilan(loan.id, amount);
         },
         onHalaman: async () => {
           const { origin, pathname } = window.location;

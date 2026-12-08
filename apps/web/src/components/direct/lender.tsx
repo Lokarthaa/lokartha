@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/components/d/bahasa";
 import { TransaksiBerhasil } from "@/components/d/berhasil";
 import { Layar } from "@/components/d/layar";
+import { useDanaiSaldo } from "@/components/saldo-wallet-bind";
 import type { LendingParams } from "@/lib/api";
 import {
   type DirectLoan,
@@ -83,6 +84,7 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
   const { user } = usePrivy();
   const nama = user?.google?.name?.split(" ")[0] ?? null;
   const { overview, wallet, error, busy, run, call } = useOverview();
+  const danaiSaldo = useDanaiSaldo();
   const walletSendiri = useWalletSendiri();
   useIkatOtomatis(call, walletSendiri);
   const alamat = walletSendiri?.address ?? null;
@@ -273,9 +275,7 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
     );
     // The lender picked one source: use that one and nothing else.
     if (sumber === "saldo") {
-      await call(`/direct-loans/${id}/fund`, {
-        body: { amount, riskAccepted: true },
-      });
+      await danaiSaldo(id, amount);
       return null;
     }
     if (sumber === "usdc") {
@@ -329,9 +329,7 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
           ),
         );
       }
-      await call(`/direct-loans/${id}/fund`, {
-        body: { amount, riskAccepted: true },
-      });
+      await danaiSaldo(id, amount);
       // The wallet's own transaction: its IDRX going to Lokartha.
       return setoran;
     }
@@ -398,9 +396,7 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
           ),
         );
     }
-    await call(`/direct-loans/${id}/fund`, {
-      body: { amount, riskAccepted: true },
-    });
+    await danaiSaldo(id, amount);
     return setoran;
   };
 

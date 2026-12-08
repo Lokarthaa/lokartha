@@ -9,6 +9,7 @@ import {
   useWallets,
 } from "@privy-io/react-auth";
 import { useCallback, useEffect, useRef } from "react";
+import { record, relayed } from "@/components/direct/book-wallet";
 import { ApiError } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
 
@@ -39,12 +40,134 @@ interface SaldoPermit {
  * the saldo is still kept by Lokartha rather than on chain: then nothing
  * needs signing.
  */
+/** Signs typed data with the saldo wallet at `address`, out of sight. */
+export function useTandaTanganSaldo(): (
+  typedData: SaldoPermit["typedData"],
+) => Promise<string> {
+  const { signTypedData } = useSignTypedData();
+  return useCallback(
+    async (typedData) => {
+      const message = typedData.message;
+      const address = message.holder ?? message.from;
+      // The signer adds the domain type itself.
+      const { EIP712Domain: _, ...types } = typedData.types;
+      const { signature } = await signTypedData(
+        { ...typedData, types } as Parameters<typeof signTypedData>[0],
+        { address, uiOptions: { showWalletUIs: false } },
+      );
+      return signature;
+    },
+    [signTypedData],
+  );
+}
+
+/** Whether the server asked for the saldo wallet's signature instead. */
+const mintaTandaTangan = (cause: unknown): boolean =>
+  cause instanceof ApiError && cause.code === "SIGNATURE_REQUIRED";
+
+/**
+ * Funds a request from the saldo. While the saldo is on chain the server
+ * asks for the saldo wallet instead: it holds the room, signs a transfer to
+ * the loan book out of sight, and the relayer sends it.
+ */
+export function useDanaiSaldo(): (
+  loanId: string,
+  amount: number,
+) => Promise<void> {
+  const call = useApi();
+  const tandatangani = useTandaTanganSaldo();
+  return useCallback(
+    async (loanId, amount) => {
+      try {
+        await call(`/direct-loans/${loanId}/fund`, {
+          body: { amount, riskAccepted: true },
+        });
+        return;
+      } catch (cause) {
+        if (!mintaTandaTangan(cause)) throw cause;
+      }
+      const via = "saldo";
+      await call(`/direct-loans/${loanId}/fund-wallet/reserve`, {
+        body: { amount, via },
+      });
+      const permit = await call<SaldoPermit & { salt: string }>(
+        `/direct-loans/${loanId}/fund-wallet/permit`,
+        { body: { amount, via } },
+      );
+      const signature = await tandatangani(permit.typedData);
+      const { jobId } = await call<{ jobId: string }>(
+        `/direct-loans/${loanId}/fund-wallet/signed`,
+        {
+          body: {
+            amount,
+            salt: permit.salt,
+            validAfter: permit.validAfter,
+            validBefore: permit.validBefore,
+            signature,
+            riskAccepted: true,
+            via,
+          },
+        },
+      );
+      const txHash = await relayed(call, jobId);
+      await record(call, `/direct-loans/${loanId}/fund-wallet`, {
+        txHash,
+        riskAccepted: true,
+      });
+    },
+    [call, tandatangani],
+  );
+}
+
+/**
+ * Pays an installment from the saldo. While the saldo is on chain the saldo
+ * wallet signs the payment out of sight; it counts once the network has it.
+ */
+export function useBayarCicilan(): (
+  loanId: string,
+  amount: number,
+) => Promise<void> {
+  const call = useApi();
+  const tandatangani = useTandaTanganSaldo();
+  return useCallback(
+    async (loanId, amount) => {
+      try {
+        await call(`/direct-loans/${loanId}/payments`, { body: { amount } });
+        return;
+      } catch (cause) {
+        if (!mintaTandaTangan(cause)) throw cause;
+      }
+      const permit = await call<SaldoPermit & { amount: number }>(
+        `/direct-loans/${loanId}/payments/permit`,
+        { body: { amount } },
+      );
+      const signature = await tandatangani(permit.typedData);
+      const { jobId } = await call<{ jobId: string }>(
+        `/direct-loans/${loanId}/payments/signed`,
+        {
+          body: {
+            amount: permit.amount,
+            authorization: {
+              validAfter: permit.validAfter,
+              validBefore: permit.validBefore,
+              nonce: permit.nonce,
+              signature,
+            },
+          },
+        },
+      );
+      await relayed(call, jobId);
+    },
+    [call, tandatangani],
+  );
+}
+
 export function useIzinSaldo(): (
   action: "redeem" | "transfer",
   amount: number,
 ) => Promise<IzinSaldo | undefined> {
   const call = useApi();
-  const { signTypedData } = useSignTypedData();
+  const tandatangani = useTandaTanganSaldo();
   return useCallback(
     async (action, amount) => {
       let permit: SaldoPermit;
@@ -58,14 +181,7 @@ export function useIzinSaldo(): (
         }
         throw cause;
       }
-      const { typedData } = permit;
-      const address = typedData.message.holder ?? typedData.message.from;
-      // The signer adds the domain type itself.
-      const { EIP712Domain: _, ...types } = typedData.types;
-      const { signature } = await signTypedData(
-        { ...typedData, types } as Parameters<typeof signTypedData>[0],
-        { address, uiOptions: { showWalletUIs: false } },
-      );
+      const signature = await tandatangani(permit.typedData);
       return {
         validAfter: permit.validAfter,
         validBefore: permit.validBefore,
@@ -73,7 +189,7 @@ export function useIzinSaldo(): (
         signature,
       };
     },
-    [call, signTypedData],
+    [call, tandatangani],
   );
 }
 
