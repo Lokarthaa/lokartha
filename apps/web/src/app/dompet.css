@@ -4,10 +4,13 @@
 /* ---------- wallet pocket ---------- */
 .wl {
   position: relative;
-  --kh: 186px;
-  --kt: 24px;
+  container-type: inline-size;
+  /* A real card's shape (85.6 x 54 mm), as wide as the pocket allows. */
+  /* Never taller than the pocket hides: the card must not show below it. */
+  --kh: min(232px, calc((100cqw - 36px) / 1.586));
+  --kt: 34px;
   --ph: 178px;
-  height: calc(var(--ph) + var(--kt) * 2 + 60px);
+  height: calc(var(--ph) + var(--kt) * var(--n, 2) + 60px);
   max-width: 560px;
   margin: 0 auto;
   width: 100%;
@@ -16,6 +19,10 @@
 .wl-kartu {
   all: unset;
   box-sizing: border-box;
+  /* A button centres its content: the card's text starts at its top edge. */
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
   position: absolute;
   left: 18px;
   right: 18px;
@@ -46,21 +53,158 @@
   transform: translateX(-120%);
   animation: wlKilau 6s ease-in-out 2s infinite;
 }
-.wl-kartu.k0 {
-  top: 0;
+.wl-kartu.k-rekening {
   background: linear-gradient(135deg, #0f1e3d, #2a3b63 60%, #40507a);
-  animation-delay: 0.05s;
 }
-.wl-kartu.k1 {
-  top: var(--kt);
+.wl-kartu.k-qris {
   background: linear-gradient(135deg, #7ec35a, #4e8a2a);
-  animation-delay: 0.15s;
 }
-.wl-kartu.k2 {
-  top: calc(var(--kt) * 2);
-  background: linear-gradient(135deg, #f3c2e2, #c9a2f0 55%, #9c86e8);
-  color: #2b1840;
-  animation-delay: 0.25s;
+/* A business the lender funded: quiet colours, the name and the amount on
+   the strip that shows above the pocket. */
+.wl-kartu.k-usaha {
+  padding-top: 9px;
+  box-shadow:
+    0 -1px 0 rgba(255, 255, 255, 0.3) inset,
+    0 10px 20px -16px rgba(0, 0, 0, 0.55);
+}
+.wl-kartu.k-usaha::after {
+  display: none;
+}
+.wl-kartu.k-usaha .wl-baris {
+  font-size: 14px;
+}
+.wl-kartu.k-usaha .wl-baris > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wl-kartu.k-usaha .wl-merek {
+  font-style: normal;
+  font-size: 15px;
+  white-space: nowrap;
+}
+.wl-kartu.u0 {
+  background: linear-gradient(135deg, #3d6f8f, #24506d);
+}
+.wl-kartu.u1 {
+  background: linear-gradient(135deg, #8a6a4a, #6a4d33);
+}
+.wl-kartu.u2 {
+  background: linear-gradient(135deg, #4f7a5a, #355c41);
+}
+.wl-kartu.u3 {
+  background: linear-gradient(135deg, #7a5a86, #5a3f66);
+}
+.wl-kartu.u4 {
+  background: linear-gradient(135deg, #8f5a5a, #6b3d3d);
+}
+/* The account's own card: the one that stands out, drawn like a real card. */
+.wl-kartu.k-saya {
+  display: flex;
+  flex-direction: column;
+  padding: 16px 20px 18px;
+  color: #fff;
+  background:
+    radial-gradient(
+      120% 90% at 100% 0%,
+      rgba(255, 214, 120, 0.55),
+      transparent 55%
+    ),
+    radial-gradient(
+      90% 80% at 0% 100%,
+      rgba(80, 220, 210, 0.45),
+      transparent 60%
+    ),
+    linear-gradient(135deg, #ff7eb3 0%, #b06cff 45%, #4b5bff 100%);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.35) inset,
+    0 -2px 0 rgba(255, 255, 255, 0.45) inset,
+    0 22px 40px -18px rgba(75, 40, 160, 0.75),
+    0 0 28px -6px rgba(255, 126, 179, 0.55);
+}
+.wl-kartu.k-saya::before {
+  /* Holographic sheen that drifts across the card. */
+  content: "";
+  position: absolute;
+  inset: -40%;
+  background: conic-gradient(
+    from 0deg,
+    rgba(255, 255, 255, 0) 0deg,
+    rgba(255, 255, 255, 0.22) 40deg,
+    rgba(255, 255, 255, 0) 90deg,
+    rgba(160, 255, 240, 0.2) 160deg,
+    rgba(255, 255, 255, 0) 220deg,
+    rgba(255, 210, 140, 0.22) 300deg,
+    rgba(255, 255, 255, 0) 360deg
+  );
+  animation: ksHolo 9s linear infinite;
+  pointer-events: none;
+}
+.ks-logo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 900;
+  font-size: 17px;
+  letter-spacing: -0.01em;
+}
+.ks-nfc {
+  width: 24px;
+  height: 24px;
+  opacity: 0.9;
+}
+.ks-chip {
+  position: relative;
+  z-index: 2;
+  width: 46px;
+  height: 34px;
+  margin-top: 14px;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.25));
+}
+.ks-no {
+  position: relative;
+  z-index: 2;
+  margin-top: auto;
+  font:
+    700 clamp(15px, 4.6cqw, 21px) / 1 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  letter-spacing: 0.16em;
+  /* Embossed digits. */
+  text-shadow:
+    0 1px 0 rgba(0, 0, 0, 0.35),
+    0 -1px 0 rgba(255, 255, 255, 0.35);
+}
+.ks-bawah {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  margin-top: 10px;
+  gap: 10px;
+}
+.ks-nama {
+  font-weight: 800;
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ks-jenis {
+  font-weight: 900;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  opacity: 0.85;
+}
+@keyframes ksHolo {
+  to {
+    transform: rotate(360deg);
+  }
 }
 .wl-kartu:focus-visible {
   outline: 3px solid #dd88c1;
@@ -229,9 +373,15 @@
   }
 }
 .wl-mini {
-  --kh: 150px;
-  --kt: 18px;
+  --kh: min(204px, calc((100cqw - 36px) / 1.586));
+  --kt: 30px;
   --ph: 150px;
+}
+.wl-mini .wl-kartu.k-usaha {
+  padding-top: 7px;
+}
+.wl-mini .wl-kartu.k-usaha .wl-baris {
+  font-size: 13px;
 }
 .wl-mini .wl-isi {
   padding: 40px calc(3.5% + 12px) 18px;
@@ -1456,6 +1606,7 @@
   .wl-kartu,
   .wl-saku,
   .wl-kartu::after,
+  .wl-kartu.k-saya::before,
   .tx.baru,
   .sh-panel,
   .sh-tirai,

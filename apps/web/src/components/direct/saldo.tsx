@@ -3,7 +3,6 @@
 import { usePrivy } from "@privy-io/react-auth";
 import { useEffect, useState } from "react";
 import { useT } from "@/components/d/bahasa";
-import { Ikon } from "@/components/d/ikon";
 import { Layar } from "@/components/d/layar";
 import type { LendingParams } from "@/lib/api";
 import { Loading } from "../loading";
@@ -11,7 +10,7 @@ import { BuktiOnchain } from "./bukti-onchain";
 import { Gerbang } from "./pilih-peran";
 import { SaldoWallet, useIkatOtomatis, useWalletSendiri } from "./saldo-wallet";
 import { useOverview } from "./use-overview";
-import { RailDompet, WalletPanel } from "./wallet-panel";
+import { RailDompet, usahaDariPinjaman, WalletPanel } from "./wallet-panel";
 
 /** The lender's saldo: top up, withdraw, and what moved (design Pendana-Saldo). */
 export function SaldoPendana() {
@@ -26,7 +25,7 @@ export function SaldoPendana() {
 function Saldo() {
   const t = useT();
   const { linkWallet } = usePrivy();
-  const { wallet, error, busy, run, call, reload } = useOverview();
+  const { overview, wallet, error, busy, run, call, reload } = useOverview();
   const walletSendiri = useWalletSendiri();
   const [terhubung, setTerhubung] = useState<string | null>(null);
   useEffect(() => {
@@ -50,21 +49,8 @@ function Saldo() {
     <Layar
       peran="pendana"
       judul={t("Dompet", "Wallet")}
-      sub={t(
-        "Saldo Lokartha, rekening tertaut, dan aktivitasmu.",
-        "Your Lokartha balance, linked accounts and activity.",
-      )}
       hias="awan"
       polos
-      aksiAtas={
-        <span className="chip c-r">
-          <Ikon nama="aman" />{" "}
-          {t(
-            "Diamankan mitra payment gateway",
-            "Secured by our payment gateway partner",
-          )}
-        </span>
-      }
       rail={<RailDompet />}
     >
       {error ? (
@@ -91,18 +77,13 @@ function Saldo() {
           busy={busy}
           run={run}
           demoTools={demoTools}
-          ketSaldo={t(
-            "Siap untuk mendanai usaha.",
-            "Ready to fund businesses.",
-          )}
+          ketSaldo={t("Siap buat danai usaha.", "Ready to fund businesses.")}
+          usaha={usahaDariPinjaman(overview?.lending ?? [])}
           bayarItems={[
             {
               id: "danai",
-              judul: t("Danai pengajuan", "Fund a request"),
-              sub: t(
-                "Pilih usaha di Jelajah, bayar dari saldo",
-                "Pick a business in Explore, pay from your balance",
-              ),
+              judul: t("Danai usaha", "Fund a business"),
+              sub: t("Pilih di Jelajah", "Pick one in Explore"),
               ikon: "hati",
               warna: "var(--daisy-muda)",
               href: "/lend/jelajah",
@@ -121,8 +102,8 @@ function Saldo() {
           onClick={() => linkWallet()}
         >
           {t(
-            "Punya wallet kripto sendiri? Sambungkan",
-            "Have your own crypto wallet? Connect it",
+            "Punya wallet sendiri? Sambungin di sini",
+            "Got your own wallet? Connect it here",
           )}
         </button>
       ) : null}
