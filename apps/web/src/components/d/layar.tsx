@@ -7,6 +7,7 @@ import { usePathname } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
 import { TombolBahasa, useT } from "./bahasa";
 import { Ikon, type NamaIkon } from "./ikon";
+import { Kilat } from "./kilat";
 import { Logo } from "./logo";
 import { TombolTema } from "./tema";
 
@@ -495,6 +496,7 @@ export function Layar({
           })}
         </MotionNav>
       ) : null}
+      <Kilat />
     </div>
   );
 }

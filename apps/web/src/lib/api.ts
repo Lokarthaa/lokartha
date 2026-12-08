@@ -602,5 +602,7 @@ Object.assign(MESSAGES, {
     "Link ini sudah kedaluwarsa (berlaku 15 menit). Buka situsnya, salin “Link untuk dibagikan” yang baru, lalu kirim lagi.",
   SOURCE_FETCH_FAILED:
     "Data dari link belum terbaca. Link mungkin sudah lewat 15 menit; ambil link baru lalu coba lagi.",
+  SOURCE_READING:
+    "Data yang kamu kirim tadi masih dibaca. Tunggu saja, hasilnya muncul sendiri begitu selesai.",
   PAYMENT_PROVIDER_DISABLED: "Pembayaran Xendit belum dikonfigurasi.",
 });

@@ -27,8 +27,10 @@ import {
   Map3D,
 } from "@/components/d/map-3d";
 import { useToast } from "@/components/d/toast";
+import { ApiError } from "@/lib/api";
 import { type Bahasa, LOKAL, type Teks } from "@/lib/bahasa";
 import { nextInstallment } from "@/lib/borrower";
+import { borrowerErrorMessage } from "@/lib/borrower-copy";
 import {
   buatCerita,
   JENIS_USAHA,
@@ -45,6 +47,7 @@ import {
   tiapCicilan,
   WEEKS,
 } from "@/lib/direct";
+import { mintaIzinKabar } from "@/lib/kabar-kilat";
 import {
   DEFAULT_DAYS,
   FUNDING_DAYS,
@@ -900,6 +903,7 @@ export function BankPicker({
 
 /** The sources a borrower can paste a link for. */
 type SumberLink = "bank" | "qris" | "payroll" | "ideb";
+const SUMBER_LINK: readonly SumberLink[] = ["bank", "qris", "ideb", "payroll"];
 
 /** Where the borrower copies each data link from; null when links are off. */
 export type SitusSumber = Partial<
@@ -985,6 +989,7 @@ export function HubungkanSumber({
   onBack: () => void;
 }) {
   const t = useT();
+  const { bahasa: bhs } = useBahasa();
   const [agreed, setAgreed] = useState(false);
   const [links, setLinks] = useState<Record<SumberLink, string>>({
     bank: "",
@@ -1001,6 +1006,14 @@ export function HubungkanSumber({
   // The score needs the bank; QRIS can be skipped on purpose.
   const bisa = agreed && busy === null && akanDikirim.length > 0;
   const tanpaQris = bankAda && !qrisAda;
+  // The server's word decides: a read goes on when the page is left and
+  // opened again.
+  const dibaca = sedangDibaca(progress);
+  if (dibaca.length > 0) {
+    return (
+      <MembacaLink kinds={dibaca} sejak={progress?.readingSince as string} />
+    );
+  }
   if (busy === "connect" && sending.length > 0) {
     return <MembacaLink kinds={sending} />;
   }
@@ -1060,6 +1073,12 @@ export function HubungkanSumber({
         </>
       }
     >
+      {progress?.failure ? (
+        <p className="notice error" role="alert">
+          {borrowerErrorMessage(new ApiError(422, progress.failure), bhs)}{" "}
+          {t("Kirim ulang link-nya.", "Send the links again.")}
+        </p>
+      ) : null}
       <YangDibaca invoice={false} />
       <label className="cek">
         <input
@@ -1238,13 +1257,20 @@ export function HubungkanSumber({
 }
 
 /** Where each source proven on the portal stands. */
-export type SumberData = Record<
-  "bank" | "qris" | "invoice",
-  "none" | "waiting" | "received" | "failed"
-> &
-  Partial<
-    Record<"payroll" | "ideb", "none" | "waiting" | "received" | "failed">
-  >;
+type Kemajuan = "none" | "waiting" | "reading" | "received" | "failed";
+export type SumberData = Record<"bank" | "qris" | "invoice", Kemajuan> &
+  Partial<Record<"payroll" | "ideb", Kemajuan>> & {
+    /** When the background read under way started. */
+    readingSince?: string;
+    /** Why the last background read failed. */
+    failure?: string;
+  };
+
+/** The pasted sources being read in the background right now. */
+export const sedangDibaca = (progress: SumberData | null): SumberLink[] =>
+  progress?.readingSince
+    ? SUMBER_LINK.filter((kind) => progress[kind] === "reading")
+    : [];
 
 const NAMA_SUMBER = {
   bank: { id: "Rekening bank", en: "Bank account" },
@@ -1262,6 +1288,7 @@ const TOMBOL_SUMBER = {
 const STATUS_SUMBER = {
   none: { id: "belum dihubungkan", en: "not connected yet" },
   waiting: { id: "menunggu hasil", en: "waiting for the result" },
+  reading: { id: "sedang dibaca", en: "being read" },
   received: { id: "sudah diterima", en: "received" },
   failed: {
     id: "belum berhasil, coba lagi",
@@ -1279,17 +1306,18 @@ export interface DataLinks {
 const tampakLink = (nilai: string): boolean =>
   /^https:\/\/\S+$/i.test(nilai.trim());
 
-/** Seconds since it first showed, ticking every second. */
-function useDetik(): number {
-  const [detik, setDetik] = useState(0);
+/** Seconds since `sejak` (or since it first showed), ticking every second. */
+function useDetik(sejak?: string): number {
+  const [mulai] = useState(() => Date.now());
+  const awal = sejak ? Date.parse(sejak) : mulai;
+  const hitung = () => Math.max(0, Math.floor((Date.now() - awal) / 1000));
+  const [detik, setDetik] = useState(hitung);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: hitung only reads awal
   useEffect(() => {
-    const mulai = Date.now();
-    const id = window.setInterval(
-      () => setDetik(Math.floor((Date.now() - mulai) / 1000)),
-      1000,
-    );
+    setDetik(hitung());
+    const id = window.setInterval(() => setDetik(hitung()), 1000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [awal]);
   return detik;
 }
 
@@ -1360,9 +1388,23 @@ function alurBaca(kind: SumberLink, t: Terjemah) {
  * server answers once, at the end, so the stops follow the clock; the
  * seconds are real. Several sources are read at the same time.
  */
-function MembacaLink({ kinds }: { kinds: SumberLink[] }) {
+export function MembacaLink({
+  kinds,
+  sejak,
+}: {
+  kinds: SumberLink[];
+  /** When the read started on the server, so a page opened later counts right. */
+  sejak?: string;
+}) {
   const t = useT();
-  const detik = useDetik();
+  const detik = useDetik(sejak);
+  const [izin, setIzin] = useState<"tanya" | "ya" | "tidak">(() =>
+    typeof window !== "undefined" &&
+    "Notification" in window &&
+    Notification.permission === "granted"
+      ? "ya"
+      : "tanya",
+  );
   const alur = alurBaca(kinds[0] ?? "bank", t);
   const aktif = alur.reduce((a, s, i) => (detik >= s.dari ? i : a), 0);
   const nama = kinds
@@ -1379,10 +1421,17 @@ function MembacaLink({ kinds }: { kinds: SumberLink[] }) {
   return (
     <Bingkai
       judul={t(`Membaca data ${nama}`, `Reading your ${nama}`)}
-      sub={t(
-        `Sudah ${detik} detik. Biasanya 5 sampai 20 detik.`,
-        `${detik} seconds so far. It usually takes 5 to 20 seconds.`,
-      )}
+      sub={
+        detik < 20
+          ? t(
+              `Sudah ${detik} detik. Biasanya 5 sampai 20 detik.`,
+              `${detik} seconds so far. It usually takes 5 to 20 seconds.`,
+            )
+          : t(
+              `Sudah ${detik} detik. Kali ini lebih lama dari biasanya, tunggu saja. Halaman ini boleh ditinggal.`,
+              `${detik} seconds so far. It's taking longer than usual; just wait. You can leave this page.`,
+            )
+      }
       langkah={2}
       aksi={
         <button type="button" className="button btn btn-lebar" disabled>
@@ -1438,12 +1487,35 @@ function MembacaLink({ kinds }: { kinds: SumberLink[] }) {
           </p>
         ) : null}
       </div>
-      <p className="k redup">
-        {t(
-          "Jangan tutup halaman ini. Halaman berpindah sendiri begitu selesai, dan kalau gagal, alasannya ditampilkan di sini.",
-          "Don't close this page. It moves on by itself when it's done, and if something fails, the reason shows here.",
-        )}
-      </p>
+      <div className="kartu p rapat">
+        <p className="k">
+          {t(
+            "Pengecekan berjalan di belakang, jadi halaman ini boleh ditinggal atau ditutup. Begitu hasilnya keluar, kamu langsung dibawa ke penawaran dan dapat pemberitahuan. Kalau gagal, alasannya ditampilkan di sini.",
+            "The check runs in the background, so you can leave or close this page. When the result is out you're taken straight to the offer and get a notification. If it fails, the reason shows here.",
+          )}
+        </p>
+        {izin === "tanya" ? (
+          <button
+            type="button"
+            className="button btn sekunder"
+            onClick={() =>
+              void mintaIzinKabar().then((ya) => setIzin(ya ? "ya" : "tidak"))
+            }
+          >
+            {t(
+              "Kabari aku lewat browser saat selesai",
+              "Tell me in the browser when it's done",
+            )}
+          </button>
+        ) : izin === "ya" ? (
+          <p className="k redup">
+            {t(
+              "Kamu akan dikabari lewat browser walau tab ini sedang tidak dibuka.",
+              "You'll be told in the browser even when this tab isn't open.",
+            )}
+          </p>
+        ) : null}
+      </div>
     </Bingkai>
   );
 }

@@ -3,7 +3,7 @@
 import { usePrivy } from "@privy-io/react-auth";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/components/d/bahasa";
 import { Layar } from "@/components/d/layar";
 import { ApiError, demoProof, type LendingParams } from "@/lib/api";
@@ -28,6 +28,7 @@ import {
   HubungkanSumber,
   IdentityCard,
   InvoiceApplyForm,
+  MembacaLink,
   MulaiLangkah,
   OfferCard,
   PengingatLangkah,
@@ -38,6 +39,7 @@ import {
   RingkasProses,
   ScoringCard,
   type SumberData,
+  sedangDibaca,
   VerifyCard,
   WaitingCard,
 } from "./borrower-screens";
@@ -88,7 +90,7 @@ function Borrowing({ halaman }: { halaman: HalamanPeminjam }) {
   const t = useT();
   const { getAccessToken } = usePrivy();
   const router = useRouter();
-  const { overview, wallet, error, busy, run, call, clearError } =
+  const { overview, wallet, error, busy, run, call, clearError, reload } =
     useOverview();
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [connect, setConnect] = useState(false);
@@ -194,6 +196,27 @@ function Borrowing({ halaman }: { halaman: HalamanPeminjam }) {
   useEffect(() => {
     if (bankStep === "pick") loadSumber().catch(() => {});
   }, [bankStep, loadSumber]);
+  // A read may be going on in the background (the page was left and opened
+  // again): ask where the sources stand as soon as there is a request.
+  useEffect(() => {
+    if (verifyingId) loadSumber().catch(() => {});
+  }, [verifyingId, loadSumber]);
+  const dibaca = sedangDibaca(sumber).length > 0;
+  const tadiDibaca = useRef(false);
+  useEffect(() => {
+    if (dibaca) {
+      tadiDibaca.current = true;
+      const id = window.setInterval(() => loadSumber().catch(() => {}), 3_000);
+      return () => window.clearInterval(id);
+    }
+    if (tadiDibaca.current) {
+      // Done: the loans move on to the offer by themselves (and tell it);
+      // a failed read opens the links again with its reason.
+      tadiDibaca.current = false;
+      reload();
+      if (sumber.failure) setBankStep("pick");
+    }
+  }, [dibaca, loadSumber, reload, sumber.failure]);
 
   const confirmingId = overview?.borrowing.find(
     (loan) => loan.status === "confirming",
@@ -511,6 +534,11 @@ function Borrowing({ halaman }: { halaman: HalamanPeminjam }) {
         screen =
           bankStep === "reading" ? (
             <ScoringCard invoice={invoice} />
+          ) : dibaca && !invoice ? (
+            <MembacaLink
+              kinds={sedangDibaca(sumber)}
+              sejak={sumber.readingSince as string}
+            />
           ) : bankStep === "pick" && connect && !invoice ? (
             <HubungkanSumber
               busy={busy}

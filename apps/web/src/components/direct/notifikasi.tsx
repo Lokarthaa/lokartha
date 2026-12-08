@@ -104,13 +104,30 @@ export function kabarDari(
         tanggal: row.dueDate.slice(0, 10),
       });
     }
+    if (loan.status === "offered") {
+      kabar.push({
+        id: `${loan.id}-dinilai`,
+        jenis: "dana",
+        ico: "l",
+        tanda: <Ikon nama="centang" />,
+        judul: t("Hasil penilaianmu sudah keluar", "Your check is done"),
+        isi: t(
+          `Kamu bisa pinjam sampai ${formatRupiah(loan.amount)}. Lihat penawarannya.`,
+          `You can borrow up to ${formatRupiah(loan.amount)}. See the offer.`,
+        ),
+        tanggal: hariIni,
+      });
+    }
     if (loan.status === "open") {
       kabar.push({
-        id: `${loan.id}-buka`,
+        id: `${loan.id}-buka-${loan.funded}`,
         jenis: "dana",
         ico: "d",
         tanda: "✦",
-        judul: t("Pengajuan sedang dikumpulkan", "Application is being funded"),
+        judul:
+          loan.funded > 0
+            ? t("Ada pendana yang memberi dana", "Lenders put money in")
+            : t("Pengajuan sedang dikumpulkan", "Application is being funded"),
         isi: t(
           `${formatRupiah(loan.funded)} dari ${formatRupiah(loan.amount)} sudah terkumpul`,
           `${formatRupiah(loan.funded)} of ${formatRupiah(loan.amount)} raised`,

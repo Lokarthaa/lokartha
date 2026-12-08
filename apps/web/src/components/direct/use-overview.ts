@@ -2,8 +2,10 @@
 
 import { usePrivy } from "@privy-io/react-auth";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { bahasaAktif } from "@/lib/bahasa";
 import { borrowerErrorMessage } from "@/lib/borrower-copy";
 import type { DirectOverview } from "@/lib/direct";
+import { kabarBaru, umumkan } from "@/lib/kabar-kilat";
 import { bacaTerakhir, tulisTerakhir } from "@/lib/terakhir";
 import { tokenCepat } from "@/lib/token-cepat";
 import { useApi } from "@/lib/use-api";
@@ -32,6 +34,12 @@ export function useOverview() {
   );
   const setOverview = useCallback(
     (baru: DirectOverview) => {
+      // What changed since the last read (even one before a reload) is told
+      // at once: a score out, money from a lender.
+      umumkan(
+        kabarBaru(bacaTerakhir(akun)?.overview ?? null, baru),
+        bahasaAktif(),
+      );
       tulisTerakhir({
         akun,
         overview: baru,
