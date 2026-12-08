@@ -19,6 +19,7 @@ import {
 } from "../db/schema";
 import { ApiError } from "../errors";
 import { type TestApp, testApp } from "../test/app";
+import { signTestToken, TEST_NOW_S } from "../test/auth";
 import {
   DIRECT_OVERRIDES,
   demoIdentity,
@@ -139,6 +140,34 @@ const code = (promise: Promise<unknown>) =>
     (error: unknown) =>
       error instanceof ApiError ? error.code : String(error),
   );
+
+describe("the identity check", () => {
+  it("sends the user back to PUBLIC_APP_URL, whatever address the page was opened at", async () => {
+    const sent: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      sent.push(String(init?.body));
+      return Response.json({
+        session_id: "sess-1",
+        url: "https://verify.didit.me/s/1",
+        status: "Not Started",
+      });
+    });
+    const tunnel = "https://lama.ngrok-free.dev";
+    const response = await t.app.request("/identity/session", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${await signTestToken(WARUNG, { nowS: TEST_NOW_S })}`,
+        "Content-Type": "application/json",
+        Origin: tunnel,
+      },
+      body: JSON.stringify({ returnUrl: `${tunnel}/beranda?kyc=done` }),
+    });
+    expect(response.status).toBe(201);
+    expect(JSON.parse(sent[0] ?? "{}").callback).toBe(
+      "https://lokartha.test/beranda?kyc=done",
+    );
+  });
+});
 
 describe("asking for a loan", () => {
   it("needs a verified identity first", async () => {

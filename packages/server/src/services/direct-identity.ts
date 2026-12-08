@@ -35,9 +35,14 @@ export async function startDirectIdentity(
   if (!didit || !publicAppUrl) {
     throw new ApiError(409, "KYC_PROVIDER_DISABLED");
   }
+  // Didit always sends the user back to PUBLIC_APP_URL; the page only picks
+  // the path, so a tunnel or preview address never outlives a config change.
+  const balik = input.callbackUrl ? new URL(input.callbackUrl) : null;
   const session = await createDiditSession(didit, {
     vendorData: `direct:${input.userId}`,
-    callback: input.callbackUrl ?? `${publicAppUrl}/beranda?kyc=done`,
+    callback: balik
+      ? `${publicAppUrl}${balik.pathname}${balik.search}`
+      : `${publicAppUrl}/beranda?kyc=done`,
   });
   await db
     .insert(directIdentities)
