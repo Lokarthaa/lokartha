@@ -6,6 +6,7 @@
     "relayer": "bun src/bin/relayer.ts",
     "db:generate": "drizzle-kit generate",
     "demo:seed": "bun src/scripts/seed-demo.ts",
+    "saldo:cutover": "bun src/scripts/saldo-cutover.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {

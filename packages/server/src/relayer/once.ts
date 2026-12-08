@@ -10,6 +10,7 @@ import {
 } from "../services/direct-chain";
 import { poolChainOf, syncPoolLoans } from "../services/pool-chain";
 import { queueSaldoProofs } from "../services/saldo-chain";
+import { queueCutoverMints } from "../services/saldo-cutover";
 import { queueLedgerForwards } from "../services/saldo-forward";
 import { advanceSaldoPayouts } from "../services/saldo-onchain";
 import { drain, type RelayerDeps } from "./drain";
@@ -40,6 +41,14 @@ export async function relayOnce(budgetMs: number): Promise<void> {
       });
       // SALDO_ONCHAIN: ledger credits since the cutover go to saldo wallets.
       if (config.saldoOnchain && config.saldoOnchainSince) {
+        // The cutover mint first, so an account's old saldo lands before
+        // anything credited after it.
+        await queueCutoverMints(
+          db,
+          directChain,
+          config.saldoOnchainSince,
+          systemClock.nowMs(),
+        );
         await queueLedgerForwards(db, directChain, config.saldoOnchainSince);
       }
     }

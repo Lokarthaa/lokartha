@@ -33,6 +33,7 @@ import {
   fundDirectLoan,
   requestDirectLoan,
 } from "./direct-loans";
+import { cutoverKey, queueCutoverMints } from "./saldo-cutover";
 import { queueLedgerForwards } from "./saldo-forward";
 import { relayRepayment, saldoRepaidHandler } from "./saldo-repay";
 import { credit } from "./wallet";
@@ -413,5 +414,104 @@ describe("ledger credits after the cutover", () => {
     }
     // Once is enough.
     expect(await queueLedgerForwards(t.db, chain, SINCE)).toBe(0);
+  });
+});
+
+describe("the cutover", () => {
+  const SINCE = new Date("2026-12-01T00:00:00Z");
+  const before = new Date("2026-11-20T00:00:00Z");
+  const after = new Date("2026-12-02T00:00:00Z");
+
+  it("forwards a top-up asked for before the cutover and paid after it", async () => {
+    const topup = async (referenceId: string, createdAt: Date) => {
+      const [transfer] = await t.admin
+        .insert(walletTransfers)
+        .values({
+          userId: lender,
+          kind: "topup",
+          amount: 50_000,
+          status: "succeeded",
+          referenceId,
+          createdAt,
+        })
+        .returning({ id: walletTransfers.id });
+      const [row] = await t.admin
+        .insert(walletEntries)
+        .values({
+          userId: lender,
+          kind: "topup",
+          amount: 50_000,
+          transferId: transfer?.id,
+          createdAt: after,
+        })
+        .returning({ id: walletEntries.id });
+      return row?.id ?? "";
+    };
+    const late = await topup("wt-late", before);
+    await topup("wt-new", after); // minted to the saldo wallet already
+    await topup("wt-repay-old", before); // pays through custody
+    await queueLedgerForwards(t.db, chain, SINCE);
+    const sent = await t.admin
+      .select()
+      .from(relayerJobs)
+      .where(like(relayerJobs.idempotencyKey, "saldo-entry:%"));
+    expect(sent.map((row) => row.idempotencyKey)).toEqual([
+      `saldo-entry:${late}`,
+    ]);
+    expect(sent[0]?.args).toEqual([LENDER_WALLET, "5000000"]);
+  });
+
+  it("mints each account's saldo at the cutover into its wallet, once", async () => {
+    await t.admin.insert(walletEntries).values([
+      { userId: lender, kind: "topup", amount: 300_000, createdAt: before },
+      { userId: lender, kind: "withdraw", amount: -100_000, createdAt: before },
+      // After the cutover: reaches the wallet on its own.
+      { userId: lender, kind: "return", amount: 70_000, createdAt: after },
+      // Nothing left at the cutover: nothing to mint.
+      { userId: borrower, kind: "topup", amount: 20_000, createdAt: before },
+      {
+        userId: borrower,
+        kind: "withdraw",
+        amount: -20_000,
+        createdAt: before,
+      },
+    ]);
+    // Not before the cutover time.
+    expect(
+      await queueCutoverMints(t.db, chain, SINCE, SINCE.getTime() - 1),
+    ).toBe(0);
+    expect(await queueCutoverMints(t.db, chain, SINCE, NOW_MS)).toBe(1);
+    const [mint] = await t.admin
+      .select()
+      .from(relayerJobs)
+      .where(eq(relayerJobs.idempotencyKey, cutoverKey(lender)));
+    expect(mint).toMatchObject({
+      sender: "bridge",
+      functionName: "mintToWallet",
+    });
+    expect(((mint?.args ?? []) as unknown[]).slice(0, 2)).toEqual([
+      LENDER_WALLET,
+      "20000000",
+    ]);
+    expect(await queueCutoverMints(t.db, chain, SINCE, NOW_MS)).toBe(0);
+  });
+
+  it("waits for an account to have its saldo wallet", async () => {
+    await t.admin
+      .update(users)
+      .set({ saldoAddress: null })
+      .where(eq(users.id, lender));
+    await t.admin.insert(walletEntries).values({
+      userId: lender,
+      kind: "topup",
+      amount: 10_000,
+      createdAt: before,
+    });
+    expect(await queueCutoverMints(t.db, chain, SINCE, NOW_MS)).toBe(0);
+    await t.admin
+      .update(users)
+      .set({ saldoAddress: LENDER_WALLET })
+      .where(eq(users.id, lender));
+    expect(await queueCutoverMints(t.db, chain, SINCE, NOW_MS)).toBe(1);
   });
 });
