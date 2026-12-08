@@ -12,6 +12,7 @@ import type { ApiConfig } from "../config";
 import type { Db } from "../db/client";
 import { ApiError, InvalidRequest, NotFound } from "../errors";
 import { limitBody, ownReturnUrl, parseBody, rateLimit } from "../http";
+import type { IdrxGateway } from "../integrations/idrx";
 import type { ZkFetcher } from "../integrations/reclaim";
 import { builderReclaim, type ReclaimGateway } from "../integrations/reclaim";
 import { Router } from "../router";
@@ -56,6 +57,7 @@ import {
   relayWalletTake,
   walletRelayStatus,
 } from "../services/direct-relay";
+import { requireIdrx } from "../services/idrx";
 import { onchainTransactions } from "../services/onchain-proof";
 import { reclaimVerifier } from "../services/proof-intake";
 import {
@@ -68,6 +70,7 @@ import {
   startReading,
   takeLinkProof,
 } from "../services/reclaim-sessions";
+import { relayRepayment, repaymentPermit } from "../services/saldo-repay";
 import { proveSourceLink } from "../services/source-link";
 import { timed } from "../services/timing";
 
@@ -99,6 +102,21 @@ const NewLoan = z.union([
 ]);
 
 const Payment = z.strictObject({ amount: z.number().int().positive() });
+const SignedPayment = z.strictObject({
+  amount: z.number().int().positive(),
+  authorization: z.strictObject({
+    validAfter: z.number().int().nonnegative(),
+    validBefore: z.number().int().positive(),
+    nonce: z
+      .string()
+      .regex(/^0x[0-9a-fA-F]{64}$/) as unknown as z.ZodType<`0x${string}`>,
+    signature: z
+      .string()
+      .regex(
+        /^0x[0-9a-fA-F]{130,2048}$/,
+      ) as unknown as z.ZodType<`0x${string}`>,
+  }),
+});
 const Proof = z.strictObject({
   proof: z.unknown(),
   /** QRIS sales, the extra evidence grade B needs. */
@@ -177,6 +195,7 @@ const SignedFunding = z.strictObject({
     .string()
     .regex(/^0x[0-9a-fA-F]{130,2048}$/) as unknown as z.ZodType<`0x${string}`>,
   riskAccepted: z.boolean().optional(),
+  via: z.enum(["own", "saldo"]).optional(),
 });
 const RelayTake = z.strictObject({
   tokenId: z
@@ -184,7 +203,11 @@ const RelayTake = z.strictObject({
     .regex(/^\d{1,78}$/)
     .optional(),
 });
-const Reservation = z.strictObject({ amount: z.number().int().positive() });
+const Reservation = z.strictObject({
+  amount: z.number().int().positive(),
+  /** Which wallet funds: the lender's own (default) or their saldo wallet. */
+  via: z.enum(["own", "saldo"]).optional(),
+});
 
 /** A dev proof is small. */
 const PROOF_BODY_LIMIT = 256 * 1024;
@@ -213,9 +236,12 @@ export const directLoanRoutes = ({
   reclaim: gateway = builderReclaim,
   background = keepRunning,
   sourceLinkWaitMs = SOURCE_LINK_WAIT_MS,
+  idrx = null,
 }: {
   clock: Clock;
   config: ApiConfig;
+  /** MockIDRX: the saldo wallets' token, for payments signed from them. */
+  idrx?: IdrxGateway | null;
   /** Lets work go on after the answer is sent; Vercel's waitUntil when left out. */
   background?: (task: Promise<unknown>) => void;
   /** How long a pasted link is waited for before it is read in the background. */
@@ -350,6 +376,7 @@ export const directLoanRoutes = ({
           ...body,
           userId: c.var.user.id,
           nowMs: clock.nowMs(),
+          onchainOnly: config.saldoOnchain === true,
         });
         return c.json(loan, 201);
       })
@@ -596,6 +623,9 @@ export const directLoanRoutes = ({
       .post("/direct-loans/:id/fund", limitBody(), limiter, async (c) => {
         const id = loanId(c.req.param("id"));
         const { amount, riskAccepted } = await parseBody(c, Contribution);
+        // With the saldo on chain, a saldo share is the saldo wallet's own
+        // signed funding (`fund-wallet` with `via: "saldo"`).
+        if (config.saldoOnchain) throw new ApiError(409, "SIGNATURE_REQUIRED");
         await requireRole(c.var.db, {
           userId: c.var.user.id,
           role: "lender",
@@ -619,7 +649,7 @@ export const directLoanRoutes = ({
         limiter,
         async (c) => {
           const id = loanId(c.req.param("id"));
-          const { amount } = await parseBody(c, Reservation);
+          const { amount, via } = await parseBody(c, Reservation);
           await requireRole(c.var.db, {
             userId: c.var.user.id,
             role: "lender",
@@ -631,6 +661,7 @@ export const directLoanRoutes = ({
               userId: c.var.user.id,
               amount,
               nowMs: clock.nowMs(),
+              ...(via ? { via } : {}),
             }),
             201,
           );
@@ -644,7 +675,7 @@ export const directLoanRoutes = ({
         async (c) => {
           if (!chain) throw new ApiError(409, "LOAN_NOT_ON_CHAIN");
           const id = loanId(c.req.param("id"));
-          const { amount } = await parseBody(c, Reservation);
+          const { amount, via } = await parseBody(c, Reservation);
           await requireRole(c.var.db, {
             userId: c.var.user.id,
             role: "lender",
@@ -656,6 +687,7 @@ export const directLoanRoutes = ({
               userId: c.var.user.id,
               amount,
               nowMs: clock.nowMs(),
+              ...(via ? { via } : {}),
             }),
           );
         },
@@ -685,6 +717,7 @@ export const directLoanRoutes = ({
               signature: body.signature,
               riskAccepted: body.riskAccepted === true,
               nowMs: clock.nowMs(),
+              ...(body.via ? { via: body.via } : {}),
             }),
             202,
           );
@@ -928,9 +961,59 @@ export const directLoanRoutes = ({
           }),
         ),
       )
+      /** SALDO_ONCHAIN: what the borrower's saldo wallet signs to pay now. */
+      .post(
+        "/direct-loans/:id/payments/permit",
+        limitBody(),
+        limiter,
+        async (c) => {
+          if (!config.saldoOnchain || !chain) {
+            throw new ApiError(409, "SALDO_NOT_ONCHAIN");
+          }
+          const id = loanId(c.req.param("id"));
+          const { amount } = await parseBody(c, Payment);
+          return c.json(
+            await repaymentPermit(c.var.db, requireIdrx(idrx), chain.custody, {
+              loanId: id,
+              userId: c.var.user.id,
+              amount,
+              nowMs: clock.nowMs(),
+            }),
+          );
+        },
+      )
+      /** SALDO_ONCHAIN: the relayer sends the signed payment; it counts once mined. */
+      .post(
+        "/direct-loans/:id/payments/signed",
+        limitBody(),
+        limiter,
+        async (c) => {
+          if (!config.saldoOnchain || !chain) {
+            throw new ApiError(409, "SALDO_NOT_ONCHAIN");
+          }
+          const id = loanId(c.req.param("id"));
+          const body = await parseBody(c, SignedPayment);
+          return c.json(
+            await relayRepayment(
+              c.var.db,
+              { token: chain.idrx, custody: chain.custody },
+              {
+                loanId: id,
+                userId: c.var.user.id,
+                amount: body.amount,
+                authorization: body.authorization,
+                nowMs: clock.nowMs(),
+              },
+            ),
+            202,
+          );
+        },
+      )
       .post("/direct-loans/:id/payments", limitBody(), limiter, async (c) => {
         const id = loanId(c.req.param("id"));
         const { amount } = await parseBody(c, Payment);
+        // With the saldo on chain the borrower's saldo wallet pays (`payments/signed`).
+        if (config.saldoOnchain) throw new ApiError(409, "SIGNATURE_REQUIRED");
         return c.json(
           await payDirectLoan(c.var.db, {
             loanId: id,

@@ -267,6 +267,13 @@
       "when": 1796754244066,
       "tag": "20261208182404_spooky_red_skull",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1796756726479,
+      "tag": "20261208190526_wealthy_ultron",
+      "breakpoints": true
     }
   ]
 }

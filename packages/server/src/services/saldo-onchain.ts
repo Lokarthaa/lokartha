@@ -111,7 +111,14 @@ const DOMAIN_TYPE = [
 export async function saldoPermit(
   db: Db,
   gateway: IdrxGateway,
-  input: { userId: string; action: SaldoAction; amount: number; nowMs: number },
+  input: {
+    userId: string;
+    action: SaldoAction;
+    amount: number;
+    nowMs: number;
+    /** A transfer's payee: the user's connected wallet unless given (custody, for a repayment). */
+    to?: Address;
+  },
 ): Promise<SaldoPermit> {
   const holder = await saldoWalletOf(db, input.userId);
   await requireBalance(gateway, holder, input.amount);
@@ -156,7 +163,7 @@ export async function saldoPermit(
       },
     };
   }
-  const to = await boundWallet(db, input.userId);
+  const to = input.to ?? (await boundWallet(db, input.userId));
   return {
     validAfter,
     validBefore,

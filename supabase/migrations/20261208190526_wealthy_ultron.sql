@@ -1,0 +1,1 @@
+ALTER TABLE "direct_contributions" ADD COLUMN "wallet_address" text;

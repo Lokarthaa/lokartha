@@ -397,7 +397,7 @@ describe("money in", () => {
     await queueSaldoProofs(
       t.db,
       { idrx: TOKEN, custody: CUSTODY },
-      { saldoOnchain: true },
+      { saldoOnchain: true, since: new Date(0) },
     );
     expect(await jobOf(paid)).toMatchObject({
       functionName: "mintToWallet",
@@ -407,6 +407,59 @@ describe("money in", () => {
       functionName: "transfer",
       args: [SALDO, "10000000"],
     });
+  });
+
+  it("keeps top-ups before the cutover, and those that pay a loan, in custody", async () => {
+    const userId = await withSaldo(0);
+    const insert = (referenceId: string, createdAt: Date) =>
+      t.admin
+        .insert(walletTransfers)
+        .values({
+          userId,
+          kind: "topup",
+          amount: 100_000,
+          status: "succeeded",
+          referenceId,
+          createdAt,
+        })
+        .returning({ id: walletTransfers.id })
+        .then(([row]) => row?.id ?? "");
+    const since = new Date("2026-11-01T00:00:00Z");
+    const before = await insert("wt-old", new Date("2026-10-01T00:00:00Z"));
+    const forLoan = await insert(
+      "wt-repay-1",
+      new Date("2026-11-02T00:00:00Z"),
+    );
+    const swapBefore = await t.admin
+      .insert(walletTransfers)
+      .values({
+        userId,
+        kind: "topup",
+        amount: 100_000,
+        status: "succeeded",
+        referenceId: "wt-swap-old",
+        bank: "USDC",
+        createdAt: new Date("2026-10-01T00:00:00Z"),
+      })
+      .returning({ id: walletTransfers.id })
+      .then(([row]) => row?.id ?? "");
+    await queueSaldoProofs(
+      t.db,
+      { idrx: TOKEN, custody: CUSTODY },
+      { saldoOnchain: true, since },
+    );
+    expect((await jobOf(before))?.args).toEqual([
+      CUSTODY,
+      "10000000",
+      saldoRef(before),
+    ]);
+    expect((await jobOf(forLoan))?.args).toEqual([
+      CUSTODY,
+      "10000000",
+      saldoRef(forLoan),
+    ]);
+    // Its IDRX was minted to custody by the swap: no proof of its own.
+    expect(await jobOf(swapBefore)).toBeUndefined();
   });
 
   it("waits for the saldo wallet before minting", async () => {
@@ -426,7 +479,7 @@ describe("money in", () => {
       await queueSaldoProofs(
         t.db,
         { idrx: TOKEN, custody: CUSTODY },
-        { saldoOnchain: true },
+        { saldoOnchain: true, since: new Date(0) },
       ),
     ).toBe(0);
     const jobs = await t.db

@@ -10,6 +10,7 @@ import {
 } from "../services/direct-chain";
 import { poolChainOf, syncPoolLoans } from "../services/pool-chain";
 import { queueSaldoProofs } from "../services/saldo-chain";
+import { queueLedgerForwards } from "../services/saldo-forward";
 import { advanceSaldoPayouts } from "../services/saldo-onchain";
 import { drain, type RelayerDeps } from "./drain";
 import { createHandlerRegistry } from "./handlers";
@@ -35,7 +36,12 @@ export async function relayOnce(budgetMs: number): Promise<void> {
     if (directChain) {
       await queueSaldoProofs(db, directChain, {
         saldoOnchain: config.saldoOnchain,
+        since: config.saldoOnchainSince,
       });
+      // SALDO_ONCHAIN: ledger credits since the cutover go to saldo wallets.
+      if (config.saldoOnchain && config.saldoOnchainSince) {
+        await queueLedgerForwards(db, directChain, config.saldoOnchainSince);
+      }
     }
     const result = await drain(deps);
     // SALDO_ONCHAIN: burns that were just mined become payouts.

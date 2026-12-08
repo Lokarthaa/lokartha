@@ -159,6 +159,7 @@ export function createApp(deps: AppDeps): App {
       clock: deps.clock,
       config: deps.config,
       zkFetch: deps.zkFetch,
+      idrx: deps.idrx ?? chainIdrx(deps.config.chain),
       book:
         deps.directBook ??
         directBookGateway(chainClients(deps.config.chain).public),

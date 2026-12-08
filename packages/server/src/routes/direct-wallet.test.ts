@@ -322,6 +322,31 @@ describe("funding from the lender's wallet", () => {
   });
 });
 
+describe("a share funded from the saldo wallet (SALDO_ONCHAIN)", () => {
+  const SALDO = getAddress("0x5555555555555555555555555555555555555555");
+
+  it("records it as the saldo wallet's, by the address the book names", async () => {
+    await t.db
+      .update(users)
+      .set({ saldoAddress: SALDO })
+      .where(eq(users.privyDid, LENDER));
+    const tx = funded(41, 1_000_000, { lender: SALDO });
+    expect((await fundWallet(tx)).status).toBe(200);
+    const [row] = await t.db
+      .select()
+      .from(directContributions)
+      .where(eq(directContributions.loanId, loanId));
+    expect(row).toMatchObject({ source: "wallet", walletAddress: SALDO });
+  });
+
+  it("still refuses a wallet that is not the user's", async () => {
+    const tx = funded(42, 1_000_000, {
+      lender: getAddress("0x9999999999999999999999999999999999999999"),
+    });
+    expect((await fundWallet(tx)).status).toBe(403);
+  });
+});
+
 describe("returns of a wallet share", () => {
   async function activeLoan(): Promise<string> {
     const saldoLender = await account(SALDO_LENDER, "lender", null);

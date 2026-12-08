@@ -43,6 +43,8 @@ export const JOB_KINDS = [
   "saldoProof",
   // A saldo wallet's signed redeem or transfer (services/saldo-onchain.ts).
   "saldoRelay",
+  // A borrower's signed payment from their saldo wallet (services/saldo-repay.ts).
+  "saldoRepay",
 ] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 

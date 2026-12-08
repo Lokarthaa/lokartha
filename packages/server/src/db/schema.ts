@@ -1075,6 +1075,9 @@ export const directContributions = pgTable(
     chainJobKey: text("chain_job_key"),
     // An invoice share funded from a wallet: the share token it got (stage 3).
     tokenId: text("token_id"),
+    // The wallet that funded a "wallet" share: the lender's own, or their
+    // Lokartha saldo wallet (SALDO_ONCHAIN), whose returns are claimed for it.
+    walletAddress: text("wallet_address"),
     // Set when that job was refused on chain: the share was given back to the
     // saldo and no longer counts.
     reversedAt: at("reversed_at"),

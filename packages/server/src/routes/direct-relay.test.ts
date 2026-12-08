@@ -264,3 +264,45 @@ describe("relayed takes and job status", () => {
     );
   });
 });
+
+describe("funding from the saldo wallet (SALDO_ONCHAIN)", () => {
+  const SALDO = getAddress("0x5555555555555555555555555555555555555555");
+  beforeEach(async () => {
+    // A lender with no wallet of their own: only the Lokartha saldo wallet.
+    await t.db
+      .update(users)
+      .set({ walletAddress: null, saldoAddress: SALDO })
+      .where(eq(users.privyDid, LENDER));
+  });
+
+  it("has the saldo wallet sign and fund, on the relayer's gas", async () => {
+    const via = { via: "saldo" };
+    const reserved = await t.call(
+      LENDER,
+      "POST",
+      `/direct-loans/${loanId}/fund-wallet/reserve`,
+      { amount: 1_000_000, ...via },
+    );
+    expect(reserved.status).toBe(201);
+    const response = await t.call(
+      LENDER,
+      "POST",
+      `/direct-loans/${loanId}/fund-wallet/permit`,
+      { amount: 1_000_000, ...via },
+    );
+    const body = (await response.json()) as {
+      typedData: { message: Record<string, string> };
+    };
+    expect(body.typedData.message.from).toBe(SALDO);
+    expect((await signed(via)).status).toBe(202);
+    const [job] = await t.db.select().from(relayerJobs);
+    expect(job?.functionName).toBe("fundWithAuthorization");
+    expect(((job?.args ?? []) as unknown[])[1]).toBe(SALDO);
+  });
+
+  it("is refused for the lender's own wallet when they have none", async () => {
+    expect(await (await reserve(1_000_000)).json()).toEqual({
+      error: "WALLET_NOT_BOUND",
+    });
+  });
+});

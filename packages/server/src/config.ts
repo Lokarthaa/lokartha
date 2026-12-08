@@ -63,6 +63,12 @@ export interface ApiConfig {
    * not the wallet_entries ledger. Off until the cutover mints the old balances.
    */
   saldoOnchain?: boolean;
+  /**
+   * When the saldo moved on chain (SALDO_ONCHAIN_SINCE): the cutover mints
+   * each balance as it stood then; ledger credits after it are sent on chain
+   * one by one. Required with SALDO_ONCHAIN.
+   */
+  saldoOnchainSince?: Date | null;
   /** The AI feature extractor (JEV); absent or null means rules only. */
   jev?: JevConfig | null;
   /** The Envio indexer's GraphQL endpoint (apps/indexer); absent hides the public record. */
@@ -240,6 +246,7 @@ const EnvSchema = z.object({
   DEMO_INCOME_SOURCES: z.string().optional(),
   DIRECT_ONCHAIN: z.string().optional(),
   SALDO_ONCHAIN: z.string().optional(),
+  SALDO_ONCHAIN_SINCE: z.iso.datetime({ offset: true }).optional(),
   ENVIO_GRAPHQL_URL: z.url({ message: "must be a URL" }).optional(),
   POOL_ONCHAIN: z.string().optional(),
   CHAIN_RPC_URL: z.url({ message: "must be a URL" }),
@@ -386,6 +393,14 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
     values.ACCOUNT_FINGERPRINT_HMAC_KEY,
     values.COLUMN_ENCRYPTION_KEY,
   ];
+  if (values.SALDO_ONCHAIN === "true") {
+    // The saldo on chain moves loans through the books and wallets.
+    if (values.DIRECT_ONCHAIN !== "true" || !values.SALDO_ONCHAIN_SINCE) {
+      throw new Error(
+        "SALDO_ONCHAIN needs DIRECT_ONCHAIN=true and SALDO_ONCHAIN_SINCE",
+      );
+    }
+  }
   if (!allDistinct(keys)) {
     throw new Error(
       "Invalid environment variables: keys must be distinct (NULLIFIER_HMAC_KEY, ACCOUNT_FINGERPRINT_HMAC_KEY, COLUMN_ENCRYPTION_KEY)",
@@ -455,6 +470,9 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
       values.DEMO_INCOME_SOURCES === "true",
     directOnchain: values.DIRECT_ONCHAIN === "true",
     saldoOnchain: values.SALDO_ONCHAIN === "true",
+    saldoOnchainSince: values.SALDO_ONCHAIN_SINCE
+      ? new Date(values.SALDO_ONCHAIN_SINCE)
+      : null,
     jev: jevConfigFromEnv(env),
     envioUrl: values.ENVIO_GRAPHQL_URL ?? null,
     poolOnchain: values.POOL_ONCHAIN === "true",

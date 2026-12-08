@@ -11,11 +11,15 @@ import {
   and,
   asc,
   eq,
+  gte,
   inArray,
   isNotNull,
   isNull,
-  notInArray,
+  ne,
+  not,
+  notLike,
   or,
+  type SQL,
   sql,
 } from "drizzle-orm";
 import { type Address, keccak256, toHex } from "viem";
@@ -45,9 +49,22 @@ const BATCH = 25;
 export async function queueSaldoProofs(
   db: Db,
   chain: { idrx: Address; custody: Address },
-  options: { saldoOnchain?: boolean | undefined } = {},
+  options: {
+    saldoOnchain?: boolean | undefined;
+    /** SALDO_ONCHAIN_SINCE: top-ups from then on go to the saldo wallet. */
+    since?: Date | null | undefined;
+  } = {},
 ): Promise<number> {
-  const onchain = options.saldoOnchain === true;
+  const since = options.saldoOnchain === true ? (options.since ?? null) : null;
+  // SALDO_ONCHAIN: a top-up since the cutover is the user's money in their
+  // saldo wallet; one made to pay a loan (`wt-repay-`) pays through custody.
+  const toWallet: SQL = since
+    ? (and(
+        eq(walletTransfers.kind, "topup"),
+        gte(walletTransfers.createdAt, since),
+        notLike(walletTransfers.referenceId, "wt-repay-%"),
+      ) as SQL)
+    : sql`false`;
   const due = await db
     .select({
       id: walletTransfers.id,
@@ -55,6 +72,7 @@ export async function queueSaldoProofs(
       amount: walletTransfers.amount,
       bank: walletTransfers.bank,
       saldoAddress: users.saldoAddress,
+      toWallet: sql<boolean>`coalesce(${toWallet}, false)`,
     })
     .from(walletTransfers)
     .innerJoin(users, eq(users.id, walletTransfers.userId))
@@ -68,24 +86,23 @@ export async function queueSaldoProofs(
     .where(
       and(
         eq(walletTransfers.status, "succeeded"),
-        // IDRX transfers are chain transactions already; so are USDC swaps,
-        // unless their IDRX, minted to custody, still has to reach the saldo
-        // wallet. A signed pay-out (`wr-`) carries its own job.
-        or(
-          isNull(walletTransfers.bank),
-          notInArray(
-            walletTransfers.bank,
-            onchain ? [IDRX_SOURCE] : [IDRX_SOURCE, SWAP_SOURCE],
-          ),
-        ),
-        ...(onchain
-          ? [
-              // Money in waits for the account's saldo wallet.
-              eq(walletTransfers.kind, "topup"),
-              isNotNull(users.saldoAddress),
-            ]
-          : []),
         isNull(relayerJobs.id),
+        // IDRX transfers are chain transactions already. A signed pay-out
+        // (`wr-`) carries its own job.
+        or(isNull(walletTransfers.bank), ne(walletTransfers.bank, IDRX_SOURCE)),
+        or(
+          // Custody's own proof. A USDC swap needs none: its IDRX is minted
+          // to custody by the swap itself.
+          and(
+            not(toWallet),
+            or(
+              isNull(walletTransfers.bank),
+              ne(walletTransfers.bank, SWAP_SOURCE),
+            ),
+          ),
+          // To the saldo wallet, once the account has one.
+          and(toWallet, isNotNull(users.saldoAddress)),
+        ),
       ),
     )
     .orderBy(asc(walletTransfers.createdAt))
@@ -93,26 +110,23 @@ export async function queueSaldoProofs(
   let queued = 0;
   for (const transfer of due) {
     try {
+      const wallet = transfer.toWallet ? transfer.saldoAddress : null;
       await queue(db, {
         kind: "saldoProof",
         idempotencyKey: saldoProofKey(transfer.id),
         sender: "bridge",
         address: chain.idrx,
         abi: "mockIdrx",
-        ...(onchain && transfer.saldoAddress
-          ? // SALDO_ONCHAIN: the money goes to the user's own saldo wallet.
-            transfer.bank === SWAP_SOURCE
-            ? {
+        ...(wallet
+          ? transfer.bank === SWAP_SOURCE
+            ? // The swap minted to custody: passed on to the saldo wallet.
+              {
                 functionName: "transfer",
-                args: [transfer.saldoAddress, units(transfer.amount)],
+                args: [wallet, units(transfer.amount)],
               }
             : {
                 functionName: "mintToWallet",
-                args: [
-                  transfer.saldoAddress,
-                  units(transfer.amount),
-                  saldoRef(transfer.id),
-                ],
+                args: [wallet, units(transfer.amount), saldoRef(transfer.id)],
               }
           : transfer.kind === "topup"
             ? {

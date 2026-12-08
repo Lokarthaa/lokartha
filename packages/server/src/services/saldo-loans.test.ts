@@ -1,0 +1,417 @@
+/**
+ * Loans with the saldo on chain (SALDO_ONCHAIN): the borrower on the book is
+ * their saldo wallet, a loan the book cannot hold is refused, saldo-wallet
+ * lenders get returns and refunds into those wallets, a payment counts once
+ * the borrower's signed transfer is mined, and ledger credits after the
+ * cutover are sent on from custody.
+ */
+import { GRADE_APR_BPS } from "@lokartha/shared";
+import { asc, eq, like, or } from "drizzle-orm";
+import { getAddress } from "viem";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  directContributions,
+  directIdentities,
+  directInstallments,
+  directLoans,
+  relayerJobs,
+  users,
+  walletEntries,
+  walletTransfers,
+} from "../db/schema";
+import type { JobReceipt, JobRow } from "../relayer/jobs";
+import { testConfig } from "../test/app";
+import { type TestDb, testDb } from "../test/db";
+import {
+  type DirectChain,
+  directChainHandlers,
+  directChainOf,
+} from "./direct-chain";
+import {
+  acceptDirectOffer,
+  cancelDirectLoan,
+  fundDirectLoan,
+  requestDirectLoan,
+} from "./direct-loans";
+import { queueLedgerForwards } from "./saldo-forward";
+import { relayRepayment, saldoRepaidHandler } from "./saldo-repay";
+import { credit } from "./wallet";
+
+const NOW_MS = Date.UTC(2026, 11, 4, 9);
+const chain = {
+  ...(directChainOf({ ...testConfig, directOnchain: true }) as DirectChain),
+  saldoOnchain: true,
+};
+const BORROWER_WALLET = getAddress(
+  "0x1000000000000000000000000000000000000001",
+);
+const LENDER_WALLET = getAddress("0x2000000000000000000000000000000000000002");
+const handlers = directChainHandlers(chain);
+const repaid = saldoRepaidHandler(chain, { nowMs: () => NOW_MS });
+const authorization = {
+  validAfter: Math.floor(NOW_MS / 1000) - 60,
+  validBefore: Math.floor(NOW_MS / 1000) + 600,
+  nonce: `0x${"07".repeat(32)}` as const,
+  signature: `0x${"11".repeat(65)}` as const,
+};
+
+let t: TestDb;
+let borrower: string;
+let lender: string;
+let loanId: string;
+
+beforeAll(async () => {
+  t = await testDb();
+});
+afterAll(async () => {
+  await t.close();
+});
+beforeEach(async () => {
+  await t.reset();
+  const made = await t.admin
+    .insert(users)
+    .values([
+      { privyDid: "did:privy:b", saldoAddress: BORROWER_WALLET },
+      { privyDid: "did:privy:l", saldoAddress: LENDER_WALLET },
+    ])
+    .returning({ id: users.id });
+  borrower = made[0]?.id ?? "";
+  lender = made[1]?.id ?? "";
+  await t.admin.insert(directIdentities).values([
+    { userId: borrower, status: "verified" },
+    { userId: lender, status: "verified" },
+  ]);
+  loanId = await scoredLoan(28);
+});
+
+async function scoredLoan(tenorDays: number): Promise<string> {
+  const [row] = await t.admin
+    .insert(directLoans)
+    .values({
+      borrowerUserId: borrower,
+      businessName: "Warung Bu Sari",
+      purpose: "Tambah stok",
+      requested: 5_000_000,
+      principal: 5_000_000,
+      aprBps: GRADE_APR_BPS.A,
+      tenorDays,
+      status: "verifying",
+      incomeClaimId: `claim-${tenorDays}`,
+      score: 88,
+      grade: "A",
+      rulesVersion: "test",
+      verifiedAt: new Date(NOW_MS),
+    })
+    .returning({ id: directLoans.id });
+  return row?.id ?? "";
+}
+
+const loan = async () => {
+  const [row] = await t.admin
+    .select()
+    .from(directLoans)
+    .where(eq(directLoans.id, loanId));
+  if (!row) throw new Error("no loan");
+  return row;
+};
+const jobs = () =>
+  t.admin
+    .select()
+    .from(relayerJobs)
+    .where(
+      or(
+        like(relayerJobs.idempotencyKey, "direct:%"),
+        like(relayerJobs.idempotencyKey, "saldo%"),
+      ),
+    )
+    .orderBy(asc(relayerJobs.createdAt));
+const accept = () =>
+  acceptDirectOffer(t.db, { loanId, userId: borrower, nowMs: NOW_MS, chain });
+
+async function confirm(
+  key: string,
+  handler: typeof handlers.created,
+  events: string[],
+): Promise<void> {
+  const [job] = await t.admin
+    .select()
+    .from(relayerJobs)
+    .where(eq(relayerJobs.idempotencyKey, key));
+  if (!job) throw new Error(`no job ${key}`);
+  const { chainLoanId } = await loan();
+  const receipt: JobReceipt = {
+    blockNumber: 1,
+    status: "success",
+    logs: events.map((eventName) => ({
+      address: chain.book,
+      eventName,
+      args: { id: chainLoanId ?? "" },
+    })),
+  };
+  await t.db.transaction((tx) => handler(tx, job as JobRow, receipt));
+  await t.admin
+    .update(relayerJobs)
+    .set({ status: "confirmed" })
+    .where(eq(relayerJobs.id, job.id));
+}
+
+/** A loan on the book, funded in full by the lender's saldo wallet. */
+async function activeFromSaldoWallet() {
+  await accept();
+  await confirm(`direct:${loanId}:create`, handlers.created, ["LoanCreated"]);
+  await credit(t.admin, { userId: lender, kind: "topup", amount: 5_000_000 });
+  // Funded the old way for its schedule, then made the saldo wallet's share.
+  await fundDirectLoan(t.db, {
+    loanId,
+    userId: lender,
+    amount: 5_000_000,
+    riskAccepted: true,
+    nowMs: NOW_MS,
+  });
+  await t.admin
+    .update(directContributions)
+    .set({
+      source: "wallet",
+      walletAddress: LENDER_WALLET,
+      txHash: `0x${"aa".repeat(32)}`,
+    })
+    .where(eq(directContributions.loanId, loanId));
+}
+
+/** Mines the borrower's signed transfer of `rupiah` to custody. */
+async function mineRepayment(jobId: string, rupiah: number) {
+  const [job] = await t.admin
+    .select()
+    .from(relayerJobs)
+    .where(eq(relayerJobs.id, jobId));
+  if (!job) throw new Error("no job");
+  await t.db.transaction((tx) =>
+    repaid(tx, job as JobRow, {
+      blockNumber: 1,
+      status: "success",
+      logs: [
+        {
+          address: chain.idrx,
+          eventName: "Transfer",
+          args: {
+            from: BORROWER_WALLET,
+            to: chain.custody,
+            value: String(BigInt(rupiah) * 100n),
+          },
+        },
+      ],
+    }),
+  );
+}
+
+describe("opening a loan", () => {
+  it("names the borrower's saldo wallet on the book", async () => {
+    await accept();
+    const create = (await jobs()).find((job) => job.functionName === "create");
+    expect(((create?.args ?? []) as unknown[])[1]).toBe(BORROWER_WALLET);
+  });
+
+  it("refuses a loan the book cannot hold, instead of leaving it off chain", async () => {
+    await t.admin.delete(directLoans).where(eq(directLoans.id, loanId));
+    loanId = await scoredLoan(7);
+    await expect(accept()).rejects.toMatchObject({
+      code: "LOAN_NOT_ONCHAIN_FIT",
+    });
+    expect((await loan()).status).toBe("verifying");
+  });
+
+  it("refuses a request outside the book's limits up front", async () => {
+    await t.admin.delete(directLoans).where(eq(directLoans.id, loanId));
+    await expect(
+      requestDirectLoan(t.db, {
+        userId: borrower,
+        businessName: "Warung",
+        purpose: "Stok",
+        amount: 5_000_000,
+        tenorDays: 180,
+        nowMs: NOW_MS,
+        onchainOnly: true,
+      }),
+    ).rejects.toMatchObject({ code: "LOAN_NOT_ONCHAIN_FIT" });
+  });
+
+  it("needs the borrower's saldo wallet", async () => {
+    await t.admin
+      .update(users)
+      .set({ saldoAddress: null })
+      .where(eq(users.id, borrower));
+    await expect(accept()).rejects.toMatchObject({
+      code: "SALDO_WALLET_NOT_BOUND",
+    });
+  });
+});
+
+describe("paying from the saldo wallet", () => {
+  it("counts the payment once the transfer is mined, then repays and claims for the lender", async () => {
+    await activeFromSaldoWallet();
+    const [first] = await t.admin
+      .select()
+      .from(directInstallments)
+      .where(eq(directInstallments.loanId, loanId))
+      .orderBy(asc(directInstallments.seq));
+    if (!first) throw new Error("no schedule");
+    const due = first.principal + first.interest;
+    const { jobId } = await relayRepayment(
+      t.db,
+      { token: chain.idrx, custody: chain.custody },
+      { loanId, userId: borrower, amount: due, authorization, nowMs: NOW_MS },
+    );
+    const [job] = await t.admin
+      .select()
+      .from(relayerJobs)
+      .where(eq(relayerJobs.id, jobId));
+    expect(job).toMatchObject({
+      kind: "saldoRepay",
+      functionName: "transferWithAuthorization",
+    });
+    expect(((job?.args ?? []) as unknown[]).slice(0, 2)).toEqual([
+      BORROWER_WALLET,
+      chain.custody,
+    ]);
+    // Nothing counts before it is mined.
+    expect((await jobs()).map((row) => row.functionName)).not.toContain(
+      "repay",
+    );
+
+    await mineRepayment(jobId, due);
+    const [paid] = await t.admin
+      .select()
+      .from(directInstallments)
+      .where(eq(directInstallments.id, first.id));
+    expect(paid?.paid).toBe(due);
+    const after = (await jobs()).filter((row) => row.sender === "bridge");
+    const names = after.map((row) => row.functionName);
+    expect(names.indexOf("claimFor")).toBeGreaterThan(names.indexOf("repay"));
+    const claim = after.find((row) => row.functionName === "claimFor");
+    expect(claim?.args).toEqual([(await loan()).chainLoanId, LENDER_WALLET]);
+  });
+
+  it("sends back from custody what was paid above what the loan owed", async () => {
+    await activeFromSaldoWallet();
+    const { jobId } = await relayRepayment(
+      t.db,
+      { token: chain.idrx, custody: chain.custody },
+      {
+        loanId,
+        userId: borrower,
+        amount: 9_000_000,
+        authorization,
+        nowMs: NOW_MS,
+      },
+    );
+    await mineRepayment(jobId, 9_000_000);
+    expect((await loan()).status).toBe("repaid");
+    const [back] = await t.admin
+      .select()
+      .from(relayerJobs)
+      .where(like(relayerJobs.idempotencyKey, "saldo-overpay:%"));
+    expect(back?.functionName).toBe("transfer");
+    expect(((back?.args ?? []) as unknown[])[0]).toBe(BORROWER_WALLET);
+    expect(
+      BigInt(String(((back?.args ?? []) as unknown[])[1])),
+    ).toBeGreaterThan(0n);
+  });
+});
+
+describe("a cancelled request", () => {
+  it("refunds the saldo wallet's share into it once the cancel lands", async () => {
+    await accept();
+    await confirm(`direct:${loanId}:create`, handlers.created, ["LoanCreated"]);
+    await t.admin.insert(directContributions).values({
+      loanId,
+      lenderUserId: lender,
+      amount: 1_000_000,
+      source: "wallet",
+      walletAddress: LENDER_WALLET,
+      txHash: `0x${"bb".repeat(32)}`,
+    });
+    await cancelDirectLoan(t.db, {
+      loanId,
+      userId: borrower,
+      nowMs: NOW_MS,
+      chain,
+    });
+    await confirm(`direct:${loanId}:cancel`, handlers.cancelled, ["Cancelled"]);
+    const refund = (await jobs()).find(
+      (row) => row.functionName === "refundFor",
+    );
+    expect(refund?.args).toEqual([(await loan()).chainLoanId, LENDER_WALLET]);
+    expect(refund?.sender).toBe("bridge");
+  });
+});
+
+describe("ledger credits after the cutover", () => {
+  const SINCE = new Date("2026-12-01T00:00:00Z");
+  const after = new Date("2026-12-02T00:00:00Z");
+
+  it("sends on what still sits with custody, and only that", async () => {
+    await accept(); // its `create` names the borrower's saldo wallet
+    const entry = async (
+      values: Partial<typeof walletEntries.$inferInsert>,
+    ) => {
+      const [row] = await t.admin
+        .insert(walletEntries)
+        .values({
+          userId: lender,
+          kind: "return",
+          amount: 10_000,
+          createdAt: after,
+          ...values,
+        })
+        .returning({ id: walletEntries.id });
+      return row?.id ?? "";
+    };
+    const signedTransfer = async (referenceId: string) => {
+      const [row] = await t.admin
+        .insert(walletTransfers)
+        .values({
+          userId: lender,
+          kind: "withdraw",
+          amount: 20_000,
+          status: "failed",
+          referenceId,
+        })
+        .returning({ id: walletTransfers.id });
+      return row?.id ?? "";
+    };
+    const returned = await entry({});
+    const old = await entry({ createdAt: new Date("2026-11-01T00:00:00Z") });
+    const signedBack = await entry({
+      kind: "reversal",
+      transferId: await signedTransfer("wr-1"),
+    });
+    const xenditBack = await entry({
+      kind: "reversal",
+      transferId: await signedTransfer("wt-1"),
+    });
+    const ownWallet = await entry({
+      userId: borrower,
+      kind: "disburse",
+      amount: 5_000_000,
+      loanId,
+    });
+
+    await queueLedgerForwards(t.db, chain, SINCE);
+    const sent = await t.admin
+      .select()
+      .from(relayerJobs)
+      .where(like(relayerJobs.idempotencyKey, "saldo-entry:%"));
+    expect(sent.map((row) => row.idempotencyKey).sort()).toEqual(
+      [`saldo-entry:${returned}`, `saldo-entry:${xenditBack}`].sort(),
+    );
+    expect(sent[0]?.args).toEqual([LENDER_WALLET, expect.any(String)]);
+    expect(sent.map((row) => row.sender)).toEqual(["bridge", "bridge"]);
+    for (const skipped of [old, signedBack, ownWallet]) {
+      expect(
+        sent.some((row) => row.idempotencyKey === `saldo-entry:${skipped}`),
+      ).toBe(false);
+    }
+    // Once is enough.
+    expect(await queueLedgerForwards(t.db, chain, SINCE)).toBe(0);
+  });
+});
