@@ -3005,3 +3005,45 @@
     padding: 6px 6px 6px 18px;
   }
 }
+
+/* The signed-in person's chip on the landing (components/home/tombol-masuk.tsx). */
+.lp-akun {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--meja, #fff);
+  color: var(--tinta);
+  font-weight: 700;
+  white-space: nowrap;
+  text-decoration: none;
+  font-size: 0;
+}
+.lp-akun span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--langit-muda);
+  font-size: 14px;
+  font-weight: 800;
+}
+.lp-akun[data-peran="lender"] span {
+  background: var(--rumput-muda);
+}
+.menu-daftar ~ .lp-akun,
+.lp-akun:focus-visible {
+  font-size: 14px;
+}
+.menu-daftar ~ .lp-akun {
+  padding-right: 16px;
+}
+@media (min-width: 1024px) {
+  .lp-akun {
+    padding-right: 16px;
+    font-size: 14px;
+  }
+}

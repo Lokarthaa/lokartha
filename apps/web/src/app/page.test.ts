@@ -59,19 +59,34 @@ describe("landing page", async () => {
   });
 });
 
+const markup = async () =>
+  renderToStaticMarkup(
+    createElement(BahasaTetap, {
+      bahasa: "id",
+      // biome-ignore lint/correctness/noChildrenProp: createElement's typing wants children in props here.
+      children: (await Home()) as ReactElement,
+    }),
+  );
+
 describe("someone signed in on this browser", () => {
   it.each([
     ["borrower", "/beranda"],
     ["lender", "/lend"],
-  ])("a %s goes straight home", async (side, home) => {
-    peran = side;
-    await expect(Home()).rejects.toThrow(`redirect:${home}`);
-    peran = undefined;
-  });
+  ])(
+    "a %s keeps the landing, with a chip to their home",
+    async (side, home) => {
+      peran = side;
+      const html = await markup();
+      peran = undefined;
+      expect(html).toContain(`class="lp-akun" href="${home}"`);
+      expect(html).not.toMatch(/href="\/mulai">Masuk/);
+    },
+  );
 
   it("ignores a cookie that names no side", async () => {
     peran = "admin";
-    await expect(Home()).resolves.toBeTruthy();
+    const html = await markup();
     peran = undefined;
+    expect(html).not.toContain("lp-akun");
   });
 });

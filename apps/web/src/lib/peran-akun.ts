@@ -51,7 +51,7 @@ function hapusPeranTunda(): void {
 const KUNCI_PERAN = "lokartha.peran";
 const SEBULAN = 30 * 86_400;
 
-function peranTersimpan(): PeranAkun | null {
+export function peranTersimpan(): PeranAkun | null {
   try {
     return bacaPeran(localStorage.getItem(KUNCI_PERAN));
   } catch {

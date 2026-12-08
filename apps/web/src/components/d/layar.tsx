@@ -1,10 +1,10 @@
 "use client";
 
-import { usePrivy } from "@privy-io/react-auth";
 import { motion } from "motion/react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
+import { useNamaPendek } from "@/lib/nama-pendek";
 import { TombolBahasa, useT } from "./bahasa";
 import { Ikon, type NamaIkon } from "./ikon";
 import { Kilat } from "./kilat";
@@ -68,23 +68,6 @@ export const MENU_LEBAR: Record<Peran, Tautan[]> = {
     { href: "/bantuan", label: "Bantuan", en: "Help", ikon: "tanya" },
   ],
 };
-
-/** The signed-in person's first name and initial, for the top bar's chip. */
-function useNamaPendek(): { nama: string; huruf: string } | null {
-  const { ready, authenticated, user } = usePrivy();
-  if (!ready || !authenticated || !user) return null;
-  const penuh =
-    user.google?.name ??
-    user.email?.address?.split("@")[0] ??
-    user.google?.email?.split("@")[0] ??
-    null;
-  if (!penuh) return { nama: "", huruf: "?" };
-  const [depan = penuh, kedua] = penuh.trim().split(/\s+/);
-  return {
-    nama: kedua ? `${depan} ${kedua.charAt(0).toUpperCase()}.` : depan,
-    huruf: depan.charAt(0).toUpperCase(),
-  };
-}
 
 /** Told when a menu item is pressed, even the page already open (e.g. Home). */
 export const MENU_DITEKAN = "lokartha-menu";
