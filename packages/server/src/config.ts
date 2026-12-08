@@ -60,6 +60,8 @@ export interface ApiConfig {
   directOnchain: boolean;
   /** The AI feature extractor (JEV); absent or null means rules only. */
   jev?: JevConfig | null;
+  /** The Envio indexer's GraphQL endpoint (apps/indexer); absent hides the public record. */
+  envioUrl?: string | null;
   /**
    * Copy the koperasi loan cycle onto KoperasiPool through the relayer outbox,
    * with the signers' own wallet signatures (services/pool-chain.ts). Off by
@@ -232,6 +234,7 @@ const EnvSchema = z.object({
   LENDING_DEMO_TOOLS: z.string().optional(),
   DEMO_INCOME_SOURCES: z.string().optional(),
   DIRECT_ONCHAIN: z.string().optional(),
+  ENVIO_GRAPHQL_URL: z.url({ message: "must be a URL" }).optional(),
   POOL_ONCHAIN: z.string().optional(),
   CHAIN_RPC_URL: z.url({ message: "must be a URL" }),
   CHAIN_ID: z.coerce
@@ -446,6 +449,7 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
       values.DEMO_INCOME_SOURCES === "true",
     directOnchain: values.DIRECT_ONCHAIN === "true",
     jev: jevConfigFromEnv(env),
+    envioUrl: values.ENVIO_GRAPHQL_URL ?? null,
     poolOnchain: values.POOL_ONCHAIN === "true",
     chain: {
       rpcUrl: values.CHAIN_RPC_URL,

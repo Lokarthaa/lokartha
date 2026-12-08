@@ -38,6 +38,7 @@ import {
   directBinding,
   directMetrics,
   directOverview,
+  directPublicRecord,
   fundDirectLoan,
   fundDirectLoanFromWallet,
   payDirectLoan,
@@ -674,6 +675,15 @@ export const directLoanRoutes = ({
           await walletClaimable(c.var.db, book, {
             loanId: loanId(c.req.param("id")),
             userId: c.var.user.id,
+          }),
+        ),
+      )
+      .get("/direct-loans/:id/public-record", limiter, async (c) =>
+        c.json(
+          await directPublicRecord(c.var.db, {
+            loanId: loanId(c.req.param("id")),
+            url: config.envioUrl,
+            chainId: config.chain.chainId,
           }),
         ),
       )

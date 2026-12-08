@@ -21,6 +21,7 @@ import {
   type LangkahWallet,
 } from "./book-wallet";
 import { IdentityCard } from "./borrower-screens";
+import type { CatatanPublikData } from "./catatan-publik";
 import { DompetRingkas } from "./dompet-ringkas";
 import { DanaBerhasil, LenderHome, type SumberDana } from "./lender-screens";
 import { Gerbang } from "./pilih-peran";
@@ -157,6 +158,11 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
   const [identity, setIdentity] = useState<
     "pending" | "verified" | "failed" | null
   >(null);
+  const muatCatatan = useCallback(
+    (loanId: string) =>
+      call<CatatanPublikData>(`/direct-loans/${loanId}/public-record`),
+    [call],
+  );
   const loadIdentity = useCallback(
     () =>
       call<{ status: "pending" | "verified" | "failed" }>("/identity")
@@ -422,6 +428,7 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
       verified={identity === "verified"}
       bagian={bagian}
       onTopUp={() => router.push("/saldo")}
+      muatCatatan={muatCatatan}
       onFund={(id, amount, sumber) =>
         run(`fund:${id}`, async () => {
           const usaha =

@@ -453,6 +453,21 @@ describe("funding by one or more lenders", () => {
     expect((await overview(LENDER)).open).toEqual([]);
   });
 
+  it("has no public record while the loan is not on the book", async () => {
+    const loan = await listed();
+    const response = await t.call(
+      LENDER,
+      "GET",
+      `/direct-loans/${loan.id}/public-record`,
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      available: false,
+      record: null,
+      events: [],
+    });
+  });
+
   it("lets another lender look at a request that is already full, not fund it", async () => {
     const loan = await listed();
     await giveMoney(t, LENDER, 5_000_000);

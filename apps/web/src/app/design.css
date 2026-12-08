@@ -2424,3 +2424,20 @@ html.tema-pindah *::after {
 .transaksi-keluar {
   color: var(--daisy-tua, inherit);
 }
+.catatan-publik {
+  display: grid;
+  gap: 8px;
+}
+.catatan-publik-daftar {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.catatan-publik-daftar li {
+  display: grid;
+  gap: 2px;
+  padding-left: 14px;
+  border-left: 2px solid var(--garis);
+}

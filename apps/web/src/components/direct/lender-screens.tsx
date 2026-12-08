@@ -28,6 +28,7 @@ import {
 } from "@/lib/direct";
 import { FUNDING_DAYS } from "@/lib/landing";
 import { formatBps, formatDay, formatHari, formatRupiah } from "@/lib/loan";
+import { CatatanPublik, type MuatCatatan } from "./catatan-publik";
 
 /** Where a funding amount comes from. The lender picks exactly one. */
 export type SumberDana = "saldo" | "idrx" | "usdc";
@@ -1214,6 +1215,7 @@ export function LenderHome({
   onAmbil,
   atas,
   sumber,
+  muatCatatan,
   children,
 }: {
   /**
@@ -1242,6 +1244,8 @@ export function LenderHome({
   verified?: boolean;
   /** The identity check, shown before funding while it is not done. */
   identity?: ReactNode;
+  /** Reads a loan's public record (Envio); left out, nothing is shown. */
+  muatCatatan?: MuatCatatan;
   children?: ReactNode;
   /**
    * "rak" is what they funded (design Pendana-Rak), "jelajah" the requests to
@@ -1328,6 +1332,7 @@ export function LenderHome({
         kanan={<span className="chip c-kaca">{t(keadaan(dibuka).kata)}</span>}
       >
         <PetaDanai loan={dibuka} />
+        <CatatanPublik loanId={dibuka.id} muat={muatCatatan} />
         {children}
       </Layar>
     );
@@ -1343,6 +1348,7 @@ export function LenderHome({
         kanan={<span className="chip c-kaca">{t(keadaan(dibuka).kata)}</span>}
       >
         <DetailTerdanai loan={dibuka} />
+        <CatatanPublik loanId={dibuka.id} muat={muatCatatan} />
         {children}
       </Layar>
     );
@@ -1371,6 +1377,7 @@ export function LenderHome({
           verified={verified}
           identity={identity}
         />
+        <CatatanPublik loanId={dibuka.id} muat={muatCatatan} />
         {children}
       </Layar>
     );
