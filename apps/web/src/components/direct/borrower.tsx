@@ -144,27 +144,43 @@ function Borrowing({ halaman }: { halaman: HalamanPeminjam }) {
     call<TelegramStatus>("/me/telegram")
       .then(setTelegram)
       .catch(() => setTelegram(null));
-    call<LendingParams>("/lending/params")
-      .then((params) => {
-        // Builder pages are the way in; pasted links (zkFetch) stand in only
-        // where no Builder provider is set up.
-        const { reclaim } = params.integrations;
-        setPortal({
-          cashflow: reclaim.bank && reclaim.qris,
-          invoice: reclaim.bank && reclaim.invoice === true,
+    // What can be offered depends on these settings: a failed read (a server
+    // restarting, a dropped connection) is tried again instead of leaving
+    // every source looking unavailable.
+    let batal = false;
+    let jeda: number | undefined;
+    const baca = (coba: number) => {
+      call<LendingParams>("/lending/params")
+        .then((params) => {
+          if (batal) return;
+          // Builder pages are the way in; pasted links (zkFetch) stand in only
+          // where no Builder provider is set up.
+          const { reclaim } = params.integrations;
+          setPortal({
+            cashflow: reclaim.bank && reclaim.qris,
+            invoice: reclaim.bank && reclaim.invoice === true,
+          });
+          setPortalSumber({
+            bank: reclaim.bank,
+            qris: reclaim.qris,
+            payroll: reclaim.payroll,
+            ideb: reclaim.ideb,
+          });
+          setConnect(params.sourceSites !== null);
+          setSourceSites(params.sourceSites);
+          setDemoTools(params.demoTools);
+          setDemoIncome(params.demoIncome);
+        })
+        .catch(() => {
+          if (batal || coba >= 6) return;
+          jeda = window.setTimeout(() => baca(coba + 1), 1_000 * (coba + 1));
         });
-        setPortalSumber({
-          bank: reclaim.bank,
-          qris: reclaim.qris,
-          payroll: reclaim.payroll,
-          ideb: reclaim.ideb,
-        });
-        setConnect(params.sourceSites !== null);
-        setSourceSites(params.sourceSites);
-        setDemoTools(params.demoTools);
-        setDemoIncome(params.demoIncome);
-      })
-      .catch(() => {});
+    };
+    baca(0);
+    return () => {
+      batal = true;
+      window.clearTimeout(jeda);
+    };
   }, [call, loadIdentity]);
 
   const verifyingId = overview?.borrowing.find(
@@ -509,28 +525,37 @@ function Borrowing({ halaman }: { halaman: HalamanPeminjam }) {
                     call(`/direct-loans/${id}/source-link`, {
                       body: { kind, link, dataConsent: true, ...more },
                     });
-                  // Extras first, so the credit history is in the score.
-                  await Promise.all(
+                  // Extras ride along with the bank or QRIS link: the server
+                  // proves them all at once and counts the credit history.
+                  const extras = Object.fromEntries(
                     (["ideb", "payroll"] as const)
                       .filter((kind) => links[kind])
-                      .map((kind) => kirim(kind, links[kind] as string)),
+                      .map((kind) => [kind, links[kind] as string]),
                   );
+                  const ikut = Object.keys(extras).length > 0 ? { extras } : {};
                   if (links.bank && links.qris) {
                     await call(`/direct-loans/${id}/source-link`, {
                       body: {
                         link: links.bank,
                         qrisLink: links.qris,
                         dataConsent: true,
+                        ...ikut,
                       },
                     });
                   } else if (links.bank) {
-                    await kirim(
-                      "bank",
-                      links.bank,
-                      tanpaQris ? { withoutQris: true } : {},
-                    );
+                    await kirim("bank", links.bank, {
+                      ...(tanpaQris ? { withoutQris: true } : {}),
+                      ...ikut,
+                    });
                   } else if (links.qris) {
-                    await kirim("qris", links.qris);
+                    await kirim("qris", links.qris, ikut);
+                  } else {
+                    // Only extras: each is kept until the bank arrives.
+                    await Promise.all(
+                      Object.entries(extras).map(([kind, link]) =>
+                        kirim(kind, link),
+                      ),
+                    );
                   }
                   // The screen moves to the offer by itself once scored.
                   await loadSumber();
