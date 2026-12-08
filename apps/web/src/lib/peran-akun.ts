@@ -4,6 +4,8 @@ import { usePrivy } from "@privy-io/react-auth";
 import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { ApiError, api } from "./api";
 import { bacaPeran, KUKI_PERAN, type PeranAkun, RUMAH } from "./peran-rumah";
+import { lupakanTerakhir } from "./terakhir";
+import { lupakanToken } from "./token-cepat";
 
 export { type PeranAkun, RUMAH };
 
@@ -73,6 +75,8 @@ function simpanPeran(peran: PeranAkun | null): void {
 /** Forgets the side on this browser; call it when signing out. */
 export function lupakanPeran(): void {
   simpanPeran(null);
+  lupakanToken();
+  lupakanTerakhir();
 }
 
 /**

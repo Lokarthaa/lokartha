@@ -64,15 +64,7 @@ export function DirectBorrower({
 }: {
   halaman?: HalamanPeminjam;
 }) {
-  const t = useT();
-  const { ready } = usePrivy();
-  if (!ready) {
-    return (
-      <Layar peran="peminjam" judul={t(JUDUL[halaman])}>
-        <Loading label={t("Menyiapkan…", "Getting ready…")} />
-      </Layar>
-    );
-  }
+  // Gerbang opens at once with the side seen before; Privy need not have loaded.
   return (
     <Gerbang peran="borrower">
       <Borrowing halaman={halaman} />
