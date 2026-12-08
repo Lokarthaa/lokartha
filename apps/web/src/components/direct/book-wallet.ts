@@ -1,16 +1,16 @@
 "use client";
 
 /**
- * Stage 2: a lender's own wallet talks to the public loan book directly. It
- * funds a request (approve, then fund), takes returns out (claim) and takes a
- * cancelled request's share back (refund). After each transaction is mined
- * the server checks its receipt and records it. Nothing here touches the saldo.
+ * Stage 2: a lender's own wallet acts on the public loan book. The wallet only
+ * signs: funding is an EIP-3009 authorization the book pulls, bound to that
+ * loan; returns (`claimFor`) and refunds (`refundFor`) pay only the wallet and
+ * need no signature. Lokartha's relayer sends the transaction, so the wallet
+ * needs no ETH. Once it is mined the server checks the receipt and records
+ * it. Nothing here touches the saldo.
  */
 import type { ConnectedWallet } from "@privy-io/react-auth";
 import {
   type Address,
-  decodeFunctionResult,
-  encodeFunctionData,
   type Hex,
   isAddressEqual,
   type Log,
@@ -19,27 +19,11 @@ import {
 } from "viem";
 import type { ApiCall } from "@/lib/use-api";
 
-const IDRX = parseAbi([
-  "function allowance(address owner, address spender) view returns (uint256)",
-  "function approve(address spender, uint256 value) returns (bool)",
-]);
-const BOOK = parseAbi([
-  "function fund(bytes32 id, uint256 amount)",
-  "function claim(bytes32 id)",
-  "function refund(bytes32 id)",
-]);
-/**
- * InvoiceBook (stage 3): `fund` has the same selector and returns the share
- * token; returns and refunds go by token, to whoever holds it.
- */
+/** InvoiceBook (stage 3): funding returns the share token in its event. */
 const INVOICE_BOOK = parseAbi([
-  "function claim(uint256 tokenId)",
-  "function refund(uint256 tokenId)",
   "event Funded(bytes32 indexed id, address indexed lender, uint256 tokenId, uint256 amount, uint256 funded)",
 ]);
 
-/** MockIDRX has 2 decimals: 100 units are one Rupiah. */
-const UNITS = 100n;
 /** How long to wait for a transaction to be mined: 2 s × 60. */
 const POLL_MS = 2_000;
 const POLLS = 60;
@@ -50,24 +34,35 @@ type Provider = Awaited<ReturnType<ConnectedWallet["getEthereumProvider"]>>;
 export type LangkahWallet = "setujui" | "danai" | "ambil" | "mencatat";
 
 export const KATA_LANGKAH: Record<LangkahWallet, string> = {
-  setujui: "Setujui di wallet",
-  danai: "Danai di wallet",
-  ambil: "Ambil di wallet",
+  setujui: "Tanda tangani di wallet",
+  danai: "Mengirim dana",
+  ambil: "Mengambil ke wallet",
   mencatat: "Mencatat",
 };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function send(
-  provider: Provider,
-  from: string,
-  to: Address,
-  data: Hex,
-): Promise<Hex> {
-  return (await provider.request({
-    method: "eth_sendTransaction",
-    params: [{ from, to, data }],
-  })) as Hex;
+/** Where a relayed transaction stands, as the server says. */
+interface RelayStatus {
+  status: "pending" | "mined" | "failed";
+  txHash: Hex | null;
+}
+
+/** Waits until the relayer's transaction is mined and returns its hash. */
+async function relayed(call: ApiCall, jobId: string): Promise<Hex> {
+  for (let i = 0; i < POLLS; i++) {
+    const job = await call<RelayStatus>(`/wallet-relay/${jobId}`);
+    if (job.status === "mined" && job.txHash) return job.txHash;
+    if (job.status === "failed") {
+      throw new Error(
+        "Transaksinya gagal di jaringan. Uangmu tidak berpindah.",
+      );
+    }
+    await sleep(POLL_MS);
+  }
+  throw new Error(
+    "Transaksinya belum selesai di jaringan. Cek lagi sebentar lagi.",
+  );
 }
 
 /** Waits until the wallet's network has mined `hash`; throws if it reverted. */
@@ -108,18 +103,27 @@ async function record(call: ApiCall, path: string, body: object) {
   throw new Error("Transaksinya belum terbaca. Coba catat lagi sebentar.");
 }
 
+/** What the wallet signs to fund without gas (from `fund-wallet/permit`). */
+interface FundingPermit {
+  salt: Hex;
+  validAfter: number;
+  validBefore: number;
+  typedData: unknown;
+}
+
 /**
- * Funds `rupiah` of a request from the wallet: holds the room for 10 minutes,
- * switches network, approves the book only if its allowance is short, funds,
- * waits, then has it recorded. On InvoiceBook it returns the share token the
- * wallet got (from the Funded event); otherwise null.
+ * Funds `rupiah` of a request from the wallet without gas: holds the room for
+ * 10 minutes, has the wallet sign a transfer to the book bound to this loan,
+ * lets the relayer send it, waits, then has it recorded. On InvoiceBook it
+ * returns the share token the wallet got (from the Funded event); otherwise
+ * null.
  */
 export async function danaiDariWallet(
   call: ApiCall,
   wallet: ConnectedWallet,
   input: {
     chainId: number;
-    token: Address;
+    token?: Address;
     book: Address;
     chainLoanId: Hex;
     loanId: string;
@@ -127,59 +131,36 @@ export async function danaiDariWallet(
     onLangkah: (langkah: LangkahWallet) => void;
   },
 ): Promise<{ tokenId: string | null }> {
-  // Hold the room first, so a saldo share cannot take it while the wallet sends.
+  // Hold the room first, so a saldo share cannot take it while the wallet signs.
   await call(`/direct-loans/${input.loanId}/fund-wallet/reserve`, {
     body: { amount: input.rupiah },
   });
+  const permit = await call<FundingPermit>(
+    `/direct-loans/${input.loanId}/fund-wallet/permit`,
+    { body: { amount: input.rupiah } },
+  );
+  input.onLangkah("setujui");
   await wallet.switchChain(input.chainId);
   const provider = await wallet.getEthereumProvider();
-  const amount = BigInt(input.rupiah) * UNITS;
-  const raw = (await provider.request({
-    method: "eth_call",
-    params: [
-      {
-        to: input.token,
-        data: encodeFunctionData({
-          abi: IDRX,
-          functionName: "allowance",
-          args: [wallet.address as Address, input.book],
-        }),
-      },
-      "latest",
-    ],
+  const signature = (await provider.request({
+    method: "eth_signTypedData_v4",
+    params: [wallet.address, JSON.stringify(permit.typedData)],
   })) as Hex;
-  const allowance = decodeFunctionResult({
-    abi: IDRX,
-    functionName: "allowance",
-    data: raw,
-  });
-  if (allowance < amount) {
-    input.onLangkah("setujui");
-    await mined(
-      provider,
-      await send(
-        provider,
-        wallet.address,
-        input.token,
-        encodeFunctionData({
-          abi: IDRX,
-          functionName: "approve",
-          args: [input.book, amount],
-        }),
-      ),
-    );
-  }
   input.onLangkah("danai");
-  const hash = await send(
-    provider,
-    wallet.address,
-    input.book,
-    encodeFunctionData({
-      abi: BOOK,
-      functionName: "fund",
-      args: [input.chainLoanId, amount],
-    }),
+  const { jobId } = await call<{ jobId: string }>(
+    `/direct-loans/${input.loanId}/fund-wallet/signed`,
+    {
+      body: {
+        amount: input.rupiah,
+        salt: permit.salt,
+        validAfter: permit.validAfter,
+        validBefore: permit.validBefore,
+        signature,
+        riskAccepted: true,
+      },
+    },
   );
+  const hash = await relayed(call, jobId);
   const logs = await mined(provider, hash);
   input.onLangkah("mencatat");
   await record(call, `/direct-loans/${input.loanId}/fund-wallet`, {
@@ -212,11 +193,13 @@ export function fundedToken(
 
 /**
  * Takes returns (`claim`) or a cancelled request's share (`refund`) into the
- * wallet. An invoice goes by share token: pass `tokenId`.
+ * wallet. The relayer sends it and the book pays only the wallet, so nothing
+ * is signed and no gas is paid. An invoice goes by share token: pass
+ * `tokenId`.
  */
 export async function ambilKeWallet(
   call: ApiCall,
-  wallet: ConnectedWallet,
+  _wallet: ConnectedWallet,
   input: {
     chainId: number;
     book: Address;
@@ -227,32 +210,17 @@ export async function ambilKeWallet(
     onLangkah: (langkah: LangkahWallet) => void;
   },
 ): Promise<void> {
-  await wallet.switchChain(input.chainId);
-  const provider = await wallet.getEthereumProvider();
   input.onLangkah("ambil");
-  const hash = await send(
-    provider,
-    wallet.address,
-    input.book,
-    input.tokenId === undefined
-      ? encodeFunctionData({
-          abi: BOOK,
-          functionName: input.jenis,
-          args: [input.chainLoanId],
-        })
-      : encodeFunctionData({
-          abi: INVOICE_BOOK,
-          functionName: input.jenis,
-          args: [BigInt(input.tokenId)],
-        }),
+  const jalur = input.jenis === "claim" ? "claim-wallet" : "refund-wallet";
+  const { jobId } = await call<{ jobId: string }>(
+    `/direct-loans/${input.loanId}/${jalur}/relay`,
+    { body: input.tokenId === undefined ? {} : { tokenId: input.tokenId } },
   );
-  await mined(provider, hash);
+  const hash = await relayed(call, jobId);
   input.onLangkah("mencatat");
-  await record(
-    call,
-    `/direct-loans/${input.loanId}/${input.jenis === "claim" ? "claim-wallet" : "refund-wallet"}`,
-    { txHash: hash },
-  );
+  await record(call, `/direct-loans/${input.loanId}/${jalur}`, {
+    txHash: hash,
+  });
 }
 
 /** What the server quotes for the Rupiah a lender is short of. */

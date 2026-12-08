@@ -8,6 +8,41 @@ export const mockIdrxAbi = [
   },
   {
     type: "function",
+    name: "CANCEL_AUTHORIZATION_TYPEHASH",
+    inputs: [],
+    outputs: [{ name: "", type: "bytes32", internalType: "bytes32" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    name: "DOMAIN_SEPARATOR",
+    inputs: [],
+    outputs: [{ name: "", type: "bytes32", internalType: "bytes32" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    name: "RECEIVE_WITH_AUTHORIZATION_TYPEHASH",
+    inputs: [],
+    outputs: [{ name: "", type: "bytes32", internalType: "bytes32" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    name: "REDEEM_WITH_AUTHORIZATION_TYPEHASH",
+    inputs: [],
+    outputs: [{ name: "", type: "bytes32", internalType: "bytes32" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    name: "TRANSFER_WITH_AUTHORIZATION_TYPEHASH",
+    inputs: [],
+    outputs: [{ name: "", type: "bytes32", internalType: "bytes32" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
     name: "allowance",
     inputs: [
       { name: "owner", type: "address", internalType: "address" },
@@ -25,6 +60,16 @@ export const mockIdrxAbi = [
     ],
     outputs: [{ name: "", type: "bool", internalType: "bool" }],
     stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    name: "authorizationState",
+    inputs: [
+      { name: "authorizer", type: "address", internalType: "address" },
+      { name: "nonce", type: "bytes32", internalType: "bytes32" },
+    ],
+    outputs: [{ name: "", type: "bool", internalType: "bool" }],
+    stateMutability: "view",
   },
   {
     type: "function",
@@ -47,6 +92,17 @@ export const mockIdrxAbi = [
   },
   {
     type: "function",
+    name: "cancelAuthorization",
+    inputs: [
+      { name: "authorizer", type: "address", internalType: "address" },
+      { name: "nonce", type: "bytes32", internalType: "bytes32" },
+      { name: "signature", type: "bytes", internalType: "bytes" },
+    ],
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
     name: "decimals",
     inputs: [],
     outputs: [{ name: "", type: "uint8", internalType: "uint8" }],
@@ -57,6 +113,21 @@ export const mockIdrxAbi = [
     name: "deployer",
     inputs: [],
     outputs: [{ name: "", type: "address", internalType: "address" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    name: "eip712Domain",
+    inputs: [],
+    outputs: [
+      { name: "fields", type: "bytes1", internalType: "bytes1" },
+      { name: "name", type: "string", internalType: "string" },
+      { name: "version", type: "string", internalType: "string" },
+      { name: "chainId", type: "uint256", internalType: "uint256" },
+      { name: "verifyingContract", type: "address", internalType: "address" },
+      { name: "salt", type: "bytes32", internalType: "bytes32" },
+      { name: "extensions", type: "uint256[]", internalType: "uint256[]" },
+    ],
     stateMutability: "view",
   },
   {
@@ -92,8 +163,61 @@ export const mockIdrxAbi = [
   },
   {
     type: "function",
+    name: "nonces",
+    inputs: [{ name: "owner", type: "address", internalType: "address" }],
+    outputs: [{ name: "", type: "uint256", internalType: "uint256" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    name: "permit",
+    inputs: [
+      { name: "owner", type: "address", internalType: "address" },
+      { name: "spender", type: "address", internalType: "address" },
+      { name: "value", type: "uint256", internalType: "uint256" },
+      { name: "deadline", type: "uint256", internalType: "uint256" },
+      { name: "v", type: "uint8", internalType: "uint8" },
+      { name: "r", type: "bytes32", internalType: "bytes32" },
+      { name: "s", type: "bytes32", internalType: "bytes32" },
+    ],
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    name: "receiveWithAuthorization",
+    inputs: [
+      { name: "from", type: "address", internalType: "address" },
+      { name: "to", type: "address", internalType: "address" },
+      { name: "value", type: "uint256", internalType: "uint256" },
+      { name: "validAfter", type: "uint256", internalType: "uint256" },
+      { name: "validBefore", type: "uint256", internalType: "uint256" },
+      { name: "nonce", type: "bytes32", internalType: "bytes32" },
+      { name: "signature", type: "bytes", internalType: "bytes" },
+    ],
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
     name: "redeem",
     inputs: [{ name: "amount", type: "uint256", internalType: "uint256" }],
+    outputs: [
+      { name: "redemptionId", type: "bytes32", internalType: "bytes32" },
+    ],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    name: "redeemWithAuthorization",
+    inputs: [
+      { name: "holder", type: "address", internalType: "address" },
+      { name: "amount", type: "uint256", internalType: "uint256" },
+      { name: "validAfter", type: "uint256", internalType: "uint256" },
+      { name: "validBefore", type: "uint256", internalType: "uint256" },
+      { name: "nonce", type: "bytes32", internalType: "bytes32" },
+      { name: "signature", type: "bytes", internalType: "bytes" },
+    ],
     outputs: [
       { name: "redemptionId", type: "bytes32", internalType: "bytes32" },
     ],
@@ -206,6 +330,21 @@ export const mockIdrxAbi = [
     stateMutability: "nonpayable",
   },
   {
+    type: "function",
+    name: "transferWithAuthorization",
+    inputs: [
+      { name: "from", type: "address", internalType: "address" },
+      { name: "to", type: "address", internalType: "address" },
+      { name: "value", type: "uint256", internalType: "uint256" },
+      { name: "validAfter", type: "uint256", internalType: "uint256" },
+      { name: "validBefore", type: "uint256", internalType: "uint256" },
+      { name: "nonce", type: "bytes32", internalType: "bytes32" },
+      { name: "signature", type: "bytes", internalType: "bytes" },
+    ],
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
     type: "event",
     name: "Approval",
     inputs: [
@@ -230,6 +369,45 @@ export const mockIdrxAbi = [
     ],
     anonymous: false,
   },
+  {
+    type: "event",
+    name: "AuthorizationCanceled",
+    inputs: [
+      {
+        name: "authorizer",
+        type: "address",
+        indexed: true,
+        internalType: "address",
+      },
+      {
+        name: "nonce",
+        type: "bytes32",
+        indexed: true,
+        internalType: "bytes32",
+      },
+    ],
+    anonymous: false,
+  },
+  {
+    type: "event",
+    name: "AuthorizationUsed",
+    inputs: [
+      {
+        name: "authorizer",
+        type: "address",
+        indexed: true,
+        internalType: "address",
+      },
+      {
+        name: "nonce",
+        type: "bytes32",
+        indexed: true,
+        internalType: "bytes32",
+      },
+    ],
+    anonymous: false,
+  },
+  { type: "event", name: "EIP712DomainChanged", inputs: [], anonymous: false },
   {
     type: "event",
     name: "OffRampBurn",
@@ -384,6 +562,21 @@ export const mockIdrxAbi = [
     ],
     anonymous: false,
   },
+  { type: "error", name: "AuthorizationAlreadyUsed", inputs: [] },
+  { type: "error", name: "AuthorizationExpired", inputs: [] },
+  { type: "error", name: "AuthorizationNotYetValid", inputs: [] },
+  { type: "error", name: "CallerNotPayee", inputs: [] },
+  { type: "error", name: "ECDSAInvalidSignature", inputs: [] },
+  {
+    type: "error",
+    name: "ECDSAInvalidSignatureLength",
+    inputs: [{ name: "length", type: "uint256", internalType: "uint256" }],
+  },
+  {
+    type: "error",
+    name: "ECDSAInvalidSignatureS",
+    inputs: [{ name: "s", type: "bytes32", internalType: "bytes32" }],
+  },
   {
     type: "error",
     name: "ERC20InsufficientAllowance",
@@ -422,7 +615,30 @@ export const mockIdrxAbi = [
     name: "ERC20InvalidSpender",
     inputs: [{ name: "spender", type: "address", internalType: "address" }],
   },
+  {
+    type: "error",
+    name: "ERC2612ExpiredSignature",
+    inputs: [{ name: "deadline", type: "uint256", internalType: "uint256" }],
+  },
+  {
+    type: "error",
+    name: "ERC2612InvalidSigner",
+    inputs: [
+      { name: "signer", type: "address", internalType: "address" },
+      { name: "owner", type: "address", internalType: "address" },
+    ],
+  },
+  {
+    type: "error",
+    name: "InvalidAccountNonce",
+    inputs: [
+      { name: "account", type: "address", internalType: "address" },
+      { name: "currentNonce", type: "uint256", internalType: "uint256" },
+    ],
+  },
   { type: "error", name: "InvalidBurnHolder", inputs: [] },
+  { type: "error", name: "InvalidShortString", inputs: [] },
+  { type: "error", name: "InvalidSignature", inputs: [] },
   { type: "error", name: "NotAPool", inputs: [] },
   { type: "error", name: "NotBridge", inputs: [] },
   { type: "error", name: "NotDeployer", inputs: [] },
@@ -432,6 +648,11 @@ export const mockIdrxAbi = [
   { type: "error", name: "RefAlreadyUsed", inputs: [] },
   { type: "error", name: "RegistryAlreadySet", inputs: [] },
   { type: "error", name: "RegistryNotSet", inputs: [] },
+  {
+    type: "error",
+    name: "StringTooLong",
+    inputs: [{ name: "str", type: "string", internalType: "string" }],
+  },
   { type: "error", name: "TransferToPoolNotAllowed", inputs: [] },
   { type: "error", name: "ZeroAddress", inputs: [] },
 ] as const;
@@ -2900,6 +3121,13 @@ export const directLoanBookAbi = [
   },
   {
     type: "function",
+    name: "FUND_INTENT",
+    inputs: [],
+    outputs: [{ name: "", type: "bytes32", internalType: "bytes32" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
     name: "MIN_CONTRIBUTION",
     inputs: [],
     outputs: [{ name: "", type: "uint256", internalType: "uint256" }],
@@ -2910,6 +3138,13 @@ export const directLoanBookAbi = [
     name: "PLATFORM_FEE_BPS",
     inputs: [],
     outputs: [{ name: "", type: "uint256", internalType: "uint256" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    name: "REPAY_INTENT",
+    inputs: [],
+    outputs: [{ name: "", type: "bytes32", internalType: "bytes32" }],
     stateMutability: "view",
   },
   {
@@ -2943,6 +3178,16 @@ export const directLoanBookAbi = [
     type: "function",
     name: "claim",
     inputs: [{ name: "id", type: "bytes32", internalType: "bytes32" }],
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    name: "claimFor",
+    inputs: [
+      { name: "id", type: "bytes32", internalType: "bytes32" },
+      { name: "lender", type: "address", internalType: "address" },
+    ],
     outputs: [],
     stateMutability: "nonpayable",
   },
@@ -3014,6 +3259,39 @@ export const directLoanBookAbi = [
   },
   {
     type: "function",
+    name: "fundWithAuthorization",
+    inputs: [
+      { name: "id", type: "bytes32", internalType: "bytes32" },
+      { name: "lender", type: "address", internalType: "address" },
+      { name: "amount", type: "uint256", internalType: "uint256" },
+      {
+        name: "auth",
+        type: "tuple",
+        internalType: "struct Authorization",
+        components: [
+          { name: "validAfter", type: "uint256", internalType: "uint256" },
+          { name: "validBefore", type: "uint256", internalType: "uint256" },
+          { name: "salt", type: "bytes32", internalType: "bytes32" },
+          { name: "signature", type: "bytes", internalType: "bytes" },
+        ],
+      },
+    ],
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    name: "intentNonce",
+    inputs: [
+      { name: "intent", type: "bytes32", internalType: "bytes32" },
+      { name: "id", type: "bytes32", internalType: "bytes32" },
+      { name: "salt", type: "bytes32", internalType: "bytes32" },
+    ],
+    outputs: [{ name: "", type: "bytes32", internalType: "bytes32" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
     name: "lendersDue",
     inputs: [{ name: "id", type: "bytes32", internalType: "bytes32" }],
     outputs: [{ name: "", type: "uint256", internalType: "uint256" }],
@@ -3079,10 +3357,42 @@ export const directLoanBookAbi = [
   },
   {
     type: "function",
+    name: "refundFor",
+    inputs: [
+      { name: "id", type: "bytes32", internalType: "bytes32" },
+      { name: "lender", type: "address", internalType: "address" },
+    ],
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
     name: "repay",
     inputs: [
       { name: "id", type: "bytes32", internalType: "bytes32" },
       { name: "amount", type: "uint256", internalType: "uint256" },
+    ],
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    name: "repayWithAuthorization",
+    inputs: [
+      { name: "id", type: "bytes32", internalType: "bytes32" },
+      { name: "payer", type: "address", internalType: "address" },
+      { name: "amount", type: "uint256", internalType: "uint256" },
+      {
+        name: "auth",
+        type: "tuple",
+        internalType: "struct Authorization",
+        components: [
+          { name: "validAfter", type: "uint256", internalType: "uint256" },
+          { name: "validBefore", type: "uint256", internalType: "uint256" },
+          { name: "salt", type: "bytes32", internalType: "bytes32" },
+          { name: "signature", type: "bytes", internalType: "bytes" },
+        ],
+      },
     ],
     outputs: [],
     stateMutability: "nonpayable",
@@ -3382,6 +3692,13 @@ export const invoiceBookAbi = [
   },
   {
     type: "function",
+    name: "FUND_INTENT",
+    inputs: [],
+    outputs: [{ name: "", type: "bytes32", internalType: "bytes32" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
     name: "MAX_ADVANCE",
     inputs: [],
     outputs: [{ name: "", type: "uint256", internalType: "uint256" }],
@@ -3420,6 +3737,13 @@ export const invoiceBookAbi = [
     name: "PLATFORM_FEE_BPS",
     inputs: [],
     outputs: [{ name: "", type: "uint256", internalType: "uint256" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
+    name: "REPAY_INTENT",
+    inputs: [],
+    outputs: [{ name: "", type: "bytes32", internalType: "bytes32" }],
     stateMutability: "view",
   },
   {
@@ -3549,6 +3873,39 @@ export const invoiceBookAbi = [
   },
   {
     type: "function",
+    name: "fundWithAuthorization",
+    inputs: [
+      { name: "id", type: "bytes32", internalType: "bytes32" },
+      { name: "lender", type: "address", internalType: "address" },
+      { name: "amount", type: "uint256", internalType: "uint256" },
+      {
+        name: "auth",
+        type: "tuple",
+        internalType: "struct Authorization",
+        components: [
+          { name: "validAfter", type: "uint256", internalType: "uint256" },
+          { name: "validBefore", type: "uint256", internalType: "uint256" },
+          { name: "salt", type: "bytes32", internalType: "bytes32" },
+          { name: "signature", type: "bytes", internalType: "bytes" },
+        ],
+      },
+    ],
+    outputs: [{ name: "tokenId", type: "uint256", internalType: "uint256" }],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    name: "intentNonce",
+    inputs: [
+      { name: "intent", type: "bytes32", internalType: "bytes32" },
+      { name: "id", type: "bytes32", internalType: "bytes32" },
+      { name: "salt", type: "bytes32", internalType: "bytes32" },
+    ],
+    outputs: [{ name: "", type: "bytes32", internalType: "bytes32" }],
+    stateMutability: "view",
+  },
+  {
+    type: "function",
     name: "invoiceOf",
     inputs: [{ name: "id", type: "bytes32", internalType: "bytes32" }],
     outputs: [
@@ -3609,10 +3966,39 @@ export const invoiceBookAbi = [
   },
   {
     type: "function",
+    name: "refundFor",
+    inputs: [{ name: "tokenId", type: "uint256", internalType: "uint256" }],
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
     name: "repay",
     inputs: [
       { name: "id", type: "bytes32", internalType: "bytes32" },
       { name: "amount", type: "uint256", internalType: "uint256" },
+    ],
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    name: "repayWithAuthorization",
+    inputs: [
+      { name: "id", type: "bytes32", internalType: "bytes32" },
+      { name: "payer", type: "address", internalType: "address" },
+      { name: "amount", type: "uint256", internalType: "uint256" },
+      {
+        name: "auth",
+        type: "tuple",
+        internalType: "struct Authorization",
+        components: [
+          { name: "validAfter", type: "uint256", internalType: "uint256" },
+          { name: "validBefore", type: "uint256", internalType: "uint256" },
+          { name: "salt", type: "bytes32", internalType: "bytes32" },
+          { name: "signature", type: "bytes", internalType: "bytes" },
+        ],
+      },
     ],
     outputs: [],
     stateMutability: "nonpayable",

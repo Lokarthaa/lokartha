@@ -52,6 +52,8 @@ contracts:
   - name: MockIDRX
     abi_file_path: abis/MockIDRX.json
     events:
+      - event: AuthorizationCanceled
+      - event: AuthorizationUsed
       - event: OffRampBurn
       - event: PoolMint
       - event: Redeemed
@@ -93,17 +95,17 @@ contracts:
       - event: Repaid
 chains:
   - id: 84532
-    start_block: 67099897
+    start_block: 69020450
     contracts:
       - name: KoperasiPoolFactory
-        address: "0x6b33d49CDDcd37EaCA16A96c08E60aD9A642452E"
+        address: "0x3a5fF1d93F7b2d65d61d9eddC73cA716EC62cF34"
       - name: KoperasiPool
       - name: PoolGovernance
       - name: MockIDRX
-        address: "0x27df539c1080d0454e6BE951bfbbFbdeE151CBc9"
+        address: "0xF8B516De62468D8c1384DB72f476EA6a328965e0"
       - name: AttestationRegistry
-        address: "0x4dE89bB8c149d51D09cc4fAE649d6342e47b9465"
+        address: "0xF304540b2C484FCa907C1986cbF7bfE48789Cb27"
       - name: DirectLoanBook
-        address: "0x9ee163dC631EbcaCC45a805E0Df7A24EE5FCF519"
+        address: "0x054A7c1AfC3A477B861555e0199fE4a12baB4311"
       - name: InvoiceBook
-        address: "0x9048Dc73831e814273dD5C11EBA2b38BEbf607C9"
+        address: "0x226A8bc26C6c80Eb01E7BEDE6d4E4aD060c17127"
