@@ -115,6 +115,8 @@ export interface DirectLoan {
 export interface DirectOverview {
   borrowing: DirectLoan[];
   open: DirectLoan[];
+  /** Requests already fully funded (running or paid off), for lenders to look at. */
+  filled: DirectLoan[];
   lending: DirectLoan[];
 }
 

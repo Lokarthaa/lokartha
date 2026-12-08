@@ -641,7 +641,7 @@ export async function directOverview(db: Db, userId: string, nowMs: number) {
       .where(where)
       .orderBy(desc(directLoans.createdAt), desc(directLoans.id))
       .limit(LIST_LIMIT);
-  const [funded, mine, listed] = await Promise.all([
+  const [funded, mine, listed, filledRows] = await Promise.all([
     db
       .select({ loanId: directContributions.loanId })
       .from(directContributions)
@@ -655,6 +655,13 @@ export async function directOverview(db: Db, userId: string, nowMs: number) {
     list(
       and(
         eq(directLoans.status, "open"),
+        ne(directLoans.borrowerUserId, userId),
+      ),
+    ),
+    // Fully funded by now: running or paid off. Lenders may look, not fund.
+    list(
+      and(
+        inArray(directLoans.status, ["active", "repaid"]),
         ne(directLoans.borrowerUserId, userId),
       ),
     ),
@@ -675,9 +682,13 @@ export async function directOverview(db: Db, userId: string, nowMs: number) {
       loan.status === "open" &&
       (!loan.invoice || loan.tenorDays >= INVOICE_CLOSES_DAYS),
   );
+  const filled = (await views(db, filledRows, userId, nowMs)).filter(
+    (loan) => loan.status === "active" || loan.status === "repaid",
+  );
   return {
     borrowing,
     open,
+    filled,
     lending: await views(db, lending, userId, nowMs),
   };
 }

@@ -657,18 +657,81 @@ function RequestDetail({
   );
 }
 
+/** A request that is already fully funded: how it stands, with nothing to fund. */
+function DetailTerdanai({ loan }: { loan: DirectLoan }) {
+  const t = useT();
+  const lunas = loan.installments.filter((row) => row.status === "paid").length;
+  const baris: Array<[Teks, ReactNode]> = [
+    [
+      { id: "Dana yang terkumpul", en: "Money raised" },
+      formatRupiah(loan.amount),
+    ],
+    [{ id: "Lama", en: "Term" }, t(lamaPinjaman(loan))],
+    [
+      { id: "Cicilan yang sudah lunas", en: "Payments made" },
+      t(
+        `${lunas} dari ${loan.installments.length}`,
+        `${lunas} of ${loan.installments.length}`,
+      ),
+    ],
+    [
+      { id: "Pendana dibayar kembali sampai", en: "Lenders get back up to" },
+      formatRupiah(loan.lenderDue),
+    ],
+  ];
+  return (
+    <>
+      <div className="kartu p">
+        <p className="k redup">
+          {loan.invoice
+            ? t(
+                `Faktur ke ${loan.invoice.buyerName}`,
+                `Invoice to ${loan.invoice.buyerName}`,
+              )
+            : bacaCerita(loan.purpose).ringkas}
+        </p>
+        <span className="prog">
+          <i style={{ width: "100%" }} />
+        </span>
+        <p className="k b">{t("Sudah terdanai penuh", "Fully funded")}</p>
+        <dl className="sim-rows">
+          {baris.map(([nama, nilai]) => (
+            <div key={nama.id}>
+              <dt>{t(nama)}</dt>
+              <dd>{nilai}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+      <p className="info">
+        <Ikon nama="info" />
+        <span>
+          {t(
+            "Pengajuan ini sudah penuh, jadi tidak bisa didanai lagi. Kamu bisa melihat bagaimana pinjaman seperti ini berjalan.",
+            "This request is full, so it can't be funded any more. You can see how a loan like this goes.",
+          )}
+        </span>
+      </p>
+    </>
+  );
+}
+
 /** One request in the list (design Pendana-Jelajah). */
 function KartuPengajuan({
   loan,
   onBuka,
+  terdanai = false,
 }: {
   loan: DirectLoan;
   onBuka: () => void;
+  /** Already fully funded: shown to look at, not to fund. */
+  terdanai?: boolean;
 }) {
   const t = useT();
   const jenis = JENIS[loan.product];
-  const sisa = sisaHari(loan.fundingEndsAt);
-  const persen = persenTerkumpul(loan);
+  const sisa = terdanai ? null : sisaHari(loan.fundingEndsAt);
+  const persen = terdanai ? 100 : persenTerkumpul(loan);
+  const status = keadaan(loan);
   return (
     <div className={jenis.map}>
       <button type="button" className="isi berkas-tombol" onClick={onBuka}>
@@ -690,7 +753,14 @@ function KartuPengajuan({
           <i style={{ width: `${persen}%` }} />
         </span>
         <span className="kk pengajuan-baris kecil">
-          <span>{t(`Terkumpul ${persen}%`, `${persen}% raised`)}</span>
+          <span>
+            {terdanai
+              ? t("Sudah terdanai penuh", "Fully funded")
+              : t(`Terkumpul ${persen}%`, `${persen}% raised`)}
+          </span>
+          {terdanai ? (
+            <span className={`chip ${status.chip}`}>{t(status.kata)}</span>
+          ) : null}
           <span className="b">
             {sisa !== null
               ? t(
@@ -1188,12 +1258,14 @@ export function LenderHome({
   const [saring, setSaring] = useState<"semua" | DirectLoan["product"]>(
     "semua",
   );
+  /** Jelajah shows what can still be funded, or what is already full. */
+  const [daftar, setDaftar] = useState<"terbuka" | "terdanai">("terbuka");
   const { back } = lendingTotals(overview.lending);
   const lent = stillLent(overview.lending);
 
   const dibuka =
     tampil.jenis === "buka"
-      ? [...overview.open, ...overview.lending].find(
+      ? [...overview.open, ...overview.lending, ...overview.filled].find(
           (loan) => loan.id === tampil.id,
         )
       : undefined;
@@ -1256,6 +1328,20 @@ export function LenderHome({
         kanan={<span className="chip c-kaca">{t(keadaan(dibuka).kata)}</span>}
       >
         <PetaDanai loan={dibuka} />
+      </Layar>
+    );
+  }
+  if (dibuka && overview.filled.some((loan) => loan.id === dibuka.id)) {
+    return (
+      <Layar
+        peran="pendana"
+        judul={dibuka.businessName}
+        sub={`${formatRupiah(dibuka.amount)} · ${t(lamaPinjaman(dibuka))}`}
+        onKembali={tutup}
+        hias="awan"
+        kanan={<span className="chip c-kaca">{t(keadaan(dibuka).kata)}</span>}
+      >
+        <DetailTerdanai loan={dibuka} />
       </Layar>
     );
   }
@@ -1415,7 +1501,8 @@ export function LenderHome({
   );
 
   const kata = cari.trim().toLowerCase();
-  const terbuka = overview.open.filter(
+  const sumberDaftar = daftar === "terdanai" ? overview.filled : overview.open;
+  const terbuka = sumberDaftar.filter(
     (loan) =>
       (saring === "semua" || loan.product === saring) &&
       (kata === "" ||
@@ -1423,12 +1510,41 @@ export function LenderHome({
           .toLowerCase()
           .includes(kata)),
   );
-  const urut = [...terbuka].sort(
-    (a, b) =>
-      (sisaHari(a.fundingEndsAt) ?? 99) - (sisaHari(b.fundingEndsAt) ?? 99),
+  const urut =
+    daftar === "terdanai"
+      ? terbuka
+      : [...terbuka].sort(
+          (a, b) =>
+            (sisaHari(a.fundingEndsAt) ?? 99) -
+            (sisaHari(b.fundingEndsAt) ?? 99),
+        );
+  const pilihDaftar = (
+    <div className="jelajah-saring">
+      {(
+        [
+          ["terbuka", t("Masih terbuka", "Still open"), overview.open.length],
+          [
+            "terdanai",
+            t("Sudah terdanai", "Already funded"),
+            overview.filled.length,
+          ],
+        ] as const
+      ).map(([kunci, label, jumlah]) => (
+        <button
+          key={kunci}
+          type="button"
+          className={daftar === kunci ? "chip on" : "chip"}
+          aria-pressed={daftar === kunci}
+          onClick={() => setDaftar(kunci)}
+        >
+          {label} · {jumlah}
+        </button>
+      ))}
+    </div>
   );
   const jelajah = (
     <>
+      {pilihDaftar}
       <div className="jelajah-saring">
         {(
           [
@@ -1450,12 +1566,21 @@ export function LenderHome({
       </div>
       <div className="bag">
         <span className="k redup" aria-live="polite">
-          {t(
-            `${urut.length} pengajuan terbuka`,
-            `${urut.length} open ${urut.length === 1 ? "application" : "applications"}`,
-          )}
+          {daftar === "terdanai"
+            ? t(
+                `${urut.length} pengajuan sudah terdanai`,
+                `${urut.length} already funded`,
+              )
+            : t(
+                `${urut.length} pengajuan terbuka`,
+                `${urut.length} open ${urut.length === 1 ? "application" : "applications"}`,
+              )}
         </span>
-        <span className="k b">{t("Urut: sisa waktu", "Sort: time left")}</span>
+        <span className="k b">
+          {daftar === "terdanai"
+            ? t("Urut: terbaru", "Sort: newest")
+            : t("Urut: sisa waktu", "Sort: time left")}
+        </span>
       </div>
       {urut.length === 0 ? (
         <div className="kartu p kosong-kartu">
@@ -1472,6 +1597,7 @@ export function LenderHome({
           <KartuPengajuan
             key={loan.id}
             loan={loan}
+            terdanai={daftar === "terdanai"}
             onBuka={() => setTampil({ jenis: "buka", id: loan.id })}
           />
         ))
@@ -1515,6 +1641,7 @@ export function LenderHome({
         </div>
         <div className="dk-saja jelajah-meja">
           <aside className="jelajah-kiri">
+            <div className="kartu p">{pilihDaftar}</div>
             <fieldset className="kartu jelajah-saring-meja">
               <legend className="kk redup b">
                 {t("Jenis pinjaman", "Loan type")}
@@ -1544,7 +1671,8 @@ export function LenderHome({
                 </label>
               ))}
               <p className="kk redup jelajah-urut">
-                {urut.length} pengajuan · urut sisa waktu
+                {urut.length} pengajuan ·{" "}
+                {daftar === "terdanai" ? "urut terbaru" : "urut sisa waktu"}
               </p>
             </fieldset>
             <p className="info">
@@ -1579,6 +1707,7 @@ export function LenderHome({
                 <KartuPengajuan
                   key={loan.id}
                   loan={loan}
+                  terdanai={daftar === "terdanai"}
                   onBuka={() => setTampil({ jenis: "buka", id: loan.id })}
                 />
               ))}
