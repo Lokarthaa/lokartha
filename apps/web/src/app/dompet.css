@@ -62,15 +62,6 @@
   color: #2b1840;
   animation-delay: 0.25s;
 }
-.wl-kartu.on {
-  transform: translateY(-38px);
-}
-.wl:hover .wl-kartu.k0:not(.on) {
-  transform: translateY(-6px) rotate(-1.5deg);
-}
-.wl:hover .wl-kartu.k1:not(.on) {
-  transform: translateY(-4px) rotate(1deg);
-}
 .wl-kartu:focus-visible {
   outline: 3px solid #dd88c1;
   outline-offset: 3px;
@@ -2260,4 +2251,192 @@
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 100%;
+}
+
+/* Cards slide in and out of the pocket: the position is set inline, so the
+   entry animation must not hold its last frame over it. */
+.wl-kartu {
+  animation-fill-mode: backwards;
+  transition:
+    transform 0.42s cubic-bezier(0.2, 0.9, 0.3, 1.2),
+    box-shadow 0.3s;
+  touch-action: none;
+}
+.wl-kartu.terbang {
+  box-shadow:
+    0 -2px 0 rgba(255, 255, 255, 0.35) inset,
+    0 26px 34px -18px rgba(0, 0, 0, 0.7);
+}
+.wl-kartu:not(.on):hover {
+  filter: brightness(1.06);
+}
+/* The small pocket keeps its line and round icons on one row. */
+.wl-bawah {
+  gap: 6px;
+}
+.wl-bawah .wl-ket {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wl-mini .wl-kaca.bulat {
+  width: 38px;
+  height: 38px;
+  flex: none;
+}
+/* ---------- scan QRIS: full-screen camera with a frame ---------- */
+.qs {
+  position: fixed;
+  inset: 0;
+  z-index: 160;
+  background: #05070d;
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: shPudar 0.25s both;
+}
+.qs video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.qs-lubang {
+  position: absolute;
+  left: 50%;
+  top: 42%;
+  width: min(68vw, 280px);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border-radius: 28px;
+  box-shadow: 0 0 0 200vmax rgba(5, 7, 13, 0.62);
+  transition: box-shadow 0.3s;
+}
+.qs-lubang i {
+  position: absolute;
+  width: 38px;
+  height: 38px;
+  border: 4px solid #fff;
+  transition:
+    border-color 0.2s,
+    transform 0.3s;
+}
+.qs-lubang .a {
+  top: -2px;
+  left: -2px;
+  border-right: 0;
+  border-bottom: 0;
+  border-top-left-radius: 28px;
+}
+.qs-lubang .b {
+  top: -2px;
+  right: -2px;
+  border-left: 0;
+  border-bottom: 0;
+  border-top-right-radius: 28px;
+}
+.qs-lubang .c {
+  bottom: -2px;
+  left: -2px;
+  border-right: 0;
+  border-top: 0;
+  border-bottom-left-radius: 28px;
+}
+.qs-lubang .d {
+  bottom: -2px;
+  right: -2px;
+  border-left: 0;
+  border-top: 0;
+  border-bottom-right-radius: 28px;
+}
+.qs.dapat .qs-lubang i {
+  border-color: #7ec35a;
+  transform: scale(0.92);
+}
+.qs-garis {
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  height: 3px;
+  border-radius: 3px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    #9cc4ff,
+    #fff,
+    #9cc4ff,
+    transparent
+  );
+  box-shadow: 0 0 16px 2px rgba(156, 196, 255, 0.7);
+  animation: qsSapu 2.2s ease-in-out infinite alternate;
+}
+@keyframes qsSapu {
+  from {
+    top: 6%;
+  }
+  to {
+    top: 92%;
+  }
+}
+.qs-atas {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: max(16px, env(safe-area-inset-top)) 16px 16px;
+}
+.qs-atas b {
+  font-size: 17px;
+}
+.qs-atas .wl-kaca.on {
+  background: #fff;
+  color: #05070d;
+}
+.qs-bawah {
+  position: relative;
+  margin-top: auto;
+  padding: 20px 20px max(28px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  text-align: center;
+}
+.qs-chip {
+  color: #fff;
+}
+.qs-pesan {
+  margin: 0;
+  font-weight: 700;
+  font-size: 15px;
+  max-width: 320px;
+}
+.qs-tombol {
+  display: flex;
+  gap: 10px;
+}
+.qs-tempel {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  max-width: 360px;
+}
+.qs-tempel .inp {
+  flex: 1;
+  min-width: 0;
+}
+.qs-ava {
+  font-weight: 900;
+  font-size: 18px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .qs-garis {
+    animation: none;
+    top: 50%;
+  }
 }
