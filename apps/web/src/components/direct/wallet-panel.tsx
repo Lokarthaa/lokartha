@@ -13,11 +13,9 @@ import {
   type WalletView,
 } from "@/lib/wallet";
 import type { Run } from "../borrower/run";
-import { IsiSaldo } from "./isi-saldo";
+import { ISI_TERAKHIR, IsiSaldo } from "./isi-saldo";
+import { arusBulanIni } from "./saldo-ringkas";
 import { SendForm } from "./send-form";
-
-/** The top-up we sent the visitor to pay, checked when they come back. */
-const ISI_TERAKHIR = "lokartha-isi-terakhir";
 
 /** Saldo: top up on a payment page, or send it out (design Pendana-Saldo). */
 export function WalletPanel({
@@ -42,6 +40,10 @@ export function WalletPanel({
   const call = useApi();
   const [mode, setMode] = useState<"isi" | "tarik">("isi");
   const balance = wallet?.balance ?? 0;
+  const bulan = wallet ? arusBulanIni(wallet) : { masuk: 0, keluar: 0 };
+  const menunggu = (wallet?.transfers ?? [])
+    .filter((row) => row.status === "pending")
+    .reduce((sum, row) => sum + row.amount, 0);
   const unpaid = wallet?.transfers.find(
     (row) => row.status === "pending" && row.paymentUrl,
   );
@@ -137,23 +139,45 @@ export function WalletPanel({
         </h2>
       )}
 
-      <div className="pil">
-        <button
-          type="button"
-          className={mode === "isi" ? "on" : undefined}
-          aria-pressed={mode === "isi"}
-          onClick={() => setMode("isi")}
-        >
-          {t("Isi saldo", "Top up")}
-        </button>
-        <button
-          type="button"
-          className={mode === "tarik" ? "on" : undefined}
-          aria-pressed={mode === "tarik"}
-          onClick={() => setMode("tarik")}
-        >
-          {tarikLabel ?? t("Tarik ke bank", "Withdraw to bank")}
-        </button>
+      <div className="aksi-dompet">
+        {(
+          [
+            ["isi", "tambah", t("Isi saldo", "Top up")],
+            ["tarik", "bank", tarikLabel ?? t("Tarik ke bank", "Withdraw")],
+          ] as const
+        ).map(([kunci, ikon, label]) => (
+          <button
+            key={kunci}
+            type="button"
+            className={mode === kunci ? "aksi on" : "aksi"}
+            aria-pressed={mode === kunci}
+            onClick={() => setMode(kunci)}
+          >
+            <span className="aksi-ikon" aria-hidden="true">
+              <Ikon nama={ikon} />
+            </span>
+            <span className="aksi-label">{label}</span>
+          </button>
+        ))}
+      </div>
+
+      <div className="dompet-bulan">
+        <div>
+          <span className="k redup">
+            {t("Masuk bulan ini", "In this month")}
+          </span>
+          <b className="n masuk">+{formatRupiah(bulan.masuk)}</b>
+        </div>
+        <div>
+          <span className="k redup">
+            {t("Keluar bulan ini", "Out this month")}
+          </span>
+          <b className="n">−{formatRupiah(bulan.keluar)}</b>
+        </div>
+        <div>
+          <span className="k redup">{t("Menunggu", "Pending")}</span>
+          <b className="n">{formatRupiah(menunggu)}</b>
+        </div>
       </div>
 
       {unpaid ? (

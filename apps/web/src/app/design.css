@@ -2312,3 +2312,66 @@ html.tema-pindah *::after {
   flex-basis: 100%;
   margin-top: 0;
 }
+
+/* Dompet: aksi berikon dan ringkasan bulan ini. */
+.aksi-dompet {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.aksi-dompet .aksi {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 14px 8px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--kartu);
+  box-shadow: inset 0 0 0 1.5px var(--garis);
+  font: 700 13px var(--f);
+  color: var(--tinta, inherit);
+  cursor: pointer;
+  transition:
+    transform 0.2s,
+    box-shadow 0.2s;
+}
+.aksi-dompet .aksi:active {
+  transform: scale(0.96);
+}
+.aksi-dompet .aksi.on {
+  box-shadow: inset 0 0 0 2px var(--aksi);
+}
+.aksi-dompet .aksi-ikon {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--aksi);
+  color: var(--aksi-teks);
+}
+.aksi-dompet .aksi-ikon svg {
+  width: 24px;
+  height: 24px;
+}
+.dompet-bulan {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 18px;
+  background: var(--kartu);
+  box-shadow: inset 0 0 0 1.5px var(--garis);
+}
+.dompet-bulan > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.dompet-bulan b {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.dompet-bulan b.masuk {
+  color: var(--rumput-tua);
+}

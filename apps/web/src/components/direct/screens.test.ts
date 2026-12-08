@@ -38,6 +38,18 @@ describe.each(buyerFixtures)("buyer: $name", ({ element, primary }) => {
   });
 });
 
+describe("borrower who applied before", () => {
+  it("is told so, and can still apply", () => {
+    const element = borrowerFixtures.find(
+      (row) => row.name === "choose-again",
+    )?.element;
+    const text = visibleText(renderToStaticMarkup(element as never));
+    expect(text).toContain("Kamu sudah pernah mengajukan 1 kali");
+    expect(text).toContain("ditolak");
+    expect(text).toContain("Kamu tetap bisa mengajukan lagi");
+  });
+});
+
 describe.each(borrowerFixtures)("borrower: $name", ({ element, primary }) => {
   const html = renderToStaticMarkup(element);
   it("uses everyday words only", () => {

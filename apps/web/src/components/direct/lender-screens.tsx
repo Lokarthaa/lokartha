@@ -1328,6 +1328,7 @@ export function LenderHome({
         kanan={<span className="chip c-kaca">{t(keadaan(dibuka).kata)}</span>}
       >
         <PetaDanai loan={dibuka} />
+        {children}
       </Layar>
     );
   }
@@ -1342,6 +1343,7 @@ export function LenderHome({
         kanan={<span className="chip c-kaca">{t(keadaan(dibuka).kata)}</span>}
       >
         <DetailTerdanai loan={dibuka} />
+        {children}
       </Layar>
     );
   }
@@ -1369,6 +1371,7 @@ export function LenderHome({
           verified={verified}
           identity={identity}
         />
+        {children}
       </Layar>
     );
   }

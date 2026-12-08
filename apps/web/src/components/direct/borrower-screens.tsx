@@ -49,7 +49,6 @@ import {
   tiapCicilan,
   WEEKS,
 } from "@/lib/direct";
-import { mintaIzinKabar } from "@/lib/kabar-kilat";
 import {
   DEFAULT_DAYS,
   FUNDING_DAYS,
@@ -1405,13 +1404,6 @@ export function MembacaLink({
 }) {
   const t = useT();
   const detik = useDetik(sejak);
-  const [izin, setIzin] = useState<"tanya" | "ya" | "tidak">(() =>
-    typeof window !== "undefined" &&
-    "Notification" in window &&
-    Notification.permission === "granted"
-      ? "ya"
-      : "tanya",
-  );
   const alur = alurBaca(kinds[0] ?? "bank", t);
   const aktif = alur.reduce((a, s, i) => (detik >= s.dari ? i : a), 0);
   const nama = kinds
@@ -1501,27 +1493,6 @@ export function MembacaLink({
             "The check runs in the background, so you can leave or close this page. When the result is out you're taken straight to the offer and get a notification. If it fails, the reason shows here.",
           )}
         </p>
-        {izin === "tanya" ? (
-          <button
-            type="button"
-            className="button btn sekunder"
-            onClick={() =>
-              void mintaIzinKabar().then((ya) => setIzin(ya ? "ya" : "tidak"))
-            }
-          >
-            {t(
-              "Kabari aku lewat browser saat selesai",
-              "Tell me in the browser when it's done",
-            )}
-          </button>
-        ) : izin === "ya" ? (
-          <p className="k redup">
-            {t(
-              "Kamu akan dikabari lewat browser walau tab ini sedang tidak dibuka.",
-              "You'll be told in the browser even when this tab isn't open.",
-            )}
-          </p>
-        ) : null}
       </div>
     </Bingkai>
   );
@@ -1758,8 +1729,11 @@ export function VerifyCard({
 export function ChooseProduct({
   onLoan,
   onInvoice,
+  loans = [],
 }: {
   onLoan: () => void;
+  /** Earlier requests, so a repeat is visible as one. */
+  loans?: DirectLoan[];
   /** Left out while invoices cannot be checked. */
   onInvoice?: () => void;
 }) {
@@ -1772,6 +1746,7 @@ export function ChooseProduct({
         "Pick the one that fits how money comes into your business.",
       )}
     >
+      <CatatanPernah loans={loans} />
       <div className="pilih-jenis">
         <button type="button" className="kartu jenis" onClick={onLoan}>
           <span className="jenis-gambar langit-muda">
@@ -4969,40 +4944,110 @@ export function RingkasProses({
   );
 }
 
-export function RakSelesai({ loans }: { loans: DirectLoan[] }) {
+/** Requests that are over: paid off, turned down, or closed without being funded. */
+const sudahBerakhir = (loans: DirectLoan[]): DirectLoan[] =>
+  loans.filter(
+    (loan) =>
+      loan.status === "repaid" ||
+      loan.status === "rejected" ||
+      loan.status === "cancelled",
+  );
+
+function hasilPengajuan(loan: DirectLoan): {
+  chip: string;
+  kata: Teks;
+  alasan: Teks | null;
+} {
+  if (loan.status === "repaid") {
+    return { chip: "c-r", kata: { id: "Lunas", en: "Paid" }, alasan: null };
+  }
+  const alasan = loan.rejectReason
+    ? (REFUSAL[loan.rejectReason] ?? null)
+    : null;
+  if (loan.status === "cancelled") {
+    return {
+      chip: "c-kaca",
+      kata:
+        loan.rejectReason === "UNFILLED"
+          ? { id: "Tidak terdanai", en: "Not funded" }
+          : { id: "Dibatalkan", en: "Cancelled" },
+      alasan,
+    };
+  }
+  return { chip: "c-m", kata: { id: "Ditolak", en: "Turned down" }, alasan };
+}
+
+/** Says out loud that this business has asked before; asking again is still fine. */
+export function CatatanPernah({ loans }: { loans: DirectLoan[] }) {
   const { bahasa: bhs } = useBahasa();
   const t = useT();
-  const done = loans.filter((loan) => loan.status === "repaid");
+  const lalu = sudahBerakhir(loans);
+  const terakhir = lalu[0];
+  if (!terakhir) return null;
+  const hasil = hasilPengajuan(terakhir);
+  return (
+    <p className="info">
+      <Ikon nama="info" />
+      <span>
+        {t(
+          `Kamu sudah pernah mengajukan ${lalu.length} kali. Yang terakhir (${formatDay(terakhir.createdAt, bhs)}): ${hasil.kata.id.toLowerCase()}. Kamu tetap bisa mengajukan lagi.`,
+          `You've applied ${lalu.length} ${lalu.length === 1 ? "time" : "times"} before. The last one (${formatDay(terakhir.createdAt, "en")}): ${hasil.kata.en.toLowerCase()}. You can still apply again.`,
+        )}
+      </span>
+    </p>
+  );
+}
+
+export function RakRiwayat({ loans }: { loans: DirectLoan[] }) {
+  const { bahasa: bhs } = useBahasa();
+  const t = useT();
+  const done = sudahBerakhir(loans);
   if (done.length === 0) return null;
   return (
-    <section className="isi-tumpuk rapat" aria-labelledby="selesai">
+    <section className="isi-tumpuk rapat" aria-labelledby="riwayat">
       <div className="bag">
-        <h2 id="selesai">{t("Selesai", "Done")}</h2>
+        <h2 id="riwayat">{t("Riwayat pengajuan", "Past applications")}</h2>
       </div>
-      {done.map((loan) => (
-        <div key={loan.id} className="berkas r">
-          <div className="isi">
-            <div className="bag">
-              <b>{loan.businessName}</b>
-              <span className="chip c-r">{t("Lunas", "Paid")}</span>
+      {done.map((loan) => {
+        const hasil = hasilPengajuan(loan);
+        return (
+          <div key={loan.id} className="berkas r">
+            <div className="isi">
+              <div className="bag">
+                <b>{loan.businessName}</b>
+                <span className={`chip ${hasil.chip}`}>{t(hasil.kata)}</span>
+              </div>
+              <p className="k redup">
+                {loan.status === "repaid"
+                  ? t(
+                      <>
+                        Kamu mengembalikan {formatRupiah(loan.totalDue)} untuk
+                        pinjaman {formatRupiah(loan.amount)}. Diajukan{" "}
+                        {formatDay(loan.createdAt, bhs)}.
+                      </>,
+                      <>
+                        You paid back {formatRupiah(loan.totalDue)} on a{" "}
+                        {formatRupiah(loan.amount)} loan. Applied{" "}
+                        {formatDay(loan.createdAt, "en")}.
+                      </>,
+                    )
+                  : t(
+                      <>
+                        Pengajuan {formatRupiah(loan.amount)} pada{" "}
+                        {formatDay(loan.createdAt, bhs)}.
+                        {hasil.alasan ? ` ${hasil.alasan.id}` : ""}
+                      </>,
+                      <>
+                        Request for {formatRupiah(loan.amount)} on{" "}
+                        {formatDay(loan.createdAt, "en")}.
+                        {hasil.alasan ? ` ${hasil.alasan.en}` : ""}
+                      </>,
+                    )}
+              </p>
             </div>
-            <p className="k redup">
-              {t(
-                <>
-                  Kamu mengembalikan {formatRupiah(loan.totalDue)} untuk
-                  pinjaman {formatRupiah(loan.amount)}. Diajukan{" "}
-                  {formatDay(loan.createdAt, bhs)}.
-                </>,
-                <>
-                  You paid back {formatRupiah(loan.totalDue)} on a{" "}
-                  {formatRupiah(loan.amount)} loan. Applied{" "}
-                  {formatDay(loan.createdAt, "en")}.
-                </>,
-              )}
-            </p>
           </div>
-        </div>
-      ))}
+        );
+      })}
     </section>
   );
 }

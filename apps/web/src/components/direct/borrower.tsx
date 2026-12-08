@@ -32,7 +32,7 @@ import {
   MulaiLangkah,
   OfferCard,
   PengingatLangkah,
-  RakSelesai,
+  RakRiwayat,
   RejectedCard,
   RepaidCard,
   RepayingCard,
@@ -478,6 +478,7 @@ function Borrowing({ halaman }: { halaman: HalamanPeminjam }) {
         } else if (chosen === null) {
           screen = (
             <ChooseProduct
+              loans={overview.borrowing}
               onLoan={() => setChosen("cashflow")}
               // Only demo mode can check an invoice so far.
               {...(demoIncome ? { onInvoice: () => setChosen("invoice") } : {})}
@@ -749,8 +750,9 @@ function Borrowing({ halaman }: { halaman: HalamanPeminjam }) {
   const adaBawah =
     (current.stage === "apply" && chosen !== null) ||
     (current.stage === "apply" &&
-      !ajukan &&
-      overview.borrowing.some((loan) => loan.status === "repaid")) ||
+      overview.borrowing.some((loan) =>
+        ["repaid", "rejected", "cancelled"].includes(loan.status),
+      )) ||
     lainJalan.length > 0 ||
     (halaman === "beranda" && showWallet(wallet, current.stage));
   const bawah = adaBawah ? (
@@ -760,8 +762,8 @@ function Borrowing({ halaman }: { halaman: HalamanPeminjam }) {
           {t("Pilih yang lain", "Choose another")}
         </button>
       ) : null}
-      {current.stage === "apply" && !ajukan ? (
-        <RakSelesai loans={overview.borrowing} />
+      {current.stage === "apply" ? (
+        <RakRiwayat loans={overview.borrowing} />
       ) : null}
       {lainJalan.length > 0 ? (
         <Link className="kartu p lain-jalan" href="/bayar">

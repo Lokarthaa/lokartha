@@ -187,6 +187,20 @@ export const borrowerFixtures: Fixture[] = [
     primary: 0,
   },
   {
+    name: "choose-again",
+    element: createElement(ChooseProduct, {
+      onLoan: noop,
+      loans: [
+        loan({
+          status: "rejected",
+          rejectReason: "DSCR_TOO_LOW",
+          amount: 7_000_000,
+        }),
+      ],
+    }),
+    primary: 0,
+  },
+  {
     name: "choose-no-invoice",
     element: createElement(ChooseProduct, { onLoan: noop }),
     primary: 0,
