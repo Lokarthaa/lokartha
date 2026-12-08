@@ -7,11 +7,11 @@
  * the money back. A request on the book is funded on the book instead
  * (`fund-wallet` with `via: "saldo"`).
  */
-import { eq } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { type Address, getAddress } from "viem";
 import { type Clock, systemClock } from "../clock";
 import type { Db } from "../db/client";
-import { directLoans } from "../db/schema";
+import { directContributions, directLoans } from "../db/schema";
 import { ApiError, NotFound } from "../errors";
 import type { IdrxGateway } from "../integrations/idrx";
 import type { JobHandler } from "../relayer/handlers";
@@ -131,6 +131,19 @@ export function saldoFundedHandler(
         nowMs: clock.nowMs(),
         fromChain: true,
       });
+      // The share's proof is this transfer: the job gets its hash on confirm.
+      await db
+        .update(directContributions)
+        .set({ chainJobKey: job.idempotencyKey })
+        .where(
+          and(
+            eq(directContributions.loanId, loanId),
+            eq(directContributions.lenderUserId, userId),
+            isNull(directContributions.chainJobKey),
+            isNull(directContributions.txHash),
+            sql`${directContributions.createdAt} = now()`,
+          ),
+        );
     } catch (error) {
       if (!(error instanceof ApiError || error instanceof NotFound))
         throw error;

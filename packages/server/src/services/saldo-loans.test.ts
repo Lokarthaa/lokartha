@@ -584,9 +584,9 @@ describe("funding a request off the book from the saldo wallet", () => {
       .select()
       .from(directContributions)
       .where(eq(directContributions.loanId, loanId));
-    expect(shares.map((row) => [row.lenderUserId, row.amount])).toEqual([
-      [lender, 1_000_000],
-    ]);
+    expect(
+      shares.map((row) => [row.lenderUserId, row.amount, row.chainJobKey]),
+    ).toEqual([[lender, 1_000_000, job.idempotencyKey]]);
   });
 
   it("sends the money back when the request closed meanwhile", async () => {
