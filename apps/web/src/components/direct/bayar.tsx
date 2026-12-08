@@ -156,6 +156,7 @@ function Isi() {
         demoTools={demoTools}
         tarikLabel={t("Kirim ke bank", "Send to bank")}
         bayarItems={cicilan}
+        awam
       />
       <BuktiOnchain awam />
     </>

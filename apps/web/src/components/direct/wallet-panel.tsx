@@ -18,6 +18,7 @@ import { Ikon, type NamaIkon } from "@/components/d/ikon";
 import { KantongDompet, type KartuKantong } from "@/components/d/kantong";
 import { keBody } from "@/components/d/ke-body";
 import type { Bahasa } from "@/lib/bahasa";
+import { type OnchainTransaction, txUrl } from "@/lib/direct";
 import { formatDay, formatRupiah } from "@/lib/loan";
 import { useNamaPendek } from "@/lib/nama-pendek";
 import { useApi } from "@/lib/use-api";
@@ -42,6 +43,13 @@ interface Gerak {
   amount: number;
   ikon: NamaIkon;
   createdAt: string;
+  /** The chain transaction behind it, when there is one. */
+  txHash: string | null;
+  /** Where the money went or came from, in words. */
+  lewat: string;
+  /** Set for a saldo movement of a loan, to find its chain transaction. */
+  loanId?: string | null;
+  kind: string;
 }
 
 /** Entries that are not a transfer of their own, in words. */
@@ -81,6 +89,20 @@ export function daftarGerak(
           : t("Menunggu", "Pending"),
     masuk: row.kind === "topup",
     amount: row.amount,
+    txHash: row.txHash ?? null,
+    kind: row.kind,
+    lewat:
+      row.bank === "IDRX"
+        ? t("Wallet (IDRX)", "Wallet (IDRX)")
+        : row.bank === "USDC"
+          ? t("Wallet (USDC)", "Wallet (USDC)")
+          : row.bank === "QRIS_SIMULASI"
+            ? "QRIS"
+            : row.kind === "topup"
+              ? t("Payment gateway", "Payment gateway")
+              : row.bank
+                ? `${row.bank}${row.accountLast4 ? ` ·· ${row.accountLast4}` : ""}`
+                : t("Rekening bank", "Bank account"),
     ikon:
       row.kind === "topup"
         ? row.forLoan
@@ -100,6 +122,10 @@ export function daftarGerak(
       status: "",
       masuk: entry.amount > 0,
       amount: Math.abs(entry.amount),
+      txHash: null,
+      kind: entry.kind,
+      loanId: entry.loanId ?? null,
+      lewat: t("Saldo Lokartha", "Lokartha balance"),
       ikon:
         entry.kind === "repay" && entry.amount < 0
           ? "kalender"
@@ -110,6 +136,164 @@ export function daftarGerak(
     });
   }
   return rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+/** Saldo shares match custody's chain transaction by loan, amount and time. */
+const ENTRI_ONCHAIN: Record<string, OnchainTransaction["kind"]> = {
+  fund: "fund",
+};
+function hashEntri(row: Gerak, onchain: OnchainTransaction[]): string | null {
+  const kind = ENTRI_ONCHAIN[row.kind];
+  if (!kind || !row.loanId) return null;
+  const waktu = Date.parse(row.createdAt);
+  return (
+    onchain.find(
+      (tx) =>
+        tx.kind === kind &&
+        tx.loanId === row.loanId &&
+        tx.amount === row.amount &&
+        Math.abs(Date.parse(tx.createdAt) - waktu) < 5_000,
+    )?.txHash ?? null
+  );
+}
+
+/** One activity line opened: what it was, and its proof on the chain. */
+function DetailGerak({
+  gerak,
+  awam,
+  onTutup,
+}: {
+  gerak: Gerak;
+  awam: boolean;
+  onTutup: () => void;
+}) {
+  const t = useT();
+  const { bahasa } = useBahasa();
+  const [disalin, setDisalin] = useState(false);
+  const url = txUrl(gerak.txHash);
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onTutup();
+    };
+    document.addEventListener("keydown", esc);
+    return () => document.removeEventListener("keydown", esc);
+  }, [onTutup]);
+  const salin = async () => {
+    if (!gerak.txHash) return;
+    try {
+      await navigator.clipboard.writeText(gerak.txHash);
+      setDisalin(true);
+    } catch {}
+  };
+  return keBody(
+    <div
+      className="sh-lapis"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="gerak-j"
+    >
+      <div className="sh-tirai" onClick={onTutup} aria-hidden="true" />
+      <div className="sh-panel gerak-panel">
+        <div className="sh-grip" aria-hidden="true" />
+        <div className="sh-kepala">
+          <button
+            type="button"
+            className="sh-bk"
+            onClick={onTutup}
+            aria-label={t("Tutup", "Close")}
+          >
+            <Ikon nama="kembali" />
+          </button>
+          <h2 id="gerak-j">{t("Rincian transaksi", "Transaction details")}</h2>
+          <span style={{ width: 40 }} />
+        </div>
+        <div className="gerak-atas">
+          <span className={gerak.masuk ? "bul masuk" : "bul"}>
+            <Ikon nama={gerak.ikon} />
+          </span>
+          <b>{gerak.judul}</b>
+          <span className={gerak.masuk ? "v masuk" : "v keluar"}>
+            {`${gerak.masuk ? "+" : "−"}${formatRupiah(gerak.amount)}`}
+          </span>
+        </div>
+        <div className="sh-rinci">
+          <div>
+            <span>{t("Status", "Status")}</span>
+            <span>{gerak.status || t("Berhasil", "Done")}</span>
+          </div>
+          <div>
+            <span>{t("Waktu", "Time")}</span>
+            <span>
+              {formatDay(gerak.createdAt, bahasa)} ·{" "}
+              {jam(gerak.createdAt, bahasa)}
+            </span>
+          </div>
+          <div>
+            <span>{t("Lewat", "Via")}</span>
+            <span>{gerak.lewat}</span>
+          </div>
+          <div>
+            <span>{t("Kode", "Reference")}</span>
+            <span>
+              <code>{kodePendek(gerak.id)}</code>
+            </span>
+          </div>
+        </div>
+        {url && gerak.txHash ? (
+          awam ? (
+            <a
+              className="gerak-bukti-link"
+              href={url}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <Ikon nama="tautan" />
+              {t("Lihat bukti transaksi", "See the transaction proof")}
+            </a>
+          ) : (
+            <div className="gerak-bukti">
+              <span className="kk b redup">
+                {t(
+                  "Bukti onchain · Base Sepolia",
+                  "On-chain proof · Base Sepolia",
+                )}
+              </span>
+              <code className="gerak-hash">{gerak.txHash}</code>
+              <div className="gerak-tombol">
+                <button type="button" className="sx-btn garis" onClick={salin}>
+                  <Ikon nama="tautan" />
+                  {disalin
+                    ? t("Hash disalin", "Hash copied")
+                    : t("Salin hash", "Copy hash")}
+                </button>
+                <a
+                  className="sx-btn utama"
+                  href={url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {t("Buka di BaseScan", "Open on BaseScan")}
+                  <Ikon nama="kanan" />
+                </a>
+              </div>
+            </div>
+          )
+        ) : awam ? null : (
+          <p className="k redup gerak-catatan">
+            {gerak.kind === "topup" || gerak.kind === "withdraw"
+              ? t(
+                  "Diproses payment gateway, jadi tidak ada transaksi onchain untuk ini.",
+                  "Handled by the payment gateway, so there's no on-chain transaction for this.",
+                )
+              : t(
+                  "Belum ada transaksi onchain untuk ini. Kalau pengajuannya tercatat di buku publik, buktinya muncul di sini setelah diproses.",
+                  "No on-chain transaction for this yet. If the request is on the public book, its proof shows here once processed.",
+                )}
+          </p>
+        )}
+      </div>
+    </div>,
+  );
 }
 
 const jam = (iso: string, bahasa: Bahasa): string =>
@@ -248,7 +432,10 @@ export function WalletPanel({
   tarikLabel,
   bayarItems = [],
   ketSaldo,
+  awam = false,
 }: {
+  /** Plain words for a borrower: the proof is a link, never a hash. */
+  awam?: boolean;
   /** The sheet open at first: none, so the wallet card leads. */
   awal?: "isi" | "tarik" | null;
   wallet: WalletView | null;
@@ -276,7 +463,23 @@ export function WalletPanel({
   const [toast, setToast] = useState<string | null>(null);
   const [bukti, setBukti] = useState<Bukti | null>(null);
   const [tujuan, setTujuan] = useState<TujuanTarik | null>(null);
+  const [detail, setDetail] = useState<Gerak | null>(null);
+  const [onchain, setOnchain] = useState<OnchainTransaction[]>([]);
   const balance = wallet?.balance ?? 0;
+
+  // The chain transactions behind saldo movements (a share custody put in).
+  useEffect(() => {
+    if (!wallet) return;
+    let aktif = true;
+    call<OnchainTransaction[]>("/onchain-transactions")
+      .then((rows) => {
+        if (aktif) setOnchain(rows);
+      })
+      .catch(() => {});
+    return () => {
+      aktif = false;
+    };
+  }, [call, wallet]);
 
   useEffect(() => setTujuan(tujuanTersimpan()), []);
   useEffect(() => {
@@ -403,8 +606,13 @@ export function WalletPanel({
   ];
 
   const gerak = useMemo(
-    () => (wallet ? daftarGerak(wallet, t, bahasa) : []),
-    [wallet, t, bahasa],
+    () =>
+      wallet
+        ? daftarGerak(wallet, t, bahasa).map((row) =>
+            row.txHash ? row : { ...row, txHash: hashEntri(row, onchain) },
+          )
+        : [],
+    [wallet, t, bahasa, onchain],
   );
   const tampil = gerak
     .filter((r) => filter === "semua" || (filter === "masuk") === r.masuk)
@@ -445,13 +653,19 @@ export function WalletPanel({
         />
       ) : null}
 
+      {detail ? (
+        <DetailGerak
+          gerak={detail}
+          awam={awam}
+          onTutup={() => setDetail(null)}
+        />
+      ) : null}
       <div className="dompet-wl">
         <KantongDompet
           kartu={kartu}
           saldo={balance}
           sembunyi={sembunyi}
           onSembunyi={() => setSembunyi((v) => !v)}
-          onIsi={() => buka("isi")}
           onTarik={() => buka("tarik")}
         />
         <div className="dompet-qa">
@@ -613,7 +827,13 @@ export function WalletPanel({
         </div>
         <div style={{ marginTop: 6 }}>
           {tampil.map((x) => (
-            <div key={x.id} className="tx">
+            <button
+              key={x.id}
+              type="button"
+              className="tx tx-tombol"
+              onClick={() => setDetail(x)}
+              aria-label={t(`Rincian ${x.judul}`, `Details of ${x.judul}`)}
+            >
               <span className={x.masuk ? "bul masuk" : "bul"}>
                 <Ikon nama={x.ikon} />
               </span>
@@ -631,7 +851,7 @@ export function WalletPanel({
                   : `${x.masuk ? "+" : "−"}${formatRupiah(x.amount)}`}
                 <span>{jam(x.createdAt, bahasa)}</span>
               </span>
-            </div>
+            </button>
           ))}
           {tampil.length === 0 ? (
             <p

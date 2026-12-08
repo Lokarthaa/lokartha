@@ -311,7 +311,16 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
       // Not on the public book: bring exactly this amount over from the wallet, then fund.
       await pastikanTerhubung(call, walletSendiri);
       const info = await infoIdrx(walletSendiri.address);
-      const masuk = await setorDariWallet(call, walletSendiri, info, amount);
+      let setoran: string | null = null;
+      const masuk = await setorDariWallet(
+        call,
+        walletSendiri,
+        info,
+        amount,
+        (hash) => {
+          setoran = hash;
+        },
+      );
       if (!masuk) {
         throw new Error(
           t(
@@ -323,7 +332,8 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
       await call(`/direct-loans/${id}/fund`, {
         body: { amount, riskAccepted: true },
       });
-      return null;
+      // The wallet's own transaction: its IDRX going to Lokartha.
+      return setoran;
     }
     // On the public book: straight from the wallet, the saldo stays as it is.
     if (
@@ -367,10 +377,19 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
         setLangkah(null);
       }
     }
+    let setoran: string | null = null;
     if (kurang > 0 && walletSendiri) {
       await pastikanTerhubung(call, walletSendiri);
       const info = await infoIdrx(walletSendiri.address);
-      const masuk = await setorDariWallet(call, walletSendiri, info, kurang);
+      const masuk = await setorDariWallet(
+        call,
+        walletSendiri,
+        info,
+        kurang,
+        (hash) => {
+          setoran = hash;
+        },
+      );
       if (!masuk)
         throw new Error(
           t(
@@ -382,7 +401,7 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
     await call(`/direct-loans/${id}/fund`, {
       body: { amount, riskAccepted: true },
     });
-    return null;
+    return setoran;
   };
 
   return (
