@@ -672,6 +672,7 @@ export const borrowerFixtures: Fixture[] = [
   {
     name: "saldo",
     element: createElement(WalletPanel, {
+      awal: "isi",
       wallet: {
         balance: 1_000_000,
         topupAvailable: true,
@@ -709,7 +710,7 @@ export const borrowerFixtures: Fixture[] = [
       busy: null,
       run,
     }),
-    primary: 1,
+    primary: 0,
   },
   {
     name: "saldo-qris",
