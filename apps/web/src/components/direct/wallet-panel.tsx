@@ -1,20 +1,16 @@
 "use client";
 
 import { PAYOUT_DESTINATIONS, type PayoutDestination } from "@lokartha/shared";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useBahasa, useT } from "@/components/d/bahasa";
 import { type BarisBukti, TransaksiBerhasil } from "@/components/d/berhasil";
 import { Ikon } from "@/components/d/ikon";
 import { formatDay, formatRupiah } from "@/lib/loan";
 import { useApi } from "@/lib/use-api";
-import {
-  transferTitle,
-  type WalletTransfer,
-  type WalletView,
-} from "@/lib/wallet";
+import { transferTitle, type WalletView } from "@/lib/wallet";
 import type { Run } from "../borrower/run";
 import { BayarQris } from "./bayar-qris";
-import { ISI_TERAKHIR, IsiSaldo, tagihanTerbuka } from "./isi-saldo";
+import { ISI_TERAKHIR, IsiSaldo } from "./isi-saldo";
 import { arusBulanIni } from "./saldo-ringkas";
 import { SendForm } from "./send-form";
 
@@ -39,15 +35,18 @@ export function WalletPanel({
   const { bahasa: bhs } = useBahasa();
   const t = useT();
   const call = useApi();
-  const [mode, setMode] = useState<"isi" | "tarik" | "bayar" | null>(
-    // A code or account still waiting to be paid stays in view.
-    () => awal ?? (wallet && tagihanTerbuka(wallet.transfers) ? "isi" : null),
-  );
+  const [mode, setMode] = useState<"isi" | "tarik" | "bayar" | null>(awal);
   const [tampil, setTampil] = useState(true);
   const balance = wallet?.balance ?? 0;
   const bulan = wallet ? arusBulanIni(wallet) : { masuk: 0, keluar: 0 };
   const menunggu = (wallet?.transfers ?? [])
-    .filter((row) => row.status === "pending")
+    // A top-up counts while its payment page can still be paid; old in-app
+    // codes are no longer offered.
+    .filter(
+      (row) =>
+        row.status === "pending" &&
+        (row.kind === "withdraw" || Boolean(row.paymentUrl)),
+    )
     .reduce((sum, row) => sum + row.amount, 0);
   const unpaid = wallet?.transfers.find(
     (row) => row.status === "pending" && row.paymentUrl,
@@ -76,18 +75,6 @@ export function WalletPanel({
       rincian: [],
     });
   }, [wallet]);
-
-  const onLunas = useCallback(
-    (row: WalletTransfer) =>
-      setBukti({
-        jenis: "isi",
-        jumlah: row.amount,
-        selesai: true,
-        nomor: row.id,
-        rincian: [],
-      }),
-    [],
-  );
 
   return (
     <section className="dompet" aria-labelledby="saldo">
@@ -260,13 +247,7 @@ export function WalletPanel({
         />
       ) : mode === null ? null : mode === "isi" ? (
         wallet?.topupAvailable ? (
-          <IsiSaldo
-            wallet={wallet}
-            busy={busy}
-            run={run}
-            demoTools={demoTools}
-            onLunas={onLunas}
-          />
+          <IsiSaldo busy={busy} run={run} />
         ) : (
           <p className="info">
             {t("Isi saldo belum tersedia.", "Top-ups aren't available yet.")}
