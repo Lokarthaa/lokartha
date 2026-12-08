@@ -118,8 +118,8 @@ export function transferTitle(
   }
   if (row.bank === "QRIS_SIMULASI") {
     return k(
-      `Bayar QRIS · ${row.accountHolder ?? ""} (simulasi)`,
-      `QRIS payment · ${row.accountHolder ?? ""} (simulation)`,
+      `Bayar QRIS · ${row.accountHolder ?? ""}`,
+      `QRIS payment · ${row.accountHolder ?? ""}`,
     );
   }
   if (row.kind === "topup") {

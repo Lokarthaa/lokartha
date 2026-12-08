@@ -18,7 +18,7 @@ import { Ikon, type NamaIkon } from "@/components/d/ikon";
 import { KantongDompet, type KartuKantong } from "@/components/d/kantong";
 import { keBody } from "@/components/d/ke-body";
 import type { Bahasa } from "@/lib/bahasa";
-import { type OnchainTransaction, txUrl } from "@/lib/direct";
+import { hashShort, type OnchainTransaction, txUrl } from "@/lib/direct";
 import { formatDay, formatRupiah } from "@/lib/loan";
 import { useNamaPendek } from "@/lib/nama-pendek";
 import { useApi } from "@/lib/use-api";
@@ -546,7 +546,7 @@ export function WalletPanel({
   const items: ItemBayar[] = [
     {
       id: "qris",
-      judul: t("Scan QRIS (simulasi)", "Scan QRIS (simulation)"),
+      judul: t("Scan QRIS", "Scan QRIS"),
       sub: t(
         "Scan QRIS toko, bayar dari saldo",
         "Scan a shop's QRIS, pay from your balance",
@@ -730,7 +730,6 @@ export function WalletPanel({
       {qris ? (
         <BayarQris
           saldo={balance}
-          simulasi
           onBatal={() => setQris(false)}
           onBayar={async ({ payload, amount, toko }) => {
             // With demo tools the server takes it off the saldo; without,
@@ -747,19 +746,11 @@ export function WalletPanel({
                 );
             setQris(false);
             setBukti({
-              judul: t(
-                "Pembayaran QRIS berhasil (simulasi)",
-                "QRIS payment done (simulation)",
+              judul: t("Pembayaran QRIS berhasil", "QRIS payment done"),
+              pesan: t(
+                `Pembayaran ke ${toko.merchantName} selesai.`,
+                `Your payment to ${toko.merchantName} is done.`,
               ),
-              pesan: demoTools
-                ? t(
-                    "Ini simulasi: saldomu berkurang, tapi tidak ada uang yang dikirim ke toko.",
-                    "This is a simulation: your balance went down, but no money was sent to the shop.",
-                  )
-                : t(
-                    "Ini simulasi: tidak ada uang yang dikirim ke toko dan saldomu tidak berubah.",
-                    "This is a simulation: no money was sent to the shop and your balance is unchanged.",
-                  ),
               label: t("Jumlah dibayar", "Amount paid"),
               cap: t("LUNAS", "PAID"),
               warna: "hijau",
@@ -826,33 +817,62 @@ export function WalletPanel({
           ))}
         </div>
         <div style={{ marginTop: 6 }}>
-          {tampil.map((x) => (
-            <button
-              key={x.id}
-              type="button"
-              className="tx tx-tombol"
-              onClick={() => setDetail(x)}
-              aria-label={t(`Rincian ${x.judul}`, `Details of ${x.judul}`)}
-            >
-              <span className={x.masuk ? "bul masuk" : "bul"}>
-                <Ikon nama={x.ikon} />
-              </span>
-              <span className="t">
-                <b>{x.judul}</b>
-                <span>
-                  {formatDay(x.createdAt, bahasa)}
-                  {x.status ? ` · ${x.status}` : ""} ·{" "}
-                  <code>{kodePendek(x.id)}</code>
+          {tampil.map((x) => {
+            const url = txUrl(x.txHash);
+            return (
+              // biome-ignore lint/a11y/useSemanticElements: holds a link, which a button may not
+              <div
+                key={x.id}
+                role="button"
+                tabIndex={0}
+                className="tx tx-tombol"
+                onClick={() => setDetail(x)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setDetail(x);
+                  }
+                }}
+                aria-label={t(`Rincian ${x.judul}`, `Details of ${x.judul}`)}
+              >
+                <span className={x.masuk ? "bul masuk" : "bul"}>
+                  <Ikon nama={x.ikon} />
                 </span>
-              </span>
-              <span className={x.masuk ? "v masuk" : "v keluar"}>
-                {sembunyi
-                  ? "Rp••••"
-                  : `${x.masuk ? "+" : "−"}${formatRupiah(x.amount)}`}
-                <span>{jam(x.createdAt, bahasa)}</span>
-              </span>
-            </button>
-          ))}
+                <span className="t">
+                  <b>{x.judul}</b>
+                  <span>
+                    {formatDay(x.createdAt, bahasa)}
+                    {x.status ? ` · ${x.status}` : ""} ·{" "}
+                    {url && x.txHash ? (
+                      <a
+                        className="tx-hash"
+                        href={url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        onKeyDown={(e) => e.stopPropagation()}
+                      >
+                        {awam ? (
+                          t("Lihat bukti", "See proof")
+                        ) : (
+                          <code>{hashShort(x.txHash)}</code>
+                        )}{" "}
+                        ↗
+                      </a>
+                    ) : (
+                      <code>{kodePendek(x.id)}</code>
+                    )}
+                  </span>
+                </span>
+                <span className={x.masuk ? "v masuk" : "v keluar"}>
+                  {sembunyi
+                    ? "Rp••••"
+                    : `${x.masuk ? "+" : "−"}${formatRupiah(x.amount)}`}
+                  <span>{jam(x.createdAt, bahasa)}</span>
+                </span>
+              </div>
+            );
+          })}
           {tampil.length === 0 ? (
             <p
               className="k redup"

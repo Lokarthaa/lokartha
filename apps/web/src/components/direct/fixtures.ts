@@ -205,7 +205,6 @@ export const borrowerFixtures: Fixture[] = [
     name: "bayar-qris",
     element: createElement(BayarQris, {
       saldo: 100_000,
-      simulasi: true,
       onBayar: async () => {},
       onBatal: noop,
     }),

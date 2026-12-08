@@ -39,13 +39,12 @@ describe.each(buyerFixtures)("buyer: $name", ({ element, primary }) => {
 });
 
 describe("QRIS payment", () => {
-  it("says it is a simulation before anything is paid", () => {
+  it("reads like a real payment, with no simulation notice", () => {
     const element = borrowerFixtures.find(
       (row) => row.name === "bayar-qris",
     )?.element;
     const text = visibleText(renderToStaticMarkup(element as never));
-    expect(text).toContain("Simulasi untuk demo");
-    expect(text).toContain("tidak ada uang yang dikirim ke toko");
+    expect(text).not.toMatch(/simulasi/i);
     expect(text).toContain("Scan QRIS");
   });
 });

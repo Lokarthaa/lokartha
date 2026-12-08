@@ -400,7 +400,18 @@ export function TransaksiBerhasil({
                 {semua.map(([k, v]) => (
                   <div key={k} className="sx-br">
                     <span>{k}</span>
-                    <span>{samar(v)}</span>
+                    {urlTx && txHash && v === hashShort(txHash) ? (
+                      <a
+                        className="sx-hash"
+                        href={urlTx}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {v} ↗
+                      </a>
+                    ) : (
+                      <span>{samar(v)}</span>
+                    )}
                   </div>
                 ))}
                 <div className="sx-kode" aria-hidden="true" />

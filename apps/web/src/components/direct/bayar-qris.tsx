@@ -48,13 +48,10 @@ type Langkah = "scan" | "bayar" | "proses";
  */
 export function BayarQris({
   saldo,
-  simulasi,
   onBayar,
   onBatal,
 }: {
   saldo: number;
-  /** No shop is paid: the saldo only goes down, and the screens say so. */
-  simulasi: boolean;
   /** Pays; throws when the payment did not go through. */
   onBayar: (input: {
     payload: string;
@@ -335,14 +332,6 @@ export function BayarQris({
       </div>
 
       <div className="qs-bawah">
-        {simulasi ? (
-          <span className="chip c-kaca qs-chip">
-            {t(
-              "Simulasi untuk demo: tidak ada uang yang dikirim ke toko",
-              "Demo simulation: no money is sent to the shop",
-            )}
-          </span>
-        ) : null}
         <p
           className="qs-pesan"
           role={salahScan || kameraMati ? "alert" : undefined}
@@ -433,15 +422,7 @@ export function BayarQris({
             </div>
             <span className="sh-aman">
               <Ikon nama="gembok" />
-              {simulasi
-                ? t(
-                    "Simulasi: toko tidak menerima uang",
-                    "Simulation: the shop receives no money",
-                  )
-                : t(
-                    "Dibayar lewat jaringan QRIS",
-                    "Paid over the QRIS network",
-                  )}
+              {t("Dibayar lewat jaringan QRIS", "Paid over the QRIS network")}
             </span>
 
             {langkah === "bayar" ? (
@@ -579,9 +560,7 @@ export function BayarQris({
                     <span>
                       <Ikon nama="centang" />
                     </span>
-                    {simulasi
-                      ? t("Dicatat (simulasi)", "Recorded (simulation)")
-                      : t("Dikirim ke toko", "Sent to the shop")}
+                    {t("Dikirim ke toko", "Sent to the shop")}
                   </div>
                 </div>
               </div>

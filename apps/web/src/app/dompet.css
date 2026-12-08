@@ -2555,3 +2555,19 @@
 .gerak-catatan {
   margin: 0;
 }
+.tx-hash {
+  color: var(--link);
+  font-weight: 700;
+  text-decoration: none;
+}
+.tx-hash:hover {
+  text-decoration: underline;
+}
+.sx-hash {
+  color: var(--link);
+  font-weight: 700;
+  text-decoration: none;
+}
+.sx-hash:hover {
+  text-decoration: underline;
+}
