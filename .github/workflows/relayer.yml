@@ -1,0 +1,34 @@
+# Vercel Hobby runs the relayer schedule only once a day: this calls it every
+# 15 minutes instead. Needs the repository secret CRON_SECRET, the same value
+# as CRON_SECRET in Vercel production. Scheduled runs use the default branch.
+name: relayer
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: relayer
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Run the relayer once
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "::error::Set the CRON_SECRET repository secret."
+            exit 1
+          fi
+          status=$(curl -sS -m 300 -o /tmp/out -w '%{http_code}' \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            https://www.lokartha.web.id/api/cron/relayer)
+          cat /tmp/out; echo
+          [ "$status" = "200" ] || { echo "::error::relayer answered $status"; exit 1; }
