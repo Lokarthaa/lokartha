@@ -13,7 +13,8 @@ import {
   type WalletView,
 } from "@/lib/wallet";
 import type { Run } from "../borrower/run";
-import { ISI_TERAKHIR, IsiSaldo } from "./isi-saldo";
+import { BayarQris } from "./bayar-qris";
+import { ISI_TERAKHIR, IsiSaldo, tagihanTerbuka } from "./isi-saldo";
 import { arusBulanIni } from "./saldo-ringkas";
 import { SendForm } from "./send-form";
 
@@ -23,22 +24,26 @@ export function WalletPanel({
   busy,
   run,
   demoTools = false,
-  kepala = true,
+  awal = null,
   tarikLabel,
 }: {
+  /** The panel open at first: none, so the wallet card leads. */
+  awal?: "isi" | "tarik" | null;
   wallet: WalletView | null;
   busy: string | null;
   run: Run;
   /** Test mode: the payment page can simulate the payment. */
   demoTools?: boolean;
-  /** Show the saldo on top; the Saldo page has it in the sky instead. */
-  kepala?: boolean;
   tarikLabel?: string;
 }) {
   const { bahasa: bhs } = useBahasa();
   const t = useT();
   const call = useApi();
-  const [mode, setMode] = useState<"isi" | "tarik">("isi");
+  const [mode, setMode] = useState<"isi" | "tarik" | "bayar" | null>(
+    // A code or account still waiting to be paid stays in view.
+    () => awal ?? (wallet && tagihanTerbuka(wallet.transfers) ? "isi" : null),
+  );
+  const [tampil, setTampil] = useState(true);
   const balance = wallet?.balance ?? 0;
   const bulan = wallet ? arusBulanIni(wallet) : { masuk: 0, keluar: 0 };
   const menunggu = (wallet?.transfers ?? [])
@@ -48,7 +53,7 @@ export function WalletPanel({
     (row) => row.status === "pending" && row.paymentUrl,
   );
   const [bukti, setBukti] = useState<{
-    jenis: "isi" | "tarik";
+    jenis: "isi" | "tarik" | "bayar";
     jumlah: number;
     selesai: boolean;
     nomor: string;
@@ -89,35 +94,47 @@ export function WalletPanel({
       {bukti ? (
         <TransaksiBerhasil
           judul={
-            bukti.jenis === "isi"
-              ? t("Saldo berhasil diisi", "Top-up successful")
-              : bukti.selesai
-                ? t("Penarikan berhasil", "Withdrawal successful")
-                : t("Penarikan sedang diproses", "Withdrawal on its way")
+            bukti.jenis === "bayar"
+              ? t(
+                  "Pembayaran QRIS berhasil (simulasi)",
+                  "QRIS payment done (simulation)",
+                )
+              : bukti.jenis === "isi"
+                ? t("Saldo berhasil diisi", "Top-up successful")
+                : bukti.selesai
+                  ? t("Penarikan berhasil", "Withdrawal successful")
+                  : t("Penarikan sedang diproses", "Withdrawal on its way")
           }
           jumlah={bukti.jumlah}
           pesan={
-            bukti.jenis === "isi"
+            bukti.jenis === "bayar"
               ? t(
-                  "Uangnya sudah masuk ke saldo Lokartha kamu.",
-                  "The money is in your Lokartha balance.",
+                  "Ini simulasi: saldomu berkurang, tapi tidak ada uang yang dikirim ke toko.",
+                  "This is a simulation: your balance went down, but no money was sent to the shop.",
                 )
-              : bukti.selesai
+              : bukti.jenis === "isi"
                 ? t(
-                    "Uangnya sudah dikirim ke rekeningmu.",
-                    "The money has been sent to your account.",
+                    "Uangnya sudah masuk ke saldo Lokartha kamu.",
+                    "The money is in your Lokartha balance.",
                   )
-                : t(
-                    "Uangnya sudah keluar dari saldo dan sedang dikirim bank. Biasanya masuk dalam beberapa menit.",
-                    "It has left your balance and the bank is sending it. It usually lands within minutes.",
-                  )
+                : bukti.selesai
+                  ? t(
+                      "Uangnya sudah dikirim ke rekeningmu.",
+                      "The money has been sent to your account.",
+                    )
+                  : t(
+                      "Uangnya sudah keluar dari saldo dan sedang dikirim bank. Biasanya masuk dalam beberapa menit.",
+                      "It has left your balance and the bank is sending it. It usually lands within minutes.",
+                    )
           }
           rincian={[
             [
               t("Jenis", "Type"),
-              bukti.jenis === "isi"
-                ? t("Isi saldo", "Top-up")
-                : t("Tarik ke rekening", "Withdraw to bank"),
+              bukti.jenis === "bayar"
+                ? t("Bayar QRIS (simulasi)", "QRIS payment (simulation)")
+                : bukti.jenis === "isi"
+                  ? t("Isi saldo", "Top-up")
+                  : t("Tarik ke rekening", "Withdraw to bank"),
             ],
             ...bukti.rincian,
           ]}
@@ -126,57 +143,77 @@ export function WalletPanel({
           onTutup={() => setBukti(null)}
         />
       ) : null}
-      {kepala ? (
-        <div className="kartu p dompet-kepala">
-          <h2 id="saldo" className="kk b redup">
-            {t("Saldo kamu", "Your balance")}
+      <div className="inv plum kartu-dompet">
+        <span className="kartu-dompet-selip" aria-hidden="true" />
+        <div className="kartu-dompet-isi">
+          <h2 id="saldo" className="k kartu-dompet-label">
+            {t("Saldo Lokartha", "Lokartha balance")}
           </h2>
-          <p className="n">{formatRupiah(balance)}</p>
-        </div>
-      ) : (
-        <h2 id="saldo" className="visually-hidden">
-          {t("Isi atau tarik saldo", "Top up or withdraw")}
-        </h2>
-      )}
-
-      <div className="aksi-dompet">
-        {(
-          [
-            ["isi", "tambah", t("Isi saldo", "Top up")],
-            ["tarik", "bank", tarikLabel ?? t("Tarik ke bank", "Withdraw")],
-          ] as const
-        ).map(([kunci, ikon, label]) => (
-          <button
-            key={kunci}
-            type="button"
-            className={mode === kunci ? "aksi on" : "aksi"}
-            aria-pressed={mode === kunci}
-            onClick={() => setMode(kunci)}
+          <div className="kartu-dompet-angka">
+            <p className="n">{tampil ? formatRupiah(balance) : "Rp ••••••"}</p>
+            <button
+              type="button"
+              className="kartu-dompet-mata"
+              aria-pressed={!tampil}
+              aria-label={
+                tampil
+                  ? t("Sembunyikan saldo", "Hide balance")
+                  : t("Tampilkan saldo", "Show balance")
+              }
+              onClick={() => setTampil((v) => !v)}
+            >
+              <Ikon nama="mata" />
+            </button>
+          </div>
+          <p className="kk kartu-dompet-bulan">
+            {t("Bulan ini", "This month")}{" "}
+            <b>+{tampil ? formatRupiah(bulan.masuk) : "••••"}</b>{" "}
+            <b>−{tampil ? formatRupiah(bulan.keluar) : "••••"}</b>
+            {menunggu > 0 ? (
+              <>
+                {" · "}
+                {t("menunggu", "pending")}{" "}
+                {tampil ? formatRupiah(menunggu) : "••••"}
+              </>
+            ) : null}
+          </p>
+          <div
+            className={
+              demoTools ? "kartu-dompet-tombol tiga" : "kartu-dompet-tombol"
+            }
           >
-            <span className="aksi-ikon" aria-hidden="true">
-              <Ikon nama={ikon} />
-            </span>
-            <span className="aksi-label">{label}</span>
-          </button>
-        ))}
-      </div>
-
-      <div className="dompet-bulan">
-        <div>
-          <span className="k redup">
-            {t("Masuk bulan ini", "In this month")}
-          </span>
-          <b className="n masuk">+{formatRupiah(bulan.masuk)}</b>
-        </div>
-        <div>
-          <span className="k redup">
-            {t("Keluar bulan ini", "Out this month")}
-          </span>
-          <b className="n">−{formatRupiah(bulan.keluar)}</b>
-        </div>
-        <div>
-          <span className="k redup">{t("Menunggu", "Pending")}</span>
-          <b className="n">{formatRupiah(menunggu)}</b>
+            <button
+              type="button"
+              className={mode === "isi" ? "btn btn-krem on" : "btn btn-kaca"}
+              aria-pressed={mode === "isi"}
+              onClick={() => setMode(mode === "isi" ? null : "isi")}
+            >
+              <Ikon nama="tambah" />
+              {t("Isi saldo", "Top up")}
+            </button>
+            <button
+              type="button"
+              className={mode === "tarik" ? "btn btn-krem on" : "btn btn-kaca"}
+              aria-pressed={mode === "tarik"}
+              onClick={() => setMode(mode === "tarik" ? null : "tarik")}
+            >
+              <Ikon nama="bank" />
+              {tarikLabel ?? t("Tarik ke bank", "Withdraw")}
+            </button>
+            {demoTools ? (
+              <button
+                type="button"
+                className={
+                  mode === "bayar" ? "btn btn-krem on" : "btn btn-kaca"
+                }
+                aria-pressed={mode === "bayar"}
+                onClick={() => setMode(mode === "bayar" ? null : "bayar")}
+              >
+                <Ikon nama="qris" />
+                {t("Bayar", "Pay")}
+              </button>
+            ) : null}
+          </div>
         </div>
       </div>
 
@@ -200,7 +237,28 @@ export function WalletPanel({
         </div>
       ) : null}
 
-      {mode === "isi" ? (
+      {mode === "bayar" ? (
+        <BayarQris
+          saldo={balance}
+          busy={busy}
+          onBatal={() => setMode(null)}
+          onBayar={({ payload, amount, toko }) =>
+            run("bayar-qris", async () => {
+              const paid = await call<{ id: string }>("/wallet/qris-simulasi", {
+                body: { payload, amount },
+              });
+              setMode(null);
+              setBukti({
+                jenis: "bayar",
+                jumlah: amount,
+                selesai: true,
+                nomor: paid.id,
+                rincian: [[t("Ke", "To"), toko.merchantName]],
+              });
+            })
+          }
+        />
+      ) : mode === null ? null : mode === "isi" ? (
         wallet?.topupAvailable ? (
           <IsiSaldo
             wallet={wallet}
@@ -219,14 +277,14 @@ export function WalletPanel({
           <SendForm
             balance={balance}
             busy={busy}
-            onCancel={() => setMode("isi")}
+            onCancel={() => setMode(null)}
             onSend={(transfer) =>
               run("withdraw", async () => {
                 const sent = await call<{ id: string; status: string }>(
                   "/wallet/withdrawals",
                   { body: transfer },
                 );
-                setMode("isi");
+                setMode(null);
                 const tujuan =
                   PAYOUT_DESTINATIONS[transfer.bank as PayoutDestination]
                     ?.name ?? transfer.bank;
@@ -252,42 +310,40 @@ export function WalletPanel({
       {wallet && wallet.transfers.length > 0 ? (
         <div className="riwayat-transfer">
           <div className="bag">
-            <h2>{t("Riwayat", "History")}</h2>
+            <h2>{t("Transaksi terakhir", "Latest transactions")}</h2>
           </div>
-          <div className="kartu p akun-daftar">
-            {wallet.transfers.slice(0, 8).map((row) => {
+          <ul className="transaksi-geser">
+            {wallet.transfers.slice(0, 10).map((row) => {
               const masuk = row.kind === "topup";
+              const berhasil = row.status === "succeeded";
               return (
-                <div key={row.id} className="li">
+                <li key={row.id} className="transaksi-kartu">
                   <span className={masuk ? "ico l" : "ico"} aria-hidden="true">
                     <Ikon nama={masuk ? "unduh" : "kirim"} />
                   </span>
-                  <span className="t">
-                    <b>{transferTitle(row, bhs)}</b>
-                    <span>
-                      {row.status === "succeeded"
-                        ? ""
-                        : row.status === "failed"
-                          ? t("Gagal · ", "Failed · ")
-                          : t("Menunggu · ", "Pending · ")}
-                      {formatDay(row.createdAt, bhs)}
-                    </span>
+                  <b>{transferTitle(row, bhs)}</b>
+                  <span className="k redup">
+                    {formatDay(row.createdAt, bhs)}
+                    {berhasil
+                      ? ""
+                      : row.status === "failed"
+                        ? t(" · Gagal", " · Failed")
+                        : t(" · Menunggu", " · Pending")}
                   </span>
                   <span
-                    className="b"
-                    style={
-                      masuk && row.status === "succeeded"
-                        ? { color: "var(--rumput-tua)" }
-                        : undefined
+                    className={
+                      masuk && berhasil
+                        ? "b transaksi-masuk"
+                        : "b transaksi-keluar"
                     }
                   >
                     {masuk ? "+" : "−"}
-                    {formatRupiah(row.amount)}
+                    {tampil ? formatRupiah(row.amount) : "••••"}
                   </span>
-                </div>
+                </li>
               );
             })}
-          </div>
+          </ul>
         </div>
       ) : null}
     </section>

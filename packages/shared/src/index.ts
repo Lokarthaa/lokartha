@@ -193,3 +193,4 @@ export {
   type ZkFetchVerifierConfig,
   zkFetchSpec,
 } from "./proofs";
+export * from "./qris";

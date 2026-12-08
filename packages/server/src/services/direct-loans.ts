@@ -50,6 +50,11 @@ import {
   walletEntries,
 } from "../db/schema";
 import { ApiError, InvalidRequest, NotFound } from "../errors";
+import {
+  type BookHistory,
+  bookHistory,
+  bookLoanKey,
+} from "../integrations/envio";
 import { verifyBuilderInvoice } from "../integrations/reclaim";
 import { audit } from "./audit";
 import {
@@ -1747,6 +1752,41 @@ export async function recordWalletTake(
     }
   }
   return one(db, loan, input.userId, input.nowMs);
+}
+
+/**
+ * The public record of a loan as the Envio indexer saw it on the book: its
+ * state and every event in order. Empty (`available: false`) when the loan is
+ * not on the book, no indexer is set, or the indexer does not answer in time.
+ */
+export async function directPublicRecord(
+  db: Db,
+  input: {
+    loanId: string;
+    url: string | null | undefined;
+    chainId: number;
+    read?: typeof bookHistory;
+  },
+): Promise<BookHistory & { available: boolean }> {
+  const [loan] = await db
+    .select({
+      chainBook: directLoans.chainBook,
+      chainLoanId: directLoans.chainLoanId,
+    })
+    .from(directLoans)
+    .where(eq(directLoans.id, input.loanId));
+  if (!loan) throw new NotFound();
+  const none = { available: false, record: null, events: [] };
+  if (!input.url || !loan.chainBook || !loan.chainLoanId) return none;
+  try {
+    const history = await (input.read ?? bookHistory)(
+      input.url,
+      bookLoanKey(input.chainId, loan.chainBook, loan.chainLoanId),
+    );
+    return { available: true, ...history };
+  } catch {
+    return none;
+  }
 }
 
 /**

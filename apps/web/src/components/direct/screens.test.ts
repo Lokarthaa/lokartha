@@ -38,6 +38,18 @@ describe.each(buyerFixtures)("buyer: $name", ({ element, primary }) => {
   });
 });
 
+describe("QRIS payment", () => {
+  it("says it is a simulation before anything is paid", () => {
+    const element = borrowerFixtures.find(
+      (row) => row.name === "bayar-qris",
+    )?.element;
+    const text = visibleText(renderToStaticMarkup(element as never));
+    expect(text).toContain("Simulasi untuk demo");
+    expect(text).toContain("tidak ada uang yang dikirim ke toko");
+    expect(text).toContain("Scan QRIS");
+  });
+});
+
 describe("borrower who applied before", () => {
   it("is told so, and can still apply", () => {
     const element = borrowerFixtures.find(
@@ -202,11 +214,12 @@ describe("the next thing to do is on screen", () => {
     expect(text).not.toMatch(/Bayar pakai|Nominal/);
   });
 
-  it("tops up in the app, by QRIS or a bank transfer", () => {
+  it("tops up by going straight to the payment page", () => {
     const text = textOf("saldo");
-    expect(text).toMatch(/Bayar pakai/);
-    expect(text).toMatch(/QRIS/);
-    expect(text).toMatch(/Transfer bank/);
+    expect(text).toMatch(/diarahkan ke halaman pembayaran/);
+    expect(text).toMatch(/Lanjut bayar/);
+    expect(text).not.toMatch(/Bayar pakai/);
+    expect(text).not.toMatch(/Bank tujuan/);
   });
 
   it("shows the code to scan until the top-up is paid", () => {

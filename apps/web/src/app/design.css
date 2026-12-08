@@ -2313,65 +2313,177 @@ html.tema-pindah *::after {
   margin-top: 0;
 }
 
-/* Dompet: aksi berikon dan ringkasan bulan ini. */
-.aksi-dompet {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
+/* Kartu dompet: saldo, sembunyikan, isi dan tarik (like a wallet app). */
+.kartu-dompet {
+  position: relative;
+  border-radius: 28px;
+  padding: 34px 20px 20px;
+  overflow: hidden;
+  box-shadow: 0 18px 40px -18px rgb(63 42 134 / 0.6);
 }
-.aksi-dompet .aksi {
+.kartu-dompet-selip {
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  top: 0;
+  height: 22px;
+  border-radius: 0 0 16px 16px;
+  background: linear-gradient(
+    180deg,
+    rgb(255 255 255 / 0.28),
+    rgb(255 255 255 / 0.08)
+  );
+  box-shadow: inset 0 -1px 0 rgb(255 255 255 / 0.35);
+}
+.kartu-dompet-isi {
+  position: relative;
   display: grid;
-  justify-items: center;
-  gap: 8px;
-  padding: 14px 8px;
+  gap: 6px;
+}
+.kartu-dompet-label {
+  opacity: 0.85;
+  font-weight: 600;
+}
+.kartu-dompet-angka {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.kartu-dompet-angka .n {
+  font-size: 36px;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+.kartu-dompet-mata {
+  flex: none;
+  width: 36px;
+  height: 36px;
   border: 0;
-  border-radius: 20px;
-  background: var(--kartu);
-  box-shadow: inset 0 0 0 1.5px var(--garis);
-  font: 700 13px var(--f);
-  color: var(--tinta, inherit);
-  cursor: pointer;
-  transition:
-    transform 0.2s,
-    box-shadow 0.2s;
-}
-.aksi-dompet .aksi:active {
-  transform: scale(0.96);
-}
-.aksi-dompet .aksi.on {
-  box-shadow: inset 0 0 0 2px var(--aksi);
-}
-.aksi-dompet .aksi-ikon {
-  width: 48px;
-  height: 48px;
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: var(--aksi);
-  color: var(--aksi-teks);
+  background: rgb(255 255 255 / 0.16);
+  color: #fff;
+  cursor: pointer;
 }
-.aksi-dompet .aksi-ikon svg {
-  width: 24px;
-  height: 24px;
+.kartu-dompet-mata svg {
+  width: 18px;
+  height: 18px;
 }
-.dompet-bulan {
+.kartu-dompet-bulan {
+  opacity: 0.9;
+}
+.kartu-dompet-bulan b {
+  font-weight: 700;
+}
+.kartu-dompet-tombol {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  padding: 12px 14px;
-  border-radius: 18px;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 10px;
+}
+.kartu-dompet-tombol .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 0;
+  cursor: pointer;
+}
+.kartu-dompet-tombol svg {
+  width: 18px;
+  height: 18px;
+}
+.transaksi-geser {
+  list-style: none;
+  margin: 0;
+  padding: 2px 2px 8px;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(150px, 42%);
+  gap: 12px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+}
+.transaksi-kartu {
+  scroll-snap-align: start;
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  padding: 14px;
+  border-radius: 20px;
   background: var(--kartu);
   box-shadow: inset 0 0 0 1.5px var(--garis);
 }
-.dompet-bulan > div {
+.transaksi-kartu b {
+  font-size: 14px;
+}
+.transaksi-masuk {
+  color: var(--rumput-tua);
+}
+.transaksi-keluar {
+  color: var(--daisy-tua, inherit);
+}
+.catatan-publik {
+  display: grid;
+  gap: 8px;
+}
+.catatan-publik-daftar {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.catatan-publik-daftar li {
   display: grid;
   gap: 2px;
-  min-width: 0;
+  padding-left: 14px;
+  border-left: 2px solid var(--garis);
 }
-.dompet-bulan b {
-  font-size: 14px;
-  overflow-wrap: anywhere;
+.kartu-dompet-tombol.tiga {
+  grid-template-columns: repeat(3, 1fr);
 }
-.dompet-bulan b.masuk {
-  color: var(--rumput-tua);
+.bayar-qris {
+  display: grid;
+  gap: 14px;
+}
+.bayar-qris-pilih {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.bayar-qris-pilih .button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.bayar-qris-kamera {
+  position: relative;
+  border-radius: 20px;
+  overflow: hidden;
+  background: #000;
+  aspect-ratio: 1;
+}
+.bayar-qris-kamera video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.bayar-qris-bingkai {
+  position: absolute;
+  inset: 18%;
+  border: 3px solid rgb(255 255 255 / 0.9);
+  border-radius: 18px;
+}
+.bayar-qris-tempel {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+}
+.bayar-qris-toko {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }

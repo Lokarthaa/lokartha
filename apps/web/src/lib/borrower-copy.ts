@@ -49,6 +49,7 @@ const MESSAGES: Record<string, string> = {
   PAYOUT_FAILED: "Pengiriman gagal. Saldo kamu sudah dikembalikan.",
   TRANSFER_LIMIT:
     "Jumlahnya di luar batas tujuan ini. Cek minimal dan maksimalnya.",
+  QRIS_INVALID: "Kode QR ini bukan QRIS yang bisa dibaca. Coba scan lagi.",
   LOAN_NOT_ACTIVE: "Pinjaman ini sedang tidak berjalan.",
   LOAN_ALREADY_OPEN:
     "Pengajuanmu yang lain masih diproses. Selesaikan atau batalkan dulu.",
@@ -127,6 +128,8 @@ const MESSAGES_EN: Record<string, string> = {
   PAYOUT_FAILED: "Sending failed. Your balance has been put back.",
   TRANSFER_LIMIT:
     "That amount is outside this destination's limits. Check the minimum and maximum.",
+  QRIS_INVALID:
+    "This QR code isn't a QRIS code we can read. Try scanning again.",
   LOAN_NOT_ACTIVE: "This loan isn't running right now.",
   LOAN_ALREADY_OPEN:
     "Your other application is still in progress. Finish or cancel it first.",

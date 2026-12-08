@@ -5,7 +5,6 @@ import { useEffect, useState } from "react";
 import { useBahasa, useT } from "@/components/d/bahasa";
 import { Ikon } from "@/components/d/ikon";
 import { Layar } from "@/components/d/layar";
-import { NumberTicker } from "@/components/hantui/number-ticker";
 import type { LendingParams } from "@/lib/api";
 import { formatDay, formatRupiah } from "@/lib/loan";
 import { transferTitle, type WalletTransfer } from "@/lib/wallet";
@@ -55,20 +54,6 @@ function Saldo() {
       hias="matahari"
       chip={t("Saldo", "Balance")}
       {...(wallet ? { rail: <Aktivitas transfers={wallet.transfers} /> } : {})}
-      atas={
-        wallet ? (
-          <div className="saldo-atas">
-            <p className="k">{t("Tersedia", "Available")}</p>
-            <p className="n">
-              <NumberTicker
-                value={wallet.balance}
-                prefix="Rp"
-                trigger="mount"
-              />
-            </p>
-          </div>
-        ) : null
-      }
     >
       <div className="saldo-halaman" style={{ display: "contents" }}>
         {error ? (
@@ -114,7 +99,6 @@ function Saldo() {
               busy={busy}
               run={run}
               demoTools={demoTools}
-              kepala={false}
             />
           </>
         ) : error ? null : (

@@ -109,7 +109,6 @@ function Isi() {
         busy={busy}
         run={run}
         demoTools={demoTools}
-        kepala={false}
         tarikLabel={t("Kirim ke bank", "Send to bank")}
       />
     </>
