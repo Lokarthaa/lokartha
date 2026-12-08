@@ -7,6 +7,7 @@ import { ApiError } from "../errors";
 import {
   createDiditSession,
   type DiditDecision,
+  getDiditDecision,
   identityOf,
 } from "../integrations/didit";
 
@@ -23,6 +24,64 @@ export async function directIdentity(
     .from(directIdentities)
     .where(eq(directIdentities.userId, userId));
   return { status: (row?.status ?? "pending") as DirectIdentityView["status"] };
+}
+
+/** A Didit session id as it comes back on the return address. */
+const SESSION_ID = /^[A-Za-z0-9-]{8,64}$/;
+
+/**
+ * The identity status, asking Didit itself while it is still pending: a
+ * webhook that never arrived (an old tunnel, a local server) must not leave a
+ * finished check waiting. `returned` is the session Didit sent the browser back
+ * with, which may be an earlier one than the last started. A session counts only
+ * when Didit says it was started for this user.
+ */
+export async function refreshDirectIdentity(
+  db: Db,
+  config: Pick<ApiConfig, "columnKey" | "integrations">,
+  input: { userId: string; nowMs: number; returned?: string },
+): Promise<DirectIdentityView> {
+  const [row] = await db
+    .select({
+      status: directIdentities.status,
+      sessionId: directIdentities.sessionId,
+    })
+    .from(directIdentities)
+    .where(eq(directIdentities.userId, input.userId));
+  const status = (row?.status ?? "pending") as DirectIdentityView["status"];
+  const didit = config.integrations.didit;
+  if (status !== "pending" || !didit) return { status };
+
+  const returned =
+    input.returned && SESSION_ID.test(input.returned) ? input.returned : null;
+  const sessions = [
+    ...new Set([returned, row?.sessionId ?? null].filter(Boolean)),
+  ].filter((id): id is string => !!id && !id.startsWith("demo:"));
+  const decisions: Array<{ sessionId: string; decision: DiditDecision }> = [];
+  for (const sessionId of sessions) {
+    try {
+      const decision = await getDiditDecision(didit.apiKey, sessionId);
+      if (decision.vendor_data === `direct:${input.userId}`) {
+        decisions.push({ sessionId, decision });
+      }
+    } catch {
+      // Didit unreachable: the webhook or the next look settles it.
+    }
+  }
+  // An approved check wins; a declined one counts only for the last started.
+  const chosen =
+    decisions.find((d) => d.decision.status === "Approved") ??
+    decisions.find(
+      (d) => d.decision.status === "Declined" && d.sessionId === row?.sessionId,
+    );
+  if (!chosen) return { status };
+  await recordDirectIdentity(db, config, {
+    userId: input.userId,
+    sessionId: chosen.sessionId,
+    decision: chosen.decision,
+    nowMs: input.nowMs,
+  });
+  return directIdentity(db, input.userId);
 }
 
 /** Starts the hosted Didit KTP check; the webhook records the outcome. */

@@ -217,11 +217,19 @@ function Borrowing({ halaman }: { halaman: HalamanPeminjam }) {
     if (new URLSearchParams(window.location.search).get("kyc") !== "done") {
       return;
     }
+    // Didit names the check it sends the browser back from; the server asks
+    // Didit about it, in case its message never reached us.
+    const sesi = new URLSearchParams(window.location.search).get(
+      "verificationSessionId",
+    );
+    const alamat = sesi
+      ? `/identity?session=${encodeURIComponent(sesi)}`
+      : "/identity";
     let tries = 0;
     const timer = window.setInterval(() => {
       tries += 1;
       if (tries >= 15) window.clearInterval(timer);
-      call<{ status: IdentityStatus }>("/identity")
+      call<{ status: IdentityStatus }>(alamat)
         .then((value) => {
           setIdentity(value.status);
           if (value.status !== "pending") {

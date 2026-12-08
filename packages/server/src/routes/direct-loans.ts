@@ -26,7 +26,7 @@ import {
   directChainOf,
 } from "../services/direct-chain";
 import {
-  directIdentity,
+  refreshDirectIdentity,
   startDirectIdentity,
   verifyDemoIdentity,
 } from "../services/direct-identity";
@@ -181,7 +181,13 @@ export const directLoanRoutes = ({
   return (
     new Router()
       .get("/identity", async (c) =>
-        c.json(await directIdentity(c.var.db, c.var.user.id)),
+        c.json(
+          await refreshDirectIdentity(c.var.db, config, {
+            userId: c.var.user.id,
+            nowMs: clock.nowMs(),
+            returned: c.req.query("session"),
+          }),
+        ),
       )
       .post("/identity/session", limitBody(), limiter, async (c) => {
         const { returnUrl } = await parseBody(c, IdentitySession);

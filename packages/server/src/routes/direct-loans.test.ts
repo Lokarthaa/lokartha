@@ -169,6 +169,59 @@ describe("the identity check", () => {
   });
 });
 
+describe("an identity check whose webhook never arrived", () => {
+  const decision = (vendor: string, status = "Approved") => ({
+    session_id: "x",
+    status,
+    vendor_data: vendor,
+    id_verifications: [
+      { status, full_name: holderName(), document_number: "3201010101010001" },
+    ],
+  });
+  const start = async () => {
+    stubProviders({
+      "verification.didit.me/v3/session/": {
+        session_id: "sess-last",
+        url: "https://verify.didit.me/s/1",
+        status: "Not Started",
+      },
+    });
+    expect((await t.call(WARUNG, "POST", "/identity/session", {})).status).toBe(
+      201,
+    );
+    vi.restoreAllMocks();
+  };
+  const status = async (path = "/identity") =>
+    ((await (await t.call(WARUNG, "GET", path)).json()) as { status: string })
+      .status;
+
+  it("asks Didit and records an approved check", async () => {
+    await start();
+    const me = `direct:${await t.userId(WARUNG)}`;
+    stubProviders({ "/session/sess-last/decision/": decision(me) });
+    expect(await status()).toBe("verified");
+  });
+
+  it("counts the check Didit sent the browser back from, even an earlier one", async () => {
+    await start();
+    const me = `direct:${await t.userId(WARUNG)}`;
+    stubProviders({
+      "/session/sess-early/decision/": decision(me),
+      "/session/sess-last/decision/": decision(me, "In Progress"),
+    });
+    expect(await status("/identity?session=sess-early")).toBe("verified");
+  });
+
+  it("ignores a check started for someone else", async () => {
+    await start();
+    stubProviders({
+      "/session/sess-other/decision/": decision("direct:someone-else"),
+      "/session/sess-last/decision/": decision("x", "In Progress"),
+    });
+    expect(await status("/identity?session=sess-other")).toBe("pending");
+  });
+});
+
 describe("asking for a loan", () => {
   it("needs a verified identity first", async () => {
     await expectError(
