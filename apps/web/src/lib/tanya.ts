@@ -70,8 +70,8 @@ export const PERTANYAAN: Tanya[] = [
       en: "How much can I borrow, and for how long?",
     },
     jawab: {
-      id: `Pinjaman mulai ${formatRupiah(AMOUNT.min)} sampai ${formatRupiah(AMOUNT.max)}, selama ${TENOR_DAYS.min} sampai ${TENOR_DAYS.max} hari. Cicilannya bisa harian, mingguan, dua mingguan, bulanan, sekali di akhir, atau tiap berapa hari yang kamu atur sendiri. Pinjaman maksimalmu ditentukan dari data usahamu.`,
-      en: `From ${formatRupiah(AMOUNT.min)} to ${formatRupiah(AMOUNT.max)}, over ${TENOR_DAYS.min} to ${TENOR_DAYS.max} days. Pay daily, weekly, every two weeks, monthly, once at the end, or every so many days you choose. Your limit is set from your business data.`,
+      id: `Pinjaman mulai ${formatRupiah(AMOUNT.min)} sampai ${formatRupiah(AMOUNT.max)}, paling sebentar ${TENOR_DAYS.min} hari, selama apa pun yang kamu butuhkan. Cicilannya bisa harian, mingguan, dua mingguan, bulanan, sekali di akhir, atau tiap berapa hari yang kamu atur sendiri. Pinjaman maksimalmu ditentukan dari data usahamu.`,
+      en: `From ${formatRupiah(AMOUNT.min)} to ${formatRupiah(AMOUNT.max)}, for at least ${TENOR_DAYS.min} days and as long as you need. Pay daily, weekly, every two weeks, monthly, once at the end, or every so many days you choose. Your limit is set from your business data.`,
     },
   },
   {

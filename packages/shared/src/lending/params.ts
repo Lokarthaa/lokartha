@@ -69,3 +69,13 @@ export const GUARANTORS_MAX = 5;
 
 export const BPS = 10_000;
 export const DAYS_PER_YEAR = 365;
+
+/**
+ * How long a level 1 (direct) loan may run, in days. The borrower picks freely;
+ * the top only guards against a mistyped number. A term past the loan book's
+ * 12 weeks still works, it is just not copied on-chain.
+ */
+export const DIRECT_TENOR_DAYS = {
+  min: SEGMENT_PARAMS.micro.minTenorDays,
+  max: 3_650,
+};

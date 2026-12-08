@@ -37,7 +37,6 @@ import {
 } from "@/lib/cerita-usaha";
 import {
   AMOUNT,
-  CICILAN_TIAP,
   type DirectLoan,
   INVOICE_CLOSES_DAYS,
   lamaPinjam,
@@ -2115,8 +2114,8 @@ export function ApplyForm({
             </div>
             <p className={tenorOk ? "bantu" : "bantu salah"}>
               {t(
-                `Antara ${TENOR_DAYS.min} hari dan ${TENOR_DAYS.max / 30} bulan.`,
-                `Between ${TENOR_DAYS.min} days and ${TENOR_DAYS.max / 30} months.`,
+                `Paling sebentar ${TENOR_DAYS.min} hari.`,
+                `At least ${TENOR_DAYS.min} days.`,
               )}
               {tenorOk && lamaSatuan !== "hari"
                 ? t(

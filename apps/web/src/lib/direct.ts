@@ -1,10 +1,10 @@
 /** Level 1 lending (a business borrows straight from a lender): types and pure helpers. */
 import {
   buildSchedule,
+  DIRECT_TENOR_DAYS,
   GRADE_APR_BPS,
   lateFee,
   PLATFORM_FEE_BPS,
-  SEGMENT_PARAMS,
 } from "@lokartha/shared";
 import type { WalletView } from "./wallet";
 
@@ -203,11 +203,8 @@ export function directQuote(
   };
 }
 
-/** The term a borrower can pick, in days (PRD micro segment). */
-export const TENOR_DAYS = {
-  min: SEGMENT_PARAMS.micro.minTenorDays,
-  max: SEGMENT_PARAMS.micro.maxTenorDays,
-};
+/** The term a borrower can pick, in days: a short floor, no real ceiling. */
+export const TENOR_DAYS = DIRECT_TENOR_DAYS;
 
 /** The ready-made spacings of installments; any other number of days can be typed. */
 export const CICILAN_TIAP = [

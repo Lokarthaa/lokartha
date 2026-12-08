@@ -1,5 +1,6 @@
 import {
   DevProofVerifier,
+  DIRECT_TENOR_DAYS,
   INSTALLMENT_EVERY,
   SEGMENT_PARAMS,
   VIRTUAL_ACCOUNT_BANKS,
@@ -57,8 +58,8 @@ import {
 } from "../services/reclaim-sessions";
 import { proveSourceLink } from "../services/source-link";
 
-const { minPrincipal, maxPrincipal, minTenorDays, maxTenorDays } =
-  SEGMENT_PARAMS.micro;
+const { minPrincipal, maxPrincipal } = SEGMENT_PARAMS.micro;
+const { min: minTenorDays, max: maxTenorDays } = DIRECT_TENOR_DAYS;
 
 const Business = {
   businessName: z.string().trim().min(1).max(120),

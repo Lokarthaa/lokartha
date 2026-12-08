@@ -252,7 +252,7 @@ describe("asking for a loan", () => {
     ["too much", { amount: 25_000_001 }],
     ["fractions of a Rupiah", { amount: 5_000_000.5 }],
     ["too short", { tenorDays: 13 }],
-    ["too long", { tenorDays: 91 }],
+    ["a mistyped term of more than ten years", { tenorDays: 3_651 }],
     ["no business name", { businessName: "  " }],
     ["no purpose", { purpose: "" }],
   ])("refuses %s", async (_name, patch) => {
@@ -262,6 +262,16 @@ describe("asking for a loan", () => {
       400,
       "INVALID_REQUEST",
     );
+  });
+
+  it("takes a term of any length, such as a year paid monthly", async () => {
+    await verifyIdentity(t, WARUNG);
+    const response = await t.call(WARUNG, "POST", "/direct-loans", {
+      ...request,
+      tenorDays: 365,
+      everyDays: 30,
+    });
+    expect(response.status).toBe(201);
   });
 
   it("allows one request being prepared or collecting at a time", async () => {
