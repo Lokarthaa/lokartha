@@ -82,6 +82,7 @@ describe("wallet balance and custody", () => {
       chainId: 84532,
       token: TOKEN,
       custody: CUSTODY,
+      depositTo: CUSTODY,
       balance: "123400",
     });
   });

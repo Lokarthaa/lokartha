@@ -49,8 +49,10 @@ import {
   directInstallments,
   directLoans,
   relayerJobs,
+  users,
   VERIFIER_KIND_DEV,
 } from "../db/schema";
+import { ApiError } from "../errors";
 import { logger } from "../logger";
 import type { JobHandler } from "../relayer/handlers";
 import {
@@ -85,6 +87,11 @@ export interface DirectChain {
   attestorKey: Hex;
   nullifierKey: Uint8Array;
   columnKey: Uint8Array;
+  /**
+   * SALDO_ONCHAIN: users' own saldo wallets are on the books (the borrower,
+   * lenders funding from saldo), and a loan that cannot go on a book is refused.
+   */
+  saldoOnchain?: boolean;
 }
 
 export function directChainOf(config: ApiConfig): DirectChain | undefined {
@@ -101,6 +108,7 @@ export function directChainOf(config: ApiConfig): DirectChain | undefined {
     attestorKey: chain.keys.attestor,
     nullifierKey: config.nullifierKey,
     columnKey: config.columnKey,
+    saldoOnchain: config.saldoOnchain === true,
   };
 }
 
@@ -460,11 +468,24 @@ export async function mirrorOpened(
       : p;
   })();
   if (!plan.ok) {
+    // With the saldo on chain every loan must be on a book: none is skipped.
+    if (chain.saldoOnchain) throw new ApiError(422, "LOAN_NOT_ONCHAIN_FIT");
     await tx
       .update(directLoans)
       .set({ chainStatus: "skipped", chainError: plan.reason })
       .where(eq(directLoans.id, loan.id));
     return;
+  }
+  // The borrower on the book: their saldo wallet, so the principal lands
+  // there when the loan fills; custody otherwise.
+  let borrower: Address = chain.custody;
+  if (chain.saldoOnchain) {
+    const [user] = await tx
+      .select({ saldoAddress: users.saldoAddress })
+      .from(users)
+      .where(eq(users.id, loan.borrowerUserId));
+    if (!user?.saldoAddress) throw new ApiError(409, "SALDO_WALLET_NOT_BOUND");
+    borrower = getAddress(user.saldoAddress);
   }
   await safely(tx, loan.id, "open", async (sp) => {
     const nowS = Math.floor(nowMs / 1000);
@@ -517,7 +538,7 @@ export async function mirrorOpened(
       abi: book.abi,
       functionName: "create",
       // (id, borrower, principal or advance, apr, weeks or days, total, attestation)
-      args: [loanId, chain.custody, ...plan.args, nullifier],
+      args: [loanId, borrower, ...plan.args, nullifier],
     });
     await sp
       .update(directLoans)
@@ -578,7 +599,12 @@ export async function mirrorFunded(
  */
 export async function mirrorRepaid(
   tx: Db,
-  chain: DirectChain | undefined,
+  chain:
+    | Pick<
+        DirectChain,
+        "book" | "invoiceBook" | "idrx" | "custody" | "saldoOnchain"
+      >
+    | undefined,
   input: {
     loanId: string;
     toSchedule: number;
@@ -609,6 +635,20 @@ export async function mirrorRepaid(
         "repay",
         [chainLoanId, units(input.toSchedule)],
       );
+      // Saldo-wallet lenders get their part at once, after custody's repay.
+      if (chain.saldoOnchain) {
+        const { addresses } = await saldoWalletShares(sp, loan.id);
+        for (const address of addresses) {
+          await forSaldoWallet(
+            sp,
+            book,
+            loan.id,
+            `claimfor:${input.paidBefore}:${address}`,
+            "claimFor",
+            [chainLoanId, address],
+          );
+        }
+      }
     }
     if (input.closed) await queueClaims(sp, chain, book, loan.id, chainLoanId);
   });
@@ -643,6 +683,12 @@ async function queueInvoiceClaims(
       BigInt(token),
     ]);
   }
+  // A token held by a saldo wallet pays its holder: claimed for them.
+  for (const token of (await saldoWalletShares(tx, loanId)).tokens) {
+    await forSaldoWallet(tx, book, loanId, `claim:${token}`, "claim", [
+      BigInt(token),
+    ]);
+  }
   await bridgeCall(tx, chain, book, loanId, "claim-platform", "claimPlatform", [
     chainLoanId,
   ]);
@@ -661,6 +707,59 @@ async function custodyTokens(tx: Db, loanId: string): Promise<string[]> {
     )
     .orderBy(asc(directBookTokens.createdAt), asc(directBookTokens.tokenId));
   return rows.map((row) => row.tokenId);
+}
+
+/**
+ * The book shares funded from lenders' saldo wallets (SALDO_ONCHAIN): their
+ * returns and refunds are taken for them, into those wallets.
+ */
+async function saldoWalletShares(
+  tx: Db,
+  loanId: string,
+): Promise<{ addresses: Address[]; tokens: string[] }> {
+  const rows = await tx
+    .select({
+      address: directContributions.walletAddress,
+      tokenId: directContributions.tokenId,
+    })
+    .from(directContributions)
+    .innerJoin(users, eq(users.id, directContributions.lenderUserId))
+    .where(
+      and(
+        eq(directContributions.loanId, loanId),
+        eq(directContributions.source, "wallet"),
+        isNull(directContributions.reversedAt),
+        sql`lower(${directContributions.walletAddress}) = lower(${users.saldoAddress})`,
+      ),
+    )
+    .orderBy(asc(directContributions.createdAt));
+  const addresses = [
+    ...new Set(
+      rows.flatMap((row) => (row.address ? [getAddress(row.address)] : [])),
+    ),
+  ];
+  const tokens = rows.flatMap((row) => (row.tokenId ? [row.tokenId] : []));
+  return { addresses, tokens };
+}
+
+/** One call by custody that moves money only to a lender's saldo wallet. */
+async function forSaldoWallet(
+  tx: Db,
+  book: BookChoice,
+  loanId: string,
+  step: string,
+  functionName: "claimFor" | "refundFor" | "claim",
+  args: readonly unknown[],
+): Promise<void> {
+  await queue(tx, {
+    kind: "directStep",
+    idempotencyKey: keyOf(loanId, step),
+    sender: "bridge",
+    address: book.address,
+    abi: book.abi,
+    functionName,
+    args,
+  });
 }
 
 async function queueClaims(
@@ -870,6 +969,31 @@ export function directChainHandlers(chain: {
       .update(directLoans)
       .set({ chainStatus: "cancelled" })
       .where(eq(directLoans.id, loan.id));
+    // Saldo-wallet lenders get their money back into those wallets.
+    const saldoShares = await saldoWalletShares(db, loan.id);
+    if (book.invoice) {
+      for (const token of saldoShares.tokens) {
+        await forSaldoWallet(
+          db,
+          book,
+          loan.id,
+          `refund:${token}`,
+          "refundFor",
+          [BigInt(token)],
+        );
+      }
+    } else {
+      for (const address of saldoShares.addresses) {
+        await forSaldoWallet(
+          db,
+          book,
+          loan.id,
+          `refundfor:${address}`,
+          "refundFor",
+          [loan.chainLoanId, address],
+        );
+      }
+    }
     if (book.invoice) {
       // Each of custody's share tokens is refunded on its own. A fund still
       // on its way when the book closed will be refused, and its share was

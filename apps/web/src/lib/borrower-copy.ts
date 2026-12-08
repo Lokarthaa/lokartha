@@ -47,6 +47,10 @@ const MESSAGES: Record<string, string> = {
   INSUFFICIENT_BALANCE: "Saldo tidak cukup.",
   FUNDING_EXCEEDED: "Jumlahnya melebihi sisa yang masih dibutuhkan.",
   PAYOUT_FAILED: "Pengiriman gagal. Saldo kamu sudah dikembalikan.",
+  SALDO_WALLET_NOT_BOUND: "Saldomu sedang disiapkan. Coba lagi sebentar.",
+  SIGNATURE_REQUIRED: "Konfirmasinya belum lengkap. Coba lagi.",
+  LOAN_NOT_ONCHAIN_FIT:
+    "Pinjaman bisa Rp2–25 juta selama 2–12 minggu, dibayar tiap minggu. Ubah jumlah atau lamanya.",
   TRANSFER_LIMIT:
     "Jumlahnya di luar batas tujuan ini. Cek minimal dan maksimalnya.",
   QRIS_INVALID: "Kode QR ini bukan QRIS yang bisa dibaca. Coba scan lagi.",
@@ -126,6 +130,11 @@ const MESSAGES_EN: Record<string, string> = {
   INSUFFICIENT_BALANCE: "Your balance isn't enough.",
   FUNDING_EXCEEDED: "That's more than what's still needed.",
   PAYOUT_FAILED: "Sending failed. Your balance has been put back.",
+  SALDO_WALLET_NOT_BOUND:
+    "Your balance is still being set up. Try again in a moment.",
+  SIGNATURE_REQUIRED: "The confirmation wasn't complete. Try again.",
+  LOAN_NOT_ONCHAIN_FIT:
+    "Loans can be Rp2–25 million over 2–12 weeks, paid weekly. Change the amount or the length.",
   TRANSFER_LIMIT:
     "That amount is outside this destination's limits. Check the minimum and maximum.",
   QRIS_INVALID:

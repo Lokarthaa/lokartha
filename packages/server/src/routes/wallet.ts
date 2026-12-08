@@ -9,6 +9,7 @@ import {
 } from "viem";
 import { z } from "zod";
 import type { Clock } from "../clock";
+import type { Db } from "../db/client";
 import { isUniqueViolation } from "../db/errors";
 import { users, walletChallenges } from "../db/schema";
 import { ApiError } from "../errors";
@@ -22,6 +23,7 @@ const NONCE_BYTES = 16;
 const CHALLENGES_PER_MINUTE = 10;
 const MINUTE_MS = 60 * 1000;
 const WALLET_UNIQUE_INDEX = "users_wallet_address_lower_key";
+const SALDO_UNIQUE_INDEX = "users_saldo_address_lower_key";
 
 /** The exact text the wallet signs. */
 export function challengeMessage(userId: string, nonce: string): string {
@@ -68,46 +70,7 @@ export const walletRoutes = (deps: { clock: Clock }): Router =>
       const body = await parseBody(c, BindWallet);
       const address = getAddress(body.address);
       const now = new Date(deps.clock.nowMs());
-
-      // The newest open challenge is the one the user was shown. It is
-      // spent before the signature is looked at, so it can never be tried twice.
-      const [open] = await db
-        .select({ id: walletChallenges.id, nonce: walletChallenges.nonce })
-        .from(walletChallenges)
-        .where(
-          and(
-            eq(walletChallenges.userId, user.id),
-            isNull(walletChallenges.usedAt),
-            gt(walletChallenges.expiresAt, now),
-          ),
-        )
-        .orderBy(desc(walletChallenges.createdAt))
-        .limit(1);
-      if (!open) throw InvalidChallenge();
-      const [spent] = await db
-        .update(walletChallenges)
-        .set({ usedAt: now })
-        .where(
-          and(
-            eq(walletChallenges.id, open.id),
-            isNull(walletChallenges.usedAt),
-          ),
-        )
-        .returning({ id: walletChallenges.id });
-      if (!spent) throw InvalidChallenge();
-
-      let signer: string | undefined;
-      try {
-        signer = await recoverMessageAddress({
-          message: challengeMessage(user.id, open.nonce),
-          signature: body.signature as Hex,
-        });
-      } catch {
-        signer = undefined;
-      }
-      if (signer === undefined || getAddress(signer) !== address) {
-        throw new ApiError(422, "APPROVAL_SIGNER_MISMATCH");
-      }
+      await checkChallenge(db, user.id, address, body.signature as Hex, now);
 
       try {
         await db.transaction(async (tx) => {
@@ -140,4 +103,91 @@ export const walletRoutes = (deps: { clock: Clock }): Router =>
         throw error;
       }
       return c.json({ address });
+    })
+    /**
+     * Binds the user's Lokartha wallet (their Privy embedded wallet), whose
+     * IDRX is the saldo. Signed the same way as `/me/wallet`; set once.
+     */
+    .post("/me/saldo-wallet", limitBody(), async (c) => {
+      const { user, db } = c.var;
+      const body = await parseBody(c, BindWallet);
+      const address = getAddress(body.address);
+      const now = new Date(deps.clock.nowMs());
+      await checkChallenge(db, user.id, address, body.signature as Hex, now);
+      try {
+        await db.transaction(async (tx) => {
+          const [current] = await tx
+            .select({ saldo: users.saldoAddress })
+            .from(users)
+            .where(eq(users.id, user.id))
+            .for("update");
+          if (current?.saldo) {
+            if (getAddress(current.saldo) === address) return;
+            throw new ApiError(409, "WALLET_BOUND");
+          }
+          await tx
+            .update(users)
+            .set({ saldoAddress: address })
+            .where(eq(users.id, user.id));
+          await audit(tx, {
+            actorUserId: user.id,
+            action: "user.saldo_wallet_bound",
+            objectType: "user",
+            objectId: user.id,
+          });
+        });
+      } catch (error) {
+        if (isUniqueViolation(error, [SALDO_UNIQUE_INDEX])) {
+          throw new ApiError(409, "WALLET_BOUND");
+        }
+        throw error;
+      }
+      return c.json({ address });
     });
+
+/**
+ * Spends the user's newest open challenge and checks `address` signed it.
+ * The challenge is spent before the signature is looked at, so it can never
+ * be tried twice.
+ */
+async function checkChallenge(
+  db: Db,
+  userId: string,
+  address: string,
+  signature: Hex,
+  now: Date,
+): Promise<void> {
+  const [open] = await db
+    .select({ id: walletChallenges.id, nonce: walletChallenges.nonce })
+    .from(walletChallenges)
+    .where(
+      and(
+        eq(walletChallenges.userId, userId),
+        isNull(walletChallenges.usedAt),
+        gt(walletChallenges.expiresAt, now),
+      ),
+    )
+    .orderBy(desc(walletChallenges.createdAt))
+    .limit(1);
+  if (!open) throw InvalidChallenge();
+  const [spent] = await db
+    .update(walletChallenges)
+    .set({ usedAt: now })
+    .where(
+      and(eq(walletChallenges.id, open.id), isNull(walletChallenges.usedAt)),
+    )
+    .returning({ id: walletChallenges.id });
+  if (!spent) throw InvalidChallenge();
+  let signer: string | undefined;
+  try {
+    signer = await recoverMessageAddress({
+      message: challengeMessage(userId, open.nonce),
+      signature,
+    });
+  } catch {
+    signer = undefined;
+  }
+  if (signer === undefined || getAddress(signer) !== address) {
+    throw new ApiError(422, "APPROVAL_SIGNER_MISMATCH");
+  }
+}

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
-import { getAddress, type Hex, keccak256, toBytes } from "viem";
+import { and, eq, notLike } from "drizzle-orm";
+import { type Address, getAddress, type Hex, keccak256, toBytes } from "viem";
 import type { Db } from "../db/client";
 import { isUniqueViolation } from "../db/errors";
 import { users, walletTransfers } from "../db/schema";
@@ -19,7 +19,8 @@ export function requireIdrx(gateway: IdrxGateway | null): IdrxGateway {
   return gateway;
 }
 
-async function boundWallet(db: Db, userId: string) {
+/** The wallet the user connected and bound, outside Lokartha. */
+export async function boundWallet(db: Db, userId: string) {
   const [row] = await db
     .select({ walletAddress: users.walletAddress })
     .from(users)
@@ -29,13 +30,38 @@ async function boundWallet(db: Db, userId: string) {
 }
 
 /**
+ * The saldo as the chain holds it: the IDRX in the user's Lokartha wallet, in
+ * whole Rupiah. Zero until that wallet is bound.
+ */
+export async function saldoOnChain(
+  db: Db,
+  gateway: IdrxGateway,
+  userId: string,
+): Promise<{ address: string | null; balance: number }> {
+  const [row] = await db
+    .select({ saldoAddress: users.saldoAddress })
+    .from(users)
+    .where(eq(users.id, userId));
+  if (!row?.saldoAddress) return { address: null, balance: 0 };
+  const address = getAddress(row.saldoAddress);
+  const units = await gateway.balanceOf(address);
+  return { address, balance: Number(units / UNITS_PER_RUPIAH) };
+}
+
+/**
  * Counts an IDRX transfer the user made from their bound wallet into custody as saldo. Safe to
  * repeat: one transaction is credited once, and a repeat reports the first answer.
  */
 export async function creditDeposit(
   db: Db,
   gateway: IdrxGateway,
-  input: { userId: string; txHash: Hex; nowMs: number },
+  input: {
+    userId: string;
+    txHash: Hex;
+    nowMs: number;
+    /** Where the deposit went: custody unless the saldo is on chain (its saldo wallet). */
+    into?: Address;
+  },
 ): Promise<{ id: string; amount: number; status: "succeeded" }> {
   const wallet = await boundWallet(db, input.userId);
   const referenceId = `idrx-${input.txHash.toLowerCase()}`;
@@ -49,7 +75,7 @@ export async function creditDeposit(
     }
     return { id: earlier.id, amount: earlier.amount, status: "succeeded" };
   }
-  const deposit = await gateway.deposit(input.txHash);
+  const deposit = await gateway.deposit(input.txHash, input.into);
   if (!deposit) throw new ApiError(409, "DEPOSIT_NOT_FOUND");
   if (getAddress(deposit.from) !== wallet) {
     throw new ApiError(403, "DEPOSIT_NOT_YOURS");
@@ -218,6 +244,8 @@ export async function settleWalletPayouts(
         eq(walletTransfers.kind, "withdraw"),
         eq(walletTransfers.bank, IDRX_SOURCE),
         eq(walletTransfers.status, "pending"),
+        // Signed on chain by the saldo wallet: settled by saldo-onchain.ts.
+        notLike(walletTransfers.referenceId, "wr-%"),
       ),
     );
   for (const row of rows) {

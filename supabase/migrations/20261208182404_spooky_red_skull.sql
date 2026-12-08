@@ -1,0 +1,1 @@
+ALTER TABLE "wallet_transfers" ADD COLUMN "payout_enc" text;

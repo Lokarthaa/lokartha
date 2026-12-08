@@ -29,6 +29,7 @@ import {
   Map3D,
 } from "@/components/d/map-3d";
 import { useToast } from "@/components/d/toast";
+import { useBayarCicilan } from "@/components/saldo-wallet-bind";
 import { ApiError } from "@/lib/api";
 import { type Bahasa, LOKAL, type Teks } from "@/lib/bahasa";
 import { nextInstallment } from "@/lib/borrower";
@@ -3346,6 +3347,7 @@ function BayarLayar({
   const { bahasa: bhs } = useBahasa();
   const t = useT();
   const call = useApi();
+  const bayarCicilan = useBayarCicilan();
   const semua = loan.outstanding + loan.lateFee;
   const [amount, setAmount] = useState(suggested);
   const cukup = balance !== null && balance >= amount;
@@ -3501,9 +3503,7 @@ function BayarLayar({
             disabled={busy !== null || amount <= 0 || !cukup}
             onClick={() =>
               run("pay", async () => {
-                await call(`/direct-loans/${loan.id}/payments`, {
-                  body: { amount },
-                });
+                await bayarCicilan(loan.id, amount);
                 setLunas(true);
                 setBukti(true);
               })
@@ -3602,6 +3602,7 @@ function PayForm({
 }) {
   const t = useT();
   const call = useApi();
+  const bayarCicilan = useBayarCicilan();
   const [amount, setAmount] = useState(suggested);
   const [dibayar, setDibayar] = useState<number | null>(null);
   return (
@@ -3610,9 +3611,7 @@ function PayForm({
       onSubmit={(event) => {
         event.preventDefault();
         run("pay", async () => {
-          await call(`/direct-loans/${loan.id}/payments`, {
-            body: { amount },
-          });
+          await bayarCicilan(loan.id, amount);
           setDibayar(amount);
         });
       }}

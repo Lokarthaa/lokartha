@@ -567,7 +567,9 @@ export interface OnchainTransaction {
     | "repay"
     | "deposit"
     | "withdraw"
-    | "swap";
+    | "swap"
+    | "topup"
+    | "payout";
   amount: number | null;
   loanId: string | null;
   businessName: string | null;

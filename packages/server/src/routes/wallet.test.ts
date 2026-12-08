@@ -245,3 +245,58 @@ describe("POST /me/wallet", () => {
     }
   });
 });
+
+describe("POST /me/saldo-wallet", () => {
+  const saldoOf = async (did: string): Promise<string | null> => {
+    const [row] = await t.db
+      .select({ saldo: users.saldoAddress })
+      .from(users)
+      .where(eq(users.privyDid, did));
+    return row?.saldo ?? null;
+  };
+  const bind = async (did: string, key = generatePrivateKey()) => {
+    const account = privateKeyToAccount(key);
+    const message = await challenge(did);
+    return {
+      account,
+      response: await t.call(did, "POST", "/me/saldo-wallet", {
+        address: account.address,
+        signature: await account.signMessage({ message }),
+      }),
+    };
+  };
+
+  it("binds the saldo wallet apart from the connected wallet, and shows it on /me", async () => {
+    const { account, response } = await bind(WARUNG);
+    expect(response.status).toBe(200);
+    expect(await saldoOf(WARUNG)).toBe(account.address);
+    expect(await walletOf(WARUNG)).toBeNull();
+    const me = await body(await t.call(WARUNG, "GET", "/me"));
+    expect(me.saldoAddress).toBe(account.address);
+  });
+
+  it("keeps the first one: the same again is fine, another is refused", async () => {
+    const key = generatePrivateKey();
+    expect((await bind(WARUNG, key)).response.status).toBe(200);
+    expect((await bind(WARUNG, key)).response.status).toBe(200);
+    expect((await bind(WARUNG)).response.status).toBe(409);
+  });
+
+  it("refuses an address another user already holds", async () => {
+    const key = generatePrivateKey();
+    expect((await bind(WARUNG, key)).response.status).toBe(200);
+    expect((await bind(OTHER, key)).response.status).toBe(409);
+  });
+
+  it("refuses a signature from another address", async () => {
+    const account = privateKeyToAccount(generatePrivateKey());
+    const other = privateKeyToAccount(generatePrivateKey());
+    const message = await challenge(WARUNG);
+    const response = await t.call(WARUNG, "POST", "/me/saldo-wallet", {
+      address: account.address,
+      signature: await other.signMessage({ message }),
+    });
+    expect(response.status).toBe(422);
+    expect(await saldoOf(WARUNG)).toBeNull();
+  });
+});

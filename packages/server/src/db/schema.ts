@@ -140,6 +140,9 @@ export const users = pgTable(
     // EIP-55 checksummed, set once by a signed challenge (never replaced by the user).
     walletAddress: text("wallet_address"),
     walletBoundAt: timestamp("wallet_bound_at", { withTimezone: true }),
+    // The user's Lokartha wallet (Privy embedded): the saldo is the IDRX it
+    // holds. Set once by a signed challenge, like `wallet_address`.
+    saldoAddress: text("saldo_address"),
     // Borrower or lender, set once on the first sign-in; null until chosen.
     role: text("role"),
     roleSetAt: timestamp("role_set_at", { withTimezone: true }),
@@ -153,6 +156,9 @@ export const users = pgTable(
     // One user per address, whatever the casing it was written in.
     uniqueIndex("users_wallet_address_lower_key").on(
       sql`lower(${t.walletAddress})`,
+    ),
+    uniqueIndex("users_saldo_address_lower_key").on(
+      sql`lower(${t.saldoAddress})`,
     ),
   ],
 );
@@ -1069,6 +1075,9 @@ export const directContributions = pgTable(
     chainJobKey: text("chain_job_key"),
     // An invoice share funded from a wallet: the share token it got (stage 3).
     tokenId: text("token_id"),
+    // The wallet that funded a "wallet" share: the lender's own, or their
+    // Lokartha saldo wallet (SALDO_ONCHAIN), whose returns are claimed for it.
+    walletAddress: text("wallet_address"),
     // Set when that job was refused on chain: the share was given back to the
     // saldo and no longer counts.
     reversedAt: at("reversed_at"),
@@ -1275,6 +1284,9 @@ export const walletTransfers = pgTable(
     accountHolder: text("account_holder"),
     accountLast4: text("account_last4"),
     failureCode: text("failure_code"),
+    // A signed pay-out's destination (account number, note), encrypted, kept
+    // only while its IDRX is being burned; cleared once Xendit has the payout.
+    payoutEnc: text("payout_enc"),
     createdAt: createdAt(),
     updatedAt: at("updated_at").notNull().defaultNow(),
   },

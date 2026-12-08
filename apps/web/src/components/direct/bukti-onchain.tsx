@@ -28,6 +28,10 @@ function judul(row: OnchainTransaction, t: Terjemah, awam: boolean): string {
       return t("Saldo ke wallet", "Balance to wallet");
     case "swap":
       return t("Tukar USDC ke saldo", "USDC swapped to balance");
+    case "topup":
+      return t("Isi saldo", "Top-up");
+    case "payout":
+      return t("Uang keluar dari saldo", "Paid out of balance");
   }
 }
 

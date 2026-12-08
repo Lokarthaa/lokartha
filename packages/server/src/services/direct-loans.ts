@@ -64,6 +64,7 @@ import {
   mirrorCancelled,
   mirrorFunded,
   mirrorOpened,
+  mirrorPlan,
   mirrorRepaid,
 } from "./direct-chain";
 import { jevExtractorOf } from "./jev";
@@ -705,6 +706,8 @@ export async function requestDirectLoan(
     businessName: string;
     purpose: string;
     nowMs: number;
+    /** SALDO_ONCHAIN: only a loan DirectLoanBook can hold is accepted. */
+    onchainOnly?: boolean;
   } & (
     | {
         product?: "cashflow";
@@ -723,6 +726,17 @@ export async function requestDirectLoan(
     .where(eq(directIdentities.userId, input.userId));
   if (identity?.status !== "verified") {
     throw new ApiError(409, "EKYC_REQUIRED");
+  }
+  if (input.onchainOnly && input.product !== "invoice") {
+    // Judged at the highest rate an offer can carry, so any offer fits too.
+    const plan = mirrorPlan({
+      product: "cashflow",
+      principal: input.amount,
+      aprBps: GRADE_APR_BPS.C,
+      tenorDays: input.tenorDays,
+      installmentDays: Math.min(input.everyDays ?? 7, input.tenorDays),
+    });
+    if (!plan.ok) throw new ApiError(422, "LOAN_NOT_ONCHAIN_FIT");
   }
   try {
     const loan = await db.transaction(async (tx) => {
@@ -951,7 +965,12 @@ async function addShare(
     userId: string;
     amount: number;
     /** The verified wallet transaction, or null for a share from saldo. */
-    wallet: { txHash: string; tokenId?: string | null } | null;
+    wallet: {
+      txHash: string;
+      tokenId?: string | null;
+      /** The wallet that funded it. */
+      address?: string;
+    } | null;
     nowMs: number;
     chain?: DirectChain | undefined;
   },
@@ -968,6 +987,7 @@ async function addShare(
             source: "wallet",
             txHash: input.wallet.txHash,
             tokenId: input.wallet.tokenId ?? null,
+            walletAddress: input.wallet.address ?? null,
           }
         : { source: "saldo" }),
     })
@@ -1248,107 +1268,158 @@ export async function payDirectLoan(
   const paid = await db.transaction(async (tx) => {
     const loan = await lock(tx, input.loanId);
     if (loan.borrowerUserId !== input.userId) throw new NotFound();
-    if (loan.status !== "active" && loan.status !== "defaulted") {
-      throw new ApiError(409, "LOAN_NOT_ACTIVE");
-    }
-    const rows = await tx
-      .select()
-      .from(directInstallments)
-      .where(eq(directInstallments.loanId, loan.id))
-      .orderBy(asc(directInstallments.seq));
-    const today = isoDay(input.nowMs);
-    const fee = feeOf(loan, rows, await repaymentsOf(tx, [loan.id]), today);
-    const scheduled = sum(
-      rows.map((row) => Math.max(0, row.principal + row.interest - row.paid)),
-    );
-    const take = Math.min(input.amount, scheduled + fee.owed);
-    if (take <= 0) throw new ApiError(409, "LOAN_NOT_ACTIVE");
-    // The late fee is settled first, then the oldest installments.
-    const toFee = Math.min(take, fee.owed);
-    const toSchedule = take - toFee;
-    await lockWallet(tx, input.userId);
-    if ((await walletBalance(tx, input.userId)) < take) {
-      throw new ApiError(409, "INSUFFICIENT_BALANCE");
-    }
-    const returned = await tx
-      .select({ amount: walletEntries.amount })
-      .from(walletEntries)
-      .where(
-        and(
-          eq(walletEntries.kind, "return"),
-          eq(walletEntries.loanId, loan.id),
-        ),
-      );
-    // Wallet shares' returns are owed in the book instead.
-    const owed = await tx
-      .select({ amount: directBookEntries.amount })
-      .from(directBookEntries)
-      .where(
-        and(
-          eq(directBookEntries.kind, "owed"),
-          eq(directBookEntries.loanId, loan.id),
-        ),
-      );
-    // Lenders are paid before the platform (PRD v3 §5.3); late fees are theirs.
-    const interest = sum(rows.map((row) => row.interest));
-    const stillTheirs =
-      lenderDue(loan.principal, interest, loan.aprBps) -
-      (sum(returned.map((row) => row.amount)) +
-        sum(owed.map((row) => row.amount)) -
-        fee.paid);
-    const toLenders = toFee + Math.min(toSchedule, Math.max(0, stillTheirs));
-    await debit(tx, {
-      userId: input.userId,
-      kind: "repay",
-      amount: take,
-      loanId: loan.id,
-      at: new Date(input.nowMs),
-    });
-    await shareOut(tx, loan.id, {
-      fee: toFee,
-      scheduled: toLenders - toFee,
-    });
-
-    const paidBefore = sum(rows.map((row) => row.paid));
-    let left = toSchedule;
-    let remaining = fee.owed - toFee;
-    for (const row of rows) {
-      const due = row.principal + row.interest - row.paid;
-      const part = Math.min(left, Math.max(0, due));
-      if (part > 0) {
-        await tx
-          .update(directInstallments)
-          .set({ paid: row.paid + part })
-          .where(eq(directInstallments.id, row.id));
-        left -= part;
-      }
-      remaining += Math.max(0, due - part);
-    }
-
-    await audit(tx, {
-      actorUserId: input.userId,
-      action: "direct_loan.paid",
-      objectType: "direct_loan",
-      objectId: loan.id,
-      meta: { repaid: remaining === 0 },
-    });
-    // On-chain mirror: only the scheduled part; it can never fail this payment.
-    await mirrorRepaid(tx, input.chain, {
-      loanId: loan.id,
-      toSchedule: toSchedule - left,
-      paidBefore,
-      closed: remaining === 0,
-    });
-    if (remaining > 0) return loan;
-    const [row] = await tx
-      .update(directLoans)
-      .set({ status: "repaid", closedAt: new Date(input.nowMs) })
-      .where(eq(directLoans.id, loan.id))
-      .returning();
-    if (!row) throw new Error("direct loan update returned no row");
-    return row;
+    return (await applyPayment(tx, loan, { ...input, fromChain: false })).loan;
   });
   return one(db, paid, input.userId, input.nowMs);
+}
+
+/** What a payment made now would take: the schedule left, and the late fee owed. */
+export async function owedNow(
+  db: Db,
+  input: { loanId: string; userId: string; nowMs: number },
+): Promise<{ scheduled: number; fee: number }> {
+  const [loan] = await db
+    .select()
+    .from(directLoans)
+    .where(eq(directLoans.id, input.loanId));
+  if (!loan || loan.borrowerUserId !== input.userId) throw new NotFound();
+  if (loan.status !== "active" && loan.status !== "defaulted") {
+    throw new ApiError(409, "LOAN_NOT_ACTIVE");
+  }
+  const rows = await db
+    .select()
+    .from(directInstallments)
+    .where(eq(directInstallments.loanId, loan.id));
+  const fee = feeOf(
+    loan,
+    rows,
+    await repaymentsOf(db, [loan.id]),
+    isoDay(input.nowMs),
+  );
+  const scheduled = sum(
+    rows.map((row) => Math.max(0, row.principal + row.interest - row.paid)),
+  );
+  return { scheduled, fee: fee.owed };
+}
+
+/**
+ * Applies a payment of up to `amount` to a locked loan: the late fee first,
+ * then the oldest installments, shared out to the lenders and mirrored on
+ * the book. From the saldo ledger, or (`fromChain`) from money the borrower's
+ * saldo wallet already sent to custody. Answers the loan and what it took.
+ */
+export async function applyPayment(
+  tx: Db,
+  loan: LoanRow,
+  input: {
+    userId: string;
+    amount: number;
+    nowMs: number;
+    chain?:
+      | Pick<
+          DirectChain,
+          "book" | "invoiceBook" | "idrx" | "custody" | "saldoOnchain"
+        >
+      | undefined;
+    fromChain: boolean;
+  },
+): Promise<{ loan: LoanRow; take: number }> {
+  if (loan.status !== "active" && loan.status !== "defaulted") {
+    throw new ApiError(409, "LOAN_NOT_ACTIVE");
+  }
+  const rows = await tx
+    .select()
+    .from(directInstallments)
+    .where(eq(directInstallments.loanId, loan.id))
+    .orderBy(asc(directInstallments.seq));
+  const today = isoDay(input.nowMs);
+  const fee = feeOf(loan, rows, await repaymentsOf(tx, [loan.id]), today);
+  const scheduled = sum(
+    rows.map((row) => Math.max(0, row.principal + row.interest - row.paid)),
+  );
+  const take = Math.min(input.amount, scheduled + fee.owed);
+  if (take <= 0) throw new ApiError(409, "LOAN_NOT_ACTIVE");
+  // The late fee is settled first, then the oldest installments.
+  const toFee = Math.min(take, fee.owed);
+  const toSchedule = take - toFee;
+  await lockWallet(tx, input.userId);
+  if (!input.fromChain && (await walletBalance(tx, input.userId)) < take) {
+    throw new ApiError(409, "INSUFFICIENT_BALANCE");
+  }
+  const returned = await tx
+    .select({ amount: walletEntries.amount })
+    .from(walletEntries)
+    .where(
+      and(eq(walletEntries.kind, "return"), eq(walletEntries.loanId, loan.id)),
+    );
+  // Wallet shares' returns are owed in the book instead.
+  const owed = await tx
+    .select({ amount: directBookEntries.amount })
+    .from(directBookEntries)
+    .where(
+      and(
+        eq(directBookEntries.kind, "owed"),
+        eq(directBookEntries.loanId, loan.id),
+      ),
+    );
+  // Lenders are paid before the platform (PRD v3 §5.3); late fees are theirs.
+  const interest = sum(rows.map((row) => row.interest));
+  const stillTheirs =
+    lenderDue(loan.principal, interest, loan.aprBps) -
+    (sum(returned.map((row) => row.amount)) +
+      sum(owed.map((row) => row.amount)) -
+      fee.paid);
+  const toLenders = toFee + Math.min(toSchedule, Math.max(0, stillTheirs));
+  await debit(tx, {
+    userId: input.userId,
+    kind: "repay",
+    amount: take,
+    loanId: loan.id,
+    at: new Date(input.nowMs),
+  });
+  await shareOut(tx, loan.id, {
+    fee: toFee,
+    scheduled: toLenders - toFee,
+  });
+
+  const paidBefore = sum(rows.map((row) => row.paid));
+  let left = toSchedule;
+  let remaining = fee.owed - toFee;
+  for (const row of rows) {
+    const due = row.principal + row.interest - row.paid;
+    const part = Math.min(left, Math.max(0, due));
+    if (part > 0) {
+      await tx
+        .update(directInstallments)
+        .set({ paid: row.paid + part })
+        .where(eq(directInstallments.id, row.id));
+      left -= part;
+    }
+    remaining += Math.max(0, due - part);
+  }
+
+  await audit(tx, {
+    actorUserId: input.userId,
+    action: "direct_loan.paid",
+    objectType: "direct_loan",
+    objectId: loan.id,
+    meta: { repaid: remaining === 0 },
+  });
+  // On-chain mirror: only the scheduled part; it can never fail this payment.
+  await mirrorRepaid(tx, input.chain, {
+    loanId: loan.id,
+    toSchedule: toSchedule - left,
+    paidBefore,
+    closed: remaining === 0,
+  });
+  if (remaining > 0) return { loan, take };
+  const [row] = await tx
+    .update(directLoans)
+    .set({ status: "repaid", closedAt: new Date(input.nowMs) })
+    .where(eq(directLoans.id, loan.id))
+    .returning();
+  if (!row) throw new Error("direct loan update returned no row");
+  return { loan: row, take };
 }
 
 // ---------------------------------------------------------------- wallet lenders (stage 2)
@@ -1368,6 +1439,42 @@ export async function boundWalletOf(db: Db, userId: string): Promise<Address> {
 }
 
 /**
+ * Which of the lender's wallets funds a book share: the one they connected
+ * ("own"), or their Lokartha saldo wallet ("saldo", SALDO_ONCHAIN).
+ */
+export type FundingWallet = "own" | "saldo";
+
+export async function fundingWalletOf(
+  db: Db,
+  userId: string,
+  via: FundingWallet = "own",
+): Promise<Address> {
+  if (via === "own") return boundWalletOf(db, userId);
+  const [row] = await db
+    .select({ saldoAddress: users.saldoAddress })
+    .from(users)
+    .where(eq(users.id, userId));
+  if (!row?.saldoAddress) throw new ApiError(409, "SALDO_WALLET_NOT_BOUND");
+  return getAddress(row.saldoAddress);
+}
+
+/** Every wallet of the user that can hold a book share. */
+async function walletsOf(db: Db, userId: string): Promise<Address[]> {
+  const [row] = await db
+    .select({
+      walletAddress: users.walletAddress,
+      saldoAddress: users.saldoAddress,
+    })
+    .from(users)
+    .where(eq(users.id, userId));
+  const found = [row?.walletAddress, row?.saldoAddress].flatMap((value) =>
+    value ? [getAddress(value)] : [],
+  );
+  if (found.length === 0) throw new ApiError(409, "WALLET_NOT_BOUND");
+  return found;
+}
+
+/**
  * The verified book event of `txHash` for this loan and wallet. Throws when
  * the transaction is unknown or pending, reverted, sent elsewhere, about
  * another loan, or made by another wallet.
@@ -1377,7 +1484,8 @@ async function walletEvent(
   loan: Pick<LoanRow, "chainBook" | "chainLoanId">,
   input: {
     txHash: Hex;
-    wallet: Address;
+    /** The caller's wallets: the event must name one of them. */
+    wallets: readonly Address[];
     eventName: "Funded" | "Claimed" | "Refunded";
     /**
      * An invoice's share tokens: InvoiceBook's `Claimed` names only the
@@ -1408,7 +1516,11 @@ async function walletEvent(
   const named = events.filter((event) => event.eventName === input.eventName);
   if (named.length === 0) throw new ApiError(409, "NO_MATCHING_ONCHAIN_EVENT");
   const event = named.find(
-    (row) => row.lender !== null && isAddressEqual(row.lender, input.wallet),
+    (row) =>
+      row.lender !== null &&
+      input.wallets.some((wallet) =>
+        isAddressEqual(row.lender as Address, wallet),
+      ),
   );
   if (!event) throw new ApiError(403, "TX_NOT_YOURS");
   return { event, events };
@@ -1476,7 +1588,7 @@ export async function fundDirectLoanFromWallet(
   if (candidate.borrowerUserId === input.userId) {
     throw new ApiError(409, "OWN_LOAN");
   }
-  const wallet = await boundWalletOf(db, input.userId);
+  const wallets = await walletsOf(db, input.userId);
   const repeat = await alreadyRecorded(
     db,
     await db
@@ -1497,7 +1609,7 @@ export async function fundDirectLoanFromWallet(
   }
   const { event, events } = await walletEvent(book, candidate, {
     txHash,
-    wallet,
+    wallets,
     eventName: "Funded",
   });
   const amount = Number(event.amount / UNITS);
@@ -1550,6 +1662,7 @@ export async function fundDirectLoanFromWallet(
         wallet: {
           txHash,
           tokenId: event.tokenId === null ? null : event.tokenId.toString(),
+          address: getAddress(event.lender as Address),
         },
         nowMs: input.nowMs,
       });
@@ -1610,7 +1723,13 @@ export async function fundDirectLoanFromWallet(
  */
 export async function reserveWalletFunding(
   db: Db,
-  input: { loanId: string; userId: string; amount: number; nowMs: number },
+  input: {
+    loanId: string;
+    userId: string;
+    amount: number;
+    nowMs: number;
+    via?: FundingWallet;
+  },
 ): Promise<{ id: string; amount: number; expiresAt: string }> {
   const [identity] = await db
     .select({ status: directIdentities.status })
@@ -1627,7 +1746,7 @@ export async function reserveWalletFunding(
   if (candidate.borrowerUserId === input.userId) {
     throw new ApiError(409, "OWN_LOAN");
   }
-  await boundWalletOf(db, input.userId);
+  await fundingWalletOf(db, input.userId, input.via);
   await expireUnfilled(db, [candidate], input.nowMs);
   return db.transaction(async (tx) => {
     const loan = await lock(tx, input.loanId);
@@ -1694,7 +1813,7 @@ export async function recordWalletTake(
   },
 ): Promise<DirectLoanView> {
   const txHash = input.txHash.toLowerCase() as Hex;
-  const wallet = await boundWalletOf(db, input.userId);
+  const wallets = await walletsOf(db, input.userId);
   const repeat = await alreadyRecorded(
     db,
     await db
@@ -1732,7 +1851,7 @@ export async function recordWalletTake(
   }
   const { event } = await walletEvent(book, loan, {
     txHash,
-    wallet,
+    wallets,
     eventName: input.kind === "claimed" ? "Claimed" : "Refunded",
     tokens: invoice ? await loanTokens(db, loan.id) : undefined,
   });

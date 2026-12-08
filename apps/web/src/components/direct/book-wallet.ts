@@ -49,7 +49,7 @@ interface RelayStatus {
 }
 
 /** Waits until the relayer's transaction is mined and returns its hash. */
-async function relayed(call: ApiCall, jobId: string): Promise<Hex> {
+export async function relayed(call: ApiCall, jobId: string): Promise<Hex> {
   for (let i = 0; i < POLLS; i++) {
     const job = await call<RelayStatus>(`/wallet-relay/${jobId}`);
     if (job.status === "mined" && job.txHash) return job.txHash;
@@ -89,7 +89,7 @@ async function mined(provider: Provider, hash: Hex): Promise<Log[]> {
  * Has the server record a mined transaction. A receipt the server's node does
  * not know yet is retried for a while.
  */
-async function record(call: ApiCall, path: string, body: object) {
+export async function record(call: ApiCall, path: string, body: object) {
   for (let i = 0; i < 15; i++) {
     try {
       return await call(path, { body });

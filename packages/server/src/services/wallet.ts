@@ -7,11 +7,12 @@ import {
   type VirtualAccountBank,
   validPayoutNumber,
 } from "@lokartha/shared";
-import { and, desc, eq, isNotNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import type { ApiConfig } from "../config";
 import type { Db } from "../db/client";
 import { isUniqueViolation } from "../db/errors";
 import {
+  relayerJobs,
   type WALLET_ENTRY_KINDS,
   walletEntries,
   walletTransfers,
@@ -176,6 +177,23 @@ export async function walletView(
     .from(walletTransfers)
     .where(eq(walletTransfers.userId, userId))
     .orderBy(desc(walletTransfers.createdAt), desc(walletTransfers.id));
+  // Custody's mint or burn behind a saldo transfer (services/saldo-chain.ts).
+  const proofs = new Map<string, string>();
+  if (transfers.length > 0) {
+    const jobs = await db
+      .select({ key: relayerJobs.idempotencyKey, txHash: relayerJobs.txHash })
+      .from(relayerJobs)
+      .where(
+        inArray(
+          relayerJobs.idempotencyKey,
+          transfers.map((row) => `saldo:${row.id}`),
+        ),
+      );
+    for (const job of jobs) {
+      const hash = chainHash(job.txHash);
+      if (hash) proofs.set(job.key.slice("saldo:".length), hash);
+    }
+  }
   return {
     balance: entries.reduce((sum, row) => sum + row.amount, 0),
     topupAvailable: config.integrations.xendit !== null,
@@ -196,7 +214,7 @@ export async function walletView(
       accountHolder: row.accountHolder,
       accountLast4: row.accountLast4,
       failureCode: row.failureCode,
-      txHash: chainHash(row.providerId),
+      txHash: chainHash(row.providerId) ?? proofs.get(row.id) ?? null,
       createdAt: iso(row.createdAt),
     })),
   };
@@ -578,6 +596,10 @@ export async function refreshPendingTransfers(
       try {
         // Pay-outs to a wallet are settled against the token, not Xendit.
         if (row.bank === "IDRX") return;
+        // A signed pay-out has no payout until its burn is mined (saldo-onchain.ts).
+        if (row.referenceId.startsWith("wr-") && row.providerId === null) {
+          return;
+        }
         if (row.bank === SWAP_SOURCE && row.kind === "topup") {
           await input.swap?.(row);
           return;

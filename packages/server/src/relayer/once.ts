@@ -9,6 +9,10 @@ import {
   reconcileDirectChain,
 } from "../services/direct-chain";
 import { poolChainOf, syncPoolLoans } from "../services/pool-chain";
+import { queueSaldoProofs } from "../services/saldo-chain";
+import { queueCutoverMints } from "../services/saldo-cutover";
+import { queueLedgerForwards } from "../services/saldo-forward";
+import { advanceSaldoPayouts } from "../services/saldo-onchain";
 import { drain, type RelayerDeps } from "./drain";
 import { createHandlerRegistry } from "./handlers";
 import { reconcilePoolsSafely } from "./pool-reconciliation";
@@ -27,10 +31,38 @@ export async function relayOnce(budgetMs: number): Promise<void> {
     // POOL_ONCHAIN: queue what the ledger did since the last pass.
     const poolChain = poolChainOf(config);
     if (poolChain) await syncPoolLoans(db, poolChain);
+    const directChain = directChainOf(config);
+    // DIRECT_ONCHAIN: each settled saldo transfer gets custody's mint or burn
+    // (with SALDO_ONCHAIN, its mint to the user's saldo wallet).
+    if (directChain) {
+      await queueSaldoProofs(db, directChain, {
+        saldoOnchain: config.saldoOnchain,
+        since: config.saldoOnchainSince,
+      });
+      // SALDO_ONCHAIN: ledger credits since the cutover go to saldo wallets.
+      if (config.saldoOnchain && config.saldoOnchainSince) {
+        // The cutover mint first, so an account's old saldo lands before
+        // anything credited after it.
+        await queueCutoverMints(
+          db,
+          directChain,
+          config.saldoOnchainSince,
+          systemClock.nowMs(),
+        );
+        await queueLedgerForwards(db, directChain, config.saldoOnchainSince);
+      }
+    }
     const result = await drain(deps);
+    // SALDO_ONCHAIN: burns that were just mined become payouts.
+    if (config.saldoOnchain) {
+      await advanceSaldoPayouts(db, {
+        config,
+        token: config.chain.deployments.mockIdrx,
+        nowMs: systemClock.nowMs(),
+      });
+    }
     const total = Object.values(result).reduce((a, b) => a + b, 0);
     if (total > 0) logger.info("relayer_drained", { ...result });
-    const directChain = directChainOf(config);
     if (directChain) {
       await reconcileDirectChain(
         db,

@@ -208,7 +208,11 @@ export function webhookRoutes(deps: {
           (event.startsWith("payout.") || event.startsWith("v3_payout.")) &&
           data.status
         ) {
-          if (data.reference_id.startsWith("wt-")) {
+          // `wr-`: a pay-out the saldo wallet signed (services/saldo-onchain.ts).
+          if (
+            data.reference_id.startsWith("wt-") ||
+            data.reference_id.startsWith("wr-")
+          ) {
             await settleWalletWithdrawal(c.var.db, {
               referenceId: data.reference_id,
               status: data.status,

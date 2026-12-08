@@ -34,7 +34,11 @@ import {
 import { ApiError, InvalidRequest, NotFound } from "../errors";
 import { enqueue } from "../relayer/jobs";
 import type { DirectChain } from "./direct-chain";
-import { boundWalletOf } from "./direct-loans";
+import {
+  boundWalletOf,
+  type FundingWallet,
+  fundingWalletOf,
+} from "./direct-loans";
 
 /** MockIDRX has 2 decimals. */
 const UNITS = 100n;
@@ -144,7 +148,14 @@ async function requireReservation(
 export async function fundingPermit(
   db: Db,
   chain: DirectChain,
-  input: { loanId: string; userId: string; amount: number; nowMs: number },
+  input: {
+    loanId: string;
+    userId: string;
+    amount: number;
+    nowMs: number;
+    /** Which wallet signs: the lender's own, or their saldo wallet. */
+    via?: FundingWallet;
+  },
 ): Promise<FundingPermit> {
   const loan = await onBookLoan(db, input.loanId);
   if (loan.borrowerUserId === input.userId) {
@@ -154,7 +165,7 @@ export async function fundingPermit(
     throw new ApiError(409, "LOAN_NOT_OPEN");
   }
   await requireReservation(db, input);
-  const wallet = await boundWalletOf(db, input.userId);
+  const wallet = await fundingWalletOf(db, input.userId, input.via);
   const salt = toHex(randomBytes(32));
   const nowS = Math.floor(input.nowMs / 1000);
   const validAfter = nowS - 60;
@@ -222,6 +233,7 @@ export async function relayWalletFunding(
     signature: Hex;
     riskAccepted: boolean;
     nowMs: number;
+    via?: FundingWallet;
   },
 ): Promise<{ jobId: string }> {
   if (!input.riskAccepted) throw new ApiError(409, "CONSENT_REQUIRED");
@@ -243,7 +255,7 @@ export async function relayWalletFunding(
   if (input.validBefore * 1000 <= input.nowMs) {
     throw new ApiError(409, "CHAIN_SIGNATURE_EXPIRED");
   }
-  const wallet = await boundWalletOf(db, input.userId);
+  const wallet = await fundingWalletOf(db, input.userId, input.via);
   const product = productOf(loan.product);
   const job = await enqueue(db, {
     kind: "walletRelay",

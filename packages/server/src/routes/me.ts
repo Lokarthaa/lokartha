@@ -40,13 +40,18 @@ export const meRoutes = ({ clock }: { clock: Clock }) =>
         )
         .where(eq(koperasiMembers.userId, user.id));
       const [row] = await db
-        .select({ walletAddress: users.walletAddress, role: users.role })
+        .select({
+          walletAddress: users.walletAddress,
+          saldoAddress: users.saldoAddress,
+          role: users.role,
+        })
         .from(users)
         .where(eq(users.id, user.id));
       return c.json({
         id: user.id,
         isAdmin: user.isAdmin,
         walletAddress: row?.walletAddress ?? null,
+        saldoAddress: row?.saldoAddress ?? null,
         role: row?.role ?? null,
         memberships,
       });

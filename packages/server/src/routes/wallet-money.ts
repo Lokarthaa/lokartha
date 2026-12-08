@@ -24,9 +24,16 @@ import {
 import {
   creditDeposit,
   requireIdrx,
+  saldoOnChain,
   settleWalletPayouts,
   withdrawToWallet,
 } from "../services/idrx";
+import {
+  advanceSaldoPayouts,
+  saldoPermit,
+  saldoWalletOf,
+  startSignedPayout,
+} from "../services/saldo-onchain";
 import {
   executeSwap,
   quoteSwap,
@@ -58,9 +65,29 @@ const Topup = z.strictObject({
   returnUrl: z.url().optional(),
 });
 
+const Hex32 = z.custom<Hex>(
+  (value) => typeof value === "string" && /^0x[0-9a-fA-F]{64}$/.test(value),
+);
+
+/** The saldo wallet's signature over a {@link saldoPermit}, with SALDO_ONCHAIN on. */
+const Authorization = z.strictObject({
+  validAfter: z.number().int().nonnegative(),
+  validBefore: z.number().int().positive(),
+  nonce: Hex32,
+  signature: z.custom<Hex>(
+    (value) => typeof value === "string" && /^0x[0-9a-fA-F]{130,}$/.test(value),
+  ),
+});
+
+const Permit = z.strictObject({
+  action: z.enum(["redeem", "transfer"]),
+  amount: z.number().int().positive().max(MAX_TOPUP),
+});
+
 const QrisPayment = z.strictObject({
   payload: z.string().min(1).max(512),
   amount: z.number().int().positive().max(MAX_TOPUP),
+  authorization: Authorization.optional(),
 });
 
 const Withdrawal = z.strictObject({
@@ -72,6 +99,7 @@ const Withdrawal = z.strictObject({
     .regex(/^\d{5,20}$/),
   accountHolder: z.string().trim().min(1).max(120),
   note: z.string().trim().min(1).max(60).optional(),
+  authorization: Authorization.optional(),
 });
 
 const WalletDeposit = z.strictObject({
@@ -82,6 +110,7 @@ const WalletDeposit = z.strictObject({
 
 const WalletWithdrawal = z.strictObject({
   amount: z.number().int().positive().max(MAX_TOPUP),
+  authorization: Authorization.optional(),
 });
 
 const Holder = z.custom<Address>(
@@ -152,10 +181,28 @@ export const walletMoneyRoutes = ({
     windowMs: 60_000,
     clock,
   });
+  // SALDO_ONCHAIN: money out is signed by the user's saldo wallet.
+  const onchain = config.saldoOnchain === true;
+  const signedDeps = () => ({
+    gateway: requireIdrx(idrx),
+    columnKey: config.columnKey,
+  });
+  const signature = <T>(authorization: T | undefined): T => {
+    if (!authorization) throw new ApiError(409, "SIGNATURE_REQUIRED");
+    return authorization;
+  };
   return (
     new Router()
       .get("/wallet", async (c) => {
         const nowMs = clock.nowMs();
+        if (onchain) {
+          await advanceSaldoPayouts(c.var.db, {
+            config,
+            token: requireIdrx(idrx).token,
+            nowMs,
+            userId: c.var.user.id,
+          });
+        }
         await refreshPendingTransfers(c.var.db, config, {
           userId: c.var.user.id,
           nowMs,
@@ -170,7 +217,22 @@ export const walletMoneyRoutes = ({
             nowMs,
           });
         }
-        return c.json(await walletView(c.var.db, config, c.var.user.id));
+        const view = await walletView(c.var.db, config, c.var.user.id);
+        if (!config.saldoOnchain) {
+          return c.json({ ...view, onchain: false });
+        }
+        // The chain is the saldo: the ledger above is only its history.
+        const chain = await saldoOnChain(
+          c.var.db,
+          requireIdrx(idrx),
+          c.var.user.id,
+        );
+        return c.json({
+          ...view,
+          balance: chain.balance,
+          saldoAddress: chain.address,
+          onchain: true,
+        });
       })
       /** The MockIDRX in a wallet, and where to send it to count as saldo. */
       .get("/wallet/idrx", async (c) => {
@@ -180,10 +242,27 @@ export const walletMoneyRoutes = ({
           chainId: gateway.chainId,
           token: gateway.token,
           custody: gateway.custody,
+          // Where a deposit goes: the saldo wallet itself when the saldo is on chain.
+          depositTo: onchain
+            ? await saldoWalletOf(c.var.db, c.var.user.id)
+            : gateway.custody,
           balance: from.success
             ? String(await gateway.balanceOf(from.data).catch(() => 0n))
             : null,
         });
+      })
+      /** What the saldo wallet signs to move money out (SALDO_ONCHAIN only). */
+      .post("/wallet/saldo-permit", limitBody(), limiter, async (c) => {
+        if (!onchain) throw new ApiError(409, "SALDO_NOT_ONCHAIN");
+        const { action, amount } = await parseBody(c, Permit);
+        return c.json(
+          await saldoPermit(c.var.db, requireIdrx(idrx), {
+            userId: c.var.user.id,
+            action,
+            amount,
+            nowMs: clock.nowMs(),
+          }),
+        );
       })
       /** Counts an IDRX transfer made from the account's own wallet into custody as saldo. */
       .post("/wallet/deposits", limitBody(), limiter, async (c) => {
@@ -193,6 +272,9 @@ export const walletMoneyRoutes = ({
             userId: c.var.user.id,
             txHash,
             nowMs: clock.nowMs(),
+            ...(onchain
+              ? { into: await saldoWalletOf(c.var.db, c.var.user.id) }
+              : {}),
           }),
           201,
         );
@@ -203,7 +285,22 @@ export const walletMoneyRoutes = ({
         limitBody(),
         swapLimiter,
         async (c) => {
-          const { amount } = await parseBody(c, WalletWithdrawal);
+          const { amount, authorization } = await parseBody(
+            c,
+            WalletWithdrawal,
+          );
+          if (onchain) {
+            return c.json(
+              await startSignedPayout(c.var.db, signedDeps(), {
+                userId: c.var.user.id,
+                amount,
+                destination: { kind: "wallet" },
+                authorization: signature(authorization),
+                nowMs: clock.nowMs(),
+              }),
+              201,
+            );
+          }
           return c.json(
             await withdrawToWallet(c.var.db, requireIdrx(idrx), {
               userId: c.var.user.id,
@@ -371,6 +468,27 @@ export const walletMoneyRoutes = ({
         if (!(body.bank in PAYOUT_DESTINATIONS)) {
           return c.json({ error: "INVALID_REQUEST" }, 400);
         }
+        if (onchain) {
+          if (!config.integrations.xendit) {
+            throw new ApiError(409, "PAYMENT_PROVIDER_DISABLED");
+          }
+          return c.json(
+            await startSignedPayout(c.var.db, signedDeps(), {
+              userId: c.var.user.id,
+              amount: body.amount,
+              destination: {
+                kind: "bank",
+                bank: body.bank as PayoutDestination,
+                accountNumber: body.accountNumber,
+                accountHolder: body.accountHolder,
+                ...(body.note ? { note: body.note } : {}),
+              },
+              authorization: signature(body.authorization),
+              nowMs: clock.nowMs(),
+            }),
+            201,
+          );
+        }
         return c.json(
           await requestWithdrawal(c.var.db, config, {
             userId: c.var.user.id,
@@ -388,6 +506,18 @@ export const walletMoneyRoutes = ({
       .post("/wallet/qris-simulasi", limitBody(), limiter, async (c) => {
         if (!config.demoTools) throw new NotFound();
         const body = await parseBody(c, QrisPayment);
+        if (onchain) {
+          return c.json(
+            await startSignedPayout(c.var.db, signedDeps(), {
+              userId: c.var.user.id,
+              amount: body.amount,
+              destination: { kind: "qris", payload: body.payload },
+              authorization: signature(body.authorization),
+              nowMs: clock.nowMs(),
+            }),
+            201,
+          );
+        }
         return c.json(
           await payQrisSimulated(c.var.db, {
             userId: c.var.user.id,

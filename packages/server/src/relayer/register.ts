@@ -4,6 +4,7 @@ import { submitConfirmed } from "../services/applications";
 import { recordConfirmed } from "../services/attestations";
 import { directChainHandlers } from "../services/direct-chain";
 import { poolStepConfirmed } from "../services/pool-chain";
+import { saldoRepaidHandler } from "../services/saldo-repay";
 import { type HandlerRegistry, registerHandler } from "./handlers";
 
 /**
@@ -41,5 +42,15 @@ export function registerJobHandlers(
     registerHandler(registry, "directCreate", direct.created);
     registerHandler(registry, "directCancel", direct.cancelled);
     registerHandler(registry, "directStep", direct.step);
+    registerHandler(
+      registry,
+      "saldoRepay",
+      saldoRepaidHandler({
+        book: deployments.directLoanBook,
+        invoiceBook: deployments.invoiceBook,
+        idrx: deployments.mockIdrx,
+        custody,
+      }),
+    );
   }
 }
