@@ -2965,3 +2965,39 @@ a.button.mati {
     transform: none;
   }
 }
+
+/* The business check result on the offer (components/direct/borrower-screens.tsx). */
+.hasil-nilai {
+  display: grid;
+  gap: 10px;
+}
+.hasil-nilai-angka {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+}
+.hasil-nilai-angka b {
+  font-size: 44px;
+  line-height: 1;
+  font-weight: 800;
+}
+.hasil-nilai-angka > span:not(.chip) {
+  font-size: 16px;
+  opacity: 0.6;
+}
+.hasil-nilai-angka .chip {
+  margin-left: auto;
+}
+.hasil-nilai-bar {
+  height: 10px;
+  border-radius: 999px;
+  background: var(--meja);
+  overflow: hidden;
+}
+.hasil-nilai-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--rumput, #8bc34a);
+}

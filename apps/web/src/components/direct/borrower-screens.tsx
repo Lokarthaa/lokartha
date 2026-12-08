@@ -2444,6 +2444,43 @@ function KalauTelat({ cicilan, pokok }: { cicilan: number; pokok: number }) {
 }
 
 /** The terms the borrower is offered; nothing is listed until agreed. */
+/** The rating of a business the way the borrower can read it: the score first, then what it means. */
+function HasilNilai({ loan }: { loan: DirectLoan }) {
+  const t = useT();
+  if (loan.score === null || loan.grade === null) return null;
+  const skor = Math.max(0, Math.min(100, Math.round(loan.score)));
+  return (
+    <section
+      className="kartu p hasil-nilai"
+      aria-labelledby="hasil-nilai-judul"
+    >
+      <h2 id="hasil-nilai-judul" className="k">
+        {t("Hasil penilaian usahamu", "Your business check result")}
+      </h2>
+      <p className="hasil-nilai-angka">
+        <b>{skor}</b>
+        <span> / 100</span>
+        <span className={`chip hasil-nilai-${loan.grade}`}>
+          {t(GRADE_WORD[loan.grade])}
+        </span>
+      </p>
+      <div
+        className="hasil-nilai-bar"
+        role="img"
+        aria-label={t(`Nilai ${skor} dari 100`, `Score ${skor} out of 100`)}
+      >
+        <span style={{ width: `${skor}%` }} />
+      </div>
+      <p className="k redup">
+        {t(
+          `Dihitung dari pemasukan, kestabilan, dan kebiasaan usahamu. Makin tinggi nilainya, makin kecil bunganya. Bungamu ${percent(loan.aprBps)} per tahun.`,
+          `Worked out from your income, how steady it is, and your business habits. The higher it is, the lower the interest. Yours is ${percent(loan.aprBps)} a year.`,
+        )}
+      </p>
+    </section>
+  );
+}
+
 export function OfferCard({
   loan,
   busy,
@@ -2508,6 +2545,7 @@ export function OfferCard({
         </>
       }
     >
+      <HasilNilai loan={loan} />
       <div
         className="melayang gelap-kartu"
         style={{ "--r": "0deg" } as React.CSSProperties}

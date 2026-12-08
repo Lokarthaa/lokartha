@@ -344,3 +344,19 @@ describe("the next thing to do is on screen", () => {
     expect(text).not.toMatch(/sudah kembali ke saldo/);
   });
 });
+
+describe("the offer starts with the business check result", () => {
+  const offer = borrowerFixtures.find((fixture) => fixture.name === "offer");
+  const html = renderToStaticMarkup(offer?.element as never);
+  const text = visibleText(html);
+
+  it("shows the score and what it means, before the money and the late fee", () => {
+    expect(text).toContain("Hasil penilaian usahamu");
+    expect(text).toMatch(/92\s*\/ 100/);
+    expect(text).toContain("Sangat baik");
+    const result = text.indexOf("Hasil penilaian usahamu");
+    expect(result).toBeGreaterThanOrEqual(0);
+    expect(result).toBeLessThan(text.indexOf("Kamu terima"));
+    expect(result).toBeLessThan(text.indexOf("Kalau telat"));
+  });
+});
