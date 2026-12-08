@@ -10,7 +10,15 @@ import {
   LATE_FEE_CAP_BPS,
   LATE_FEE_PER_DAY_BPS,
 } from "@lokartha/shared";
-import { AMOUNT, MIN_CONTRIBUTION, RATES, simulateLoan, WEEKS } from "./direct";
+import type { Bahasa } from "./bahasa";
+import {
+  AMOUNT,
+  MIN_CONTRIBUTION,
+  RATES,
+  simulateLoan,
+  TENOR_DAYS,
+  WEEKS,
+} from "./direct";
 
 /** Days a request has to fill before the money goes back (the server's FUNDING_DAYS). */
 export const FUNDING_DAYS = 7;
@@ -18,16 +26,40 @@ export const FUNDING_DAYS = 7;
 export const DEFAULT_DAYS = 90;
 /** Months of QRIS use a business needs. */
 export const QRIS_MONTHS = DIRECT_RULES.qrisMonths;
-export { AMOUNT, MIN_CONTRIBUTION, WEEKS };
+export { AMOUNT, MIN_CONTRIBUTION, TENOR_DAYS, WEEKS };
 
-/** The lengths the visitor can pick: every second week inside the allowed range. */
-export const WEEK_CHOICES: number[] = Array.from(
-  { length: Math.floor((WEEKS.max - WEEKS.min) / 2) + 1 },
-  (_, i) => WEEKS.min + i * 2,
-);
-/** The pick that starts selected: the one closest to the middle of the range. */
-export const WEEKS_START =
-  WEEK_CHOICES[Math.floor(WEEK_CHOICES.length / 2)] ?? WEEKS.min;
+/** A term typed as a number and a unit; any length from the shortest allowed. */
+export type Satuan = "hari" | "minggu" | "bulan";
+export const SATUAN: Satuan[] = ["hari", "minggu", "bulan"];
+export const HARI_PER: Record<Satuan, number> = {
+  hari: 1,
+  minggu: 7,
+  bulan: 30,
+};
+export const NAMA_SATUAN: Record<Satuan, { id: string; en: string }> = {
+  hari: { id: "hari", en: "days" },
+  minggu: { id: "minggu", en: "weeks" },
+  bulan: { id: "bulan", en: "months" },
+};
+/** The term the calculator starts at. */
+export const LAMA_AWAL = { angka: 8, satuan: "minggu" as Satuan };
+
+export const tenorInRange = (days: number): boolean =>
+  Number.isInteger(days) && days >= TENOR_DAYS.min && days <= TENOR_DAYS.max;
+
+/** A number of days in the largest unit that divides it: 60 → 2 months. */
+export function lamaDari(days: number): { angka: number; satuan: Satuan } {
+  if (days % 30 === 0) return { angka: days / 30, satuan: "bulan" };
+  if (days % 7 === 0) return { angka: days / 7, satuan: "minggu" };
+  return { angka: days, satuan: "hari" };
+}
+
+/** "8 minggu", "2 months", "45 hari". */
+export function tulisLama(days: number, b: Bahasa): string {
+  const { angka, satuan } = lamaDari(days);
+  const nama = NAMA_SATUAN[satuan][b];
+  return `${angka} ${b === "en" && angka === 1 ? nama.replace(/s$/, "") : nama}`;
+}
 
 /** What the daily late fee and its cap are, as the system states them. */
 export const LATE_FEE = {
@@ -107,19 +139,24 @@ export function heroQuote(
 }
 
 /** The amount and length the visitor typed on the landing, carried to sign-in. */
-export function applyHref(amount: number, weeks: number): string {
-  if (!amountInRange(amount)) return "/ajukan";
-  return `/ajukan?jumlah=${amount}&minggu=${weeks}`;
+export function applyHref(amount: number, tenorDays: number): string {
+  if (!amountInRange(amount) || !tenorInRange(tenorDays)) return "/ajukan";
+  return `/ajukan?jumlah=${amount}&hari=${tenorDays}`;
 }
 
-/** Reads them back from an address; null unless both are within the allowed range. */
+/**
+ * Reads them back from an address; null unless both are within the allowed
+ * range. An older link carries weeks instead of days.
+ */
 export function readCarried(
   search: string,
-): { amount: number; weeks: number } | null {
+): { amount: number; tenorDays: number } | null {
   const params = new URLSearchParams(search);
   const amount = Number(params.get("jumlah"));
-  const weeks = Number(params.get("minggu"));
+  const tenorDays = params.has("hari")
+    ? Number(params.get("hari"))
+    : Number(params.get("minggu")) * 7;
   if (!Number.isInteger(amount) || !amountInRange(amount)) return null;
-  if (!WEEK_CHOICES.includes(weeks)) return null;
-  return { amount, weeks };
+  if (!tenorInRange(tenorDays)) return null;
+  return { amount, tenorDays };
 }

@@ -8,9 +8,14 @@ import {
   AMOUNT,
   amountInRange,
   applyHref,
+  HARI_PER,
   heroQuote,
-  WEEK_CHOICES,
-  WEEKS_START,
+  LAMA_AWAL,
+  NAMA_SATUAN,
+  SATUAN,
+  type Satuan,
+  TENOR_DAYS,
+  tenorInRange,
 } from "@/lib/landing";
 import { formatHari, formatRupiah } from "@/lib/loan";
 
@@ -30,10 +35,19 @@ export function Hitung() {
   const { bahasa: bhs } = useBahasa();
   const t = useT();
   const [amountText, setAmountText] = useState(String(MULAI));
-  const [weeks, setWeeks] = useState<number>(WEEKS_START);
+  const [lamaAngka, setLamaAngka] = useState(String(LAMA_AWAL.angka));
+  const [lamaSatuan, setLamaSatuan] = useState<Satuan>(LAMA_AWAL.satuan);
   const amount = Number(amountText) || 0;
   const inRange = amountInRange(amount);
-  const quote = heroQuote(amount, weeks, today());
+  const tenorDays = (Number(lamaAngka) || 0) * HARI_PER[lamaSatuan];
+  const tenorOk = tenorInRange(tenorDays);
+  // Any length: paid weekly, the last payment on the last day.
+  const quote = tenorOk
+    ? heroQuote(amount, Math.max(1, Math.round(tenorDays / 7)), today(), {
+        tenorDays,
+        everyDays: 7,
+      })
+    : null;
 
   return (
     <div className="lp-hitung">
@@ -80,23 +94,38 @@ export function Hitung() {
           </p>
         </div>
         <fieldset className="hitung-minggu">
-          <legend className="lbl">
-            {t("Berapa minggu?", "How many weeks?")}
-          </legend>
-          <div className="pil pil-banyak">
-            {WEEK_CHOICES.map((value) => (
-              <label key={value} className={value === weeks ? "on" : undefined}>
-                <input
-                  type="radio"
-                  name="minggu"
-                  className="visually-hidden"
-                  checked={value === weeks}
-                  onChange={() => setWeeks(value)}
-                />
-                {value}
-              </label>
-            ))}
+          <legend className="lbl">{t("Berapa lama?", "How long?")}</legend>
+          <div className="isian-satuan">
+            <input
+              className="inp"
+              inputMode="numeric"
+              autoComplete="off"
+              aria-label={t("Lama pinjam", "Loan term")}
+              aria-invalid={!tenorOk}
+              value={lamaAngka}
+              onChange={(event) =>
+                setLamaAngka(event.target.value.replace(/\D/g, "").slice(0, 4))
+              }
+            />
+            <select
+              className="inp"
+              aria-label={t("Satuan lama pinjam", "Term unit")}
+              value={lamaSatuan}
+              onChange={(event) => setLamaSatuan(event.target.value as Satuan)}
+            >
+              {SATUAN.map((satuan) => (
+                <option key={satuan} value={satuan}>
+                  {t(NAMA_SATUAN[satuan])}
+                </option>
+              ))}
+            </select>
           </div>
+          <p className={tenorOk ? "bantu" : "bantu hitung-salah"}>
+            {t(
+              `Paling sebentar ${TENOR_DAYS.min} hari, selebihnya bebas.`,
+              `At least ${TENOR_DAYS.min} days; any length after that.`,
+            )}
+          </p>
         </fieldset>
         {quote ? (
           <div className="lp-hitung-inv" aria-live="polite">
@@ -132,7 +161,7 @@ export function Hitung() {
             </p>
           </div>
         ) : null}
-        <Link className="btn btn-lebar" href={applyHref(amount, weeks)}>
+        <Link className="btn btn-lebar" href={applyHref(amount, tenorDays)}>
           {t("Cek apakah usahamu bisa", "Check if your business qualifies")}
         </Link>
       </div>

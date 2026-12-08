@@ -51,10 +51,15 @@ import { mintaIzinKabar } from "@/lib/kabar-kilat";
 import {
   DEFAULT_DAYS,
   FUNDING_DAYS,
+  HARI_PER,
   heroQuote,
   LATE_FEE,
+  lamaDari,
+  NAMA_SATUAN,
   QRIS_MONTHS,
   readCarried,
+  SATUAN,
+  type Satuan,
 } from "@/lib/landing";
 import { formatBps, formatDay, formatHari, formatRupiah } from "@/lib/loan";
 import { useApi } from "@/lib/use-api";
@@ -1792,7 +1797,10 @@ export function ChooseProduct({
                 {formatRupiah(AMOUNT.max)}
               </span>
               <span className="chip c-l">
-                {WEEKS.min}–{WEEKS.max} {t("minggu", "weeks")}
+                {t(
+                  `Mulai ${TENOR_DAYS.min} hari, lamanya bebas`,
+                  `From ${TENOR_DAYS.min} days, any length`,
+                )}
               </span>
             </span>
           </span>
@@ -1853,14 +1861,6 @@ export function ChooseProduct({
 }
 
 /** The units a term or a payment spacing is typed in; a month counts as 30 days. */
-type Satuan = "hari" | "minggu" | "bulan";
-const SATUAN: Satuan[] = ["hari", "minggu", "bulan"];
-const HARI_PER: Record<Satuan, number> = { hari: 1, minggu: 7, bulan: 30 };
-const NAMA_SATUAN: Record<Satuan, { id: string; en: string }> = {
-  hari: { id: "hari", en: "days" },
-  minggu: { id: "minggu", en: "weeks" },
-  bulan: { id: "bulan", en: "months" },
-};
 
 const PILIHAN_MINGGU = [4, 8, 12].filter(
   (w) => w >= WEEKS.min && w <= WEEKS.max,
@@ -1912,8 +1912,9 @@ export function ApplyForm({
     const carried = readCarried(window.location.search);
     if (!carried) return;
     setAmount(carried.amount);
-    setLamaAngka(String(carried.weeks));
-    setLamaSatuan("minggu");
+    const lamaBawaan = lamaDari(carried.tenorDays);
+    setLamaAngka(String(lamaBawaan.angka));
+    setLamaSatuan(lamaBawaan.satuan);
   }, []);
   const tenorDays = (Number(lamaAngka) || 0) * HARI_PER[lamaSatuan];
   const weeks = Math.max(1, Math.round(tenorDays / 7));

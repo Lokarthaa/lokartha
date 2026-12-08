@@ -359,7 +359,8 @@ function Isi({ pendana }: { pendana: boolean }) {
           className="li"
           onClick={() => {
             lupakanPeran();
-            void logout();
+            // Signed out, back to the landing page, not the side picker.
+            void logout().finally(() => window.location.replace("/"));
           }}
         >
           <span className="ico" aria-hidden="true">
