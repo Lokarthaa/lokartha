@@ -179,8 +179,8 @@ contract WalletAuthorizationTest is Test {
     function test_transferWithAuthorization_respectsItsTimeWindow() public {
         topUp(lender, rp(100_000));
         bytes32 nonce = keccak256("n");
-        uint256 a = block.timestamp + 10;
-        uint256 b = block.timestamp + 100;
+        uint256 a = vm.getBlockTimestamp() + 10;
+        uint256 b = vm.getBlockTimestamp() + 100;
         bytes memory sig = sign(
             lenderKey,
             keccak256(abi.encode(token.TRANSFER_WITH_AUTHORIZATION_TYPEHASH(), lender, other, rp(1), a, b, nonce))
