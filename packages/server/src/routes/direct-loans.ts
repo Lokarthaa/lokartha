@@ -50,6 +50,12 @@ import {
   startRepayment,
   walletClaimable,
 } from "../services/direct-loans";
+import {
+  fundingPermit,
+  relayWalletFunding,
+  relayWalletTake,
+  walletRelayStatus,
+} from "../services/direct-relay";
 import { reclaimVerifier } from "../services/proof-intake";
 import {
   directSourceProgress,
@@ -158,6 +164,25 @@ const WalletFunding = z.strictObject({
   riskAccepted: z.boolean().optional(),
 });
 const WalletTake = z.strictObject({ txHash: TxHash });
+const Bytes32 = z
+  .string()
+  .regex(/^0x[0-9a-fA-F]{64}$/) as unknown as z.ZodType<`0x${string}`>;
+const SignedFunding = z.strictObject({
+  amount: z.number().int().positive(),
+  salt: Bytes32,
+  validAfter: z.number().int().nonnegative(),
+  validBefore: z.number().int().positive(),
+  signature: z
+    .string()
+    .regex(/^0x[0-9a-fA-F]{130,2048}$/) as unknown as z.ZodType<`0x${string}`>,
+  riskAccepted: z.boolean().optional(),
+});
+const RelayTake = z.strictObject({
+  tokenId: z
+    .string()
+    .regex(/^\d{1,78}$/)
+    .optional(),
+});
 const Reservation = z.strictObject({ amount: z.number().int().positive() });
 
 /** A dev proof is small. */
@@ -610,6 +635,111 @@ export const directLoanRoutes = ({
           );
         },
       )
+      // Gasless: what the wallet signs to fund without paying gas.
+      .post(
+        "/direct-loans/:id/fund-wallet/permit",
+        limitBody(),
+        limiter,
+        async (c) => {
+          if (!chain) throw new ApiError(409, "LOAN_NOT_ON_CHAIN");
+          const id = loanId(c.req.param("id"));
+          const { amount } = await parseBody(c, Reservation);
+          await requireRole(c.var.db, {
+            userId: c.var.user.id,
+            role: "lender",
+            nowMs: clock.nowMs(),
+          });
+          return c.json(
+            await fundingPermit(c.var.db, chain, {
+              loanId: id,
+              userId: c.var.user.id,
+              amount,
+              nowMs: clock.nowMs(),
+            }),
+          );
+        },
+      )
+      // Gasless: the relayer sends the signed funding.
+      .post(
+        "/direct-loans/:id/fund-wallet/signed",
+        limitBody(),
+        limiter,
+        async (c) => {
+          if (!chain) throw new ApiError(409, "LOAN_NOT_ON_CHAIN");
+          const id = loanId(c.req.param("id"));
+          const body = await parseBody(c, SignedFunding);
+          await requireRole(c.var.db, {
+            userId: c.var.user.id,
+            role: "lender",
+            nowMs: clock.nowMs(),
+          });
+          return c.json(
+            await relayWalletFunding(c.var.db, {
+              loanId: id,
+              userId: c.var.user.id,
+              amount: body.amount,
+              salt: body.salt,
+              validAfter: body.validAfter,
+              validBefore: body.validBefore,
+              signature: body.signature,
+              riskAccepted: body.riskAccepted === true,
+              nowMs: clock.nowMs(),
+            }),
+            202,
+          );
+        },
+      )
+      // Gasless: the relayer takes returns or a refund into the wallet.
+      .post(
+        "/direct-loans/:id/claim-wallet/relay",
+        limitBody(),
+        limiter,
+        async (c) => {
+          if (!chain) throw new ApiError(409, "LOAN_NOT_ON_CHAIN");
+          const id = loanId(c.req.param("id"));
+          const { tokenId } = await parseBody(c, RelayTake);
+          return c.json(
+            await relayWalletTake(c.var.db, {
+              loanId: id,
+              userId: c.var.user.id,
+              kind: "claim",
+              tokenId,
+              nowMs: clock.nowMs(),
+            }),
+            202,
+          );
+        },
+      )
+      .post(
+        "/direct-loans/:id/refund-wallet/relay",
+        limitBody(),
+        limiter,
+        async (c) => {
+          if (!chain) throw new ApiError(409, "LOAN_NOT_ON_CHAIN");
+          const id = loanId(c.req.param("id"));
+          const { tokenId } = await parseBody(c, RelayTake);
+          return c.json(
+            await relayWalletTake(c.var.db, {
+              loanId: id,
+              userId: c.var.user.id,
+              kind: "refund",
+              tokenId,
+              nowMs: clock.nowMs(),
+            }),
+            202,
+          );
+        },
+      )
+      .get("/wallet-relay/:job", limiter, async (c) => {
+        const parsed = z.uuid().safeParse(c.req.param("job"));
+        if (!parsed.success) throw new NotFound();
+        return c.json(
+          await walletRelayStatus(c.var.db, {
+            jobId: parsed.data,
+            userId: c.var.user.id,
+          }),
+        );
+      })
       // Stage 2: a share the lender's own wallet put into DirectLoanBook.
       .post(
         "/direct-loans/:id/fund-wallet",

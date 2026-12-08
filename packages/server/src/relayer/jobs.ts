@@ -37,6 +37,8 @@ export const JOB_KINDS = [
   "directStep",
   // The koperasi loan cycle on KoperasiPool (services/pool-chain.ts).
   "poolStep",
+  // Gasless wallet actions the user signed or that pay only them (services/direct-relay.ts).
+  "walletRelay",
 ] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 

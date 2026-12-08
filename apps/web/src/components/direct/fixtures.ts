@@ -947,7 +947,7 @@ export const lenderFixtures: Fixture[] = [
           refundable: { units: "100000000", rupiah: 1_000_000 },
         },
       },
-      langkah: "Danai di wallet",
+      langkah: "Mengirim dana",
       onAmbil: noop,
       busy: null,
       onFund: noop,

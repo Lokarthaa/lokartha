@@ -1358,7 +1358,7 @@ const UNITS = 100n;
 /** Where a wallet share can be put in: the request is on DirectLoanBook. */
 const ON_BOOK = ["open", "active", "cancelled"] as const;
 
-async function boundWalletOf(db: Db, userId: string): Promise<Address> {
+export async function boundWalletOf(db: Db, userId: string): Promise<Address> {
   const [row] = await db
     .select({ walletAddress: users.walletAddress })
     .from(users)
