@@ -1281,6 +1281,9 @@ export const walletTransfers = pgTable(
     accountHolder: text("account_holder"),
     accountLast4: text("account_last4"),
     failureCode: text("failure_code"),
+    // A signed pay-out's destination (account number, note), encrypted, kept
+    // only while its IDRX is being burned; cleared once Xendit has the payout.
+    payoutEnc: text("payout_enc"),
     createdAt: createdAt(),
     updatedAt: at("updated_at").notNull().defaultNow(),
   },

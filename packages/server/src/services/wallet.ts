@@ -596,6 +596,10 @@ export async function refreshPendingTransfers(
       try {
         // Pay-outs to a wallet are settled against the token, not Xendit.
         if (row.bank === "IDRX") return;
+        // A signed pay-out has no payout until its burn is mined (saldo-onchain.ts).
+        if (row.referenceId.startsWith("wr-") && row.providerId === null) {
+          return;
+        }
         if (row.bank === SWAP_SOURCE && row.kind === "topup") {
           await input.swap?.(row);
           return;

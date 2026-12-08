@@ -3,7 +3,8 @@
  * already move IDRX itself (a payment page, a bank transfer, a QRIS payment)
  * gets its own MockIDRX transaction by custody, so each one has a hash anyone
  * can check. Money in is minted to custody against the transfer's id; money
- * out is burned from custody. The ledger stays the source of truth: these are
+ * out is burned from custody. With SALDO_ONCHAIN on, money in goes to the
+ * user's saldo wallet instead (services/saldo-onchain.ts moves money out). The ledger stays the source of truth: these are
  * queued after the fact and can never hold a top-up or a pay-out back.
  */
 import {
@@ -11,6 +12,7 @@ import {
   asc,
   eq,
   inArray,
+  isNotNull,
   isNull,
   notInArray,
   or,
@@ -18,7 +20,7 @@ import {
 } from "drizzle-orm";
 import { type Address, keccak256, toHex } from "viem";
 import type { Db } from "../db/client";
-import { relayerJobs, walletTransfers } from "../db/schema";
+import { relayerJobs, users, walletTransfers } from "../db/schema";
 import { logger } from "../logger";
 import { queue, units } from "./direct-chain";
 import { IDRX_SOURCE } from "./idrx";
@@ -43,14 +45,19 @@ const BATCH = 25;
 export async function queueSaldoProofs(
   db: Db,
   chain: { idrx: Address; custody: Address },
+  options: { saldoOnchain?: boolean | undefined } = {},
 ): Promise<number> {
+  const onchain = options.saldoOnchain === true;
   const due = await db
     .select({
       id: walletTransfers.id,
       kind: walletTransfers.kind,
       amount: walletTransfers.amount,
+      bank: walletTransfers.bank,
+      saldoAddress: users.saldoAddress,
     })
     .from(walletTransfers)
+    .innerJoin(users, eq(users.id, walletTransfers.userId))
     .leftJoin(
       relayerJobs,
       eq(
@@ -61,11 +68,23 @@ export async function queueSaldoProofs(
     .where(
       and(
         eq(walletTransfers.status, "succeeded"),
-        // IDRX and USDC transfers are chain transactions already.
+        // IDRX transfers are chain transactions already; so are USDC swaps,
+        // unless their IDRX, minted to custody, still has to reach the saldo
+        // wallet. A signed pay-out (`wr-`) carries its own job.
         or(
           isNull(walletTransfers.bank),
-          notInArray(walletTransfers.bank, [IDRX_SOURCE, SWAP_SOURCE]),
+          notInArray(
+            walletTransfers.bank,
+            onchain ? [IDRX_SOURCE] : [IDRX_SOURCE, SWAP_SOURCE],
+          ),
         ),
+        ...(onchain
+          ? [
+              // Money in waits for the account's saldo wallet.
+              eq(walletTransfers.kind, "topup"),
+              isNotNull(users.saldoAddress),
+            ]
+          : []),
         isNull(relayerJobs.id),
       ),
     )
@@ -80,16 +99,31 @@ export async function queueSaldoProofs(
         sender: "bridge",
         address: chain.idrx,
         abi: "mockIdrx",
-        ...(transfer.kind === "topup"
-          ? {
-              functionName: "mintToWallet",
-              args: [
-                chain.custody,
-                units(transfer.amount),
-                saldoRef(transfer.id),
-              ],
-            }
-          : { functionName: "redeem", args: [units(transfer.amount)] }),
+        ...(onchain && transfer.saldoAddress
+          ? // SALDO_ONCHAIN: the money goes to the user's own saldo wallet.
+            transfer.bank === SWAP_SOURCE
+            ? {
+                functionName: "transfer",
+                args: [transfer.saldoAddress, units(transfer.amount)],
+              }
+            : {
+                functionName: "mintToWallet",
+                args: [
+                  transfer.saldoAddress,
+                  units(transfer.amount),
+                  saldoRef(transfer.id),
+                ],
+              }
+          : transfer.kind === "topup"
+            ? {
+                functionName: "mintToWallet",
+                args: [
+                  chain.custody,
+                  units(transfer.amount),
+                  saldoRef(transfer.id),
+                ],
+              }
+            : { functionName: "redeem", args: [units(transfer.amount)] }),
       });
       queued += 1;
     } catch (error) {

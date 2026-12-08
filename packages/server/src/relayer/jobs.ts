@@ -41,6 +41,8 @@ export const JOB_KINDS = [
   "walletRelay",
   // Custody's mint or burn behind a saldo top-up or pay-out (services/saldo-chain.ts).
   "saldoProof",
+  // A saldo wallet's signed redeem or transfer (services/saldo-onchain.ts).
+  "saldoRelay",
 ] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 

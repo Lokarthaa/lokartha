@@ -10,6 +10,7 @@ import {
 } from "../services/direct-chain";
 import { poolChainOf, syncPoolLoans } from "../services/pool-chain";
 import { queueSaldoProofs } from "../services/saldo-chain";
+import { advanceSaldoPayouts } from "../services/saldo-onchain";
 import { drain, type RelayerDeps } from "./drain";
 import { createHandlerRegistry } from "./handlers";
 import { reconcilePoolsSafely } from "./pool-reconciliation";
@@ -29,9 +30,22 @@ export async function relayOnce(budgetMs: number): Promise<void> {
     const poolChain = poolChainOf(config);
     if (poolChain) await syncPoolLoans(db, poolChain);
     const directChain = directChainOf(config);
-    // DIRECT_ONCHAIN: each settled saldo transfer gets custody's mint or burn.
-    if (directChain) await queueSaldoProofs(db, directChain);
+    // DIRECT_ONCHAIN: each settled saldo transfer gets custody's mint or burn
+    // (with SALDO_ONCHAIN, its mint to the user's saldo wallet).
+    if (directChain) {
+      await queueSaldoProofs(db, directChain, {
+        saldoOnchain: config.saldoOnchain,
+      });
+    }
     const result = await drain(deps);
+    // SALDO_ONCHAIN: burns that were just mined become payouts.
+    if (config.saldoOnchain) {
+      await advanceSaldoPayouts(db, {
+        config,
+        token: config.chain.deployments.mockIdrx,
+        nowMs: systemClock.nowMs(),
+      });
+    }
     const total = Object.values(result).reduce((a, b) => a + b, 0);
     if (total > 0) logger.info("relayer_drained", { ...result });
     if (directChain) {

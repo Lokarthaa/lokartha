@@ -33,10 +33,13 @@ export interface IdrxGateway {
   /** MockIDRX units (2 decimals). */
   balanceOf(owner: Address): Promise<bigint>;
   /**
-   * The transfer into custody that transaction `hash` made, or null while it is unknown, still
-   * pending, reverted, or made no transfer to custody.
+   * The transfer into custody (or into `to`) that transaction `hash` made, or null while it is
+   * unknown, still pending, reverted, or made no such transfer.
    */
-  deposit(hash: Hex): Promise<{ from: Address; units: bigint } | null>;
+  deposit(
+    hash: Hex,
+    to?: Address,
+  ): Promise<{ from: Address; units: bigint } | null>;
   /**
    * Mints `units` to `to` with the bridge role and resolves with the hash once it is mined. Throws
    * `IdrxRefused` when nothing was sent; any other error means the outcome is unknown.
@@ -66,7 +69,7 @@ export function chainIdrx(chain: ChainConfig): IdrxGateway {
         functionName: "balanceOf",
         args: [owner],
       }),
-    async deposit(hash) {
+    async deposit(hash, to = custody) {
       let receipt: Awaited<
         ReturnType<typeof clients.public.getTransactionReceipt>
       >;
@@ -81,7 +84,7 @@ export function chainIdrx(chain: ChainConfig): IdrxGateway {
         abi: ABI,
         eventName: "Transfer",
         logs: receipt.logs.filter((log) => isAddressEqual(log.address, token)),
-      }).filter((log) => isAddressEqual(log.args.to, custody));
+      }).filter((log) => isAddressEqual(log.args.to, to));
       const first = moves[0];
       if (!first) return null;
       // One sender per deposit: a transaction that moved tokens from several holders is not one.
