@@ -130,7 +130,7 @@ export async function danaiDariWallet(
     rupiah: number;
     onLangkah: (langkah: LangkahWallet) => void;
   },
-): Promise<{ tokenId: string | null }> {
+): Promise<{ tokenId: string | null; txHash: Hex }> {
   // Hold the room first, so a saldo share cannot take it while the wallet signs.
   await call(`/direct-loans/${input.loanId}/fund-wallet/reserve`, {
     body: { amount: input.rupiah },
@@ -167,7 +167,10 @@ export async function danaiDariWallet(
     txHash: hash,
     riskAccepted: true,
   });
-  return { tokenId: fundedToken(logs, input.book, input.chainLoanId) };
+  return {
+    tokenId: fundedToken(logs, input.book, input.chainLoanId),
+    txHash: hash,
+  };
 }
 
 /** The share token in an InvoiceBook Funded event of this loan, if any. */
@@ -209,7 +212,7 @@ export async function ambilKeWallet(
     tokenId?: string | undefined;
     onLangkah: (langkah: LangkahWallet) => void;
   },
-): Promise<void> {
+): Promise<Hex> {
   input.onLangkah("ambil");
   const jalur = input.jenis === "claim" ? "claim-wallet" : "refund-wallet";
   const { jobId } = await call<{ jobId: string }>(
@@ -221,6 +224,7 @@ export async function ambilKeWallet(
   await record(call, `/direct-loans/${input.loanId}/${jalur}`, {
     txHash: hash,
   });
+  return hash;
 }
 
 /** What the server quotes for the Rupiah a lender is short of. */
@@ -245,7 +249,7 @@ export async function danaiPakaiUsdc(
     rupiah: number;
     onLangkah: (langkah: LangkahWallet) => void;
   },
-): Promise<void> {
+): Promise<string | null> {
   const quote = await call<UsdcFundingQuote>(
     `/direct-loans/${input.loanId}/fund-usdc/quote`,
     { body: { from: wallet.address, amount: input.rupiah } },
@@ -258,7 +262,7 @@ export async function danaiPakaiUsdc(
     params: [wallet.address, JSON.stringify(quote.typedData)],
   });
   input.onLangkah("mencatat");
-  const result = await call<{ status: string }>(
+  const result = await call<{ status: string; txHash?: string | null }>(
     `/direct-loans/${input.loanId}/fund-usdc`,
     {
       body: {
@@ -277,4 +281,5 @@ export async function danaiPakaiUsdc(
       "Penukaran USDC masih diproses. Rupiah-nya masuk saldo sebentar lagi; setelah itu tekan danai lagi.",
     );
   }
+  return result.txHash ?? null;
 }

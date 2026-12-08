@@ -10,6 +10,7 @@ import { running } from "@/lib/direct";
 import { formatHari, formatRupiah } from "@/lib/loan";
 import { Loading } from "../loading";
 import { BingkaiCtx, RepayingCard } from "./borrower-screens";
+import { BuktiOnchain } from "./bukti-onchain";
 import type { ItemBayar } from "./lembar-uang";
 import { Gerbang } from "./pilih-peran";
 import { useOverview } from "./use-overview";
@@ -156,6 +157,7 @@ function Isi() {
         tarikLabel={t("Kirim ke bank", "Send to bank")}
         bayarItems={cicilan}
       />
+      <BuktiOnchain awam />
     </>
   );
 

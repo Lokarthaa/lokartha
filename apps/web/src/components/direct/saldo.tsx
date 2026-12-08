@@ -7,6 +7,7 @@ import { Ikon } from "@/components/d/ikon";
 import { Layar } from "@/components/d/layar";
 import type { LendingParams } from "@/lib/api";
 import { Loading } from "../loading";
+import { BuktiOnchain } from "./bukti-onchain";
 import { Gerbang } from "./pilih-peran";
 import { SaldoWallet, useIkatOtomatis, useWalletSendiri } from "./saldo-wallet";
 import { useOverview } from "./use-overview";
@@ -111,6 +112,7 @@ function Saldo() {
       ) : error ? null : (
         <Loading label={t("Memuat saldo…", "Loading balance…")} />
       )}
+      {wallet ? <BuktiOnchain /> : null}
       {wallet && !walletSendiri ? (
         <button
           type="button"

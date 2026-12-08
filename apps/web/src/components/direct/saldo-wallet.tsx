@@ -89,6 +89,8 @@ export async function setorDariWallet(
   wallet: ConnectedWallet,
   info: { chainId: number; token: Address; custody: Address },
   rupiah: number,
+  /** Told the transfer's hash as soon as the wallet sent it. */
+  onHash?: (hash: Hex) => void,
 ): Promise<boolean> {
   await wallet.switchChain(info.chainId);
   const provider = await wallet.getEthereumProvider();
@@ -101,6 +103,7 @@ export async function setorDariWallet(
     method: "eth_sendTransaction",
     params: [{ from: wallet.address, to: info.token, data }],
   })) as Hex;
+  onHash?.(hash);
   // The network may need a few seconds before it knows the transfer.
   for (let percobaan = 0; percobaan < 15; percobaan++) {
     try {
@@ -193,6 +196,7 @@ export function SaldoWallet({
     arah: "setor" | "tarik";
     jumlah: number;
     selesai: boolean;
+    txHash: string | null;
   } | null>(null);
   const nominal = Number(digitsOf(amount)) || 0;
   const bound =
@@ -243,9 +247,12 @@ export function SaldoWallet({
   const setor = () =>
     attempt(async () => {
       if (!info) return null;
-      const done = await setorDariWallet(call, wallet, info, nominal);
+      let txHash: string | null = null;
+      const done = await setorDariWallet(call, wallet, info, nominal, (h) => {
+        txHash = h;
+      });
       if (done) setAmount("");
-      setBukti({ arah: "setor", jumlah: nominal, selesai: done });
+      setBukti({ arah: "setor", jumlah: nominal, selesai: done, txHash });
       return done
         ? t(
             `${formatRupiah(nominal)} masuk ke saldo Lokartha.`,
@@ -259,7 +266,7 @@ export function SaldoWallet({
 
   const tarik = () =>
     attempt(async () => {
-      const result = await call<{ status: string }>(
+      const result = await call<{ status: string; txHash?: string }>(
         "/wallet/withdrawals/wallet",
         { body: { amount: nominal } },
       );
@@ -268,6 +275,7 @@ export function SaldoWallet({
         arah: "tarik",
         jumlah: nominal,
         selesai: result.status === "succeeded",
+        txHash: result.txHash ?? null,
       });
       return result.status === "succeeded"
         ? t(
@@ -320,6 +328,7 @@ export function SaldoWallet({
             ],
             [t("Wallet", "Wallet"), pendek(wallet.address)],
           ]}
+          txHash={bukti.txHash}
           tombol={t("Selesai", "Done")}
           onTutup={() => setBukti(null)}
         />
