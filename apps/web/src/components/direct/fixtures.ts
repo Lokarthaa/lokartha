@@ -205,11 +205,12 @@ export const borrowerFixtures: Fixture[] = [
     name: "bayar-qris",
     element: createElement(BayarQris, {
       saldo: 100_000,
-      busy: null,
-      onBayar: noop,
+      simulasi: true,
+      onBayar: async () => {},
       onBatal: noop,
     }),
-    primary: 1,
+    // Scanning needs no primary button; paying is a held button.
+    primary: 0,
   },
   {
     name: "choose-no-invoice",

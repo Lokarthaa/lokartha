@@ -1,6 +1,13 @@
 "use client";
 
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import {
+  type PointerEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { useT } from "./bahasa";
 import { Ikon } from "./ikon";
 import { LogoTanda } from "./logo";
@@ -83,8 +90,62 @@ export function KantongDompet({
   awal?: 0 | 1 | 2;
 }) {
   const t = useT();
-  const [pilih, setPilih] = useState<number>(awal);
+  /** Card indices from the back of the pocket to the front. */
+  const [urut, setUrut] = useState<number[]>(() => [
+    ...[0, 1, 2].filter((i) => i !== awal),
+    awal,
+  ]);
+  const pilih = urut[urut.length - 1] ?? awal;
+  /** The front card pulled up out of the pocket to read it. */
+  const [keluar, setKeluar] = useState(false);
+  /** The card being swapped to the front, while it is out of the pocket. */
+  const [terbang, setTerbang] = useState<number | null>(null);
+  const [seret, setSeret] = useState<{ i: number; dy: number } | null>(null);
+  const awalY = useRef<number | null>(null);
+  const baruSeret = useRef(0);
+  const waktu = useRef<number[]>([]);
   const angka = useAngkaJalan(saldo);
+  useEffect(() => () => waktu.current.forEach(clearTimeout), []);
+
+  /** Lifts a back card out, then slides it in at the front. */
+  const tukar = (i: number) => {
+    if (terbang !== null) return;
+    if (i === pilih) {
+      setKeluar((v) => !v);
+      return;
+    }
+    setKeluar(false);
+    setTerbang(i);
+    waktu.current.push(
+      window.setTimeout(() => {
+        setUrut((u) => [...u.filter((x) => x !== i), i]);
+        waktu.current.push(window.setTimeout(() => setTerbang(null), 260));
+      }, 300),
+    );
+  };
+
+  const onTurun = (i: number) => (e: PointerEvent<HTMLButtonElement>) => {
+    awalY.current = e.clientY;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {}
+  };
+  const onGerak = (i: number) => (e: PointerEvent) => {
+    if (awalY.current === null) return;
+    const dy = e.clientY - awalY.current;
+    if (Math.abs(dy) > 6) setSeret({ i, dy: Math.max(-140, Math.min(60, dy)) });
+  };
+  const onNaik = (i: number) => () => {
+    awalY.current = null;
+    if (!seret) return;
+    baruSeret.current = Date.now();
+    const { dy } = seret;
+    setSeret(null);
+    if (i === pilih) {
+      if (dy < -30) setKeluar(true);
+      else if (dy > 20) setKeluar(false);
+    } else if (dy < -30) tukar(i);
+  };
 
   return (
     // biome-ignore lint/a11y/useSemanticElements: a fieldset would add its own frame
@@ -93,38 +154,67 @@ export function KantongDompet({
       role="group"
       aria-label={t("Dompetmu", "Your balance")}
     >
-      {kartu.map((k, i) => (
-        <button
-          key={k.label}
-          type="button"
-          className={`wl-kartu k${i}${pilih === i ? " on" : ""}`}
-          aria-pressed={pilih === i}
-          aria-label={k.label}
-          onClick={() => setPilih(i)}
-        >
-          <span className="wl-baris">
-            {i === 2 ? (
-              <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <LogoTanda ukuran={22} />
-                {k.judul}
+      {kartu.map((k, i) => {
+        const slot = urut.indexOf(i);
+        const depan = i === pilih;
+        const ditarik = seret?.i === i ? seret.dy : 0;
+        const naik =
+          terbang === i
+            ? " - var(--kh) * 0.78"
+            : depan && keluar
+              ? " - var(--kh) * 0.62"
+              : "";
+        const putar = terbang === i ? -5 : ditarik / -30;
+        return (
+          <button
+            key={k.label}
+            type="button"
+            className={`wl-kartu k${i}${depan ? " on" : ""}${terbang === i ? " terbang" : ""}`}
+            aria-pressed={depan}
+            aria-label={
+              depan
+                ? `${k.label}. ${keluar ? t("Ketuk untuk masukkan", "Tap to put back") : t("Ketuk untuk keluarkan", "Tap to pull out")}`
+                : `${k.label}. ${t("Ketuk untuk pakai kartu ini", "Tap to use this card")}`
+            }
+            style={{
+              top: 0,
+              zIndex: terbang === i ? 4 : slot + 1,
+              transform: `translateY(calc(var(--kt) * ${slot}${naik} + ${ditarik}px)) rotate(${putar}deg)`,
+              transition: seret?.i === i ? "none" : undefined,
+            }}
+            onPointerDown={onTurun(i)}
+            onPointerMove={onGerak(i)}
+            onPointerUp={onNaik(i)}
+            onPointerCancel={onNaik(i)}
+            onClick={() => {
+              if (Date.now() - baruSeret.current < 300) return;
+              tukar(i);
+            }}
+          >
+            <span className="wl-baris">
+              {i === 2 ? (
+                <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <LogoTanda ukuran={22} />
+                  {k.judul}
+                </span>
+              ) : (
+                <span>
+                  {k.judul} {k.kecil ? <small>{k.kecil}</small> : null}
+                </span>
+              )}
+              <span
+                className="wl-merek"
+                style={
+                  i === 2 ? { fontStyle: "normal", fontSize: 14 } : undefined
+                }
+              >
+                {k.merek}
               </span>
-            ) : (
-              <span>
-                {k.judul} {k.kecil ? <small>{k.kecil}</small> : null}
-              </span>
-            )}
-            <span
-              className="wl-merek"
-              style={
-                i === 2 ? { fontStyle: "normal", fontSize: 14 } : undefined
-              }
-            >
-              {k.merek}
             </span>
-          </span>
-          <span className="wl-no">{k.nomor}</span>
-        </button>
-      ))}
+            <span className="wl-no">{k.nomor}</span>
+          </button>
+        );
+      })}
       <div className="wl-saku">
         <KulitSaku />
         <div className="wl-isi">
@@ -133,8 +223,9 @@ export function KantongDompet({
             {sembunyi ? "Rp ••••••" : rupiah(angka)}
             <small>IDR</small>
           </span>
-          <span className="wl-ket">{kartu[pilih]?.ket}</span>
-          <div className="wl-aksi">
+          {mini ? null : <span className="wl-ket">{kartu[pilih]?.ket}</span>}
+          <div className={mini ? "wl-aksi wl-bawah" : "wl-aksi"}>
+            {mini ? <span className="wl-ket">{kartu[pilih]?.ket}</span> : null}
             {aksi}
             {onIsi ? (
               <button type="button" className="wl-kaca" onClick={onIsi}>

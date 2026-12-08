@@ -343,25 +343,17 @@ export function WalletPanel({
   const items: ItemBayar[] = [
     {
       id: "qris",
-      judul: demoTools
-        ? t("Scan QRIS (simulasi)", "Scan QRIS (simulation)")
-        : t("Scan QRIS", "Scan QRIS"),
-      sub: demoTools
-        ? t(
-            "Scan QRIS toko, bayar dari saldo",
-            "Scan a shop's QRIS, pay from your balance",
-          )
-        : t("Segera hadir", "Coming soon"),
+      judul: t("Scan QRIS (simulasi)", "Scan QRIS (simulation)"),
+      sub: t(
+        "Scan QRIS toko, bayar dari saldo",
+        "Scan a shop's QRIS, pay from your balance",
+      ),
       ikon: "qris",
       warna: "var(--daisy-muda)",
-      ...(demoTools
-        ? {
-            onPilih: () => {
-              setLembar(null);
-              setQris(true);
-            },
-          }
-        : { mati: true }),
+      onPilih: () => {
+        setLembar(null);
+        setQris(true);
+      },
     },
     ...bayarItems.map((it): ItemBayar => {
       const c = it.cicilan;
@@ -524,38 +516,57 @@ export function WalletPanel({
       {qris ? (
         <BayarQris
           saldo={balance}
-          busy={_busy}
+          simulasi
           onBatal={() => setQris(false)}
-          onBayar={({ payload, amount, toko }) =>
-            run("bayar-qris", async () => {
-              const paid = await call<{ id: string }>("/wallet/qris-simulasi", {
-                body: { payload, amount },
-              });
-              setQris(false);
-              setBukti({
-                judul: t(
-                  "Pembayaran QRIS berhasil (simulasi)",
-                  "QRIS payment done (simulation)",
-                ),
-                pesan: t(
-                  "Ini simulasi: saldomu berkurang, tapi tidak ada uang yang dikirim ke toko.",
-                  "This is a simulation: your balance went down, but no money was sent to the shop.",
-                ),
-                label: t("Jumlah dibayar", "Amount paid"),
-                cap: t("LUNAS", "PAID"),
-                warna: "hijau",
-                jumlah: amount,
-                nomor: paid.id,
-                rincian: [
-                  [t("Ke", "To"), toko.merchantName],
-                  [
-                    t("Dari", "Paid from"),
-                    t("Saldo Lokartha", "Lokartha balance"),
-                  ],
+          onBayar={async ({ payload, amount, toko }) => {
+            // With demo tools the server takes it off the saldo; without,
+            // it is only shown as done and the saldo is left as it was.
+            const paid = demoTools
+              ? await call<{ id: string }>("/wallet/qris-simulasi", {
+                  body: { payload, amount },
+                })
+              : await new Promise<{ id: string }>((selesai) =>
+                  window.setTimeout(
+                    () => selesai({ id: `SIM${Date.now().toString(36)}` }),
+                    1500,
+                  ),
+                );
+            setQris(false);
+            setBukti({
+              judul: t(
+                "Pembayaran QRIS berhasil (simulasi)",
+                "QRIS payment done (simulation)",
+              ),
+              pesan: demoTools
+                ? t(
+                    "Ini simulasi: saldomu berkurang, tapi tidak ada uang yang dikirim ke toko.",
+                    "This is a simulation: your balance went down, but no money was sent to the shop.",
+                  )
+                : t(
+                    "Ini simulasi: tidak ada uang yang dikirim ke toko dan saldomu tidak berubah.",
+                    "This is a simulation: no money was sent to the shop and your balance is unchanged.",
+                  ),
+              label: t("Jumlah dibayar", "Amount paid"),
+              cap: t("LUNAS", "PAID"),
+              warna: "hijau",
+              jumlah: amount,
+              nomor: paid.id,
+              rincian: [
+                [
+                  t("Ke", "To"),
+                  toko.merchantCity
+                    ? `${toko.merchantName} · ${toko.merchantCity}`
+                    : toko.merchantName,
                 ],
-              });
-            })
-          }
+                [
+                  t("Dari", "Paid from"),
+                  t("Saldo Lokartha", "Lokartha balance"),
+                ],
+                [t("Biaya", "Fee"), "Rp0"],
+              ],
+            });
+            if (demoTools) await run("bayar-qris", async () => {});
+          }}
         />
       ) : null}
 
@@ -907,12 +918,21 @@ export function KantongMini({ saldo }: { saldo: number }) {
       onSembunyi={() => setSembunyi((v) => !v)}
       aksi={
         <>
-          <Link className="wl-kaca" href="/saldo">
+          <Link
+            className="wl-kaca bulat"
+            href="/saldo"
+            aria-label={t("Isi saldo", "Top up")}
+            title={t("Isi saldo", "Top up")}
+          >
             <Ikon nama="tambah" />
-            {t("Isi saldo", "Top up")}
           </Link>
-          <Link className="wl-kaca" href="/saldo">
-            {t("Buka dompet", "Open wallet")} <Ikon nama="kanan" />
+          <Link
+            className="wl-kaca bulat"
+            href="/saldo"
+            aria-label={t("Buka dompet", "Open wallet")}
+            title={t("Buka dompet", "Open wallet")}
+          >
+            <Ikon nama="dompet" />
           </Link>
         </>
       }
