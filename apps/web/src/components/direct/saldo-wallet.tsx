@@ -6,6 +6,7 @@ import { type Address, encodeFunctionData, type Hex, parseAbi } from "viem";
 import { type Terjemah, useBahasa, useT } from "@/components/d/bahasa";
 import { TransaksiBerhasil } from "@/components/d/berhasil";
 import { Ikon } from "@/components/d/ikon";
+import { useIzinSaldo } from "@/components/saldo-wallet-bind";
 import { errorMessage } from "@/lib/api";
 import type { Teks } from "@/lib/bahasa";
 import { formatDay, formatRupiah } from "@/lib/loan";
@@ -28,6 +29,8 @@ interface InfoIdrx {
   chainId: number;
   token: Address;
   custody: Address;
+  /** Where a deposit goes: custody, or the saldo wallet once the saldo is on chain. */
+  depositTo?: Address;
   balance: string | null;
 }
 
@@ -50,6 +53,10 @@ const MESSAGES: Record<string, Teks> = {
   DEPOSIT_NOT_YOURS: {
     id: "Transaksi ini bukan dari wallet yang terhubung ke akunmu.",
     en: "This transaction isn't from the wallet linked to your account.",
+  },
+  SALDO_WALLET_NOT_BOUND: {
+    id: "Saldomu sedang disiapkan. Coba lagi sebentar.",
+    en: "Your balance is still being set up. Try again in a moment.",
   },
   INSUFFICIENT_BALANCE: {
     id: "Saldo di Lokartha tidak cukup.",
@@ -87,7 +94,12 @@ const pesanDari = (cause: unknown, t: Terjemah): string => {
 export async function setorDariWallet(
   call: ApiCall,
   wallet: ConnectedWallet,
-  info: { chainId: number; token: Address; custody: Address },
+  info: {
+    chainId: number;
+    token: Address;
+    custody: Address;
+    depositTo?: Address;
+  },
   rupiah: number,
   /** Told the transfer's hash as soon as the wallet sent it. */
   onHash?: (hash: Hex) => void,
@@ -97,7 +109,7 @@ export async function setorDariWallet(
   const data = encodeFunctionData({
     abi: TRANSFER,
     functionName: "transfer",
-    args: [info.custody, BigInt(rupiah) * 100n],
+    args: [info.depositTo ?? info.custody, BigInt(rupiah) * 100n],
   });
   const hash = (await provider.request({
     method: "eth_sendTransaction",
@@ -187,6 +199,7 @@ export function SaldoWallet({
   const { bahasa: bhs } = useBahasa();
   const t = useT();
   const call = useApi();
+  const izin = useIzinSaldo();
   const [info, setInfo] = useState<InfoIdrx | null>(null);
   const [mode, setMode] = useState<"setor" | "tarik">("setor");
   const [amount, setAmount] = useState("500000");
@@ -266,9 +279,15 @@ export function SaldoWallet({
 
   const tarik = () =>
     attempt(async () => {
+      const authorization = await izin("transfer", nominal);
       const result = await call<{ status: string; txHash?: string }>(
         "/wallet/withdrawals/wallet",
-        { body: { amount: nominal } },
+        {
+          body: {
+            amount: nominal,
+            ...(authorization ? { authorization } : {}),
+          },
+        },
       );
       setAmount("");
       setBukti({

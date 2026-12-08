@@ -17,6 +17,7 @@ import {
 import { Ikon, type NamaIkon } from "@/components/d/ikon";
 import { KantongDompet, type KartuKantong } from "@/components/d/kantong";
 import { keBody } from "@/components/d/ke-body";
+import { useIzinSaldo } from "@/components/saldo-wallet-bind";
 import type { Bahasa } from "@/lib/bahasa";
 import { hashShort, type OnchainTransaction, txUrl } from "@/lib/direct";
 import { formatDay, formatRupiah } from "@/lib/loan";
@@ -457,6 +458,12 @@ export function WalletPanel({
   const { bahasa } = useBahasa();
   const t = useT();
   const call = useApi();
+  const izin = useIzinSaldo();
+  /** The saldo wallet's signature, when the saldo is on chain; nothing otherwise. */
+  const izinKeluar = async (action: "redeem" | "transfer", amount: number) => {
+    const authorization = await izin(action, amount);
+    return authorization ? { authorization } : {};
+  };
   const { user } = usePrivy();
   const saya = useNamaPendek();
   const nama = saya?.nama || t("Kamu", "You");
@@ -741,7 +748,11 @@ export function WalletPanel({
             // it is only shown as done and the saldo is left as it was.
             const paid = demoTools
               ? await call<{ id: string }>("/wallet/qris-simulasi", {
-                  body: { payload, amount },
+                  body: {
+                    payload,
+                    amount,
+                    ...(await izinKeluar("redeem", amount)),
+                  },
                 })
               : await new Promise<{ id: string }>((selesai) =>
                   window.setTimeout(
@@ -932,6 +943,7 @@ export function WalletPanel({
                   accountNumber: ke.accountNumber,
                   accountHolder: ke.accountHolder,
                   ...(catatan ? { note: catatan } : {}),
+                  ...(await izinKeluar("redeem", amount)),
                 },
               },
             );
@@ -981,6 +993,7 @@ export function WalletPanel({
                   bank: ke.bank,
                   accountNumber: ke.accountNumber,
                   accountHolder: ke.accountHolder,
+                  ...(await izinKeluar("redeem", amount)),
                 },
               },
             );

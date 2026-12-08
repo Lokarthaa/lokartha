@@ -267,6 +267,8 @@ const MESSAGES: Record<string, string> = {
   CHAIN_POOL_CONCENTRATION: "Pinjaman melebihi 20% nilai pool.",
   CHAIN_RESTRUCTURE_LIMIT: "Jadwal ulang di chain sudah dua kali.",
   CHAIN_SIGNATURE_EXPIRED: "Permintaan tanda tangan kedaluwarsa. Siapkan lagi.",
+  SALDO_WALLET_NOT_BOUND: "Saldomu sedang disiapkan. Coba lagi sebentar.",
+  SIGNATURE_REQUIRED: "Konfirmasinya belum lengkap. Coba lagi.",
   CHAIN_SIGNER_NOT_ON_POOL: "Wallet ini bukan penanda tangan pool koperasi.",
   CHAIN_STATE_MISMATCH: "Status pinjaman di chain tidak cocok.",
   RATE_LIMITED: "Terlalu banyak permintaan. Tunggu sebentar.",
@@ -347,6 +349,9 @@ const MESSAGES_EN: Record<string, string> = {
   CHAIN_RESTRUCTURE_LIMIT:
     "The schedule has already been changed twice on chain.",
   CHAIN_SIGNATURE_EXPIRED: "The signature request expired. Prepare it again.",
+  SALDO_WALLET_NOT_BOUND:
+    "Your balance is still being set up. Try again in a moment.",
+  SIGNATURE_REQUIRED: "The confirmation wasn't complete. Try again.",
   CHAIN_SIGNER_NOT_ON_POOL:
     "This wallet isn't a signer of the cooperative's pool.",
   CHAIN_STATE_MISMATCH: "The loan's status on chain doesn't match.",

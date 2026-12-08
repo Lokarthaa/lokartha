@@ -5,10 +5,77 @@ import {
   useCreateWallet,
   usePrivy,
   useSignMessage,
+  useSignTypedData,
   useWallets,
 } from "@privy-io/react-auth";
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
+import { ApiError } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
+
+/** The saldo wallet's signature that lets Lokartha move money out for the user. */
+export interface IzinSaldo {
+  validAfter: number;
+  validBefore: number;
+  nonce: string;
+  signature: string;
+}
+
+interface SaldoPermit {
+  validAfter: number;
+  validBefore: number;
+  nonce: string;
+  typedData: {
+    domain: Record<string, unknown>;
+    types: Record<string, { name: string; type: string }[]>;
+    primaryType: string;
+    message: Record<string, string>;
+  };
+}
+
+/**
+ * Signs, out of sight, the permission to move `amount` Rupiah out of the
+ * saldo: a "redeem" (to a bank, an e-wallet or a QRIS merchant) or a
+ * "transfer" (to the user's own connected wallet). Answers undefined while
+ * the saldo is still kept by Lokartha rather than on chain: then nothing
+ * needs signing.
+ */
+export function useIzinSaldo(): (
+  action: "redeem" | "transfer",
+  amount: number,
+) => Promise<IzinSaldo | undefined> {
+  const call = useApi();
+  const { signTypedData } = useSignTypedData();
+  return useCallback(
+    async (action, amount) => {
+      let permit: SaldoPermit;
+      try {
+        permit = await call<SaldoPermit>("/wallet/saldo-permit", {
+          body: { action, amount },
+        });
+      } catch (cause) {
+        if (cause instanceof ApiError && cause.code === "SALDO_NOT_ONCHAIN") {
+          return undefined;
+        }
+        throw cause;
+      }
+      const { typedData } = permit;
+      const address = typedData.message.holder ?? typedData.message.from;
+      // The signer adds the domain type itself.
+      const { EIP712Domain: _, ...types } = typedData.types;
+      const { signature } = await signTypedData(
+        { ...typedData, types } as Parameters<typeof signTypedData>[0],
+        { address, uiOptions: { showWalletUIs: false } },
+      );
+      return {
+        validAfter: permit.validAfter,
+        validBefore: permit.validBefore,
+        nonce: permit.nonce,
+        signature,
+      };
+    },
+    [call, signTypedData],
+  );
+}
 
 /** The account's Lokartha wallet: the one Privy made for it, never one the user brought. */
 export function useSaldoWallet(): ConnectedWallet | null {

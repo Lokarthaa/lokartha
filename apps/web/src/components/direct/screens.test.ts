@@ -12,6 +12,9 @@ vi.mock("@privy-io/react-auth", () => ({
     getAccessToken: async () => null,
   }),
   useLogin: () => ({ login: () => {} }),
+  useSignTypedData: () => ({
+    signTypedData: async () => ({ signature: "0x" }),
+  }),
 }));
 
 /**
