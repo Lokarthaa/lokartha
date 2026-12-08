@@ -4,6 +4,7 @@
  * signed by it, burned by the relayer, and only then paid by Xendit. The chain
  * is faked: a relayer job is "mined" by writing its status and receipt.
  */
+
 import { buildQris } from "@lokartha/shared";
 import { and, eq } from "drizzle-orm";
 import { type Address, getAddress, type Hex } from "viem";
@@ -24,6 +25,7 @@ import {
   walletTransfers,
 } from "../db/schema";
 import type { IdrxGateway } from "../integrations/idrx";
+import { RELAY_HEADER } from "../relay-header";
 import { queueSaldoProofs, saldoRef } from "../services/saldo-chain";
 import { type TestApp, testApp } from "../test/app";
 import { TEST_NOW_MS } from "../test/auth";
@@ -51,7 +53,7 @@ const gateway: IdrxGateway = {
 let t: TestApp;
 beforeAll(async () => {
   t = await testApp(
-    { ...DIRECT_OVERRIDES, saldoOnchain: true },
+    { ...DIRECT_OVERRIDES, saldoOnchain: true, saldoOnchainSince: new Date(0) },
     TEST_NOW_MS,
     undefined,
     { idrx: gateway },
@@ -177,6 +179,37 @@ describe("GET /wallet with the saldo on chain", () => {
       saldoAddress: SALDO,
       onchain: true,
     });
+  });
+});
+
+describe("a paid top-up on its way to the saldo wallet", () => {
+  it("asks for the relayer until its mint is confirmed", async () => {
+    const userId = await withSaldo(0);
+    const asks = async () =>
+      (await t.call(LENDER, "GET", "/wallet")).headers.get(RELAY_HEADER);
+    expect(await asks()).toBeNull();
+    const [paid] = await t.admin
+      .insert(walletTransfers)
+      .values({
+        userId,
+        kind: "topup",
+        amount: 105_000_000,
+        status: "succeeded",
+        referenceId: "wt-paid",
+      })
+      .returning({ id: walletTransfers.id });
+    expect(await asks()).toBe("1");
+    await queueSaldoProofs(
+      t.db,
+      { idrx: TOKEN, custody: CUSTODY },
+      { saldoOnchain: true, since: new Date(0) },
+    );
+    expect(await asks()).toBe("1"); // queued, not mined yet
+    await t.admin
+      .update(relayerJobs)
+      .set({ status: "confirmed" })
+      .where(eq(relayerJobs.idempotencyKey, `saldo:${paid?.id}`));
+    expect(await asks()).toBeNull();
   });
 });
 

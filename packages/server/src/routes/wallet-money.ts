@@ -13,6 +13,7 @@ import { limitBody, ownReturnUrl, parseBody, rateLimit } from "../http";
 import type { IdrxGateway } from "../integrations/idrx";
 import { swapRateSource, usdcRateSource } from "../integrations/rates";
 import type { UsdcGateway } from "../integrations/usdc";
+import { RELAY_HEADER } from "../relay-header";
 import { Router } from "../router";
 import { requireRole } from "../services/account-role";
 import { directChainOf } from "../services/direct-chain";
@@ -28,6 +29,7 @@ import {
   settleWalletPayouts,
   withdrawToWallet,
 } from "../services/idrx";
+import { saldoTopupsInFlight } from "../services/saldo-chain";
 import {
   advanceSaldoPayouts,
   saldoPermit,
@@ -220,6 +222,17 @@ export const walletMoneyRoutes = ({
         const view = await walletView(c.var.db, config, c.var.user.id);
         if (!config.saldoOnchain) {
           return c.json({ ...view, onchain: false });
+        }
+        // A paid top-up whose mint is not in yet: have the relayer run now.
+        if (
+          config.saldoOnchainSince &&
+          (await saldoTopupsInFlight(
+            c.var.db,
+            c.var.user.id,
+            config.saldoOnchainSince,
+          ))
+        ) {
+          c.header(RELAY_HEADER, "1");
         }
         // The chain is the saldo: the ledger above is only its history.
         const chain = await saldoOnChain(
