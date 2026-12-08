@@ -49,7 +49,6 @@ import {
   tiapCicilan,
   WEEKS,
 } from "@/lib/direct";
-import { mintaIzinKabar } from "@/lib/kabar-kilat";
 import {
   DEFAULT_DAYS,
   FUNDING_DAYS,
@@ -1405,13 +1404,6 @@ export function MembacaLink({
 }) {
   const t = useT();
   const detik = useDetik(sejak);
-  const [izin, setIzin] = useState<"tanya" | "ya" | "tidak">(() =>
-    typeof window !== "undefined" &&
-    "Notification" in window &&
-    Notification.permission === "granted"
-      ? "ya"
-      : "tanya",
-  );
   const alur = alurBaca(kinds[0] ?? "bank", t);
   const aktif = alur.reduce((a, s, i) => (detik >= s.dari ? i : a), 0);
   const nama = kinds
@@ -1501,27 +1493,6 @@ export function MembacaLink({
             "The check runs in the background, so you can leave or close this page. When the result is out you're taken straight to the offer and get a notification. If it fails, the reason shows here.",
           )}
         </p>
-        {izin === "tanya" ? (
-          <button
-            type="button"
-            className="button btn sekunder"
-            onClick={() =>
-              void mintaIzinKabar().then((ya) => setIzin(ya ? "ya" : "tidak"))
-            }
-          >
-            {t(
-              "Kabari aku lewat browser saat selesai",
-              "Tell me in the browser when it's done",
-            )}
-          </button>
-        ) : izin === "ya" ? (
-          <p className="k redup">
-            {t(
-              "Kamu akan dikabari lewat browser walau tab ini sedang tidak dibuka.",
-              "You'll be told in the browser even when this tab isn't open.",
-            )}
-          </p>
-        ) : null}
       </div>
     </Bingkai>
   );
