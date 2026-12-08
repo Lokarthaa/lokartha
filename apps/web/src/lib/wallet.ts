@@ -16,6 +16,8 @@ export interface WalletEntry {
   id: string;
   kind: string;
   amount: number;
+  /** The loan this movement belongs to, if any. */
+  loanId?: string | null;
   createdAt: string;
 }
 

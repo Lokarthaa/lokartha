@@ -120,7 +120,8 @@
 .wl-isi {
   position: absolute;
   inset: 0;
-  padding: 46px 22px 18px;
+  /* The stitching sits 12/350 of the width in: keep the text inside it. */
+  padding: 46px calc(3.5% + 16px) 24px;
   display: flex;
   flex-direction: column;
   color: #fff;
@@ -233,7 +234,7 @@
   --ph: 150px;
 }
 .wl-mini .wl-isi {
-  padding: 40px 18px 14px;
+  padding: 40px calc(3.5% + 12px) 18px;
 }
 .wl-mini .wl-angka {
   font-size: 28px;
@@ -1076,10 +1077,17 @@
 }
 .pk-kartu img {
   position: absolute;
-  right: -14px;
-  top: 30px;
-  height: 110px;
+  right: -10px;
+  bottom: -6px;
+  height: 84px;
   pointer-events: none;
+}
+/* Only the picked card speaks; the fanned ones behind show just their art. */
+.pk-kartu > :not(img) {
+  transition: opacity 0.3s;
+}
+.pk-kartu.belakang > :not(img) {
+  opacity: 0;
 }
 .pk-kartu .a {
   position: relative;
@@ -1128,7 +1136,7 @@
 .pk-info {
   position: absolute;
   inset: 0;
-  padding: 48px 22px 16px;
+  padding: 50px calc(3.5% + 16px) 24px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -2250,7 +2258,11 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  /* Clear of the art in the card's bottom-right corner. */
   max-width: 100%;
+}
+.pk-kartu small {
+  max-width: 58%;
 }
 
 /* Cards slide in and out of the pocket: the position is set inline, so the
@@ -2439,4 +2451,107 @@
     animation: none;
     top: 50%;
   }
+}
+
+/* ---------- activity rows open their details ---------- */
+.tx.tx-tombol {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border-width: 1px 0 0;
+  border-style: solid;
+  border-color: var(--garis);
+  cursor: pointer;
+  border-radius: 0;
+}
+.tx.tx-tombol:first-child {
+  border-top: 0;
+}
+.tx.tx-tombol:hover .t b {
+  color: var(--link);
+}
+.tx.tx-tombol:focus-visible {
+  outline: 3px solid #dd88c1;
+  outline-offset: 2px;
+  border-radius: 12px;
+}
+.gerak-panel {
+  padding-bottom: 24px;
+}
+@media (min-width: 640px) {
+  .gerak-panel {
+    max-width: 480px;
+  }
+}
+.gerak-atas {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+  padding: 4px 0 6px;
+}
+.gerak-atas .bul {
+  width: 52px;
+  height: 52px;
+  border-radius: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--meja);
+}
+.gerak-atas .bul.masuk {
+  background: var(--rumput-muda);
+  color: var(--rumput-tua);
+}
+.gerak-atas b {
+  font-size: 16px;
+}
+.gerak-atas .v {
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.gerak-atas .v.masuk {
+  color: var(--rumput-tua);
+}
+.gerak-bukti {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--meja);
+  border-radius: 18px;
+  padding: 14px;
+}
+.gerak-hash {
+  font-size: 12.5px;
+  line-height: 1.5;
+  word-break: break-all;
+  background: var(--kartu);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.gerak-tombol {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.gerak-tombol .sx-btn {
+  min-height: 44px;
+  font-size: 14px;
+  padding: 0 12px;
+}
+.gerak-bukti-link {
+  color: var(--link);
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-decoration: none;
+}
+.gerak-catatan {
+  margin: 0;
 }

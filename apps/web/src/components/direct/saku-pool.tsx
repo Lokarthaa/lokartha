@@ -109,7 +109,7 @@ export function SakuPool({ kartu }: { kartu: KartuSaku[] }) {
                 role="option"
                 aria-selected={r === 0}
                 tabIndex={-1}
-                className={c.mati ? "pk-kartu mati" : "pk-kartu"}
+                className={`pk-kartu${c.mati ? " mati" : ""}${r === 0 ? "" : " belakang"}`}
                 style={{
                   transform: `translateX(calc(-50% + ${r * JARAK + dx}px)) translateY(${r === 0 ? -20 : a * 16}px) rotate(${r * 6 + dx / 40}deg) scale(${r === 0 ? 1 : 0.9})`,
                   zIndex: 20 - a,
