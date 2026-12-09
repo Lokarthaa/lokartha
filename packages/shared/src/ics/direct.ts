@@ -7,14 +7,12 @@
  * when a report is supplied. The score is the weighted average over the PRD
  * weights of the variables measured. Grades, limits and rates follow §4.2.
  */
+
+import { monthlyInstallmentUnits } from "../economics";
 import type { BankStatement, BankTransaction } from "../evidence";
 import { dayNumber, type ExtractedFeatures } from "../features";
-import {
-  buildSchedule,
-  GRADE_APR_BPS,
-  GRADE_LIMIT_BPS,
-  SEGMENT_PARAMS,
-} from "../lending";
+import { GRADE_LIMIT_BPS, LENDER_APR_BPS, SEGMENT_PARAMS } from "../lending";
+import { toUnits } from "../money";
 import { lin } from "./linear";
 import { gradeForScore, toIcsInput } from "./score";
 import { stabilityScore } from "./subscores";
@@ -70,7 +68,6 @@ export interface DirectScore {
   dscr: number;
   /** What may be lent; 0 when refused. */
   principal: number;
-  aprBps: number;
   rejectReason: DirectRejectReason | null;
   rulesVersion: string;
 }
@@ -120,22 +117,17 @@ export function qrisMonths(
 export const belowQrisGate = (months: number | undefined): boolean =>
   months !== undefined && months < DIRECT_RULES.qrisMonths;
 
-/** Everything repaid on a loan, per rupiah lent, at a grade's rate. */
-function dueFactor(
-  aprBps: number,
-  tenorDays: number,
-  everyDays?: number,
-): number {
-  const sample = 10_000_000;
-  const rows = buildSchedule({
-    principal: sample,
-    aprBps,
-    tenorDays,
-    repayment: "weekly",
-    ...(everyDays === undefined ? {} : { everyDays }),
-    startDate: "2026-01-01",
-  });
-  return sum(rows.map((row) => row.amount)) / sample;
+/** The installment of a loan at the highest rate a lender may set, in whole Rupiah. */
+function installmentAtMaxRate(principal: number, termMonths: number): number {
+  return (
+    Number(
+      monthlyInstallmentUnits(
+        toUnits(principal),
+        LENDER_APR_BPS.max,
+        termMonths,
+      ),
+    ) / 100
+  );
 }
 
 /**
@@ -197,9 +189,8 @@ export function scoreDirect(input: {
   statement: BankStatement;
   features: ExtractedFeatures;
   requested: number;
-  tenorDays: number;
-  /** Days between installments; weekly when left out. */
-  everyDays?: number;
+  /** Monthly installments, 3 to 36; `RangeError` outside that. */
+  termMonths: number;
   /** The borrower has a loan in default on this platform. */
   defaultedBefore: boolean;
   /** The verdict of the check against other lenders, when one was made. */
@@ -207,8 +198,14 @@ export function scoreDirect(input: {
   /** Months of the window with QRIS sales; the gate is off when left out. */
   qrisMonths?: number;
 }): DirectScore {
-  const { features, requested, tenorDays, everyDays } = input;
-  const { months, monthDays } = DIRECT_RULES;
+  const { features, requested, termMonths } = input;
+  const { months } = DIRECT_RULES;
+  // The rate is not known when the borrower asks: the first lender sets it, 7,5% to 12%. Principal
+  // and debt service are sized at 12%, so any rate a lender picks stays affordable. The
+  // installment is the same every month, so a month of debt service is one installment.
+  const installmentOf = (principal: number) =>
+    installmentAtMaxRate(Math.max(0, Math.floor(principal)), termMonths);
+  const perRupiah = installmentOf(10_000_000) / 10_000_000;
   const revenue = sum(features.inferred.monthlyIncome) / months;
   // Every non-loan debit is operating or living cost.
   const freeCashFlow = revenue - sum(features.observed.weeklyOut) / months;
@@ -218,16 +215,12 @@ export function scoreDirect(input: {
         .filter((tx) => tx.direction === "out")
         .map((tx) => tx.amount),
     ) / months;
-  // A term shorter than a month is repaid inside one month.
-  const perMonth = monthDays / Math.max(tenorDays, monthDays);
-  const dscrFor = (principal: number, aprBps: number) => {
-    const service =
-      existingDebt +
-      principal * dueFactor(aprBps, tenorDays, everyDays) * perMonth;
+  const dscrFor = (principal: number) => {
+    const service = existingDebt + installmentOf(principal);
     return service > 0 ? Math.max(0, freeCashFlow) / service : 0;
   };
 
-  const askedDscr = dscrFor(Math.min(requested, maxPrincipal), GRADE_APR_BPS.C);
+  const askedDscr = dscrFor(Math.min(requested, maxPrincipal));
   const arrears = input.externalCheck === "arrears";
   const { score, grade, subscores, blocked } = assess({
     ...input,
@@ -246,7 +239,6 @@ export function scoreDirect(input: {
     grade,
     dscr: askedDscr,
     principal: 0,
-    aprBps: GRADE_APR_BPS.C,
     rejectReason,
   });
 
@@ -256,28 +248,30 @@ export function scoreDirect(input: {
   if (belowQrisGate(input.qrisMonths)) return refuse("QRIS_REQUIRED");
   if (grade === "D") return refuse("GRADE_D");
 
-  const aprBps = GRADE_APR_BPS[grade];
   const newServiceAllowed =
     Math.max(0, freeCashFlow) / DIRECT_RULES.minDscr - existingDebt;
-  const dscrLimit = Math.max(
-    0,
-    newServiceAllowed / (dueFactor(aprBps, tenorDays, everyDays) * perMonth),
-  );
+  const dscrLimit = Math.max(0, newServiceAllowed / perRupiah);
   const revenueLimit = (revenue * DIRECT_RULES.limitBps[grade]) / 10_000;
   const step = DIRECT_RULES.principalStep;
-  const principal =
+  let principal =
     Math.floor(
       Math.min(requested, maxPrincipal, revenueLimit, dscrLimit) / step,
     ) * step;
+  // The limit above scales linearly; the installment rounds up to a whole Rupiah.
+  while (
+    principal >= minPrincipal &&
+    dscrFor(principal) < DIRECT_RULES.minDscr
+  ) {
+    principal -= step;
+  }
   if (principal < minPrincipal) {
     return refuse(dscrLimit < minPrincipal ? "DSCR_TOO_LOW" : "BELOW_MINIMUM");
   }
   return {
     ...base,
     grade,
-    dscr: dscrFor(principal, aprBps),
+    dscr: dscrFor(principal),
     principal,
-    aprBps,
     rejectReason: null,
   };
 }

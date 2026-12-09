@@ -4,12 +4,12 @@ export {
   type LoanState,
   type LoanTotals,
   loanTotals,
+  monthlyInstallmentUnits,
   mulDiv,
   type RepaymentSplit,
   type Rounding,
   restructuredInstallment,
   splitRepayment,
-  weeklyInstallmentUnits,
 } from "./annuity";
 export {
   type Cashflow,

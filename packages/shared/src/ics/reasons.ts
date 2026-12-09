@@ -1,4 +1,5 @@
 import type { AnomalyCode } from "../features";
+import { LOAN_MONTHS } from "../lending/params";
 import type { Reason, ReasonCode } from "./types";
 
 type Params = Record<string, string | number>;
@@ -77,7 +78,7 @@ const MESSAGES = {
   GRADE_D_LOW_SCORE: (p: Params) =>
     `Skor ${dec(p.score)} di bawah batas grade C (${dec(p.minScore)}), sehingga grade D dan pengajuan ditolak.`,
   LIMIT_REDUCED_BY_CASHFLOW: (p: Params) =>
-    `Plafon diturunkan dari Rp${idr(p.fromLimit)} menjadi Rp${idr(p.toLimit)} agar cicilan 12 minggu muat dalam ${p.capPercent}% arus kas bersih mingguan.`,
+    `Plafon diturunkan dari Rp${idr(p.fromLimit)} menjadi Rp${idr(p.toLimit)} agar cicilan ${LOAN_MONTHS.max} bulan muat dalam ${p.capPercent}% arus kas bersih bulanan.`,
   LIMIT_CAPPED_AT_MAXIMUM: (p: Params) =>
     `Plafon dibatasi pada maksimum Rp${idr(p.maxLimit)}.`,
   LIMIT_BELOW_MINIMUM: (p: Params) =>

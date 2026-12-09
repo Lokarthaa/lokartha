@@ -8,7 +8,7 @@ export interface PoolYieldInput {
   utilizationBps: number;
   lossRateBps: number;
   aprBps: number;
-  termWeeks: number;
+  termMonths: number;
   serviceFeeBps: number;
 }
 
@@ -41,7 +41,7 @@ export function projectPoolYield(p: PoolYieldInput): PoolYield {
 
   const lent = (p.poolValue * BigInt(p.utilizationBps)) / BPS;
   const interestEarned =
-    lent === 0n ? 0n : loanTotals(lent, p.aprBps, p.termWeeks).totalInterest;
+    lent === 0n ? 0n : loanTotals(lent, p.aprBps, p.termMonths).totalInterest;
   const feePaid = (interestEarned * BigInt(p.serviceFeeBps)) / BPS;
   const lossWrittenDown = (lent * BigInt(p.lossRateBps)) / BPS;
   return {

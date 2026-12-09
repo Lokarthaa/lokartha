@@ -124,8 +124,30 @@ describe("JevExtractor fallbacks", () => {
 
 describe("JevExtractor refinement", () => {
   it("never raises the grade: an upgrade is dropped, rule result returned", async () => {
-    // Calling the utility bills personal transfers removes "other debits": the score goes up.
-    const { input } = inputOf("warung_tanpa_qris");
+    // Calling the utility bills personal transfers removes "other debits": the limit goes up.
+    // A large supplier bill leaves so little free cash flow that the cash-flow cap sets the limit
+    // (a 36-month term fits most loans, so the plain persona would not show the effect).
+    const { input: plain } = inputOf("warung_tanpa_qris");
+    const rows = plain.statement.transactions;
+    const last = rows[rows.length - 1];
+    if (last === undefined) throw new Error("persona has no transactions");
+    const input = {
+      ...plain,
+      statement: {
+        ...plain.statement,
+        transactions: [
+          ...rows,
+          {
+            ...last,
+            direction: "out" as const,
+            amount: 21_000_000,
+            description: "Beli stok grosir",
+            counterpartyName: "Toko Grosir Makmur",
+            balanceAfter: last.balanceAfter - 21_000_000,
+          },
+        ],
+      },
+    };
     const rules = new RuleBasedExtractor().extract(input);
     const model = fake((s) =>
       withTotals(

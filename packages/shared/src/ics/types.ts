@@ -94,7 +94,8 @@ export interface IcsResult {
   recommendation: Recommendation;
   /** Rupiah, a multiple of Rp100.000; 0 when rejected. */
   limit: number;
-  termWeeks: number;
+  /** Monthly installments the loan should run, 3 to 36; 0 when rejected. */
+  recommendedMonths: number;
   confidenceBand: ConfidenceBand;
   needsManualReview: boolean;
   reasons: Reason[];

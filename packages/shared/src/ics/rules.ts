@@ -1,4 +1,5 @@
 import { WINDOW_DAYS, WINDOW_WEEKS } from "../features/window";
+import { LOAN_MONTHS } from "../lending/params";
 
 /**
  * Alternative ICS rules, version 1. Every threshold, weight, penalty and limit lives here so the
@@ -41,13 +42,13 @@ export const ICS_RULES_V1 = {
     max: 25_000_000,
     step: 100_000,
   },
-  term: { minWeeks: 2, maxWeeks: 12 },
+  term: { minMonths: LOAN_MONTHS.min, maxMonths: LOAN_MONTHS.max },
   cashflowCapShare: 0.3,
   /** A subscore below this earns a weakness reason. */
   weakSubscoreBelow: 50,
 } as const;
 
-export const ICS_RULES_VERSION = "ics-1.1.0";
+export const ICS_RULES_VERSION = "ics-1.2.0";
 
 export const ICS_RULES_HASH: `0x${string}` =
-  "0x25442258d1f9772a60a262f68711a549b13336b2b1e37a41696464cf2ea72d8d";
+  "0x00df87275805ea1ce1648ee24cc3ec2bc21371c4d6abb7d8c9959a84abbecac2";

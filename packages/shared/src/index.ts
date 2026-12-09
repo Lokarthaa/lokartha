@@ -26,6 +26,7 @@ export {
   type LoanState,
   type LoanTotals,
   loanTotals,
+  monthlyInstallmentUnits,
   mulDiv,
   nominalAnnualRate,
   type PoolYield,
@@ -36,7 +37,6 @@ export {
   restructuredInstallment,
   type ScheduleRow,
   splitRepayment,
-  weeklyInstallmentUnits,
 } from "./economics";
 export {
   ApplicantContext,
