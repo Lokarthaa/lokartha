@@ -45,9 +45,12 @@ const config: NextConfig = {
   // In demo mode the mock bank, QRIS, payroll and iDeb sites are served through this origin, so one
   // public URL reaches them too: a Reclaim provider must be able to open them from outside.
   rewrites: async () => {
+    // The pitch deck is one static page in public/pitch; serve it at /pitch too.
+    const pitch = { source: "/pitch", destination: "/pitch/index.html" };
     const sources = process.env.DEMO_SOURCES_URL?.replace(/\/+$/, "");
-    if (!sources || process.env.LENDING_DEMO_TOOLS !== "true") return [];
+    if (!sources || process.env.LENDING_DEMO_TOOLS !== "true") return [pitch];
     return [
+      pitch,
       {
         source: "/:service(bank|qris|hr|ideb)/:path*",
         destination: `${sources}/:service/:path*`,
