@@ -99,9 +99,9 @@ contract PoolGovernanceTest is Fixture {
         assertEq(gov.offRamp(), offRamp);
         assertEq(gov.withdrawalAccountRef(), ACCOUNT_REF);
         PoolParams memory p = gov.getParams();
-        assertEq(p.aprBps[0], 1800);
-        assertEq(p.aprBps[1], 2100);
-        assertEq(p.aprBps[2], 2400);
+        assertEq(p.aprBps[0], 900);
+        assertEq(p.aprBps[1], 1050);
+        assertEq(p.aprBps[2], 1200);
         assertEq(p.maxLoanBps, 2000);
         assertEq(p.singleApprovalLimit, 1_000_000_000);
         assertEq(p.maxOverrideBps, 12_000);
@@ -143,6 +143,22 @@ contract PoolGovernanceTest is Fixture {
         _initReverts(s, p, offRamp, abi.encodePacked(PoolGovernance.InvalidParams.selector));
 
         p = defaultParams();
+        p.aprBps[0] = Limits.MIN_APR_BPS - 1;
+        _initReverts(s, p, offRamp, abi.encodePacked(PoolGovernance.InvalidParams.selector));
+
+        p = defaultParams();
+        p.aprBps[1] = 0;
+        _initReverts(s, p, offRamp, abi.encodePacked(PoolGovernance.InvalidParams.selector));
+
+        p = defaultParams();
+        p.aprBps[2] = 1300;
+        _initReverts(s, p, offRamp, abi.encodePacked(PoolGovernance.InvalidParams.selector));
+
+        p = defaultParams();
+        p.aprBps[0] = 700;
+        _initReverts(s, p, offRamp, abi.encodePacked(PoolGovernance.InvalidParams.selector));
+
+        p = defaultParams();
         p.maxLoanBps = 0;
         _initReverts(s, p, offRamp, abi.encodePacked(PoolGovernance.InvalidParams.selector));
 
@@ -169,7 +185,7 @@ contract PoolGovernanceTest is Fixture {
 
     function test_initialize_paramsAtBoundsAccepted() public {
         PoolParams memory p = defaultParams();
-        p.aprBps = [Limits.MAX_APR_BPS, Limits.MAX_APR_BPS, Limits.MAX_APR_BPS];
+        p.aprBps = [Limits.MIN_APR_BPS, Limits.MAX_APR_BPS, Limits.MAX_APR_BPS];
         p.maxLoanBps = Limits.MAX_MAX_LOAN_BPS;
         p.maxOverrideBps = Limits.MIN_MAX_OVERRIDE_BPS;
         p.withdrawDelay = Limits.MIN_WITHDRAW_DELAY;

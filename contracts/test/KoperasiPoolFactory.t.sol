@@ -414,7 +414,7 @@ contract KoperasiPoolFactoryTest is Fixture {
             applicationRef: keccak256("app-1"),
             grade: Grade.B,
             recommendedLimit: 1_000_000_000,
-            recommendedWeeks: 8,
+            recommendedMonths: 8,
             featureCommitment: keccak256("features"),
             attestationsHash: keccak256("attestations"),
             rulesVersion: keccak256("rules-v1"),

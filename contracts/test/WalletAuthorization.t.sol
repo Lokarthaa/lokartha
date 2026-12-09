@@ -55,7 +55,7 @@ contract WalletAuthorizationTest is Test {
     bytes32 internal constant ATT2 = keccak256("attestation-2");
     bytes32 internal constant ATT3 = keccak256("attestation-3");
     uint16 internal constant APR = 900;
-    uint8 internal constant WEEKS = 4;
+    uint8 internal constant MONTHS = 4;
     uint256 internal refs;
 
     function setUp() public {
@@ -124,9 +124,9 @@ contract WalletAuthorizationTest is Test {
     }
 
     function openLoan(bytes32 id, bytes32 att, uint256 principal) internal returns (uint256 due) {
-        due = LoanMath.weeklyInstallment(principal, APR, WEEKS) * WEEKS;
+        due = LoanMath.monthlyInstallment(principal, APR, MONTHS) * MONTHS;
         vm.prank(operator);
-        book.create(id, borrower, principal, APR, WEEKS, due, att);
+        book.create(id, borrower, principal, APR, MONTHS, due, att);
     }
 
     function fundSigned(bytes32 id, uint256 amount, bytes32 salt) internal {

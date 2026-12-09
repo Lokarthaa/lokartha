@@ -31,7 +31,7 @@ abstract contract Fixture is Test {
     );
 
     bytes32 private constant SCORE_TYPEHASH = keccak256(
-        "Score(bytes32 applicationRef,uint8 grade,uint256 recommendedLimit,uint8 recommendedWeeks,bytes32 featureCommitment,bytes32 attestationsHash,bytes32 rulesVersion,uint256 nonce,uint256 deadline)"
+        "Score(bytes32 applicationRef,uint8 grade,uint256 recommendedLimit,uint8 recommendedMonths,bytes32 featureCommitment,bytes32 attestationsHash,bytes32 rulesVersion,uint256 nonce,uint256 deadline)"
     );
 
     address internal officer;
@@ -173,7 +173,7 @@ abstract contract Fixture is Test {
                 s.applicationRef,
                 uint8(s.grade),
                 s.recommendedLimit,
-                s.recommendedWeeks,
+                s.recommendedMonths,
                 s.featureCommitment,
                 s.attestationsHash,
                 s.rulesVersion,
@@ -207,7 +207,7 @@ abstract contract Fixture is Test {
 
     /// @dev Takes a loan through submit, review, approval and terms confirmation, leaving it `Approved`.
     ///      Adds the Manager approval when `principal` exceeds the single-approval limit.
-    function originate(bytes32 loanId, Grade grade, uint256 recommendedLimit, uint256 principal, uint8 termWeeks)
+    function originate(bytes32 loanId, Grade grade, uint256 recommendedLimit, uint256 principal, uint8 termMonths)
         internal
     {
         vm.startPrank(operatorAddr);
@@ -221,7 +221,7 @@ abstract contract Fixture is Test {
             applicationRef: loanId,
             grade: grade,
             recommendedLimit: recommendedLimit,
-            recommendedWeeks: termWeeks,
+            recommendedMonths: termMonths,
             featureCommitment: keccak256("features"),
             attestationsHash: keccak256(abi.encodePacked(ids)),
             rulesVersion: keccak256("rules-v1"),
@@ -229,7 +229,7 @@ abstract contract Fixture is Test {
             deadline: vm.getBlockTimestamp() + 1 hours
         });
         ApproveInput memory input =
-            ApproveInput({principal: principal, termWeeks: termWeeks, decisionCommitment: keccak256("decision")});
+            ApproveInput({principal: principal, termMonths: termMonths, decisionCommitment: keccak256("decision")});
         SignedApproval[] memory approvals = _approveApprovals(loanId, input, factory.scoreDigest(score));
 
         vm.startPrank(operatorAddr);
@@ -244,7 +244,7 @@ abstract contract Fixture is Test {
         returns (SignedApproval[] memory approvals)
     {
         bytes32 paramsHash =
-            keccak256(abi.encode(input.principal, input.termWeeks, input.decisionCommitment, scoreDigest));
+            keccak256(abi.encode(input.principal, input.termMonths, input.decisionCommitment, scoreDigest));
         bool needsManager = input.principal > defaultParams().singleApprovalLimit;
         approvals = new SignedApproval[](needsManager ? 2 : 1);
         approvals[0] = _poolApproval(officerPk, Action.Approve, loanId, paramsHash);

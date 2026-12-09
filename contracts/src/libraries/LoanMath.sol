@@ -5,72 +5,67 @@ import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {Limits} from "../types/LokarthaTypes.sol";
 
 /// @title LoanMath
-/// @notice Fixed-point helpers for the weekly annuity schedule of a pool loan.
-/// @dev Weekly rate is `aprBps / 10_000 / 52` on the outstanding principal. Installments
-///      are rounded up to whole Rupiah (multiples of 100 units), which favors the pool.
+/// @notice Fixed-point helpers for the monthly annuity schedule of a loan.
+/// @dev Monthly rate is `aprBps / 10_000 / 12` on the outstanding principal. Installments
+///      are rounded up to whole Rupiah (multiples of 100 units), which favors the lender or pool.
 library LoanMath {
-    /// @dev Fixed-point scale for the weekly rate.
+    /// @dev Fixed-point scale for the monthly rate.
     uint256 private constant WAD = 1e18;
-    /// @dev `BPS * 52`: converts an APR in bps to a weekly rate.
-    uint256 private constant BPS_TIMES_WEEKS_PER_YEAR = 520_000;
+    /// @dev `BPS * 12`: converts an APR in bps to a monthly rate.
+    uint256 private constant BPS_TIMES_MONTHS_PER_YEAR = 120_000;
 
     /// @notice The term is outside the supported range.
     error InvalidTerm();
-    /// @notice The APR exceeds the protocol maximum.
+    /// @notice The APR is outside the protocol range.
     error InvalidApr();
-    /// @notice A schedule with an amount due must have at least one week.
+    /// @notice A schedule with an amount due must have at least one month.
     error InvalidSchedule();
 
-    /// @notice Equal weekly installment that amortizes `principal` over `termWeeks`.
+    /// @notice Equal monthly installment that amortizes `principal` over `termMonths`.
     /// @param principal Loan principal in token units.
-    /// @param aprBps Effective annual rate in basis points.
-    /// @param termWeeks Number of weekly installments, 2 to 12.
+    /// @param aprBps Effective annual rate in basis points, 750 to 1200.
+    /// @param termMonths Number of monthly installments, 3 to 36.
     /// @return Installment in token units, rounded up to a multiple of 100.
-    function weeklyInstallment(uint256 principal, uint16 aprBps, uint8 termWeeks) internal pure returns (uint256) {
-        if (termWeeks < Limits.MIN_WEEKS || termWeeks > Limits.MAX_WEEKS) revert InvalidTerm();
-        if (aprBps > Limits.MAX_APR_BPS) revert InvalidApr();
+    function monthlyInstallment(uint256 principal, uint16 aprBps, uint8 termMonths) internal pure returns (uint256) {
+        if (termMonths < Limits.MIN_MONTHS || termMonths > Limits.MAX_MONTHS) revert InvalidTerm();
+        if (aprBps < Limits.MIN_APR_BPS || aprBps > Limits.MAX_APR_BPS) revert InvalidApr();
 
-        uint256 raw;
-        if (aprBps == 0) {
-            raw = Math.ceilDiv(principal, termWeeks);
-        } else {
-            uint256 r = (uint256(aprBps) * WAD) / BPS_TIMES_WEEKS_PER_YEAR;
-            uint256 growth = WAD + r;
-            uint256 pow = WAD;
-            for (uint256 i = 0; i < termWeeks; ++i) {
-                pow = Math.mulDiv(pow, growth, WAD);
-            }
-            // installment = P * r * pow / (pow - 1); one mulDiv avoids an early truncation of P * r.
-            // The weekly rate `r` is a deliberately truncated WAD fraction; the multiply below is intended.
-            // slither-disable-start divide-before-multiply
-            // forge-lint: disable-next-line(divide-before-multiply)
-            raw = Math.mulDiv(principal, r * pow, (pow - WAD) * WAD, Math.Rounding.Ceil);
-            // slither-disable-end divide-before-multiply
+        uint256 r = (uint256(aprBps) * WAD) / BPS_TIMES_MONTHS_PER_YEAR;
+        uint256 growth = WAD + r;
+        uint256 pow = WAD;
+        for (uint256 i = 0; i < termMonths; ++i) {
+            pow = Math.mulDiv(pow, growth, WAD);
         }
+        // installment = P * r * pow / (pow - 1); one mulDiv avoids an early truncation of P * r.
+        // The monthly rate `r` is a deliberately truncated WAD fraction; the multiply below is intended.
+        // slither-disable-start divide-before-multiply
+        // forge-lint: disable-next-line(divide-before-multiply)
+        uint256 raw = Math.mulDiv(principal, r * pow, (pow - WAD) * WAD, Math.Rounding.Ceil);
+        // slither-disable-end divide-before-multiply
         return Math.ceilDiv(raw, Limits.RUPIAH) * Limits.RUPIAH;
     }
 
     /// @notice Days the oldest unpaid installment is overdue.
     /// @param scheduleStart Timestamp the current schedule started.
     /// @param scheduleDue Total amount due over the schedule (principal plus interest).
-    /// @param scheduleWeeks Number of weekly installments in the schedule.
+    /// @param scheduleMonths Number of monthly installments in the schedule.
     /// @param paidSinceSchedule Amount repaid since the schedule started.
     /// @param nowTs Current timestamp.
     /// @return Whole days past due, 0 when current or fully paid.
     function daysPastDue(
         uint256 scheduleStart,
         uint256 scheduleDue,
-        uint8 scheduleWeeks,
+        uint8 scheduleMonths,
         uint256 paidSinceSchedule,
         uint256 nowTs
     ) internal pure returns (uint256) {
         if (scheduleDue == 0) return 0;
-        if (scheduleWeeks == 0) revert InvalidSchedule();
+        if (scheduleMonths == 0) revert InvalidSchedule();
 
-        uint256 k = (paidSinceSchedule * scheduleWeeks) / scheduleDue + 1;
-        if (k > scheduleWeeks) return 0;
+        uint256 k = (paidSinceSchedule * scheduleMonths) / scheduleDue + 1;
+        if (k > scheduleMonths) return 0;
 
-        uint256 dueTs = scheduleStart + k * 7 days;
+        uint256 dueTs = scheduleStart + k * Limits.DAYS_PER_MONTH * 1 days;
         return nowTs > dueTs ? (nowTs - dueTs) / 1 days : 0;
     }
 

@@ -38,11 +38,11 @@ contract DirectLoanBook is ReentrancyGuard {
     struct Loan {
         address borrower;
         Status status;
-        uint8 termWeeks;
+        uint8 termMonths;
         uint16 aprBps;
         /// @dev Last second lenders may fund.
         uint64 fundingEnds;
-        /// @dev When it was paid out; the weekly schedule counts from here.
+        /// @dev When it was paid out; the monthly schedule counts from here.
         uint64 startedAt;
         uint256 principal;
         uint256 funded;
@@ -119,7 +119,7 @@ contract DirectLoanBook is ReentrancyGuard {
         uint256 principal,
         uint256 totalDue,
         uint16 aprBps,
-        uint8 termWeeks,
+        uint8 termMonths,
         uint64 fundingEnds
     );
     /// @notice A lender funded part of a loan.
@@ -168,7 +168,7 @@ contract DirectLoanBook is ReentrancyGuard {
     /// @param borrower Receives the principal once the loan is full.
     /// @param principal Amount asked, Rp2 million to Rp25 million.
     /// @param aprBps Yearly rate in basis points.
-    /// @param termWeeks Number of weekly installments, 2 to 12.
+    /// @param termMonths Number of monthly installments, 3 to 36.
     /// @param totalDue Principal plus interest.
     /// @param attestationId A fresh attestation, recorded for this `id` as its application reference, whose
     ///        commitment covers the score, grade, rules version and proof claim id (no personal data).
@@ -177,7 +177,7 @@ contract DirectLoanBook is ReentrancyGuard {
         address borrower,
         uint256 principal,
         uint16 aprBps,
-        uint8 termWeeks,
+        uint8 termMonths,
         uint256 totalDue,
         bytes32 attestationId
     ) external {
@@ -188,7 +188,7 @@ contract DirectLoanBook is ReentrancyGuard {
         if (
             principal < Limits.MIN_PRINCIPAL || principal > Limits.MAX_PRINCIPAL || principal % Limits.RUPIAH != 0
                 || totalDue < principal || totalDue % Limits.RUPIAH != 0
-                || totalDue > LoanMath.weeklyInstallment(principal, aprBps, termWeeks) * termWeeks
+                || totalDue > LoanMath.monthlyInstallment(principal, aprBps, termMonths) * termMonths
         ) revert InvalidAmount();
 
         // forge-lint: disable-next-line(unsafe-typecast)
@@ -196,7 +196,7 @@ contract DirectLoanBook is ReentrancyGuard {
         _loans[id] = Loan({
             borrower: borrower,
             status: Status.Open,
-            termWeeks: termWeeks,
+            termMonths: termMonths,
             aprBps: aprBps,
             fundingEnds: fundingEnds,
             startedAt: 0,
@@ -208,7 +208,7 @@ contract DirectLoanBook is ReentrancyGuard {
         });
         // The only external call before this is a view on the role registry.
         // forge-lint: disable-next-line(reentrancy-events)
-        emit LoanCreated(id, borrower, principal, totalDue, aprBps, termWeeks, fundingEnds);
+        emit LoanCreated(id, borrower, principal, totalDue, aprBps, termMonths, fundingEnds);
     }
 
     // ------------------------------------------------------------------ funding
@@ -314,7 +314,8 @@ contract DirectLoanBook is ReentrancyGuard {
         Loan storage loan = _loans[id];
         if (loan.status != Status.Active) revert WrongStatus(loan.status);
         // forge-lint: disable-next-line(block-timestamp)
-        uint256 late = LoanMath.daysPastDue(loan.startedAt, loan.totalDue, loan.termWeeks, loan.repaid, block.timestamp);
+        uint256 late =
+            LoanMath.daysPastDue(loan.startedAt, loan.totalDue, loan.termMonths, loan.repaid, block.timestamp);
         if (late <= Limits.DEFAULT_AFTER_DAYS) revert NotInDefault();
         loan.status = Status.Defaulted;
         emit Defaulted(id, loan.repaid, loan.totalDue);

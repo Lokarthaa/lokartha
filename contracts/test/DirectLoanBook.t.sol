@@ -52,7 +52,7 @@ contract DirectLoanBookTest is Test {
     uint256 internal refs;
 
     uint16 internal constant APR = 900;
-    uint8 internal constant WEEKS = 4;
+    uint8 internal constant MONTHS = 4;
 
     event Funded(bytes32 indexed id, address indexed lender, uint256 amount, uint256 funded);
     event Activated(bytes32 indexed id, address indexed borrower, uint256 principal);
@@ -92,13 +92,13 @@ contract DirectLoanBookTest is Test {
 
     /// @dev What the annuity formula allows: the most `create` accepts.
     function ceilingDue(uint256 principal) internal pure returns (uint256) {
-        return LoanMath.weeklyInstallment(principal, APR, WEEKS) * WEEKS;
+        return LoanMath.monthlyInstallment(principal, APR, MONTHS) * MONTHS;
     }
 
     function open(uint256 principal) internal returns (uint256 due) {
         due = ceilingDue(principal);
         vm.prank(operator);
-        book.create(ID, borrower, principal, APR, WEEKS, due, ATT);
+        book.create(ID, borrower, principal, APR, MONTHS, due, ATT);
     }
 
     function fund(address lender, uint256 amount) internal {
@@ -130,7 +130,7 @@ contract DirectLoanBookTest is Test {
         assertEq(loan.principal, rp(5_000_000));
         assertEq(loan.totalDue, due);
         assertEq(loan.aprBps, APR);
-        assertEq(loan.termWeeks, WEEKS);
+        assertEq(loan.termMonths, MONTHS);
         assertEq(loan.fundingEnds, block.timestamp + 7 days);
         assertGt(due, rp(5_000_000));
     }
@@ -138,30 +138,30 @@ contract DirectLoanBookTest is Test {
     function test_create_onlyOperator() public {
         vm.prank(stranger);
         vm.expectRevert(DirectLoanBook.NotOperator.selector);
-        book.create(ID, borrower, rp(5_000_000), APR, WEEKS, rp(5_100_000), ATT);
+        book.create(ID, borrower, rp(5_000_000), APR, MONTHS, rp(5_100_000), ATT);
     }
 
     function test_create_idIsUnique() public {
         open(rp(5_000_000));
         vm.prank(operator);
         vm.expectRevert(DirectLoanBook.LoanExists.selector);
-        book.create(ID, borrower, rp(5_000_000), APR, WEEKS, rp(5_100_000), ATT);
+        book.create(ID, borrower, rp(5_000_000), APR, MONTHS, rp(5_100_000), ATT);
     }
 
     function test_create_rejectsZeroBorrower() public {
         vm.prank(operator);
         vm.expectRevert(DirectLoanBook.ZeroAddress.selector);
-        book.create(ID, address(0), rp(5_000_000), APR, WEEKS, rp(5_100_000), ATT);
+        book.create(ID, address(0), rp(5_000_000), APR, MONTHS, rp(5_100_000), ATT);
     }
 
     function test_create_principalMustBeInRangeAndWholeRupiah() public {
         vm.startPrank(operator);
         vm.expectRevert(DirectLoanBook.InvalidAmount.selector);
-        book.create(ID, borrower, rp(1_999_999), APR, WEEKS, rp(2_100_000), ATT);
+        book.create(ID, borrower, rp(1_999_999), APR, MONTHS, rp(2_100_000), ATT);
         vm.expectRevert(DirectLoanBook.InvalidAmount.selector);
-        book.create(ID, borrower, rp(25_000_001), APR, WEEKS, rp(26_000_000), ATT);
+        book.create(ID, borrower, rp(25_000_001), APR, MONTHS, rp(26_000_000), ATT);
         vm.expectRevert(DirectLoanBook.InvalidAmount.selector);
-        book.create(ID, borrower, rp(5_000_000) + 1, APR, WEEKS, rp(5_100_000), ATT);
+        book.create(ID, borrower, rp(5_000_000) + 1, APR, MONTHS, rp(5_100_000), ATT);
         vm.stopPrank();
     }
 
@@ -170,24 +170,26 @@ contract DirectLoanBookTest is Test {
         uint256 ceiling = ceilingDue(principal);
         vm.startPrank(operator);
         vm.expectRevert(DirectLoanBook.InvalidAmount.selector);
-        book.create(ID, borrower, principal, APR, WEEKS, principal - Limits.RUPIAH, ATT);
+        book.create(ID, borrower, principal, APR, MONTHS, principal - Limits.RUPIAH, ATT);
         vm.expectRevert(DirectLoanBook.InvalidAmount.selector);
-        book.create(ID, borrower, principal, APR, WEEKS, ceiling + Limits.RUPIAH, ATT);
+        book.create(ID, borrower, principal, APR, MONTHS, ceiling + Limits.RUPIAH, ATT);
         vm.expectRevert(DirectLoanBook.InvalidAmount.selector);
-        book.create(ID, borrower, principal, APR, WEEKS, ceiling - 1, ATT);
+        book.create(ID, borrower, principal, APR, MONTHS, ceiling - 1, ATT);
         // The off-chain schedule rounds each installment to the Rupiah, so it may be a bit under the ceiling.
-        book.create(ID, borrower, principal, APR, WEEKS, ceiling - 300, ATT);
+        book.create(ID, borrower, principal, APR, MONTHS, ceiling - 300, ATT);
         vm.stopPrank();
     }
 
     function test_create_termAndRateAreChecked() public {
         vm.startPrank(operator);
         vm.expectRevert(LoanMath.InvalidTerm.selector);
-        book.create(ID, borrower, rp(5_000_000), APR, 1, rp(5_100_000), ATT);
+        book.create(ID, borrower, rp(5_000_000), APR, 2, rp(5_100_000), ATT);
         vm.expectRevert(LoanMath.InvalidTerm.selector);
-        book.create(ID, borrower, rp(5_000_000), APR, 13, rp(5_100_000), ATT);
+        book.create(ID, borrower, rp(5_000_000), APR, 37, rp(5_100_000), ATT);
         vm.expectRevert(LoanMath.InvalidApr.selector);
-        book.create(ID, borrower, rp(5_000_000), 3601, WEEKS, rp(5_100_000), ATT);
+        book.create(ID, borrower, rp(5_000_000), 1201, MONTHS, rp(5_100_000), ATT);
+        vm.expectRevert(LoanMath.InvalidApr.selector);
+        book.create(ID, borrower, rp(5_000_000), 749, MONTHS, rp(5_100_000), ATT);
         vm.stopPrank();
     }
 
@@ -195,14 +197,14 @@ contract DirectLoanBookTest is Test {
         uint256 due = ceilingDue(rp(5_000_000));
         vm.startPrank(operator);
         vm.expectRevert(DirectLoanBook.NoAttestation.selector);
-        book.create(ID, borrower, rp(5_000_000), APR, WEEKS, due, keccak256("other"));
+        book.create(ID, borrower, rp(5_000_000), APR, MONTHS, due, keccak256("other"));
         vm.stopPrank();
 
         // An attestation recorded for another request does not count.
         attestations.set(keccak256("elsewhere"), keccak256("loan-2"));
         vm.prank(operator);
         vm.expectRevert(DirectLoanBook.NoAttestation.selector);
-        book.create(ID, borrower, rp(5_000_000), APR, WEEKS, due, keccak256("elsewhere"));
+        book.create(ID, borrower, rp(5_000_000), APR, MONTHS, due, keccak256("elsewhere"));
     }
 
     function test_create_remembersTheAttestation() public {
@@ -518,12 +520,12 @@ contract DirectLoanBookTest is Test {
     function test_markDefault_onlyAfterNinetyDaysLate() public {
         active();
         uint256 start = block.timestamp;
-        // The first installment is due after a week; ninety days late is a week plus ninety days.
-        vm.warp(start + 7 days + 90 days);
+        // The first installment is due after a month (30 days); ninety days late is a month plus ninety days.
+        vm.warp(start + 30 days + 90 days);
         vm.expectRevert(DirectLoanBook.NotInDefault.selector);
         book.markDefault(ID);
 
-        vm.warp(start + 7 days + 91 days);
+        vm.warp(start + 30 days + 91 days);
         vm.expectEmit(true, false, false, true, address(book));
         emit Defaulted(ID, 0, book.loanOf(ID).totalDue);
         vm.prank(stranger);
@@ -534,9 +536,9 @@ contract DirectLoanBookTest is Test {
     function test_markDefault_aLoanThatIsPayingIsNotInDefault() public {
         uint256 due = active();
         uint256 start = block.timestamp;
-        // Two installments paid: the third falls due at three weeks.
+        // Two installments paid: the third falls due at three months (90 days).
         repay(borrower, (due * 2) / 4);
-        vm.warp(start + 3 weeks + 30 days);
+        vm.warp(start + 90 days + 30 days);
         vm.expectRevert(DirectLoanBook.NotInDefault.selector);
         book.markDefault(ID);
     }
@@ -549,7 +551,7 @@ contract DirectLoanBookTest is Test {
 
     function test_default_whatIsRepaidLaterIsStillSharedAndCanCloseTheLoan() public {
         uint256 due = active();
-        vm.warp(block.timestamp + 7 days + 91 days);
+        vm.warp(block.timestamp + 30 days + 91 days);
         book.markDefault(ID);
 
         uint256 part = due / 2 - ((due / 2) % Limits.RUPIAH);

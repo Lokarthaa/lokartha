@@ -28,9 +28,9 @@ contract ScenariosTest is Fixture {
     uint256 internal constant POOL_FUNDS = 5_000_000_000;
     /// @dev Rp5 million, in token units.
     uint256 internal constant PRINCIPAL = 500_000_000;
-    /// @dev Installment of Rp5 million, grade B, 8 weeks.
-    uint256 internal constant INSTALLMENT = 63_641_200;
-    uint256 internal constant TOTAL_DUE = 509_129_600;
+    /// @dev Installment of Rp5 million, grade B, 8 months.
+    uint256 internal constant INSTALLMENT = 64_986_000;
+    uint256 internal constant TOTAL_DUE = 519_888_000;
     /// @dev Rp10 million, in token units.
     uint256 internal constant WITHDRAW_AMOUNT = 1_000_000_000;
 
@@ -49,7 +49,7 @@ contract ScenariosTest is Fixture {
 
     // -- 1. happy path ---------------------------------------------------------
 
-    /// @dev Rp50 million pool, Rp5 million loan over 8 weeks at grade B, service fee 10% of interest.
+    /// @dev Rp50 million pool, Rp5 million loan over 8 months at grade B, service fee 10% of interest.
     function test_Scenario_HappyPath() public {
         PoolParams memory params = defaultParams();
         params.serviceFeeBps = 1000;
@@ -73,12 +73,12 @@ contract ScenariosTest is Fixture {
         assertEq(koperasiPool.outstandingPrincipal(), PRINCIPAL);
         Loan memory loan = koperasiPool.getLoan(loanId);
         assertEq(uint8(loan.status), uint8(LoanStatus.Active));
-        assertEq(loan.weeklyInstallment, INSTALLMENT);
+        assertEq(loan.monthlyInstallment, INSTALLMENT);
         assertEq(loan.totalDue, TOTAL_DUE);
 
-        // the borrower pays 8 weekly installments, each one on time
+        // the borrower pays 8 monthly installments, each one on time
         for (uint256 i = 0; i < 8; ++i) {
-            vm.warp(vm.getBlockTimestamp() + 7 days);
+            vm.warp(vm.getBlockTimestamp() + 30 days);
             assertEq(koperasiPool.daysPastDue(loanId), 0);
             repay(loanId, INSTALLMENT, keccak256(abi.encode("pay-happy", i)));
             assertEscrowInvariant();
@@ -89,9 +89,9 @@ contract ScenariosTest is Fixture {
         assertEq(uint8(loan.status), uint8(LoanStatus.Repaid));
         assertEq(loan.paid, TOTAL_DUE);
         assertEq(koperasiPool.outstandingPrincipal(), 0);
-        assertEq(koperasiPool.idleCash(), 5_008_216_640);
-        assertEq(token.balanceOf(feeRecipientAddr), 912_960);
-        assertEq(token.balanceOf(address(koperasiPool)), 5_008_216_640);
+        assertEq(koperasiPool.idleCash(), 5_017_899_200);
+        assertEq(token.balanceOf(feeRecipientAddr), 1_988_800);
+        assertEq(token.balanceOf(address(koperasiPool)), 5_017_899_200);
         assertEscrowInvariant();
     }
 
@@ -466,20 +466,20 @@ contract ScenariosTest is Fixture {
         bytes32 loanId = _activate(keccak256("loan-default"));
 
         // one installment is paid, then the borrower stops
-        vm.warp(START_TIME + 7 days);
+        vm.warp(START_TIME + 30 days);
         repay(loanId, INSTALLMENT, keccak256("pay-1"));
         uint256 principalAfterFirst = koperasiPool.getLoan(loanId).principalRepaid;
         assertEq(koperasiPool.outstandingPrincipal(), PRINCIPAL - principalAfterFirst);
 
         // day 90 past due is not yet a default, day 91 is
-        vm.warp(START_TIME + 14 days + 90 days);
+        vm.warp(START_TIME + 60 days + 90 days);
         assertEq(koperasiPool.daysPastDue(loanId), 90);
         SignedApproval memory tooEarly = signPool(officerPk, Action.MarkDefault, loanId, bytes32(0));
         vm.prank(operatorAddr);
         vm.expectRevert(abi.encodeWithSelector(KoperasiPool.DefaultNotReached.selector, 90));
         koperasiPool.markDefault(loanId, tooEarly);
 
-        vm.warp(START_TIME + 14 days + 91 days);
+        vm.warp(START_TIME + 60 days + 91 days);
         assertEq(koperasiPool.daysPastDue(loanId), 91);
         SignedApproval memory markApproval = signPool(officerPk, Action.MarkDefault, loanId, bytes32(0));
         vm.prank(operatorAddr);
@@ -513,14 +513,14 @@ contract ScenariosTest is Fixture {
 
     // -- 8. restructure --------------------------------------------------------
 
-    /// @dev A late loan gets a new 4-week schedule: it is current again, the total owed does not change,
+    /// @dev A late loan gets a new 4-month schedule: it is current again, the total owed does not change,
     ///      and paying the new schedule settles the loan.
     function test_Scenario_Restructure() public {
         deposit(POOL_FUNDS, keccak256("deposit-1"));
         bytes32 loanId = _activate(keccak256("loan-restructure"));
 
         // the first installment is missed by three days
-        vm.warp(START_TIME + 7 days + 3 days);
+        vm.warp(START_TIME + 30 days + 3 days);
         assertEq(koperasiPool.daysPastDue(loanId), 3);
 
         bytes32 reason = keccak256("flood");
@@ -535,13 +535,13 @@ contract ScenariosTest is Fixture {
         assertEq(koperasiPool.daysPastDue(loanId), 0);
         assertEq(loan.totalDue, TOTAL_DUE);
         assertEq(loan.scheduleDue, TOTAL_DUE);
-        assertEq(loan.weeklyInstallment, 127_282_400);
+        assertEq(loan.monthlyInstallment, 129_972_000);
 
-        // four weekly payments on the new schedule settle the loan
+        // four monthly payments on the new schedule settle the loan
         for (uint256 i = 0; i < 4; ++i) {
-            vm.warp(vm.getBlockTimestamp() + 7 days);
+            vm.warp(vm.getBlockTimestamp() + 30 days);
             assertEq(koperasiPool.daysPastDue(loanId), 0);
-            repay(loanId, loan.weeklyInstallment, keccak256(abi.encode("pay-restructured", i)));
+            repay(loanId, loan.monthlyInstallment, keccak256(abi.encode("pay-restructured", i)));
             assertEscrowInvariant();
         }
         loan = koperasiPool.getLoan(loanId);
@@ -736,7 +736,7 @@ contract ScenariosTest is Fixture {
     }
 
     /// @dev Records the attestation and has the scorer sign a score for `loanId`.
-    function _prepareApprove(bytes32 loanId, Grade grade, uint256 limit, uint256 principal, uint8 termWeeks)
+    function _prepareApprove(bytes32 loanId, Grade grade, uint256 limit, uint256 principal, uint8 termMonths)
         private
         returns (ApproveCall memory c)
     {
@@ -746,20 +746,21 @@ contract ScenariosTest is Fixture {
             applicationRef: loanId,
             grade: grade,
             recommendedLimit: limit,
-            recommendedWeeks: termWeeks,
+            recommendedMonths: termMonths,
             featureCommitment: keccak256("features"),
             attestationsHash: keccak256(abi.encodePacked(c.ids)),
             rulesVersion: keccak256("rules-v1"),
             nonce: freshNonce(),
             deadline: vm.getBlockTimestamp() + 1 hours
         });
-        c.input = ApproveInput({principal: principal, termWeeks: termWeeks, decisionCommitment: keccak256("decision")});
+        c.input =
+            ApproveInput({principal: principal, termMonths: termMonths, decisionCommitment: keccak256("decision")});
         c.scoreSig = signScore(scorerPk, address(factory), c.score);
     }
 
     function _approveHash(ApproveCall memory c) private view returns (bytes32) {
         return keccak256(
-            abi.encode(c.input.principal, c.input.termWeeks, c.input.decisionCommitment, factory.scoreDigest(c.score))
+            abi.encode(c.input.principal, c.input.termMonths, c.input.decisionCommitment, factory.scoreDigest(c.score))
         );
     }
 
