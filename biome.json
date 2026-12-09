@@ -16,7 +16,8 @@
       "!apps/api",
       "!apps/indexer/.envio",
       "!apps/indexer/generated",
-      "!apps/indexer/abis"
+      "!apps/indexer/abis",
+      "!apps/web/public/pitch"
     ]
   },
   "formatter": {
