@@ -499,7 +499,7 @@ contract KoperasiPoolServicingTest is Fixture {
         deposit(POOL_FUNDS, keccak256("deposit-fee-pool"));
     }
 
-    /// @dev Originates and disburses a Rp5 million, grade B, 8-week loan in the fixture pool.
+    /// @dev Originates and disburses a Rp5 million, grade B, 8-month loan in the fixture pool.
     function _activate(bytes32 loanId) private {
         originate(loanId, Grade.B, PRINCIPAL, PRINCIPAL, 8);
         vm.prank(operatorAddr);

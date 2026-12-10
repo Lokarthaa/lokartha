@@ -718,7 +718,7 @@ contract ScenariosTest is Fixture {
 
     // -- helpers ---------------------------------------------------------------
 
-    /// @dev Originates and disburses a Rp5 million, grade B, 8-week loan in the fixture pool.
+    /// @dev Originates and disburses a Rp5 million, grade B, 8-month loan in the fixture pool.
     function _activate(bytes32 loanId) private returns (bytes32) {
         originate(loanId, Grade.B, PRINCIPAL, PRINCIPAL, 8);
         vm.prank(operatorAddr);
