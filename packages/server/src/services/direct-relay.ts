@@ -38,6 +38,7 @@ import {
   boundWalletOf,
   type FundingWallet,
   fundingWalletOf,
+  unfilled,
 } from "./direct-loans";
 
 /** MockIDRX has 2 decimals. */
@@ -152,11 +153,12 @@ async function requireReservation(
   db: Db,
   loan: { product: string; aprBps: number | null },
   input: { loanId: string; userId: string; amount: number; nowMs: number },
-): Promise<{ aprBps: number | null }> {
+): Promise<{ aprBps: number | null; expiresAtS: number }> {
   const [row] = await db
     .select({
       amount: directWalletReservations.amount,
       aprBps: directWalletReservations.aprBps,
+      expiresAt: directWalletReservations.expiresAt,
     })
     .from(directWalletReservations)
     .where(
@@ -170,12 +172,15 @@ async function requireReservation(
   if (row?.amount !== input.amount) {
     throw new ApiError(409, "RESERVATION_REQUIRED");
   }
-  if (productOf(loan.product) === "invoice") return { aprBps: null };
+  const expiresAtS = Math.floor(row.expiresAt.getTime() / 1000);
+  if (productOf(loan.product) === "invoice") {
+    return { aprBps: null, expiresAtS };
+  }
   if (row.aprBps === null) throw new ApiError(409, "RESERVATION_REQUIRED");
   if (loan.aprBps !== null && loan.aprBps !== row.aprBps) {
     throw new ApiError(409, "RATE_MISMATCH");
   }
-  return { aprBps: row.aprBps };
+  return { aprBps: row.aprBps, expiresAtS };
 }
 
 /**
@@ -198,15 +203,21 @@ export async function fundingPermit(
   if (loan.borrowerUserId === input.userId) {
     throw new ApiError(409, "OWN_LOAN");
   }
-  if (loan.status !== "open" || loan.chainStatus !== "open") {
+  if (
+    loan.status !== "open" ||
+    loan.chainStatus !== "open" ||
+    unfilled(loan, input.nowMs)
+  ) {
     throw new ApiError(409, "LOAN_NOT_OPEN");
   }
-  const { aprBps } = await requireReservation(db, loan, input);
+  const { aprBps, expiresAtS } = await requireReservation(db, loan, input);
   const wallet = await fundingWalletOf(db, input.userId, input.via);
   const salt = toHex(randomBytes(32));
   const nowS = Math.floor(input.nowMs / 1000);
   const validAfter = nowS - 60;
-  const validBefore = nowS + SIGNATURE_TTL_S;
+  // Never outlives the room held for it: a signature still good after its
+  // reservation lapsed could be sent at a rate another lender has since fixed.
+  const validBefore = Math.min(nowS + SIGNATURE_TTL_S, expiresAtS);
   const value = (BigInt(input.amount) * UNITS).toString();
   return {
     aprBps,
@@ -287,12 +298,20 @@ export async function relayWalletFunding(
   if (loan.borrowerUserId === input.userId) {
     throw new ApiError(409, "OWN_LOAN");
   }
-  if (loan.status !== "open" || loan.chainStatus !== "open") {
+  if (
+    loan.status !== "open" ||
+    loan.chainStatus !== "open" ||
+    unfilled(loan, input.nowMs)
+  ) {
     throw new ApiError(409, "LOAN_NOT_OPEN");
   }
-  const { aprBps } = await requireReservation(db, loan, input);
+  const { aprBps, expiresAtS } = await requireReservation(db, loan, input);
   if (input.validBefore * 1000 <= input.nowMs) {
     throw new ApiError(409, "CHAIN_SIGNATURE_EXPIRED");
+  }
+  // A signature that outlives its reservation is not sent: see `fundingPermit`.
+  if (input.validBefore > expiresAtS) {
+    throw new ApiError(409, "RESERVATION_REQUIRED");
   }
   const wallet = await fundingWalletOf(db, input.userId, input.via);
   const product = productOf(loan.product);

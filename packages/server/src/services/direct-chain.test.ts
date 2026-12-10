@@ -1,6 +1,6 @@
 import { GRADE_APR_BPS } from "@lokartha/shared";
-import { asc, eq, like } from "drizzle-orm";
-import type { Address, Hex } from "viem";
+import { asc, eq, like, or } from "drizzle-orm";
+import { type Address, getAddress, type Hex } from "viem";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   directBookTokens,
@@ -33,6 +33,8 @@ import {
 import {
   acceptDirectOffer,
   cancelDirectLoan,
+  checkDirectFunding,
+  directOverview,
   fundDirectLoan,
   payDirectLoan,
 } from "./direct-loans";
@@ -242,7 +244,13 @@ describe("mirroring level 1 loans", () => {
     const [job] = await t.admin
       .select()
       .from(relayerJobs)
-      .where(eq(relayerJobs.idempotencyKey, key));
+      // A share's job key ends in the share's id: `key` is its start.
+      .where(
+        or(
+          eq(relayerJobs.idempotencyKey, key),
+          like(relayerJobs.idempotencyKey, `${key}:%`),
+        ),
+      );
     if (!job) throw new Error(`no job ${key}`);
     const { chainLoanId } = await loan();
     await t.db.transaction((tx) =>
@@ -336,7 +344,7 @@ describe("mirroring level 1 loans", () => {
       ],
       [
         "fund",
-        `direct:${loanId}:fund:1000000`,
+        expect.stringMatching(new RegExp(`^direct:${loanId}:fund:1000000:`)),
         [(await loan()).chainLoanId, "400000000", RATE],
       ],
     ]);
@@ -466,7 +474,7 @@ describe("mirroring level 1 loans", () => {
     await t.admin
       .update(relayerJobs)
       .set({ status: "reverted", lastError: "ExceedsRemaining" })
-      .where(eq(relayerJobs.idempotencyKey, `direct:${loanId}:fund:0`));
+      .where(like(relayerJobs.idempotencyKey, `direct:${loanId}:fund:0:%`));
     expect(await reverseRefusedCustodyShares(t.db, NOW_MS)).toBe(1);
     // Twice changes nothing.
     expect(await reverseRefusedCustodyShares(t.db, NOW_MS)).toBe(0);
@@ -485,6 +493,241 @@ describe("mirroring level 1 loans", () => {
     expect(view.funded).toBe(3_000_000);
   });
 
+  describe("a loan's rate follows the book's", () => {
+    /** What the book says of the loan: `funded` Rupiah at `aprBps`. */
+    const book = (aprBps: number, funded = 0): ChainLoan => ({
+      status: 1,
+      termMonths: 4,
+      aprBps,
+      principal: units(5_000_000),
+      funded: units(funded),
+      startedAt: 0n,
+      totalDue: aprBps === 0 ? 0n : units(5_300_000),
+      repaid: 0n,
+    });
+    const reconcile = (onBook: ChainLoan) =>
+      reconcileDirectChain(t.db, chain, { loanOf: async () => onBook }, NOW_MS);
+    const fundAt = (amount: number, aprBps: number) =>
+      fundDirectLoan(t.db, {
+        loanId,
+        userId: lender,
+        amount,
+        aprBps,
+        riskAccepted: true,
+        nowMs: NOW_MS,
+        chain,
+      });
+    const refuse = (key: string, reason = "RateMismatch") =>
+      t.admin
+        .update(relayerJobs)
+        .set({ status: "reverted", lastError: reason })
+        .where(like(relayerJobs.idempotencyKey, key));
+    const open = async () => {
+      await accept();
+      await confirm(`direct:${loanId}:create`, handlers.created, [
+        "LoanCreated",
+      ]);
+    };
+
+    it("takes the book's rate when custody's share at another rate is refused", async () => {
+      await open();
+      await fundAt(1_000_000, 1_000);
+      expect((await loan()).aprBps).toBe(1_000);
+      // A wallet fixed the book at 9% first: custody's fund at 10% is refused.
+      await refuse(`direct:${loanId}:fund:0:%`);
+      expect(await reverseRefusedCustodyShares(t.db, NOW_MS)).toBe(1);
+      // The share was given back but the rate is still the refused one.
+      expect((await loan()).aprBps).toBe(1_000);
+      await reconcile(book(900, 1_000_000));
+      const row = await loan();
+      expect(row.aprBps).toBe(900);
+      expect(row.chainError).toMatch(/rate 1000 in the database, 900 on chain/);
+      // Nobody is asked for the refused rate any more.
+      await expect(fundAt(1_000_000, 1_000)).rejects.toMatchObject({
+        status: 409,
+        code: "RATE_MISMATCH",
+      });
+      expect((await fundAt(1_000_000, 900)).aprBps).toBe(900);
+    });
+
+    it("lets go of the rate when the book has none and no share is left", async () => {
+      await open();
+      await fundAt(1_000_000, 1_000);
+      await refuse(`direct:${loanId}:fund:0:%`, "ExceedsRemaining");
+      await reverseRefusedCustodyShares(t.db, NOW_MS);
+      await reconcile(book(0));
+      expect((await loan()).aprBps).toBeNull();
+      // The next lender names a rate afresh.
+      expect((await fundAt(1_000_000, 800)).aprBps).toBe(800);
+    });
+
+    it("keeps the rate while a share or a custody fund is still on its way", async () => {
+      await open();
+      await fundAt(1_000_000, 1_000);
+      // The book has none yet: custody's fund is queued, not mined.
+      await reconcile(book(0));
+      expect((await loan()).aprBps).toBe(1_000);
+      await refuse(`direct:${loanId}:fund:0:%`, "ExceedsRemaining");
+      await reverseRefusedCustodyShares(t.db, NOW_MS);
+      // A new share is on its way at the same rate when the book is read.
+      await fundAt(1_000_000, 1_000);
+      await reconcile(book(0));
+      expect((await loan()).aprBps).toBe(1_000);
+    });
+
+    it("expects a rate of 0 and nothing owed on an unfunded loan", async () => {
+      await open();
+      const before = await loan();
+      expect(before.aprBps).toBeNull();
+      await reconcile(book(0));
+      expect(await loan()).toMatchObject({ aprBps: null, chainError: null });
+    });
+
+    it("notes a rate mismatch on a started loan without rewriting its rate", async () => {
+      await open();
+      await fundAt(5_000_000, 1_000);
+      expect((await loan()).status).toBe("active");
+      await reconcile({ ...book(900, 5_000_000), status: 2, startedAt: 1n });
+      expect(await loan()).toMatchObject({
+        aprBps: 1_000,
+        chainError: expect.stringMatching(
+          /rate 1000 in the database, 900 on chain/,
+        ),
+      });
+    });
+
+    it("sends the share that follows a refused one, which must not reuse its job", async () => {
+      await open();
+      await fundAt(1_000_000, 900);
+      const [first] = await t.admin
+        .select()
+        .from(relayerJobs)
+        .where(like(relayerJobs.idempotencyKey, `direct:${loanId}:fund:0:%`));
+      await refuse(`direct:${loanId}:fund:0:%`, "ExceedsRemaining");
+      await reverseRefusedCustodyShares(t.db, NOW_MS);
+      // The same room is filled again: its job is a new one.
+      await fundAt(1_000_000, 900);
+      const sent = (await jobs()).filter((job) => job.functionName === "fund");
+      expect(sent).toHaveLength(2);
+      expect(new Set(sent.map((job) => job.idempotencyKey)).size).toBe(2);
+      expect(sent.map((job) => job.status)).toEqual(["reverted", "queued"]);
+      expect(first?.idempotencyKey).toBe(sent[0]?.idempotencyKey);
+      // The new share is tied to the new job, so a refusal gives it back too.
+      const live = await t.admin
+        .select()
+        .from(directContributions)
+        .where(eq(directContributions.loanId, loanId));
+      expect(
+        live
+          .filter((row) => row.reversedAt === null)
+          .map((row) => row.chainJobKey),
+      ).toEqual([sent[1]?.idempotencyKey]);
+    });
+  });
+
+  describe("a request from before months, once its window is over", () => {
+    const OLD_BOOK = getAddress("0x9999999999999999999999999999999999999999");
+    /** What the migration leaves: listed and on the old book, window long over. */
+    async function legacy() {
+      await t.admin
+        .update(directLoans)
+        .set({
+          status: "open",
+          aprBps: 900,
+          tenorDays: 84,
+          installmentDays: 7,
+          acceptedAt: new Date(NOW_MS),
+          listedAt: new Date(NOW_MS - 30 * 86_400_000),
+          chainLoanId: `0x${"ab".repeat(32)}`,
+          chainBook: OLD_BOOK,
+          chainStatus: "open",
+        })
+        .where(eq(directLoans.id, loanId));
+    }
+    const asLender = (overrides: object = {}) => ({
+      loanId,
+      userId: lender,
+      amount: 1_000_000,
+      aprBps: 900,
+      riskAccepted: true,
+      nowMs: NOW_MS,
+      ...overrides,
+    });
+
+    it("takes no money: funding finds it closed and gives back what was in it", async () => {
+      await legacy();
+      await t.admin.insert(directContributions).values({
+        loanId,
+        lenderUserId: lender,
+        amount: 2_000_000,
+      });
+      const before = await walletBalance(t.admin, lender);
+      await expect(fundDirectLoan(t.db, asLender())).rejects.toMatchObject({
+        code: "LOAN_NOT_OPEN",
+      });
+      expect((await loan()).status).toBe("cancelled");
+      expect(await walletBalance(t.admin, lender)).toBe(before + 2_000_000);
+    });
+
+    it("is refused before any swap or signature, too", async () => {
+      await legacy();
+      await expect(checkDirectFunding(t.db, asLender())).rejects.toMatchObject({
+        code: "LOAN_NOT_OPEN",
+      });
+    });
+
+    it("is cancelled on the book it is on, not the configured one", async () => {
+      await legacy();
+      // Anyone looking at it closes it: the window is over.
+      await directOverview(t.db, borrower, NOW_MS);
+      expect((await loan()).status).toBe("cancelled");
+      await reconcileDirectChain(
+        t.db,
+        chain,
+        { loanOf: async () => ({ ...(await openOnBook()) }) },
+        NOW_MS,
+      );
+      const cancel = (await jobs()).find(
+        (job) => job.functionName === "cancel",
+      );
+      expect(cancel?.toAddress).toBe(OLD_BOOK);
+      expect(cancel?.toAddress).not.toBe(chain.book);
+    });
+
+    it("is cancelled even when the old book cannot be read", async () => {
+      await legacy();
+      await t.admin
+        .update(directLoans)
+        .set({ status: "cancelled", rejectReason: "UNFILLED" })
+        .where(eq(directLoans.id, loanId));
+      await reconcileDirectChain(
+        t.db,
+        chain,
+        {
+          loanOf: async () => {
+            throw new Error("not a book");
+          },
+        },
+        NOW_MS,
+      );
+      const cancel = (await jobs()).find(
+        (job) => job.functionName === "cancel",
+      );
+      expect(cancel?.toAddress).toBe(OLD_BOOK);
+    });
+
+    const openOnBook = async (): Promise<ChainLoan> => ({
+      status: 1,
+      termMonths: 3,
+      aprBps: 900,
+      principal: units(5_000_000),
+      funded: 0n,
+      startedAt: 0n,
+      totalDue: units(5_300_000),
+      repaid: 0n,
+    });
+  });
+
   it("leaves a refused share alone on a request the database already closed", async () => {
     await accept();
     await confirm(`direct:${loanId}:create`, handlers.created, ["LoanCreated"]);
@@ -499,7 +742,7 @@ describe("mirroring level 1 loans", () => {
     await t.admin
       .update(relayerJobs)
       .set({ status: "reverted" })
-      .where(eq(relayerJobs.idempotencyKey, `direct:${loanId}:fund:0`));
+      .where(like(relayerJobs.idempotencyKey, `direct:${loanId}:fund:0:%`));
     expect(await reverseRefusedCustodyShares(t.db, NOW_MS)).toBe(0);
     // Refunded once, by the cancel.
     expect(await walletBalance(t.admin, lender)).toBe(before);
@@ -718,7 +961,13 @@ describe("mirroring level 2 invoices (stage 3)", () => {
     const [job] = await t.admin
       .select()
       .from(relayerJobs)
-      .where(eq(relayerJobs.idempotencyKey, key));
+      // A share's job key ends in the share's id: `key` is its start.
+      .where(
+        or(
+          eq(relayerJobs.idempotencyKey, key),
+          like(relayerJobs.idempotencyKey, `${key}:%`),
+        ),
+      );
     if (!job) throw new Error(`no job ${key}`);
     const { chainLoanId } = await loan();
     const receipt: JobReceipt = {
@@ -905,7 +1154,7 @@ describe("mirroring level 2 invoices (stage 3)", () => {
     const paid = await payDirectLoan(t.db, {
       loanId,
       userId: borrower,
-      amount: active.totalDue - 10_000_000,
+      amount: (active.totalDue ?? 0) - 10_000_000,
       nowMs: NOW_MS,
       chain,
     });
@@ -919,7 +1168,7 @@ describe("mirroring level 2 invoices (stage 3)", () => {
     ]);
     // The book's total covers at least what the database charged.
     expect(BigInt((await loan()).chainTotalDue ?? 0)).toBeGreaterThanOrEqual(
-      units(active.totalDue),
+      units(active.totalDue ?? 0),
     );
 
     await confirm(`direct:${loanId}:repay:final`, handlers.step, [

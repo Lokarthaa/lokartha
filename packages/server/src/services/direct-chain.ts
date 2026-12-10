@@ -512,13 +512,20 @@ export async function mirrorOpened(
 }
 
 /**
- * A lender's share went in. `fundedBefore` (Rupiah) makes the key unique per
- * share. Before `create` is confirmed nothing is queued: its handler catches up.
+ * A lender's share went in. The key carries the share's own id: a share the
+ * book refused is given back, and the room it held can be filled again by a
+ * new share at the same `fundedBefore`, whose job must not be the refused one.
+ * Before `create` is confirmed nothing is queued: its handler catches up.
  */
 export async function mirrorFunded(
   tx: Db,
   chain: DirectChain | undefined,
-  input: { loanId: string; amount: number; fundedBefore: number },
+  input: {
+    loanId: string;
+    shareId: string;
+    amount: number;
+    fundedBefore: number;
+  },
 ): Promise<string | null> {
   if (!chain) return null;
   const loan = await loanRow(tx, input.loanId);
@@ -535,7 +542,7 @@ export async function mirrorFunded(
       .where(eq(directLoans.id, loan.id));
     return null;
   }
-  const step = `fund:${input.fundedBefore}`;
+  const step = `fund:${input.fundedBefore}:${input.shareId}`;
   const queued = await safely(tx, loan.id, "fund", (sp) =>
     bridgeCall(
       sp,
@@ -1061,6 +1068,8 @@ interface ChainView {
   comparable: boolean;
   /** Whether the book would accept `markDefault` now. */
   defaultable: boolean;
+  /** The yearly rate the book holds (0 until its first lender sets it); null for an invoice. */
+  aprBps: number | null;
 }
 
 function loanView(loan: ChainLoan, nowS: number): ChainView {
@@ -1070,6 +1079,7 @@ function loanView(loan: ChainLoan, nowS: number): ChainView {
     funded: loan.funded,
     comparable: status !== null,
     defaultable: chainDaysPastDue(loan, nowS) > DEFAULT_AFTER_DAYS,
+    aprBps: loan.aprBps,
   };
 }
 
@@ -1096,6 +1106,7 @@ function invoiceView(inv: ChainInvoice, nowS: number): ChainView {
     defaultable:
       inv.startedAt > 0n &&
       BigInt(nowS) > dueS + BigInt(DEFAULT_AFTER_DAYS) * 86_400n,
+    aprBps: null,
   };
 }
 
@@ -1411,16 +1422,8 @@ export async function reverseRefusedCustodyShares(
   return reversed;
 }
 
-/**
- * Whether the book and the database disagree on how much went in: "drift: …",
- * or null. Not judged while custody still has a `fund` on its way.
- */
-async function fundingDrift(
-  db: Db,
-  loanId: string,
-  onChain: { funded: bigint; comparable: boolean },
-): Promise<string | null> {
-  if (!onChain.comparable) return null;
+/** Whether custody still has a `fund` on its way for the loan. */
+async function custodyFundPending(db: Db, loanId: string): Promise<boolean> {
   const [pending] = await db
     .select({ id: relayerJobs.id })
     .from(relayerJobs)
@@ -1431,7 +1434,69 @@ async function fundingDrift(
       ),
     )
     .limit(1);
-  if (pending) return null;
+  return pending !== undefined;
+}
+
+/**
+ * The rate a cash-flow loan should have, judged by the book's. While open, the
+ * book is the truth: where it holds a rate the loan takes it, so no lender is
+ * asked for one the book refuses. Where it holds none and nothing of the
+ * database's is on its way there (no share left, no custody `fund` pending),
+ * the loan has none either. Once started, its schedule stays and a mismatch is
+ * only noted. `note` is set whenever a rate the loan had disagrees with the book.
+ */
+async function rateByBook(
+  db: Db,
+  loan: Pick<LoanRow, "id" | "product" | "status" | "aprBps">,
+  bookRate: number | null,
+): Promise<{ aprBps: number | null; note: string | null }> {
+  const keep = { aprBps: loan.aprBps, note: null };
+  if (loan.product !== "cashflow" || bookRate === null) return keep;
+  if (loan.status !== "open") {
+    if (bookRate > 0 && loan.aprBps !== null && loan.aprBps !== bookRate) {
+      return {
+        aprBps: loan.aprBps,
+        note: `drift: rate ${loan.aprBps} in the database, ${bookRate} on chain`,
+      };
+    }
+    return keep;
+  }
+  if (bookRate > 0) {
+    if (loan.aprBps === bookRate) return keep;
+    return {
+      aprBps: bookRate,
+      note:
+        loan.aprBps === null
+          ? null
+          : `drift: rate ${loan.aprBps} in the database, ${bookRate} on chain`,
+    };
+  }
+  if (loan.aprBps === null) return keep;
+  const [share] = await db
+    .select({ id: directContributions.id })
+    .from(directContributions)
+    .where(
+      and(
+        eq(directContributions.loanId, loan.id),
+        isNull(directContributions.reversedAt),
+      ),
+    )
+    .limit(1);
+  if (share || (await custodyFundPending(db, loan.id))) return keep;
+  return { aprBps: null, note: null };
+}
+
+/**
+ * Whether the book and the database disagree on how much went in: "drift: …",
+ * or null. Not judged while custody still has a `fund` on its way.
+ */
+async function fundingDrift(
+  db: Db,
+  loanId: string,
+  onChain: { funded: bigint; comparable: boolean },
+): Promise<string | null> {
+  if (!onChain.comparable) return null;
+  if (await custodyFundPending(db, loanId)) return null;
   const shares = await db
     .select({ amount: directContributions.amount })
     .from(directContributions)
@@ -1508,6 +1573,16 @@ export async function reconcileDirectChain(
         loanId: candidate.id,
         reason: messageOf(error),
       });
+      // A request the database closed is still cancelled on the book it is
+      // on, even if that book cannot be read (a book from before a redeploy).
+      if (
+        (candidate.status === "cancelled" || candidate.status === "rejected") &&
+        candidate.chainStatus === "open"
+      ) {
+        await db.transaction((tx) =>
+          mirrorCancelled(tx as unknown as Db, chain, candidate.id),
+        );
+      }
       continue;
     }
     const [problem] = await db
@@ -1536,8 +1611,13 @@ export async function reconcileDirectChain(
         onChain.status ??
         // Not created yet: still on its way.
         loan.chainStatus;
-      // Reported, never fixed by itself: someone has to look at it.
+      // The rate follows the book's, so a refused custody share (or a wallet
+      // that fixed another rate first) cannot leave the loan asking lenders
+      // for a rate the book refuses.
+      const rate = await rateByBook(tx as unknown as Db, loan, onChain.aprBps);
+      // Reported: someone has to look at what went wrong.
       const reasons = [
+        rate.note,
         drift,
         problem
           ? `${problem.functionName}: ${problem.lastError ?? "reverted"}`
@@ -1547,11 +1627,17 @@ export async function reconcileDirectChain(
         reasons.length > 0
           ? reasons.join("; ").slice(0, MAX_ERROR)
           : loan.chainError;
-      const dirty = status !== loan.chainStatus || error !== loan.chainError;
+      const rateChanged = rate.aprBps !== loan.aprBps;
+      const dirty =
+        status !== loan.chainStatus || error !== loan.chainError || rateChanged;
       if (dirty) {
         await tx
           .update(directLoans)
-          .set({ chainStatus: status, chainError: error })
+          .set({
+            chainStatus: status,
+            chainError: error,
+            ...(rateChanged ? { aprBps: rate.aprBps } : {}),
+          })
           .where(eq(directLoans.id, loan.id));
       }
       const tdb = tx as unknown as Db;

@@ -131,6 +131,12 @@ export interface DirectLoanView {
   aprBps: number | null;
   /** What a lender may name while `aprBps` is null; null once the rate is set. */
   rateBounds: { min: number; max: number } | null;
+  /**
+   * While `aprBps` is null, the rate another lender's live wallet reservation
+   * holds now (a lender who joins must name it); null otherwise. It says
+   * nothing else about that lender.
+   */
+  heldAprBps: number | null;
   /** The term in whole 30-day months; null for an invoice and for older loans of another shape. */
   termMonths: number | null;
   tenorDays: number;
@@ -138,14 +144,15 @@ export interface DirectLoanView {
   everyDays: number;
   /**
    * Principal plus interest over the whole term. While `aprBps` is null it is
-   * the most the borrower can owe: worked out at `rateBounds.max`.
+   * the most the borrower can owe: worked out at `rateBounds.max`. Null for a
+   * closed request of an older shape (a weekly term) that has no schedule to quote.
    */
-  totalDue: number;
+  totalDue: number | null;
   /**
    * What lenders get of that: the platform keeps 1,5 points of the rate. A
-   * maximum too while `aprBps` is null.
+   * maximum too while `aprBps` is null; null where `totalDue` is.
    */
-  lenderDue: number;
+  lenderDue: number | null;
   /** Fee for paying late, still owed (0,1% a day, at most 5% of the loan). */
   lateFee: number;
   /** Last day lenders may fill a listed request; null otherwise. */
@@ -265,7 +272,8 @@ const listedSince = (
   loan: Pick<LoanRow, "listedAt" | "verifiedAt" | "createdAt">,
 ): Date => loan.listedAt ?? loan.verifiedAt ?? loan.createdAt;
 
-const unfilled = (loan: LoanRow, nowMs: number): boolean =>
+/** A request still marked open whose funding window has run out: nobody may fund it any more. */
+export const unfilled = (loan: LoanRow, nowMs: number): boolean =>
   loan.status === "open" &&
   daysBetween(isoDay(listedSince(loan).getTime()), isoDay(nowMs)) >
     FUNDING_DAYS;
@@ -376,6 +384,7 @@ function view(
   invoice: InvoiceRow | undefined,
   repayments: Repayment[],
   others: Array<{ status: string; principal: number }>,
+  heldAprBps: number | null,
 ): DirectLoanView {
   // A scored request waits for the borrower's yes, and an invoice then for its
   // buyer's, before lenders see it.
@@ -403,6 +412,9 @@ function view(
     0,
   );
   const interest = priced.reduce((total, row) => total + row.interest, 0);
+  // An older request with a weekly term and no installments has nothing to quote.
+  const unquotable =
+    rows.length === 0 && loan.product === "cashflow" && monthsOf(loan) === null;
   const owedFee =
     loan.status === "active" || loan.status === "defaulted"
       ? feeOf(loan, rows, repayments, today).owed
@@ -437,6 +449,7 @@ function view(
     amount: loan.principal,
     aprBps: loan.aprBps,
     rateBounds: loan.aprBps === null ? { ...LENDER_APR_BPS } : null,
+    heldAprBps: loan.aprBps === null ? heldAprBps : null,
     termMonths: monthsOf(loan),
     // A listed invoice loses a day of term every day it waits for money.
     tenorDays:
@@ -444,8 +457,10 @@ function view(
         ? Math.max(0, daysBetween(today, invoice.dueDate))
         : loan.tenorDays,
     everyDays: invoice ? Math.max(1, loan.tenorDays) : loan.installmentDays,
-    totalDue,
-    lenderDue: lenderDueOf(loan, totalDue - interest, interest),
+    totalDue: unquotable ? null : totalDue,
+    lenderDue: unquotable
+      ? null
+      : lenderDueOf(loan, totalDue - interest, interest),
     lateFee: owedFee,
     fundingEndsAt:
       status === "open"
@@ -544,7 +559,7 @@ async function views(
   // What else each borrower has funded, for lenders to weigh.
   const borrowerIds = [...new Set(loans.map((loan) => loan.borrowerUserId))];
   // Independent reads go out together: the wait is the slowest, not the sum.
-  const [contributions, invoices, returns, repayments, funded, book] =
+  const [contributions, invoices, returns, repayments, funded, book, held] =
     await Promise.all([
       db
         .select()
@@ -598,6 +613,23 @@ async function views(
             inArray(directBookEntries.loanId, ids),
           ),
         ),
+      // The rate another wallet lender's live reservation holds on a request.
+      db
+        .select({
+          loanId: directWalletReservations.loanId,
+          aprBps: directWalletReservations.aprBps,
+        })
+        .from(directWalletReservations)
+        .where(
+          and(
+            inArray(directWalletReservations.loanId, ids),
+            ne(directWalletReservations.lenderUserId, viewerId),
+            isNull(directWalletReservations.consumedAt),
+            isNotNull(directWalletReservations.aprBps),
+            gt(directWalletReservations.expiresAt, new Date(nowMs)),
+          ),
+        )
+        .orderBy(asc(directWalletReservations.createdAt)),
     ]);
   const bookOf = (loanId: string, kinds: string[]) =>
     sum(
@@ -624,6 +656,7 @@ async function views(
         (row) =>
           row.borrowerUserId === loan.borrowerUserId && row.id !== loan.id,
       ),
+      held.find((row) => row.loanId === loan.id)?.aprBps ?? null,
     ),
   );
 }
@@ -1073,7 +1106,9 @@ export async function checkDirectFunding(
   if (loan.borrowerUserId === input.userId) {
     throw new ApiError(409, "OWN_LOAN");
   }
-  if (loan.status !== "open") throw new ApiError(409, "LOAN_NOT_OPEN");
+  if (loan.status !== "open" || unfilled(loan, input.nowMs)) {
+    throw new ApiError(409, "LOAN_NOT_OPEN");
+  }
   const rows = await contributionsOf(db, loan.id);
   const remaining =
     loan.principal -
@@ -1172,6 +1207,7 @@ async function addShare(
   if (!input.wallet) {
     const jobKey = await mirrorFunded(tx, input.chain, {
       loanId: loan.id,
+      shareId: share.id,
       amount: input.amount,
       fundedBefore: already,
     });
@@ -1838,8 +1874,11 @@ export async function fundDirectLoanFromWallet(
       // custody's own `fund` is still queued; reconcile judges it later.
       const full = loan.status === "open" && already + amount >= loan.principal;
       if (filled && !full) drift.push("filled on chain only");
-      // The chain is the truth for the rate: it fixes a loan that has none,
-      // and a loan whose own rate differs keeps it, with a note.
+      // The chain is the truth for the rate: it fixes a loan that has none. A
+      // loan with another rate, with a note, takes the book's if it is still
+      // collecting (so nobody is asked for a rate the book refuses); once it
+      // has started its schedule stays, and the note is all there is.
+      let current = loan;
       if (
         chainRate !== null &&
         loan.aprBps !== null &&
@@ -1848,14 +1887,23 @@ export async function fundDirectLoanFromWallet(
         drift.push(
           `rate ${loan.aprBps} in the database, ${chainRate} on chain`,
         );
+        if (loan.status === "open") {
+          const [rated] = await tx
+            .update(directLoans)
+            .set({ aprBps: chainRate })
+            .where(eq(directLoans.id, loan.id))
+            .returning();
+          if (!rated) throw new Error("direct loan update returned no row");
+          current = rated;
+        }
       }
       const row = await addShare(tx, {
-        loan,
+        loan: current,
         invoice,
         already,
         userId: input.userId,
         amount,
-        aprBps: loan.aprBps === null ? chainRate : null,
+        aprBps: current.aprBps === null ? chainRate : null,
         wallet: {
           txHash,
           tokenId: event.tokenId === null ? null : event.tokenId.toString(),

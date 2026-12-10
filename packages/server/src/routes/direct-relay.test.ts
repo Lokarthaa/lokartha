@@ -14,6 +14,7 @@ import {
   users,
 } from "../db/schema";
 import type { DirectBookGateway } from "../services/direct-chain";
+import { RESERVATION_MS } from "../services/direct-loans";
 import { fundNonce } from "../services/direct-relay";
 import { type TestApp, testApp, testConfig } from "../test/app";
 import { TEST_NOW_MS } from "../test/auth";
@@ -283,10 +284,61 @@ describe("the rate a signed funding carries", () => {
       fundNonce("cashflow", BOOK, CHAIN_ID, rate, SALT),
     );
     expect(new Set(nonces).size).toBe(rates.length);
-    // An invoice has no rate: its nonce is the older one.
+    // An invoice has no rate: its nonce is InvoiceBook's `intentNonce(FUND_INTENT, id, salt)`
+    // (read from the real contract in services/direct-book-chain.test.ts).
+    expect(fundNonce("invoice", BOOK, CHAIN_ID, null, SALT)).toBe(
+      "0xe1d426637d8e707461aa562fb2a6b4b7c99097e5418bdda22d71d8fec759a938",
+    );
     expect(fundNonce("invoice", BOOK, CHAIN_ID, null, SALT)).not.toBe(
       fundNonce("cashflow", BOOK, CHAIN_ID, 900, SALT),
     );
+  });
+});
+
+describe("how long a signature lasts", () => {
+  const NOW_S = Math.floor(TEST_NOW_MS / 1000);
+
+  it("ends with the room held for it, however long a signature may last", async () => {
+    await reserve(1_000_000);
+    const response = await permit(1_000_000);
+    const body = (await response.json()) as {
+      validBefore: number;
+      typedData: { message: Record<string, string> };
+    };
+    // Held for ten minutes; a signature may last fifteen.
+    expect(body.validBefore).toBe(NOW_S + RESERVATION_MS / 1000);
+    expect(body.typedData.message.validBefore).toBe(String(body.validBefore));
+  });
+
+  it("is not sent when it outlives the reservation", async () => {
+    await reserve(1_000_000);
+    const late = await signed({
+      validBefore: NOW_S + RESERVATION_MS / 1000 + 1,
+    });
+    expect(late.status).toBe(409);
+    expect(await late.json()).toEqual({ error: "RESERVATION_REQUIRED" });
+    expect(await t.db.select().from(relayerJobs)).toEqual([]);
+    // Up to the reservation's own end is fine.
+    expect(
+      (await signed({ validBefore: NOW_S + RESERVATION_MS / 1000 })).status,
+    ).toBe(202);
+  });
+});
+
+describe("a request whose window is over", () => {
+  it("takes no signature and sends none", async () => {
+    await reserve(1_000_000);
+    await t.db
+      .update(directLoans)
+      .set({ listedAt: new Date(TEST_NOW_MS - 30 * 86_400_000) })
+      .where(eq(directLoans.id, loanId));
+    expect(await (await permit(1_000_000)).json()).toEqual({
+      error: "LOAN_NOT_OPEN",
+    });
+    expect(await (await signed({})).json()).toEqual({
+      error: "LOAN_NOT_OPEN",
+    });
+    expect(await t.db.select().from(relayerJobs)).toEqual([]);
   });
 });
 

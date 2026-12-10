@@ -927,19 +927,50 @@ describe("the rate of a wallet share", () => {
     expect(await loanRowShares()).toBe(0);
   });
 
-  it("records a share whose rate differs from the database's, and says drift", async () => {
+  it("records a share whose rate differs from the database's, says drift, and takes the book's rate", async () => {
     // The database says 9%; the book was fixed at 10% by the first wallet.
     const tx = mined(74, [
       rateSet(1_000),
       { eventName: "Funded", amount: units(1_000_000) },
     ]);
-    expect((await fundWallet(tx)).status).toBe(200);
+    const response = await fundWallet(tx);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ aprBps: 1_000 });
     const row = await loanRow();
-    expect(row.aprBps).toBe(900);
+    // The loan is still collecting: nobody is asked for a rate the book refuses.
+    expect(row.aprBps).toBe(1_000);
     expect(row.chainError).toBe(
       "drift: rate 900 in the database, 1000 on chain",
     );
     expect(await loanRowShares()).toBe(1);
+  });
+
+  it("leaves a started loan's schedule at its own rate, with the note", async () => {
+    const tx = mined(78, [
+      rateSet(1_000),
+      { eventName: "Funded", amount: units(PRINCIPAL) },
+      { eventName: "Activated", lender: null, amount: units(PRINCIPAL) },
+    ]);
+    // Another share filled it in the database first.
+    await t.db
+      .update(directLoans)
+      .set({ status: "active", fundedAt: new Date(TEST_NOW_MS) })
+      .where(eq(directLoans.id, loanId));
+    expect((await fundWallet(tx)).status).toBe(200);
+    const row = await loanRow();
+    expect(row.aprBps).toBe(900);
+    expect(row.chainError).toMatch(/rate 900 in the database, 1000 on chain/);
+  });
+
+  it("asks of the next lender the rate the book has now", async () => {
+    await fundWallet(
+      mined(79, [
+        rateSet(1_000),
+        { eventName: "Funded", amount: units(1_000_000) },
+      ]),
+    );
+    expect((await reserve(1_000_000, 900, OTHER)).status).toBe(409);
+    expect((await reserve(1_000_000, 1_000, OTHER)).status).toBe(201);
   });
 
   it("finds that drift in the book too, when the receipt has no RateSet", async () => {
@@ -954,6 +985,7 @@ describe("the rate of a wallet share", () => {
       repaid: 0n,
     };
     expect((await fundWallet(funded(75, 1_000_000))).status).toBe(200);
+    expect(await loanRow()).toMatchObject({ aprBps: 1_000 });
     expect((await loanRow()).chainError).toMatch(
       /^drift: rate 900 in the database, 1000 on chain/,
     );
@@ -975,6 +1007,27 @@ describe("the rate of a wallet share", () => {
   });
 
   describe("held by a reservation", () => {
+    it("shows the rate it holds to the others, and only that", async () => {
+      await unrated();
+      await reserve(1_000_000, 1_000);
+      const seen = async (did: string) =>
+        (
+          (await (await t.call(did, "GET", "/direct-loans")).json()) as {
+            open: Array<Record<string, unknown>>;
+          }
+        ).open[0];
+      const other = await seen(OTHER);
+      expect(other).toMatchObject({ aprBps: null, heldAprBps: 1_000 });
+      expect(JSON.stringify(other)).not.toContain(WALLET);
+      // The holder is not "another lender".
+      expect(await seen(LENDER)).toMatchObject({ heldAprBps: null });
+      // Once it lapses it holds nothing.
+      await t.db
+        .update(directWalletReservations)
+        .set({ expiresAt: new Date(TEST_NOW_MS - 1) });
+      expect(await seen(OTHER)).toMatchObject({ heldAprBps: null });
+    });
+
     it("is kept on the reservation and does not set the loan's rate", async () => {
       await unrated();
       const held = await reserve(1_000_000, 1_000);

@@ -34,10 +34,12 @@ interface Legacy {
   aprBps: number;
   tenorDays: number;
   installmentDays: number;
+  /** Set once the request was scored. */
+  claim?: boolean;
 }
 
 const LEGACY: Legacy[] = [
-  // Unscored and unfunded: weekly, with the placeholder rate.
+  // Not scored yet, so nothing was agreed: whole months and no rate.
   {
     n: 1,
     product: "cashflow",
@@ -46,55 +48,77 @@ const LEGACY: Legacy[] = [
     tenorDays: 28,
     installmentDays: 7,
   },
-  // Listed, nobody has put money in.
   {
     n: 2,
+    product: "cashflow",
+    status: "verifying",
+    aprBps: 1200,
+    tenorDays: 3650,
+    installmentDays: 30,
+  },
+  // Scored and waiting for the borrower's yes: the offer is withdrawn.
+  {
+    n: 3,
+    product: "cashflow",
+    status: "verifying",
+    aprBps: 900,
+    tenorDays: 56,
+    installmentDays: 7,
+    claim: true,
+  },
+  // Accepted and listed, nobody put money in.
+  {
+    n: 4,
     product: "cashflow",
     status: "open",
     aprBps: 900,
     tenorDays: 84,
     installmentDays: 7,
+    claim: true,
   },
-  // Listed and part funded: its lenders agreed to the rate.
+  // Listed and part funded, on a 56 day weekly term.
   {
-    n: 3,
+    n: 5,
     product: "cashflow",
     status: "open",
-    aprBps: 900,
-    tenorDays: 120,
-    installmentDays: 30,
+    aprBps: 1050,
+    tenorDays: 56,
+    installmentDays: 7,
+    claim: true,
   },
-  // Running: its schedule exists and stays.
+  // Running: its schedule exists and stays, rate included.
   {
-    n: 4,
+    n: 6,
     product: "cashflow",
     status: "active",
     aprBps: 900,
     tenorDays: 28,
     installmentDays: 7,
+    claim: true,
   },
-  // An invoice is priced by its grade.
   {
-    n: 5,
+    n: 7,
+    product: "cashflow",
+    status: "repaid",
+    aprBps: 1200,
+    tenorDays: 28,
+    installmentDays: 7,
+    claim: true,
+  },
+  // An invoice is priced by its grade and untouched.
+  {
+    n: 8,
     product: "invoice",
     status: "open",
     aprBps: 1200,
     tenorDays: 45,
     installmentDays: 7,
-  },
-  // Listed, its only share was given back.
-  {
-    n: 6,
-    product: "cashflow",
-    status: "open",
-    aprBps: 1050,
-    tenorDays: 60,
-    installmentDays: 30,
+    claim: true,
   },
 ];
 
 describe("the migration to a rate the first lender sets", () => {
-  it("frees the rate of unfunded requests and leaves funded loans as they are", async () => {
+  it("does not reprice what was agreed: it closes the request instead", async () => {
     const journal = JSON.parse(
       readFileSync(new URL("meta/_journal.json", FOLDER), "utf8"),
     ) as Journal;
@@ -110,66 +134,90 @@ describe("the migration to a rate the first lender sets", () => {
         await client.exec(`
           insert into users (id, privy_did) values ('${user(row.n)}', 'did:privy:rate-${row.n}');
           insert into direct_loans (id, borrower_user_id, product, business_name, purpose, requested,
-            principal, apr_bps, tenor_days, installment_days, status)
+            principal, apr_bps, tenor_days, installment_days, status, income_claim_id, listed_at)
           values ('${loan(row.n)}', '${user(row.n)}', '${row.product}', 'Warung', 'Stok', 5000000,
-            5000000, ${row.aprBps}, ${row.tenorDays}, ${row.installmentDays}, '${row.status}');
+            5000000, ${row.aprBps}, ${row.tenorDays}, ${row.installmentDays}, '${row.status}',
+            ${row.claim ? `'claim-${row.n}'` : "null"},
+            ${row.status === "open" ? "now() - interval '1 day'" : "null"});
         `);
       }
       await client.exec(`
         insert into users (id, privy_did) values ('${user(20)}', 'did:privy:rate-lender');
         insert into direct_contributions (loan_id, lender_user_id, amount)
-          values ('${loan(3)}', '${user(20)}', 1000000);
-        insert into direct_contributions (loan_id, lender_user_id, amount, reversed_at)
-          values ('${loan(6)}', '${user(20)}', 1000000, now());
+          values ('${loan(5)}', '${user(20)}', 1000000);
         insert into direct_wallet_reservations (loan_id, lender_user_id, amount, expires_at)
-          values ('${loan(2)}', '${user(20)}', 1000000, now() + interval '10 minutes');
+          values ('${loan(4)}', '${user(20)}', 1000000, now() + interval '10 minutes');
       `);
 
       await apply(client, RATE);
 
       const rows = await client.query<{
         n: number;
+        status: string;
         apr_bps: number | null;
         tenor_days: number;
         installment_days: number;
+        closed: boolean;
+        old_listing: boolean | null;
       }>(
-        `select right(id::text, 2)::int as n, apr_bps, tenor_days, installment_days
+        `select right(id::text, 2)::int as n, status, apr_bps, tenor_days, installment_days,
+                closed_at is not null as closed,
+                listed_at < now() - interval '7 days' as old_listing
            from direct_loans order by 1`,
       );
       const byLoan = Object.fromEntries(rows.rows.map((row) => [row.n, row]));
-      // Whole months at 30 days, from 3 months up, and no rate yet.
+      // Nothing agreed yet: whole months (3650 days is 122 months, capped at 36), no rate.
       expect(byLoan[1]).toMatchObject({
+        status: "verifying",
         apr_bps: null,
         tenor_days: 90,
         installment_days: 30,
       });
       expect(byLoan[2]).toMatchObject({
+        status: "verifying",
         apr_bps: null,
-        tenor_days: 90,
+        tenor_days: 1080,
         installment_days: 30,
       });
-      // Part funded: the rate its lenders agreed to stays.
+      // An offer nobody answered is withdrawn, its terms as they were.
       expect(byLoan[3]).toMatchObject({
+        status: "cancelled",
         apr_bps: 900,
-        tenor_days: 120,
-        installment_days: 30,
+        tenor_days: 56,
+        installment_days: 7,
+        closed: true,
       });
-      // Running loans and invoices are untouched.
-      expect(byLoan[4]).toMatchObject({
+      // Listed requests keep their terms and rate but their funding window is over,
+      // so the expiry that already exists refunds and closes them.
+      for (const n of [4, 5]) {
+        expect(byLoan[n]).toMatchObject({
+          status: "open",
+          old_listing: true,
+          installment_days: 7,
+        });
+      }
+      expect(byLoan[4]).toMatchObject({ apr_bps: 900, tenor_days: 84 });
+      expect(byLoan[5]).toMatchObject({ apr_bps: 1050, tenor_days: 56 });
+      // Running and finished loans keep everything.
+      expect(byLoan[6]).toMatchObject({
+        status: "active",
         apr_bps: 900,
         tenor_days: 28,
         installment_days: 7,
+        closed: false,
       });
-      expect(byLoan[5]).toMatchObject({
+      expect(byLoan[7]).toMatchObject({
+        status: "repaid",
+        apr_bps: 1200,
+        tenor_days: 28,
+      });
+      // An invoice is untouched, its listing included.
+      expect(byLoan[8]).toMatchObject({
+        status: "open",
         apr_bps: 1200,
         tenor_days: 45,
         installment_days: 7,
-      });
-      // A share given back counts for nothing.
-      expect(byLoan[6]).toMatchObject({
-        apr_bps: null,
-        tenor_days: 90,
-        installment_days: 30,
+        old_listing: false,
       });
 
       // A reservation held before is used up: it was for the book without rates.
@@ -184,7 +232,7 @@ describe("the migration to a rate the first lender sets", () => {
       // The column takes a null now, and a reservation takes a rate.
       await client.exec(
         `insert into direct_wallet_reservations (loan_id, lender_user_id, amount, apr_bps, expires_at)
-           values ('${loan(2)}', '${user(20)}', 1000000, 900, now() + interval '10 minutes')`,
+           values ('${loan(4)}', '${user(20)}', 1000000, 900, now() + interval '10 minutes')`,
       );
     } finally {
       await client.close();
