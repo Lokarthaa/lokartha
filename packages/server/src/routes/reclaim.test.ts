@@ -192,7 +192,7 @@ describe("POST /direct-loans/:id/reclaim", () => {
       businessName: "Warung Bu Sari",
       purpose: "Tambah stok dagangan",
       amount: 5_000_000,
-      tenorDays: 28,
+      termMonths: 4,
     });
     expect(response.status).toBe(201);
     return (await json<{ id: string }>(response)).id;
@@ -252,7 +252,7 @@ describe("POST /direct-loans/:id/reclaim", () => {
       businessName: "Warung Bu Sari",
       purpose: "Tambah stok dagangan",
       amount: 5_000_000,
-      tenorDays: 28,
+      termMonths: 4,
     });
     const { id } = await json<{ id: string }>(created);
     const response = await off.call(
@@ -560,7 +560,7 @@ describe("POST /webhooks/reclaim for a loan request", () => {
       businessName: "Warung Bu Sari",
       purpose: "Tambah stok dagangan",
       amount: 5_000_000,
-      tenorDays: 28,
+      termMonths: 4,
     });
     const { id } = await json<{ id: string }>(created);
     const started = await t.call(
@@ -829,7 +829,7 @@ describe("POST /webhooks/reclaim for an invoice request", () => {
       businessName: "Warung Bu Sari",
       purpose: "Tambah stok dagangan",
       amount: 5_000_000,
-      tenorDays: 28,
+      termMonths: 4,
     });
     const { id } = await json<{ id: string }>(created);
     const [loan] = await t.db

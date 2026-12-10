@@ -92,9 +92,11 @@ interface Answer {
 const wallet = async (did: string) => (await call(did, "GET", "/wallet"))[1];
 const overview = async (did: string) =>
   (await call(did, "GET", "/direct-loans"))[1];
-const fund = (did: string, id: string, amount: number) =>
+/** `aprBps` is the rate of a cash-flow share; an invoice takes none. */
+const fund = (did: string, id: string, amount: number, aprBps?: number) =>
   call(did, "POST", `/direct-loans/${id}/fund`, {
     amount,
+    ...(aprBps === undefined ? {} : { aprBps }),
     riskAccepted: true,
   });
 const accept = (id: string, did = OWNER) =>
@@ -122,7 +124,7 @@ async function scored(
           businessName: "Warung",
           purpose: "Stok",
           amount: 5_000_000,
-          tenorDays: 28,
+          termMonths: 4,
         },
   );
   const [, binding] = await call(
@@ -199,7 +201,7 @@ describe("a lender's identity", () => {
       { error: "EKYC_REQUIRED" },
     ]);
     await demoIdentity(t, LENDER);
-    expect((await fund(LENDER, loan.id, 1_000_000))[0]).toBe(200);
+    expect((await fund(LENDER, loan.id, 1_000_000, 900))[0]).toBe(200);
   });
 });
 
@@ -226,7 +228,7 @@ describe("the 7 day funding window", () => {
     const loan = await listed();
     await demoIdentity(t, LENDER);
     await giveMoney(t, LENDER, 1_000_000);
-    await fund(LENDER, loan.id, 1_000_000);
+    await fund(LENDER, loan.id, 1_000_000, 900);
     await aged(loan.id, 8);
     expect((await overview(LENDER)).open).toEqual([]);
     expect((await overview(OWNER)).borrowing[0]).toMatchObject({
@@ -438,7 +440,7 @@ describe("metrics to measure (PRD §10)", () => {
     const loan = await listed();
     await demoIdentity(t, LENDER);
     await giveMoney(t, LENDER, 5_000_000);
-    await fund(LENDER, loan.id, 5_000_000);
+    await fund(LENDER, loan.id, 5_000_000, 900);
     expect((await call(OWNER, "GET", "/direct-metrics"))[0]).toBe(404);
     const [status, body] = await call(ADMIN_DID, "GET", "/direct-metrics");
     expect(status).toBe(200);

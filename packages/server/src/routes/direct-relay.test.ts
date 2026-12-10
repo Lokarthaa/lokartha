@@ -28,6 +28,8 @@ const CHAIN_ID: Hex = `0x${"ab".repeat(32)}`;
 const SALT: Hex = `0x${"0f".repeat(32)}`;
 const SIGNATURE: Hex = `0x${"11".repeat(65)}`;
 const PRINCIPAL = 5_000_000;
+/** The rate the fixture loan already has. */
+const RATE = GRADE_APR_BPS.A;
 
 const book: DirectBookGateway = {
   receipt: async () => null,
@@ -87,7 +89,8 @@ beforeEach(async () => {
       requested: PRINCIPAL,
       principal: PRINCIPAL,
       aprBps: GRADE_APR_BPS.A,
-      tenorDays: 28,
+      tenorDays: 120,
+      installmentDays: 30,
       status: "open",
       incomeClaimId: "claim-1",
       score: 88,
@@ -104,9 +107,10 @@ beforeEach(async () => {
   loanId = loan?.id ?? "";
 });
 
-const reserve = (amount: number, did = LENDER) =>
+const reserve = (amount: number, did = LENDER, aprBps = RATE) =>
   t.call(did, "POST", `/direct-loans/${loanId}/fund-wallet/reserve`, {
     amount,
+    aprBps,
   });
 const permit = (amount: number, did = LENDER) =>
   t.call(did, "POST", `/direct-loans/${loanId}/fund-wallet/permit`, {
@@ -130,6 +134,7 @@ describe("gasless funding", () => {
     expect(response.status).toBe(200);
     const body = (await response.json()) as {
       salt: Hex;
+      aprBps: number;
       validBefore: number;
       typedData: {
         domain: { chainId: number; verifyingContract: string };
@@ -146,8 +151,9 @@ describe("gasless funding", () => {
       from: WALLET,
       to: BOOK,
       value: "100000000",
-      nonce: fundNonce("cashflow", BOOK, CHAIN_ID, body.salt),
+      nonce: fundNonce("cashflow", BOOK, CHAIN_ID, RATE, body.salt),
     });
+    expect(body.aprBps).toBe(RATE);
     expect(body.validBefore).toBeGreaterThan(TEST_NOW_MS / 1000);
   });
 
@@ -181,6 +187,7 @@ describe("gasless funding", () => {
         CHAIN_ID,
         WALLET,
         "100000000",
+        RATE,
         {
           validAfter: String(Math.floor(TEST_NOW_MS / 1000) - 60),
           validBefore: String(Math.floor(TEST_NOW_MS / 1000) + 600),
@@ -208,6 +215,78 @@ describe("gasless funding", () => {
         await signed({ validBefore: Math.floor(TEST_NOW_MS / 1000) - 1 })
       ).json(),
     ).toEqual({ error: "CHAIN_SIGNATURE_EXPIRED" });
+  });
+});
+
+describe("the rate a signed funding carries", () => {
+  /** The request as it is before any lender names a rate. */
+  const unrated = () =>
+    t.db
+      .update(directLoans)
+      .set({ aprBps: null })
+      .where(eq(directLoans.id, loanId));
+  const permitBody = async (did = LENDER) =>
+    (await (await permit(1_000_000, did)).json()) as {
+      aprBps: number;
+      salt: Hex;
+      typedData: { message: Record<string, string> };
+    };
+
+  it("signs the nonce of the rate the lender reserved, even before the loan has one", async () => {
+    await unrated();
+    expect((await reserve(1_000_000, LENDER, 1_100)).status).toBe(201);
+    const body = await permitBody();
+    expect(body.aprBps).toBe(1_100);
+    expect(body.typedData.message.nonce).toBe(
+      fundNonce("cashflow", BOOK, CHAIN_ID, 1_100, body.salt),
+    );
+    // Another rate is another nonce: a signature made for one cannot be sent with the other.
+    expect(body.typedData.message.nonce).not.toBe(
+      fundNonce("cashflow", BOOK, CHAIN_ID, 1_000, body.salt),
+    );
+  });
+
+  it("sends the call at the rate that nonce commits to", async () => {
+    await unrated();
+    await reserve(1_000_000, LENDER, 1_100);
+    expect((await signed({})).status).toBe(202);
+    const [job] = await t.db.select().from(relayerJobs);
+    const args = (job?.args ?? []) as unknown[];
+    expect(args.slice(0, 4)).toEqual([CHAIN_ID, WALLET, "100000000", 1_100]);
+    // The reservation never fixed the loan's rate: only a share does.
+    const [loan] = await t.db
+      .select({ aprBps: directLoans.aprBps })
+      .from(directLoans)
+      .where(eq(directLoans.id, loanId));
+    expect(loan?.aprBps).toBeNull();
+  });
+
+  it("refuses to sign or send for a rate the loan was fixed against meanwhile", async () => {
+    await unrated();
+    await reserve(1_000_000, LENDER, 1_100);
+    await t.db
+      .update(directLoans)
+      .set({ aprBps: 900 })
+      .where(eq(directLoans.id, loanId));
+    expect(await (await permit(1_000_000)).json()).toEqual({
+      error: "RATE_MISMATCH",
+    });
+    expect(await (await signed({})).json()).toEqual({
+      error: "RATE_MISMATCH",
+    });
+    expect(await t.db.select().from(relayerJobs)).toEqual([]);
+  });
+
+  it("derives the nonce from the rate", () => {
+    const rates = [750, 900, 1_000, 1_200];
+    const nonces = rates.map((rate) =>
+      fundNonce("cashflow", BOOK, CHAIN_ID, rate, SALT),
+    );
+    expect(new Set(nonces).size).toBe(rates.length);
+    // An invoice has no rate: its nonce is the older one.
+    expect(fundNonce("invoice", BOOK, CHAIN_ID, null, SALT)).not.toBe(
+      fundNonce("cashflow", BOOK, CHAIN_ID, 900, SALT),
+    );
   });
 });
 
@@ -281,7 +360,7 @@ describe("funding from the saldo wallet (SALDO_ONCHAIN)", () => {
       LENDER,
       "POST",
       `/direct-loans/${loanId}/fund-wallet/reserve`,
-      { amount: 1_000_000, ...via },
+      { amount: 1_000_000, aprBps: RATE, ...via },
     );
     expect(reserved.status).toBe(201);
     const response = await t.call(
@@ -298,6 +377,7 @@ describe("funding from the saldo wallet (SALDO_ONCHAIN)", () => {
     const [job] = await t.db.select().from(relayerJobs);
     expect(job?.functionName).toBe("fundWithAuthorization");
     expect(((job?.args ?? []) as unknown[])[1]).toBe(SALDO);
+    expect(((job?.args ?? []) as unknown[])[3]).toBe(RATE);
   });
 
   it("is refused for the lender's own wallet when they have none", async () => {

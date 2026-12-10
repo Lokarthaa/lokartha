@@ -26,7 +26,12 @@ import {
 import { movedToCustody } from "./saldo-repay";
 
 const UNITS = 100n;
-const FUND_KEY = /^wallet:([0-9a-f-]{36}):fund:([0-9a-f-]{36}):/;
+/**
+ * The key of a custody funding job. The rate the lender signed off on rides in
+ * it (`r900`), so the handler that records the share, once the transfer is
+ * mined, funds at that rate and no other. A job queued before rates have none.
+ */
+const FUND_KEY = /^wallet:([0-9a-f-]{36}):fund:([0-9a-f-]{36}):(?:r(\d+):)?/;
 
 /** Refuses a request that is on the book: that one is funded there. */
 async function offBook(db: Db, loanId: string): Promise<void> {
@@ -51,7 +56,14 @@ export async function custodyFundingPermit(
   db: Db,
   gateway: IdrxGateway,
   custody: Address,
-  input: { loanId: string; userId: string; amount: number; nowMs: number },
+  input: {
+    loanId: string;
+    userId: string;
+    amount: number;
+    /** The rate it lends at: the first lender names it, the rest join at it. */
+    aprBps?: number | undefined;
+    nowMs: number;
+  },
 ): Promise<SaldoPermit> {
   await offBook(db, input.loanId);
   await checkDirectFunding(db, input);
@@ -72,6 +84,8 @@ export async function relayCustodyFunding(
     loanId: string;
     userId: string;
     amount: number;
+    /** The rate it lends at: checked now, and again when the transfer is mined. */
+    aprBps?: number | undefined;
     riskAccepted: boolean;
     authorization: SaldoAuthorization;
     nowMs: number;
@@ -87,7 +101,9 @@ export async function relayCustodyFunding(
   const holder = await saldoWalletOf(db, input.userId);
   const job = await enqueue(db, {
     kind: "saldoFund",
-    idempotencyKey: `wallet:${input.userId}:fund:${input.loanId}:${auth.nonce}`,
+    idempotencyKey: `wallet:${input.userId}:fund:${input.loanId}:${
+      input.aprBps === undefined ? "" : `r${input.aprBps}:`
+    }${auth.nonce}`,
     sender: "relayer",
     address: deps.token,
     abi: "mockIdrx",
@@ -117,7 +133,12 @@ export function saldoFundedHandler(
     const db = tx as unknown as Db;
     const match = FUND_KEY.exec(job.idempotencyKey);
     if (!match) throw new Error("not a saldo funding job");
-    const [, userId, loanId] = match as unknown as [string, string, string];
+    const [, userId, loanId, rate] = match as unknown as [
+      string,
+      string,
+      string,
+      string | undefined,
+    ];
     const holder = getAddress(String((job.args as unknown[])[0]));
     const units = movedToCustody(receipt, chain.idrx, holder, chain.custody);
     const amount = Number(units / UNITS);
@@ -127,6 +148,7 @@ export function saldoFundedHandler(
         loanId,
         userId,
         amount,
+        ...(rate === undefined ? {} : { aprBps: Number(rate) }),
         riskAccepted: true,
         nowMs: clock.nowMs(),
         fromChain: true,

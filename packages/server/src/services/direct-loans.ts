@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   addDays,
   buildSchedule,
+  DAYS_PER_MONTH,
   DIRECT_RULES,
   type DirectScore,
   externalCheckOf,
@@ -10,6 +11,8 @@ import {
   HISTORY_DAYS,
   type IdebReport,
   type InvoiceScore,
+  LENDER_APR_BPS,
+  LOAN_MONTHS,
   lateFee,
   lenderDue,
   type ProofVerifier,
@@ -67,6 +70,12 @@ import {
   mirrorPlan,
   mirrorRepaid,
 } from "./direct-chain";
+import {
+  lendersDueRupiah,
+  monthsOf,
+  quoteSchedule,
+  type ScheduleItem,
+} from "./direct-terms";
 import { jevExtractorOf } from "./jev";
 import { timed } from "./timing";
 import {
@@ -115,13 +124,27 @@ export interface DirectLoanView {
   purpose: string;
   /** What is lent, in whole Rupiah. */
   amount: number;
-  aprBps: number;
+  /**
+   * The yearly rate in basis points. Null for a cash-flow request until its
+   * first lender names one; every later lender joins at it.
+   */
+  aprBps: number | null;
+  /** What a lender may name while `aprBps` is null; null once the rate is set. */
+  rateBounds: { min: number; max: number } | null;
+  /** The term in whole 30-day months; null for an invoice and for older loans of another shape. */
+  termMonths: number | null;
   tenorDays: number;
-  /** Days between installments (7 weekly, 30 monthly, the term for one payment). */
+  /** Days between installments (30 for a monthly loan, the term for one payment). */
   everyDays: number;
-  /** Principal plus interest over the whole term. */
+  /**
+   * Principal plus interest over the whole term. While `aprBps` is null it is
+   * the most the borrower can owe: worked out at `rateBounds.max`.
+   */
   totalDue: number;
-  /** What lenders get of that: the platform keeps 1,5 points of the rate. */
+  /**
+   * What lenders get of that: the platform keeps 1,5 points of the rate. A
+   * maximum too while `aprBps` is null.
+   */
   lenderDue: number;
   /** Fee for paying late, still owed (0,1% a day, at most 5% of the loan). */
   lateFee: number;
@@ -189,29 +212,50 @@ const daysBetween = (from: string, to: string): number =>
       86_400_000,
   );
 
-/** Installments as often as the borrower chose, or for an invoice everything on its due date. */
+/**
+ * A cash-flow loan: equal monthly installments of the contract's annuity, due
+ * every 30 days (at the highest rate a lender may set while it has none, to quote).
+ * An invoice: everything on its due date.
+ */
 function scheduleOf(
-  loan: Pick<LoanRow, "principal" | "aprBps" | "tenorDays" | "installmentDays">,
+  loan: Pick<
+    LoanRow,
+    "product" | "principal" | "aprBps" | "tenorDays" | "installmentDays"
+  >,
   startDate: string,
   invoice?: Pick<InvoiceRow, "dueDate">,
-) {
+): ScheduleItem[] {
   if (invoice) {
+    if (loan.aprBps === null) throw new Error("an invoice loan has a rate");
     return buildSchedule({
       principal: loan.principal,
       aprBps: loan.aprBps,
       tenorDays: Math.max(0, daysBetween(startDate, invoice.dueDate)),
       repayment: "bullet",
       startDate,
-    });
+    }).map(({ seq, dueDate, principal, interest }) => ({
+      seq,
+      dueDate,
+      principal,
+      interest,
+    }));
   }
-  return buildSchedule({
-    principal: loan.principal,
-    aprBps: loan.aprBps,
-    tenorDays: loan.tenorDays,
-    repayment: "weekly",
-    everyDays: loan.installmentDays,
-    startDate,
-  });
+  return quoteSchedule(loan.principal, monthsOf(loan), startDate, loan.aprBps);
+}
+
+/**
+ * What lenders are owed of a schedule. A monthly loan follows
+ * `DirectLoanBook.lendersDue`; an invoice and older loans, the shared rule.
+ */
+function lenderDueOf(
+  loan: Pick<LoanRow, "product" | "aprBps" | "tenorDays" | "installmentDays">,
+  principal: number,
+  interest: number,
+): number {
+  const aprBps = loan.aprBps ?? LENDER_APR_BPS.max;
+  return monthsOf(loan) === null
+    ? lenderDue(principal, interest, aprBps)
+    : lendersDueRupiah(principal, interest, aprBps);
 }
 
 const sum = (values: readonly number[]) => values.reduce((a, b) => a + b, 0);
@@ -392,6 +436,8 @@ function view(
     purpose: loan.purpose,
     amount: loan.principal,
     aprBps: loan.aprBps,
+    rateBounds: loan.aprBps === null ? { ...LENDER_APR_BPS } : null,
+    termMonths: monthsOf(loan),
     // A listed invoice loses a day of term every day it waits for money.
     tenorDays:
       invoice && ["open", "offered", "confirming"].includes(status)
@@ -399,7 +445,7 @@ function view(
         : loan.tenorDays,
     everyDays: invoice ? Math.max(1, loan.tenorDays) : loan.installmentDays,
     totalDue,
-    lenderDue: lenderDue(totalDue - interest, interest, loan.aprBps),
+    lenderDue: lenderDueOf(loan, totalDue - interest, interest),
     lateFee: owedFee,
     fundingEndsAt:
       status === "open"
@@ -712,9 +758,8 @@ export async function requestDirectLoan(
     | {
         product?: "cashflow";
         amount: number;
-        tenorDays: number;
-        /** Days between installments; weekly when left out. */
-        everyDays?: number;
+        /** Whole months, one installment a month, from 3 to 36. */
+        termMonths: number;
       }
     // The invoice, once checked, sets the amount and term.
     | { product: "invoice" }
@@ -727,14 +772,20 @@ export async function requestDirectLoan(
   if (identity?.status !== "verified") {
     throw new ApiError(409, "EKYC_REQUIRED");
   }
+  if (
+    input.product !== "invoice" &&
+    (!Number.isInteger(input.termMonths) ||
+      input.termMonths < LOAN_MONTHS.min ||
+      input.termMonths > LOAN_MONTHS.max)
+  ) {
+    throw new InvalidRequest();
+  }
   if (input.onchainOnly && input.product !== "invoice") {
-    // Judged at the highest rate an offer can carry, so any offer fits too.
     const plan = mirrorPlan({
       product: "cashflow",
       principal: input.amount,
-      aprBps: GRADE_APR_BPS.C,
-      tenorDays: input.tenorDays,
-      installmentDays: Math.min(input.everyDays ?? 7, input.tenorDays),
+      tenorDays: input.termMonths * DAYS_PER_MONTH,
+      installmentDays: DAYS_PER_MONTH,
     });
     if (!plan.ok) throw new ApiError(422, "LOAN_NOT_ONCHAIN_FIT");
   }
@@ -747,18 +798,22 @@ export async function requestDirectLoan(
           businessName: input.businessName,
           purpose: input.purpose,
           ...(input.product === "invoice"
-            ? { product: "invoice", requested: 0, principal: 0, tenorDays: 0 }
+            ? {
+                product: "invoice",
+                requested: 0,
+                principal: 0,
+                tenorDays: 0,
+                // Priced by its grade once scored; the top rate until then.
+                aprBps: GRADE_APR_BPS.C,
+              }
             : {
                 requested: input.amount,
                 principal: input.amount,
-                tenorDays: input.tenorDays,
-                // A spacing longer than the term is one payment at its end.
-                installmentDays: Math.min(
-                  input.everyDays ?? 7,
-                  input.tenorDays,
-                ),
+                tenorDays: input.termMonths * DAYS_PER_MONTH,
+                installmentDays: DAYS_PER_MONTH,
+                // No rate: the first lender who funds it names one.
+                aprBps: null,
               }),
-          aprBps: GRADE_APR_BPS.C,
           createdAt: new Date(input.nowMs),
         })
         .returning();
@@ -832,6 +887,68 @@ async function reservedByOthers(
   return sum(rows.map((row) => row.amount));
 }
 
+/** The rate another wallet lender's live reservation holds on a request, if any. */
+async function reservedRate(
+  tx: Db,
+  loanId: string,
+  nowMs: number,
+  exceptUserId: string,
+): Promise<number | null> {
+  const [row] = await tx
+    .select({ aprBps: directWalletReservations.aprBps })
+    .from(directWalletReservations)
+    .where(
+      and(
+        eq(directWalletReservations.loanId, loanId),
+        ne(directWalletReservations.lenderUserId, exceptUserId),
+        isNull(directWalletReservations.consumedAt),
+        isNotNull(directWalletReservations.aprBps),
+        gt(directWalletReservations.expiresAt, new Date(nowMs)),
+      ),
+    )
+    .orderBy(asc(directWalletReservations.createdAt))
+    .limit(1);
+  return row?.aprBps ?? null;
+}
+
+/**
+ * The one rule for the rate of a funding. Call it holding the loan's lock.
+ *
+ * - A rate is agreed when the loan has one, or another lender's live wallet
+ *   reservation holds one. The request must name exactly it: `409 RATE_MISMATCH`.
+ * - Otherwise this lender names it: a whole number of 750 to 1200 bps a year,
+ *   or `422 RATE_OUT_OF_RANGE`.
+ * - An invoice is priced by its grade: it takes no rate (`400`) and answers null.
+ *
+ * Answers the rate the funding is at.
+ */
+export async function decideRate(
+  tx: Db,
+  loan: Pick<LoanRow, "id" | "product" | "aprBps">,
+  input: { aprBps?: number | undefined; nowMs: number; userId: string },
+): Promise<number | null> {
+  if (loan.product === "invoice") {
+    if (input.aprBps !== undefined) throw new InvalidRequest();
+    return null;
+  }
+  const agreed =
+    loan.aprBps ?? (await reservedRate(tx, loan.id, input.nowMs, input.userId));
+  if (agreed !== null) {
+    if (input.aprBps !== agreed) throw new ApiError(409, "RATE_MISMATCH");
+    return agreed;
+  }
+  const { aprBps } = input;
+  if (
+    aprBps === undefined ||
+    !Number.isInteger(aprBps) ||
+    aprBps < LENDER_APR_BPS.min ||
+    aprBps > LENDER_APR_BPS.max
+  ) {
+    throw new ApiError(422, "RATE_OUT_OF_RANGE");
+  }
+  return aprBps;
+}
+
 /**
  * One lender adds their share. The loan starts once the whole principal is in:
  * the schedule is set and the borrower's wallet is credited.
@@ -842,6 +959,11 @@ export async function fundDirectLoan(
     loanId: string;
     userId: string;
     amount: number;
+    /**
+     * The yearly rate in bps this share lends at: the first lender names it
+     * (750 to 1200); every later one must name the loan's. Not for an invoice.
+     */
+    aprBps?: number | undefined;
     /** The lender has read that nothing guarantees the money comes back. */
     riskAccepted: boolean;
     nowMs: number;
@@ -895,6 +1017,8 @@ export async function fundDirectLoan(
     if (input.amount < MIN_CONTRIBUTION && input.amount !== remaining) {
       throw new InvalidRequest();
     }
+    // Before any money moves: a refused rate leaves the saldo as it was.
+    const aprBps = await decideRate(tx, loan, input);
     await lockWallet(tx, input.userId);
     if (
       !input.fromChain &&
@@ -908,6 +1032,7 @@ export async function fundDirectLoan(
       already,
       userId: input.userId,
       amount: input.amount,
+      aprBps,
       wallet: null,
       nowMs: input.nowMs,
       chain: input.chain,
@@ -923,7 +1048,15 @@ export async function fundDirectLoan(
  */
 export async function checkDirectFunding(
   db: Db,
-  input: { loanId: string; userId: string; amount: number; nowMs: number },
+  input: {
+    loanId: string;
+    userId: string;
+    amount: number;
+    /** The rate it would lend at, checked unless `checkRate` is false. */
+    aprBps?: number | undefined;
+    checkRate?: boolean;
+    nowMs: number;
+  },
 ): Promise<void> {
   const [identity] = await db
     .select({ status: directIdentities.status })
@@ -952,6 +1085,7 @@ export async function checkDirectFunding(
   if (input.amount < MIN_CONTRIBUTION && input.amount !== remaining) {
     throw new InvalidRequest();
   }
+  if (input.checkRate !== false) await decideRate(db, loan, input);
 }
 
 /**
@@ -969,6 +1103,11 @@ async function addShare(
     already: number;
     userId: string;
     amount: number;
+    /**
+     * The rate this share is at (`decideRate`, or the chain's for a wallet
+     * share). It becomes the loan's rate when the loan has none yet.
+     */
+    aprBps: number | null;
     /** The verified wallet transaction, or null for a share from saldo. */
     wallet: {
       txHash: string;
@@ -980,7 +1119,18 @@ async function addShare(
     chain?: DirectChain | undefined;
   },
 ): Promise<LoanRow> {
-  const { loan, invoice, already } = input;
+  const { invoice, already } = input;
+  let { loan } = input;
+  // The first share fixes the rate, in the same transaction as the share.
+  if (input.aprBps !== null && loan.aprBps === null) {
+    const [rated] = await tx
+      .update(directLoans)
+      .set({ aprBps: input.aprBps })
+      .where(eq(directLoans.id, loan.id))
+      .returning();
+    if (!rated) throw new Error("direct loan update returned no row");
+    loan = rated;
+  }
   const [share] = await tx
     .insert(directContributions)
     .values({
@@ -1370,7 +1520,7 @@ export async function applyPayment(
   // Lenders are paid before the platform (PRD v3 §5.3); late fees are theirs.
   const interest = sum(rows.map((row) => row.interest));
   const stillTheirs =
-    lenderDue(loan.principal, interest, loan.aprBps) -
+    lenderDueOf(loan, loan.principal, interest) -
     (sum(returned.map((row) => row.amount)) +
       sum(owed.map((row) => row.amount)) -
       fee.paid);
@@ -1554,6 +1704,35 @@ async function alreadyRecorded(
 }
 
 /**
+ * The yearly rate the book holds for a cash-flow loan, for a share it just
+ * took: from the `RateSet` in the receipt when this share was the first, else
+ * from the book. Null for an invoice. A cash-flow loan with no rate of its own
+ * needs it, so a book that cannot answer fails the call; one that already has
+ * a rate only has it checked, when the book answers.
+ */
+async function chainRateOf(
+  book: DirectBookGateway,
+  loan: Pick<LoanRow, "product" | "aprBps" | "chainBook" | "chainLoanId">,
+  events: BookEvent[],
+): Promise<number | null> {
+  if (loan.product === "invoice") return null;
+  const set = events.find((event) => event.eventName === "RateSet");
+  if (set?.aprBps) return set.aprBps;
+  try {
+    const onChain = await book.loanOf(
+      loan.chainBook as Address,
+      loan.chainLoanId as Hex,
+    );
+    if (onChain.aprBps > 0) return onChain.aprBps;
+  } catch (error) {
+    if (loan.aprBps === null) throw error;
+    return null;
+  }
+  if (loan.aprBps === null) throw new ApiError(409, "CHAIN_STATE_MISMATCH");
+  return null;
+}
+
+/**
  * Records a share the lender put into DirectLoanBook from their own wallet
  * (`approve` then `fund`, sent by them). Nothing comes out of their saldo.
  * Only a verified receipt counts: a successful call to this loan's book with
@@ -1620,6 +1799,7 @@ export async function fundDirectLoanFromWallet(
   const amount = Number(event.amount / UNITS);
   if (amount < 1) throw new ApiError(409, "NO_MATCHING_ONCHAIN_EVENT");
   const filled = events.some((row) => row.eventName === "Activated");
+  const chainRate = await chainRateOf(book, candidate, events);
   // Closed first, outside the funding transaction, so the refunds are kept.
   await expireUnfilled(db, [candidate], input.nowMs);
   try {
@@ -1658,12 +1838,24 @@ export async function fundDirectLoanFromWallet(
       // custody's own `fund` is still queued; reconcile judges it later.
       const full = loan.status === "open" && already + amount >= loan.principal;
       if (filled && !full) drift.push("filled on chain only");
+      // The chain is the truth for the rate: it fixes a loan that has none,
+      // and a loan whose own rate differs keeps it, with a note.
+      if (
+        chainRate !== null &&
+        loan.aprBps !== null &&
+        loan.aprBps !== chainRate
+      ) {
+        drift.push(
+          `rate ${loan.aprBps} in the database, ${chainRate} on chain`,
+        );
+      }
       const row = await addShare(tx, {
         loan,
         invoice,
         already,
         userId: input.userId,
         amount,
+        aprBps: loan.aprBps === null ? chainRate : null,
         wallet: {
           txHash,
           tokenId: event.tokenId === null ? null : event.tokenId.toString(),
@@ -1732,10 +1924,18 @@ export async function reserveWalletFunding(
     loanId: string;
     userId: string;
     amount: number;
+    /** The rate the wallet will fund at: see `decideRate`. */
+    aprBps?: number | undefined;
     nowMs: number;
     via?: FundingWallet;
   },
-): Promise<{ id: string; amount: number; expiresAt: string }> {
+): Promise<{
+  id: string;
+  amount: number;
+  /** The rate to fund at; null for an invoice. */
+  aprBps: number | null;
+  expiresAt: string;
+}> {
   const [identity] = await db
     .select({ status: directIdentities.status })
     .from(directIdentities)
@@ -1772,6 +1972,8 @@ export async function reserveWalletFunding(
     if (input.amount < MIN_CONTRIBUTION && input.amount !== remaining) {
       throw new InvalidRequest();
     }
+    // Held for the wallet only: it does not set the loan's rate, a share does.
+    const aprBps = await decideRate(tx, loan, input);
     // One reservation per lender and request: a new one replaces the old.
     await tx
       .update(directWalletReservations)
@@ -1789,6 +1991,7 @@ export async function reserveWalletFunding(
         loanId: loan.id,
         lenderUserId: input.userId,
         amount: input.amount,
+        aprBps,
         expiresAt: new Date(input.nowMs + RESERVATION_MS),
       })
       .returning();
@@ -1796,6 +1999,7 @@ export async function reserveWalletFunding(
     return {
       id: row.id,
       amount: row.amount,
+      aprBps: row.aprBps,
       expiresAt: row.expiresAt.toISOString(),
     };
   });
@@ -2291,7 +2495,8 @@ export async function proveDirectIncome(
         ...(credit ? { externalCheck: externalCheckOf(credit) } : {}),
       };
       let score: DirectScore | InvoiceScore;
-      let terms: { requested?: number; tenorDays?: number } = {};
+      let terms: { requested?: number; tenorDays?: number; aprBps?: number } =
+        {};
       if (invoiced) {
         const { invoice } = invoiced;
         const scored = scoreInvoice({
@@ -2305,6 +2510,8 @@ export async function proveDirectIncome(
             (invoice.amount * (SEGMENT_PARAMS.small.advanceBps ?? 0)) / 10_000,
           ),
           tenorDays: Math.max(0, scored.termDays),
+          // Level 2 is priced by its grade; level 1 by its first lender.
+          aprBps: scored.aprBps,
         };
         await tx.insert(directInvoices).values({
           loanId: loan.id,
@@ -2317,11 +2524,12 @@ export async function proveDirectIncome(
           claimId: invoiced.claimId,
         });
       } else {
+        const termMonths = monthsOf(loan);
+        if (termMonths === null) throw new InvalidRequest();
         score = scoreDirect({
           ...shared,
           requested: loan.requested,
-          tenorDays: loan.tenorDays,
-          everyDays: loan.installmentDays,
+          termMonths,
         });
       }
       const rejected = score.rejectReason !== null;
@@ -2333,7 +2541,6 @@ export async function proveDirectIncome(
           status: rejected ? "rejected" : "verifying",
           ...terms,
           principal: score.principal,
-          aprBps: score.aprBps,
           grade: score.grade,
           score: score.score,
           dscrBps: Math.round(score.dscr * 10_000),

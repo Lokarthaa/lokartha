@@ -952,10 +952,15 @@ export const directLoans = pgTable(
     /** What the borrower asked for; `principal` is what the score allows. */
     requested: money("requested").notNull(),
     principal: money("principal").notNull(),
-    /** The top rate until scored, then the grade's rate (PRD §4.2). */
-    aprBps: integer("apr_bps").notNull(),
+    /**
+     * A cash-flow loan has no rate until its first lender names one (750 to
+     * 1200 bps a year); every later lender joins at it. An invoice loan is
+     * priced by its grade when scored (PRD §4.2).
+     */
+    aprBps: integer("apr_bps"),
+    /** A cash-flow loan: 30 days a month of its term. An invoice: the days to its due date. */
     tenorDays: integer("tenor_days").notNull(),
-    /** Days between installments the borrower chose: 1 daily, 7 weekly, 30 monthly, any other. */
+    /** Days between installments: 30 for a cash-flow loan (monthly); older loans may differ. */
     installmentDays: integer("installment_days").notNull().default(7),
     status: text("status").notNull().default("verifying"),
     /** Random references a proof must carry, so it cannot serve another request. */
@@ -1119,6 +1124,12 @@ export const directWalletReservations = pgTable(
       .notNull()
       .references(() => users.id),
     amount: money("amount").notNull(),
+    /**
+     * The yearly rate the wallet funds at, as the lender chose it or as the
+     * loan already has it; null for an invoice. It never sets the loan's own
+     * rate: only a recorded share does.
+     */
+    aprBps: integer("apr_bps"),
     expiresAt: at("expires_at").notNull(),
     consumedAt: at("consumed_at"),
     createdAt: createdAt(),

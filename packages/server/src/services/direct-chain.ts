@@ -67,6 +67,7 @@ import {
   ATTESTATION_TYPES,
 } from "./attestations";
 import { audit } from "./audit";
+import { monthsOf } from "./direct-terms";
 import { credit, lockWallet } from "./wallet";
 
 type LoanRow = typeof directLoans.$inferSelect;
@@ -122,72 +123,25 @@ export const units = (rupiah: number): bigint =>
 /** Limits of DirectLoanBook (contracts/src/types/LokarthaTypes.sol). */
 const MIN_PRINCIPAL = 2_000_000;
 const MAX_PRINCIPAL = 25_000_000;
-const MIN_WEEKS = 2;
-const MAX_WEEKS = 12;
-const MAX_APR_BPS = 3_600;
 const DEFAULT_AFTER_DAYS = 90;
-const WAD = 10n ** 18n;
-const BPS_TIMES_WEEKS = 520_000n;
+/** A month is 30 days, on the book and in the database alike. */
+const SECONDS_PER_MONTH = 30n * 86_400n;
 
 const ceilDiv = (a: bigint, b: bigint): bigint => (a + b - 1n) / b;
 
-/** `LoanMath.weeklyInstallment`, the same integer steps: the cap `create` checks. */
-export function chainInstallment(
-  principalUnits: bigint,
-  aprBps: number,
-  termWeeks: number,
-): bigint {
-  if (termWeeks < MIN_WEEKS || termWeeks > MAX_WEEKS) {
-    throw new Error("term out of range");
-  }
-  if (aprBps < 0 || aprBps > MAX_APR_BPS) throw new Error("apr out of range");
-  let raw: bigint;
-  if (aprBps === 0) {
-    raw = ceilDiv(principalUnits, BigInt(termWeeks));
-  } else {
-    const r = (BigInt(aprBps) * WAD) / BPS_TIMES_WEEKS;
-    const growth = WAD + r;
-    let pow = WAD;
-    for (let i = 0; i < termWeeks; i++) pow = (pow * growth) / WAD;
-    raw = ceilDiv(principalUnits * (r * pow), (pow - WAD) * WAD);
-  }
-  return ceilDiv(raw, UNITS_PER_RUPIAH) * UNITS_PER_RUPIAH;
-}
-
-/** What `create` accepts: from the principal up to the on-chain annuity. */
-export function totalDueFits(
-  principal: bigint,
-  totalDue: bigint,
-  aprBps: number,
-  termWeeks: number,
-): boolean {
-  const cap =
-    chainInstallment(principal, aprBps, termWeeks) * BigInt(termWeeks);
-  return (
-    totalDue >= principal &&
-    totalDue <= cap &&
-    totalDue % UNITS_PER_RUPIAH === 0n
-  );
-}
-
 export type MirrorPlan =
-  | {
-      ok: true;
-      principal: bigint;
-      totalDue: bigint;
-      aprBps: number;
-      termWeeks: number;
-    }
+  | { ok: true; principal: bigint; termMonths: number }
   | { ok: false; reason: string };
 
 /**
  * What `create` will be called with, or why the loan cannot be mirrored. The
- * total is the database schedule's own, so both sides owe the same.
+ * request has no rate: the first lender names it when they fund, and the book
+ * works out what is owed then.
  */
 export function mirrorPlan(
   loan: Pick<
     LoanRow,
-    "product" | "principal" | "aprBps" | "tenorDays" | "installmentDays"
+    "product" | "principal" | "tenorDays" | "installmentDays"
   >,
 ): MirrorPlan {
   if (loan.product !== "cashflow") {
@@ -196,35 +150,16 @@ export function mirrorPlan(
   if (loan.principal < MIN_PRINCIPAL || loan.principal > MAX_PRINCIPAL) {
     return { ok: false, reason: "PRINCIPAL_OUT_OF_RANGE" };
   }
-  const termWeeks = Math.ceil(loan.tenorDays / 7);
-  if (termWeeks < MIN_WEEKS || termWeeks > MAX_WEEKS) {
-    return { ok: false, reason: "TERM_OUT_OF_RANGE" };
-  }
-  if (loan.aprBps < 0 || loan.aprBps > MAX_APR_BPS) {
-    return { ok: false, reason: "APR_OUT_OF_RANGE" };
-  }
-  const schedule = buildSchedule({
-    principal: loan.principal,
-    aprBps: loan.aprBps,
-    tenorDays: loan.tenorDays,
-    repayment: "weekly",
-    // The book caps the total at the weekly annuity; a slower plan that owes
-    // more is left off the chain (TOTAL_DUE_OUT_OF_RANGE).
-    everyDays: loan.installmentDays,
-    // The amounts do not depend on the start date.
-    startDate: "2026-01-05",
-  });
-  const principal = units(loan.principal);
-  const totalDue = units(schedule.reduce((a, row) => a + row.amount, 0));
-  if (!totalDueFits(principal, totalDue, loan.aprBps, termWeeks)) {
-    return { ok: false, reason: "TOTAL_DUE_OUT_OF_RANGE" };
-  }
-  return { ok: true, principal, totalDue, aprBps: loan.aprBps, termWeeks };
+  const termMonths = monthsOf(loan);
+  if (termMonths === null) return { ok: false, reason: "TERM_OUT_OF_RANGE" };
+  return { ok: true, principal: units(loan.principal), termMonths };
 }
 
 /** Limits of InvoiceBook: the advance is 70% of a Rp25m to Rp150m invoice. */
 const MIN_ADVANCE = 17_500_000;
 const MAX_ADVANCE = 105_000_000;
+/** InvoiceBook's own ceiling on the rate (level 2 is priced by grade). */
+const MAX_INVOICE_APR_BPS = 3_600;
 const MIN_TERM_DAYS = 30;
 const MAX_TERM_DAYS = 180;
 const BPS_TIMES_DAYS_PER_YEAR = 3_650_000n;
@@ -283,7 +218,11 @@ export function invoicePlan(
   if (termDays < MIN_TERM_DAYS || termDays > MAX_TERM_DAYS) {
     return { ok: false, reason: "TERM_OUT_OF_RANGE" };
   }
-  if (loan.aprBps < 0 || loan.aprBps > MAX_APR_BPS) {
+  if (
+    loan.aprBps === null ||
+    loan.aprBps < 0 ||
+    loan.aprBps > MAX_INVOICE_APR_BPS
+  ) {
     return { ok: false, reason: "APR_OUT_OF_RANGE" };
   }
   const [row] = buildSchedule({
@@ -428,6 +367,21 @@ async function bridgeCall(
   });
 }
 
+/**
+ * The arguments of custody's `fund`. DirectLoanBook takes the loan's rate: the
+ * first share named it, so it always has one by now, and a share that names
+ * another rate would be refused (`RateMismatch`). InvoiceBook has no rate.
+ */
+function fundArgs(
+  loan: Pick<LoanRow, "product" | "aprBps">,
+  chainLoanId: string,
+  amount: bigint,
+): unknown[] {
+  if (loan.product === "invoice") return [chainLoanId, amount];
+  if (loan.aprBps === null) throw new Error("a share on a loan with no rate");
+  return [chainLoanId, amount, loan.aprBps];
+}
+
 /** Statuses in which the request exists on chain (its `create` is confirmed). */
 const ON_CHAIN: readonly DirectChainStatus[] = ["open", "active", "defaulted"];
 
@@ -447,7 +401,7 @@ export async function mirrorOpened(
   const book = bookFor(chain, { ...loan, chainBook: null });
   const plan:
     | { ok: false; reason: string }
-    | { ok: true; args: unknown[]; totalDue: bigint } = (() => {
+    | { ok: true; args: unknown[]; totalDue: bigint | null } = (() => {
     if (book.invoice) {
       const p = invoicePlan(loan, invoice, nowMs);
       return p.ok
@@ -462,8 +416,8 @@ export async function mirrorOpened(
     return p.ok
       ? {
           ok: true as const,
-          totalDue: p.totalDue,
-          args: [p.principal, p.aprBps, p.termWeeks, p.totalDue],
+          totalDue: null,
+          args: [p.principal, p.termMonths],
         }
       : p;
   })();
@@ -537,7 +491,8 @@ export async function mirrorOpened(
       address: book.address,
       abi: book.abi,
       functionName: "create",
-      // (id, borrower, principal or advance, apr, weeks or days, total, attestation)
+      // DirectLoanBook: (id, borrower, principal, months, attestation), no rate yet.
+      // InvoiceBook: (id, borrower, advance, apr, days, total, attestation).
       args: [loanId, borrower, ...plan.args, nullifier],
     });
     await sp
@@ -545,7 +500,7 @@ export async function mirrorOpened(
       .set({
         chainLoanId: loanId,
         chainBook: book.address,
-        chainTotalDue: plan.totalDue.toString(),
+        chainTotalDue: plan.totalDue === null ? null : plan.totalDue.toString(),
         chainToken: book.invoice ? chain.creditSft : null,
         chainStatus: "opening",
         chainError: null,
@@ -582,10 +537,15 @@ export async function mirrorFunded(
   }
   const step = `fund:${input.fundedBefore}`;
   const queued = await safely(tx, loan.id, "fund", (sp) =>
-    bridgeCall(sp, chain, bookFor(chain, loan), loan.id, step, "fund", [
-      chainLoanId,
-      units(input.amount),
-    ]),
+    bridgeCall(
+      sp,
+      chain,
+      bookFor(chain, loan),
+      loan.id,
+      step,
+      "fund",
+      fundArgs(loan, chainLoanId, units(input.amount)),
+    ),
   );
   // The key of custody's job, so a refused one can give the share back.
   return queued ? keyOf(loan.id, step) : null;
@@ -923,10 +883,15 @@ export function directChainHandlers(chain: {
       .where(custodyShares);
     const funded = sum(shares.map((row) => row.amount));
     if (funded > 0) {
-      await bridgeCall(db, chain, book, loan.id, "fund:catchup", "fund", [
-        chainLoanId,
-        units(funded),
-      ]);
+      await bridgeCall(
+        db,
+        chain,
+        book,
+        loan.id,
+        "fund:catchup",
+        "fund",
+        fundArgs(loan, chainLoanId, units(funded)),
+      );
       await db
         .update(directContributions)
         .set({ chainJobKey: keyOf(loan.id, "fund:catchup") })
@@ -1146,7 +1111,9 @@ const CHAIN_STATUS_BY_INDEX: readonly (DirectChainStatus | null)[] = [
 
 export interface ChainLoan {
   status: number;
-  termWeeks: number;
+  termMonths: number;
+  /** The yearly rate in bps; 0 until the first lender sets it. */
+  aprBps: number;
   startedAt: bigint;
   principal: bigint;
   funded: bigint;
@@ -1158,7 +1125,7 @@ export interface ChainLoan {
 export interface BookEvent {
   /** The contract that emitted it. */
   address: Address;
-  eventName: "Funded" | "Activated" | "Claimed" | "Refunded";
+  eventName: "Funded" | "Activated" | "Claimed" | "Refunded" | "RateSet";
   /** The loan's chain id; null for InvoiceBook's `Claimed`, which names only the token. */
   id: Hex | null;
   /** The lender or token holder (Funded, Claimed, Refunded); null for Activated. */
@@ -1167,6 +1134,8 @@ export interface BookEvent {
   amount: bigint;
   /** InvoiceBook's share token (Funded, Claimed, Refunded); null on DirectLoanBook. */
   tokenId: bigint | null;
+  /** The yearly rate the first lender set (`RateSet`); null for every other event. */
+  aprBps?: number | null;
 }
 
 /** An invoice as InvoiceBook keeps it (`invoiceOf`). */
@@ -1208,7 +1177,13 @@ export interface DirectBookGateway {
   tokenClaimable(book: Address, tokenId: bigint): Promise<bigint>;
 }
 
-const BOOK_EVENTS = new Set(["Funded", "Activated", "Claimed", "Refunded"]);
+const BOOK_EVENTS = new Set([
+  "Funded",
+  "Activated",
+  "Claimed",
+  "Refunded",
+  "RateSet",
+]);
 
 export function directBookGateway(
   client: Pick<PublicClient, "readContract" | "getTransactionReceipt">,
@@ -1223,7 +1198,8 @@ export function directBookGateway(
       });
       return {
         status: Number(loan.status),
-        termWeeks: Number(loan.termWeeks),
+        termMonths: Number(loan.termMonths),
+        aprBps: Number(loan.aprBps),
         startedAt: BigInt(loan.startedAt),
         principal: BigInt(loan.principal),
         funded: BigInt(loan.funded),
@@ -1333,6 +1309,10 @@ export function directBookGateway(
             args.tokenId === undefined
               ? null
               : BigInt(args.tokenId as bigint | number),
+          aprBps:
+            log.eventName === "RateSet" && args.aprBps !== undefined
+              ? Number(args.aprBps)
+              : null,
         });
       }
       return {
@@ -1468,13 +1448,13 @@ async function fundingDrift(
     : `drift: funded ${inDb} in the database, ${onChain.funded} on chain`;
 }
 
-/** `LoanMath.daysPastDue` of the on-chain loan. */
+/** `LoanMath.daysPastDue` of the on-chain loan: installment `k` is due `k * 30` days after the start. */
 export function chainDaysPastDue(loan: ChainLoan, nowS: number): number {
-  if (loan.totalDue === 0n || loan.termWeeks === 0) return 0;
-  const weeks = BigInt(loan.termWeeks);
-  const k = (loan.repaid * weeks) / loan.totalDue + 1n;
-  if (k > weeks) return 0;
-  const dueTs = loan.startedAt + k * 7n * 86_400n;
+  if (loan.totalDue === 0n || loan.termMonths === 0) return 0;
+  const months = BigInt(loan.termMonths);
+  const k = (loan.repaid * months) / loan.totalDue + 1n;
+  if (k > months) return 0;
+  const dueTs = loan.startedAt + k * SECONDS_PER_MONTH;
   const now = BigInt(nowS);
   return now > dueTs ? Number((now - dueTs) / 86_400n) : 0;
 }
