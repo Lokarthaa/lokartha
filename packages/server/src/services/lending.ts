@@ -2,12 +2,14 @@ import { randomInt } from "node:crypto";
 import {
   addDaysIso,
   buildSchedule,
+  DAYS_PER_MONTH,
   daysBetweenIso,
   escalationLevel,
   GUARANTORS_MAX,
   GUARANTORS_MIN,
   type IcsResult,
   isoDay,
+  LOAN_MONTHS,
   type PricedGrade,
   QRIS_INSTALLMENT_BPS,
   SEGMENT_PARAMS,
@@ -230,7 +232,32 @@ async function setApplicationStatus(
 }
 
 function tenorDaysOf(application: ApplicationRow): number {
-  return application.tenorDays ?? application.tenorWeeks * 7;
+  return application.tenorDays ?? application.tenorMonths * DAYS_PER_MONTH;
+}
+
+type Repayment = "monthly" | "bullet";
+
+/**
+ * The plan of a loan from its stored term. A monthly loan's days are whole 30-day months (the
+ * application and the migration keep them so); a bullet loan's days are its single term.
+ */
+function planOf(input: {
+  principal: number;
+  aprBps: number;
+  repayment: Repayment;
+  /** Days for a bullet loan, whole months of days for a monthly one. */
+  tenorDays: number;
+  startDate: string;
+  waiveInterestFirst?: number;
+}) {
+  const { repayment, tenorDays, ...rest } = input;
+  return repayment === "monthly"
+    ? buildSchedule({
+        ...rest,
+        repayment,
+        termMonths: tenorDays / DAYS_PER_MONTH,
+      })
+    : buildSchedule({ ...rest, repayment, tenorDays });
 }
 
 /**
@@ -534,11 +561,11 @@ export async function fundLoan(
     });
 
     const startDate = isoDay(nowMs);
-    const schedule = buildSchedule({
+    const schedule = planOf({
       principal: loan.principal,
       aprBps: loan.aprBps,
       tenorDays: loan.tenorDays,
-      repayment: loan.repayment as "weekly" | "bullet",
+      repayment: loan.repayment as Repayment,
       startDate,
     });
     await tx.insert(loanInstallments).values(
@@ -1086,17 +1113,25 @@ export async function qrisSale(
 
 // ---------------------------------------------------------------- escalation
 
+/**
+ * The new term of a 3R action, in the unit of the repayment it ends up with: whole months for a
+ * monthly loan, days for a bullet one.
+ */
+export interface NewTerm {
+  termMonths?: number | undefined;
+  tenorDays?: number | undefined;
+}
+
 export type LoanAction =
   | { kind: "reminder"; note?: string }
   | { kind: "field_visit"; note: string }
-  | { kind: "reschedule"; note: string; tenorDays: number }
+  | ({ kind: "reschedule"; note: string } & NewTerm)
   | { kind: "recondition"; note: string; waiveInstallments: number }
-  | {
+  | ({
       kind: "restructure";
       note: string;
-      tenorDays: number;
-      repayment: "weekly" | "bullet";
-    }
+      repayment: Repayment;
+    } & NewTerm)
   | { kind: "default"; note: string };
 
 /** Minimum escalation level per action (PRD §7.2). */
@@ -1150,15 +1185,37 @@ export async function loanAction(
         0,
       );
       const lastDue = rows.at(-1)?.dueDate ?? today;
-      const tenorDays =
-        action.kind === "recondition"
-          ? Math.max(7, daysBetweenIso(today, lastDue))
-          : action.tenorDays;
       const repayment =
         action.kind === "restructure"
           ? action.repayment
-          : (loan.repayment as "weekly" | "bullet");
-      const plan = buildSchedule({
+          : (loan.repayment as Repayment);
+      // Whole months for a monthly plan, days for a bullet one. A recondition keeps what is left.
+      let termMonths: number | undefined;
+      let tenorDays: number;
+      if (action.kind === "recondition") {
+        const left = Math.max(7, daysBetweenIso(today, lastDue));
+        if (repayment === "monthly") {
+          termMonths = Math.min(
+            LOAN_MONTHS.max,
+            Math.max(LOAN_MONTHS.min, Math.ceil(left / DAYS_PER_MONTH)),
+          );
+          tenorDays = termMonths * DAYS_PER_MONTH;
+        } else {
+          tenorDays = left;
+        }
+      } else if (repayment === "monthly") {
+        if (action.termMonths === undefined) {
+          throw new ApiError(422, "TERM_UNIT_MISMATCH");
+        }
+        termMonths = action.termMonths;
+        tenorDays = termMonths * DAYS_PER_MONTH;
+      } else {
+        if (action.tenorDays === undefined) {
+          throw new ApiError(422, "TERM_UNIT_MISMATCH");
+        }
+        tenorDays = action.tenorDays;
+      }
+      const plan = planOf({
         principal: remainingPrincipal,
         aprBps: loan.aprBps,
         tenorDays,
@@ -1193,7 +1250,9 @@ export async function loanAction(
         .set({ repayment, tenorDays: loan.tenorDays + tenorDays })
         .where(eq(loans.id, loan.id));
       await event(tx, loan.id, action.kind, input.actorUserId, action.note, {
+        // `tenorDays` is what the loan's own days grew by; `termMonths` the new monthly plan.
         tenorDays,
+        ...(termMonths !== undefined ? { termMonths } : {}),
         repayment,
         remainingPrincipal,
         ...(action.kind === "recondition"

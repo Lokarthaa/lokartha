@@ -148,7 +148,7 @@ async function enroll(
       koperasiId: koperasi.koperasiId,
       applicationRef: `app-ref-${did.length}-${Math.random().toString(36).slice(2, 10)}`,
       amount: 2_000_000,
-      tenorWeeks: 8,
+      tenorMonths: 3,
       purpose: "stok barang",
       applicationDate,
       status: "submitted",
@@ -948,7 +948,7 @@ describe("proof intake after creating the application over HTTP", () => {
       const created = await e.call(WARUNG, "POST", "/applications", {
         koperasiId: koperasi.koperasiId,
         amount: 2_000_000,
-        tenorWeeks: 8,
+        tenorMonths: 3,
         purpose: "stok barang",
       });
       expect(created.status).toBe(201);

@@ -66,7 +66,7 @@ describe("GET /public/pools", () => {
         poolValue: 5,
         paused: false,
         blockNumber: "100",
-        params: { aprBps: [1800, 2100, 2400], singleApprovalLimit: 10_000_000 },
+        params: { aprBps: [900, 1050, 1200], singleApprovalLimit: 10_000_000 },
       },
       book: {
         cash: 9_150_000,

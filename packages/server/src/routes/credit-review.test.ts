@@ -3,12 +3,12 @@ import {
   fromUnits,
   generatePersona,
   type IcsResult,
+  monthlyInstallmentUnits,
   PERSONA_APPLICATION_DATE,
   type PersonaData,
   type PersonaId,
   type SourceKind,
   toUnits,
-  weeklyInstallmentUnits,
 } from "@lokartha/shared";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -51,7 +51,7 @@ const WARUNG = "did:privy:warung";
 const HEX_64 = /^[0-9a-f]{64}$/;
 const REASON = "Pemohon lunas sebagian dan koperasi menjamin pinjaman.";
 const AMOUNT = 2_000_000;
-const TENOR_WEEKS = 8;
+const TENOR_MONTHS = 3;
 
 const consentBody = (
   kind: "cashflow_scoring" | "credit_history_review",
@@ -125,7 +125,7 @@ async function enroll(
       koperasiId: koperasi.koperasiId,
       applicationRef: `app-ref-${Math.random().toString(36).slice(2, 12)}`,
       amount: AMOUNT,
-      tenorWeeks: TENOR_WEEKS,
+      tenorMonths: TENOR_MONTHS,
       purpose: "stok barang",
       applicationDate: PERSONA_APPLICATION_DATE,
       status: "submitted",
@@ -225,9 +225,8 @@ async function errorOf(response: Response): Promise<string> {
   return ((await response.json()) as { error: string }).error;
 }
 
-const weeklyRupiah = (aprBps: number): number =>
-  fromUnits(weeklyInstallmentUnits(toUnits(AMOUNT), aprBps, TENOR_WEEKS));
-const monthlyRupiah = (weekly: number): number => Math.ceil((weekly * 52) / 12);
+const monthlyRupiah = (aprBps: number): number =>
+  fromUnits(monthlyInstallmentUnits(toUnits(AMOUNT), aprBps, TENOR_MONTHS));
 
 async function setScore(
   enrolled: Enrolled,
@@ -266,7 +265,7 @@ describe("GET /applications/:id/credit-review", () => {
       limitBps: 3500,
       incomeMonthly: score.confidenceBand.lower,
       existingMonthly: Math.ceil(6_500_000 / 12),
-      newMonthly: monthlyRupiah(weeklyRupiah(1800)),
+      newMonthly: monthlyRupiah(900),
     });
     expect(Array.isArray(review.observations)).toBe(true);
   });
@@ -479,9 +478,9 @@ describe("GET /applications/:id/credit-review", () => {
 
   describe("DSR inputs", () => {
     it.each([
-      ["A", 1800],
-      ["B", 2100],
-      ["C", 2400],
+      ["A", 900],
+      ["B", 1050],
+      ["C", 1200],
     ] as const)(
       "uses the lower income band and the grade %s APR",
       async (grade, apr) => {
@@ -497,7 +496,7 @@ describe("GET /applications/:id/credit-review", () => {
           confidenceBand: { ...r.confidenceBand, lower: 8_000_000 },
         }));
         const review = await reviewOf(enrolled);
-        const newMonthly = monthlyRupiah(weeklyRupiah(apr));
+        const newMonthly = monthlyRupiah(apr);
         expect(review.dsr).toMatchObject({
           incomeMonthly: 8_000_000,
           newMonthly,

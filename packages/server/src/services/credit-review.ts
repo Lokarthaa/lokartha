@@ -7,8 +7,8 @@ import {
   IcsResultSchema,
   type IdebFacility,
   IdebReport,
+  monthlyInstallmentUnits,
   toUnits,
-  weeklyInstallmentUnits,
 } from "@lokartha/shared";
 import { and, desc, eq } from "drizzle-orm";
 import type { ApplicationRow } from "../auth/guards";
@@ -42,15 +42,14 @@ const MAX_BPS = 10_000;
 /** Observed loan debits cover a 91-day window; a month is taken as 30 days. */
 const WINDOW_DAYS = 91n;
 const MONTH_DAYS = 30n;
-const WEEKS_PER_YEAR = 52n;
 const MONTHS_PER_YEAR = 12n;
 
 export interface DsrInput {
   facilities: readonly IdebFacility[];
   /** Sum of loan debits seen in the bank statement over the 91-day window, in Rupiah. */
   loanDebitsInWindow: number;
-  /** Weekly installment of the requested loan, in Rupiah. */
-  newWeeklyInstallment: number;
+  /** Monthly installment of the requested loan, in Rupiah. */
+  newMonthlyInstallment: number;
   /** Lower band of monthly income, in Rupiah. */
   monthlyIncomeLower: number;
   limitBps: number;
@@ -82,13 +81,9 @@ export function monthlyInstallments(input: DsrInput): MonthlyInstallments {
     BigInt(input.loanDebitsInWindow) * MONTH_DAYS,
     WINDOW_DAYS,
   );
-  const newMonthly = ceilDiv(
-    BigInt(input.newWeeklyInstallment) * WEEKS_PER_YEAR,
-    MONTHS_PER_YEAR,
-  );
   return {
     existingMonthly: Math.max(Number(fromFacilities), Number(fromDebits)),
-    newMonthly: Number(newMonthly),
+    newMonthly: input.newMonthlyInstallment,
   };
 }
 
@@ -125,18 +120,21 @@ export function computeDsr(input: DsrInput): {
   return { dsrBps, flags };
 }
 
-/** Weekly installment in Rupiah for the loan the application asks for; 0 for grade D. */
-function newWeeklyInstallment(
-  application: Pick<ApplicationRow, "amount" | "tenorWeeks">,
+/**
+ * Monthly installment in Rupiah for the loan the application asks for, at the rate of its grade; 0
+ * for grade D.
+ */
+function newMonthlyInstallment(
+  application: Pick<ApplicationRow, "amount" | "tenorMonths">,
   score: IcsResult,
 ): number {
   if (score.grade === "D") return 0;
   const grade: Exclude<Grade, "D"> = score.grade;
   return fromUnits(
-    weeklyInstallmentUnits(
+    monthlyInstallmentUnits(
       toUnits(application.amount),
       score.aprBpsByGrade[grade],
-      application.tenorWeeks,
+      application.tenorMonths,
     ),
   );
 }
@@ -255,7 +253,7 @@ export async function loadCreditReview(
     loanDebitsInWindow: observations
       .filter((tx) => tx.direction === "out")
       .reduce((sum, tx) => sum + tx.amount, 0),
-    newWeeklyInstallment: newWeeklyInstallment(application, score),
+    newMonthlyInstallment: newMonthlyInstallment(application, score),
     monthlyIncomeLower: incomeMonthly,
     limitBps: koperasiRow.dsrLimitBps,
   };

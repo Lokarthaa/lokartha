@@ -1,4 +1,4 @@
-import type { IcsResult } from "@lokartha/shared";
+import { addDaysIso, daysBetweenIso, type IcsResult } from "@lokartha/shared";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { applications, blacklist } from "../db/schema";
@@ -37,7 +37,9 @@ interface LoanView {
   daysPastDue: number;
   escalationLevel: number;
   tranches: { junior: number; senior: number; seniorOwed: number };
-  installments: { status: string }[];
+  repayment: string;
+  tenorDays: number;
+  installments: { status: string; dueDate: string }[];
   sft: { kind: string; slot: string; value: number; status: string } | null;
 }
 
@@ -71,8 +73,7 @@ describe("grade A: automatic approval, tranche funding and repayment", () => {
     await capitalize(koperasi);
     const enrolled = await enroll(t, koperasi, WARUNG, "warung_qris_lancar", {
       amount: 2_000_000,
-      tenorWeeks: 4,
-      tenorDays: 28,
+      tenorMonths: 3,
     });
     expect((await score(t, enrolled)).grade).toBe("A");
 
@@ -85,7 +86,8 @@ describe("grade A: automatic approval, tranche funding and repayment", () => {
       tranches: { junior: 400_000, senior: 1_600_000 },
       sft: { kind: "cashflow", value: 2_000_000, status: "active" },
     });
-    expect(loan?.installments).toHaveLength(4);
+    expect(loan?.installments).toHaveLength(3);
+    expect(loan).toMatchObject({ repayment: "monthly", tenorDays: 90 });
 
     const card = await json<{ balance: number }>(
       await t.call(WARUNG, "GET", "/neobank"),
@@ -123,7 +125,7 @@ describe("grade A: automatic approval, tranche funding and repayment", () => {
     });
     const enrolled = await enroll(t, koperasi, WARUNG, "warung_qris_lancar", {
       amount: 2_000_000,
-      tenorWeeks: 4,
+      tenorMonths: 3,
     });
     await score(t, enrolled);
     expect((await financing(enrolled)).loan?.status).toBe("awaiting_funding");
@@ -143,7 +145,7 @@ describe("grade B and C: koperasi decision", () => {
     await capitalize(koperasi);
     const enrolled = await enroll(t, koperasi, WARUNG, "warung_tanpa_qris", {
       amount: 2_000_000,
-      tenorWeeks: 4,
+      tenorMonths: 3,
     });
     expect((await score(t, enrolled)).grade).toBe("B");
     const loan = (await financing(enrolled)).loan;
@@ -174,7 +176,7 @@ describe("grade B and C: koperasi decision", () => {
     await capitalize(koperasi);
     const enrolled = await enroll(t, koperasi, WARUNG, "warung_celah_10_hari", {
       amount: 2_000_000,
-      tenorWeeks: 4,
+      tenorMonths: 3,
     });
     const graded = await score(t, enrolled);
     const loan = (await financing(enrolled)).loan;
@@ -203,7 +205,7 @@ describe("grade B and C: koperasi decision", () => {
     const financingFor = async (did: string, segment: "micro" | "small") => {
       const enrolled = await enroll(t, koperasi, did, "warung_qris_lancar", {
         amount: segment === "small" ? 28_000_000 : 2_000_000,
-        tenorWeeks: segment === "small" ? 9 : 4,
+        tenorMonths: 3,
         segment,
         tenorDays: segment === "small" ? 60 : 28,
       });
@@ -243,7 +245,7 @@ describe("grade B and C: koperasi decision", () => {
     const koperasi = await seedKoperasi(t, "alpha");
     const enrolled = await enroll(t, koperasi, WARUNG, "warung_qris_lancar", {
       amount: 2_000_000,
-      tenorWeeks: 4,
+      tenorMonths: 3,
     });
     const [application] = await t.db
       .select()
@@ -262,13 +264,165 @@ describe("grade B and C: koperasi decision", () => {
   });
 });
 
+describe("monthly installments", () => {
+  async function activeLoan(): Promise<{ enrolled: Enrolled; loanId: string }> {
+    const koperasi = await seedKoperasi(t, "alpha");
+    await capitalize(koperasi);
+    const enrolled = await enroll(t, koperasi, WARUNG, "warung_qris_lancar", {
+      amount: 2_000_000,
+      tenorMonths: 6,
+    });
+    await score(t, enrolled);
+    const loan = (await financing(enrolled)).loan;
+    if (!loan) throw new Error("no loan");
+    return { enrolled, loanId: loan.id };
+  }
+  const shift = (loanId: string, days: number) =>
+    t.call("did:privy:alpha-officer", "POST", `/demo/loans/${loanId}/shift`, {
+      days,
+    });
+
+  it("runs six months as six installments, 30 days apart", async () => {
+    const { enrolled } = await activeLoan();
+    const loan = (await financing(enrolled)).loan;
+    expect(loan).toMatchObject({ repayment: "monthly", tenorDays: 180 });
+    const dates = (loan?.installments ?? []).map((row) => row.dueDate);
+    expect(dates).toHaveLength(6);
+    const first = dates[0] ?? "";
+    expect(dates).toEqual(
+      [1, 2, 3, 4, 5, 6].map((k) => addDaysIso(first, (k - 1) * 30)),
+    );
+    expect(daysBetweenIso(first, dates[5] ?? "")).toBe(150);
+  });
+
+  it("is on time on day 30 and late 5 days after it", async () => {
+    const { enrolled, loanId } = await activeLoan();
+    await shift(loanId, 30);
+    expect((await financing(enrolled)).loan).toMatchObject({
+      daysPastDue: 0,
+      escalationLevel: 0,
+    });
+    await shift(loanId, 5);
+    expect((await financing(enrolled)).loan).toMatchObject({
+      daysPastDue: 5,
+      escalationLevel: 1,
+    });
+  });
+});
+
+describe("3R actions in months", () => {
+  async function lateLoan() {
+    const koperasi = await seedKoperasi(t, "alpha");
+    await capitalize(koperasi);
+    const enrolled = await enroll(t, koperasi, WARUNG, "warung_qris_lancar", {
+      amount: 2_000_000,
+      tenorMonths: 6,
+    });
+    await score(t, enrolled);
+    const loan = (await financing(enrolled)).loan;
+    if (!loan) throw new Error("no loan");
+    // The first installment fell due on day 30: 35 days late on day 65.
+    await t.call(koperasi.officerDid, "POST", `/demo/loans/${loan.id}/shift`, {
+      days: 65,
+    });
+    const act = (body: unknown) =>
+      t.call(koperasi.officerDid, "POST", `/loans/${loan.id}/actions`, body);
+    return { enrolled, act };
+  }
+  const due = async (enrolled: Enrolled) =>
+    ((await financing(enrolled)).loan?.installments ?? []).filter(
+      (row) => row.status === "due",
+    );
+
+  it.each([
+    ["days for a monthly loan", { termMonths: undefined, tenorDays: 90 }, 422],
+    ["both terms", { termMonths: 6, tenorDays: 90 }, 400],
+    ["neither term", { termMonths: undefined }, 400],
+    ["2 months", { termMonths: 2 }, 400],
+    ["37 months", { termMonths: 37 }, 400],
+    ["half a month", { termMonths: 4.5 }, 400],
+  ])("refuses a reschedule with %s", async (_name, over, status) => {
+    const { enrolled, act } = await lateLoan();
+    const response = await act({
+      kind: "reschedule",
+      note: "usaha sepi",
+      ...({ termMonths: 4 } as Record<string, unknown>),
+      ...over,
+    });
+    expect(response.status).toBe(status);
+    if (status === 422) {
+      expect(await json(response)).toEqual({ error: "TERM_UNIT_MISMATCH" });
+    }
+    expect(await due(enrolled)).toHaveLength(6);
+  });
+
+  it("reschedules to 3 and to 36 months, 30 days apart from today", async () => {
+    for (const months of [3, 36]) {
+      await t.reset();
+      const { enrolled, act } = await lateLoan();
+      expect(
+        (
+          await act({
+            kind: "reschedule",
+            note: "usaha sepi",
+            termMonths: months,
+          })
+        ).status,
+      ).toBe(201);
+      const rows = await due(enrolled);
+      expect(rows).toHaveLength(months);
+      expect(
+        daysBetweenIso(rows[0]?.dueDate ?? "", rows[1]?.dueDate ?? ""),
+      ).toBe(30);
+    }
+  });
+
+  it("restructures to a bullet loan in days, never in months", async () => {
+    const { enrolled, act } = await lateLoan();
+    const wrong = await act({
+      kind: "restructure",
+      note: "satu pembayaran",
+      repayment: "bullet",
+      termMonths: 3,
+    });
+    expect(wrong.status).toBe(422);
+    expect(await json(wrong)).toEqual({ error: "TERM_UNIT_MISMATCH" });
+    expect(await due(enrolled)).toHaveLength(6);
+
+    const bullet = await act({
+      kind: "restructure",
+      note: "satu pembayaran",
+      repayment: "bullet",
+      tenorDays: 90,
+    });
+    expect(bullet.status).toBe(201);
+    expect(await due(enrolled)).toHaveLength(1);
+    expect((await financing(enrolled)).loan?.repayment).toBe("bullet");
+  });
+
+  it("reconditions over the whole months that are left", async () => {
+    const { enrolled, act } = await lateLoan();
+    // The last of 6 installments falls due 115 days from today: 4 whole months, rounded up.
+    expect(
+      (
+        await act({
+          kind: "recondition",
+          note: "keringanan",
+          waiveInstallments: 2,
+        })
+      ).status,
+    ).toBe(201);
+    expect(await due(enrolled)).toHaveLength(4);
+  });
+});
+
 describe("default resolution", () => {
   it("escalates by days past due, reschedules, then defaults with junior first-loss", async () => {
     const koperasi = await seedKoperasi(t, "alpha");
     await capitalize(koperasi);
     const enrolled = await enroll(t, koperasi, WARUNG, "warung_qris_lancar", {
       amount: 2_000_000,
-      tenorWeeks: 4,
+      tenorMonths: 3,
     });
     await score(t, enrolled);
     const loanId = (await financing(enrolled)).loan?.id;
@@ -279,8 +433,9 @@ describe("default resolution", () => {
       await json(await act(koperasi.officerDid, { kind: "reminder" })),
     ).toEqual({ error: "ESCALATION_LEVEL_TOO_LOW" });
 
+    // The first installment fell due on day 30: 35 days late on day 65.
     await t.call(koperasi.officerDid, "POST", `/demo/loans/${loanId}/shift`, {
-      days: 45,
+      days: 65,
     });
     const overdue = (await financing(enrolled)).loan;
     expect(overdue?.escalationLevel).toBe(3);
@@ -292,7 +447,7 @@ describe("default resolution", () => {
         await act(koperasi.officerDid, {
           kind: "reschedule",
           note: "Gagal panen, tenor diperpanjang.",
-          tenorDays: 56,
+          termMonths: 6,
         })
       ).status,
     ).toBe(201);
@@ -300,11 +455,14 @@ describe("default resolution", () => {
     expect(rescheduled?.daysPastDue).toBe(0);
     expect(
       rescheduled?.installments.filter((row) => row.status === "due"),
-    ).toHaveLength(8);
+    ).toHaveLength(6);
 
-    await t.call(koperasi.officerDid, "POST", `/demo/loans/${loanId}/shift`, {
-      days: 100,
-    });
+    // The new plan's first installment fell due 30 days after it began: 95 days late.
+    for (const days of [100, 25]) {
+      await t.call(koperasi.officerDid, "POST", `/demo/loans/${loanId}/shift`, {
+        days,
+      });
+    }
     const officerDefault = await act(koperasi.officerDid, {
       kind: "default",
       note: "Itikad buruk.",
@@ -341,7 +499,7 @@ describe("small segment invoice financing", () => {
     });
     const enrolled = await enroll(t, koperasi, WARUNG, "warung_qris_lancar", {
       amount: 28_000_000,
-      tenorWeeks: 9,
+      tenorMonths: 3,
       segment: "small",
       tenorDays: 60,
     });

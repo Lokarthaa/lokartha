@@ -80,7 +80,7 @@ async function started(): Promise<Enrolled> {
   const koperasi = await seedKoperasi(t, "alpha");
   const enrolled = await enroll(t, koperasi, WARUNG, "warung_qris_lancar", {
     amount: 2_000_000,
-    tenorWeeks: 4,
+    tenorMonths: 3,
   });
   const response = await t.call(
     WARUNG,
@@ -133,7 +133,7 @@ describe("POST /applications/:id/reclaim", () => {
     const koperasi = await seedKoperasi(t, "alpha");
     const enrolled = await enroll(t, koperasi, WARUNG, "warung_qris_lancar", {
       amount: 2_000_000,
-      tenorWeeks: 4,
+      tenorMonths: 3,
     });
     const response = await t.call(
       WARUNG,
@@ -152,7 +152,7 @@ describe("POST /applications/:id/reclaim", () => {
     const koperasi = await seedKoperasi(t, "alpha");
     const enrolled = await enroll(t, koperasi, WARUNG, "warung_qris_lancar", {
       amount: 2_000_000,
-      tenorWeeks: 4,
+      tenorMonths: 3,
     });
     const response = await t.call(
       WARUNG,
@@ -172,7 +172,7 @@ describe("POST /applications/:id/reclaim", () => {
     const koperasi = await seedKoperasi(off, "alpha");
     const enrolled = await enroll(off, koperasi, WARUNG, "warung_qris_lancar", {
       amount: 2_000_000,
-      tenorWeeks: 4,
+      tenorMonths: 3,
     });
     const response = await off.call(
       WARUNG,

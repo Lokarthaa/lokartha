@@ -113,7 +113,7 @@ describe.skipIf(skip)("rpcPoolReader on the deployed contracts", () => {
       poolValue: toUnits(5_000_000),
       paused: false,
       params: {
-        aprBps: [1800, 2100, 2400],
+        aprBps: [900, 1050, 1200],
         maxLoanBps: 2000,
         singleApprovalLimit: toUnits(10_000_000),
         withdrawDelaySeconds: 172_800,

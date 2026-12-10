@@ -177,7 +177,7 @@ describe("Xendit payout and QRIS repayment", () => {
     });
     const enrolled = await enroll(t, koperasi, WARUNG, "warung_qris_lancar", {
       amount: 2_000_000,
-      tenorWeeks: 4,
+      tenorMonths: 3,
     });
     await score(t, enrolled);
     const financing = async () =>

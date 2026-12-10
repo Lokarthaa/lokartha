@@ -21,7 +21,7 @@ export const applicationColumns = {
   applicationRef: applications.applicationRef,
   koperasiId: applications.koperasiId,
   amount: applications.amount,
-  tenorWeeks: applications.tenorWeeks,
+  tenorMonths: applications.tenorMonths,
   segment: applications.segment,
   tenorDays: applications.tenorDays,
   purpose: applications.purpose,
@@ -32,7 +32,7 @@ export const applicationColumns = {
 export interface NewApplication {
   koperasiId: string;
   amount: number;
-  tenorWeeks: number;
+  tenorMonths: number;
   purpose: string;
   segment?: "micro" | "small";
   tenorDays?: number;
@@ -88,7 +88,7 @@ export async function submitApplication(
         koperasiId: application.koperasiId,
         applicationRef: newRef(),
         amount: application.amount,
-        tenorWeeks: application.tenorWeeks,
+        tenorMonths: application.tenorMonths,
         segment: application.segment ?? "micro",
         tenorDays: application.tenorDays ?? null,
         purpose: application.purpose,

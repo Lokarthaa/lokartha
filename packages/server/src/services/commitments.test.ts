@@ -105,13 +105,13 @@ describe("preimages", () => {
     const preimage = applicationPreimage({
       id: "a",
       amount: 5,
-      tenorWeeks: 8,
+      tenorMonths: 3,
       purpose: "stok barang",
     });
     expect(preimage).toEqual({
       applicationId: "a",
       amount: 5,
-      tenorWeeks: 8,
+      tenorMonths: 3,
       purposeHash: sha256Hex("stok barang"),
     });
     expect(JSON.stringify(preimage)).not.toContain("stok barang");

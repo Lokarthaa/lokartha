@@ -169,7 +169,7 @@ describe.skipIf(skip)("applications and attestations on chain", () => {
     const created = await app.call(did, "POST", "/applications", {
       koperasiId: koperasi.koperasiId,
       amount: 2_000_000,
-      tenorWeeks: 8,
+      tenorMonths: 3,
       purpose: "stok barang",
     });
     expect(created.status).toBe(201);

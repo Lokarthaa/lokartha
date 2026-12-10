@@ -96,7 +96,7 @@ async function seedApplication(
       koperasiId,
       applicationRef: newRef(),
       amount: 1_000_000,
-      tenorWeeks: 4,
+      tenorMonths: 3,
       purpose: "stok",
       applicationDate: "2026-11-01",
       status: "submitted",
