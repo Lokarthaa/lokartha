@@ -114,7 +114,7 @@ indexer.onEvent(
       ...loan,
       status: "approved",
       principal: params.principal,
-      termWeeks: Number(params.termWeeks),
+      termMonths: Number(params.termMonths),
       aprBps: Number(params.aprBps),
       isOverride: params.isOverride,
       approvedAt: BigInt(block.timestamp),
@@ -217,7 +217,7 @@ indexer.onEvent(
       outstanding: params.totalDue - loan.totalPaid,
       outstandingPrincipal:
         params.principal - loan.principalRepaid - loan.writtenDown,
-      scheduleWeeks: loan.termWeeks,
+      scheduleMonths: loan.termMonths,
       scheduleDue: params.totalDue,
       offRampRef: params.offRampRef,
       disbursedAt: BigInt(block.timestamp),
@@ -327,7 +327,7 @@ indexer.onEvent(
       ...loan,
       status: "restructured",
       restructureCount: loan.restructureCount + 1,
-      scheduleWeeks: Number(params.newWeeks),
+      scheduleMonths: Number(params.newMonths),
       scheduleDue: params.scheduleDue,
       updatedAt: BigInt(block.timestamp),
     });

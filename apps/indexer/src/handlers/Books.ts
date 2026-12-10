@@ -7,6 +7,9 @@ import { type Context, logId, lower } from "../lib/state.ts";
 
 type Book = "direct" | "invoice";
 
+// A direct loan's term is whole months of 30 days, as in the contract.
+const DAYS_PER_MONTH = 30;
+
 export const bookLoanId = (
   chainId: number,
   book: string,
@@ -66,8 +69,9 @@ function created(
     id: string;
     borrower: string;
     principal: bigint;
-    totalDue: bigint;
-    aprBps: bigint | number;
+    /** Undefined for a direct loan until its first funding sets the rate. */
+    totalDue?: bigint;
+    aprBps?: bigint | number;
     termDays: number;
     fundingEnds: bigint;
   },
@@ -82,7 +86,8 @@ function created(
     status: "open",
     principal: p.principal,
     totalDue: p.totalDue,
-    aprBps: Number(p.aprBps),
+    aprBps: p.aprBps === undefined ? undefined : Number(p.aprBps),
+    rateSetBy: undefined,
     termDays: p.termDays,
     fundingEnds: p.fundingEnds,
     funded: 0n,
@@ -109,15 +114,35 @@ indexer.onEvent(
         id: p.id,
         borrower: p.borrower,
         principal: p.principal,
-        totalDue: p.totalDue,
-        aprBps: p.aprBps,
-        termDays: Number(p.termWeeks) * 7,
+        termDays: Number(p.termMonths) * DAYS_PER_MONTH,
         fundingEnds: p.fundingEnds,
       }),
     );
     await record(context, event, "direct", key(event, p.id), "created", {
       account: p.borrower,
       amount: p.principal,
+    });
+  },
+);
+
+// The first lender's funding sets the rate and, with it, what the borrower
+// owes. The contract emits this just before that Funded and never again.
+indexer.onEvent(
+  { contract: "DirectLoanBook", event: "RateSet" },
+  async ({ event, context }) => {
+    const p = event.params;
+    await update(context, event, p.id, (loan) =>
+      loan.aprBps === undefined
+        ? {
+            aprBps: Number(p.aprBps),
+            totalDue: p.totalDue,
+            rateSetBy: lower(p.lender),
+          }
+        : {},
+    );
+    await record(context, event, "direct", key(event, p.id), "rate", {
+      account: p.lender,
+      amount: p.totalDue,
     });
   },
 );

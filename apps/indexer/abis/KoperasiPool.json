@@ -24,7 +24,7 @@
             "internalType": "uint256"
           },
           {
-            "name": "termWeeks",
+            "name": "termMonths",
             "type": "uint8",
             "internalType": "uint8"
           },
@@ -56,7 +56,7 @@
             "internalType": "uint256"
           },
           {
-            "name": "recommendedWeeks",
+            "name": "recommendedMonths",
             "type": "uint8",
             "internalType": "uint8"
           },
@@ -329,12 +329,12 @@
             "internalType": "enum Grade"
           },
           {
-            "name": "termWeeks",
+            "name": "termMonths",
             "type": "uint8",
             "internalType": "uint8"
           },
           {
-            "name": "scheduleWeeks",
+            "name": "scheduleMonths",
             "type": "uint8",
             "internalType": "uint8"
           },
@@ -389,7 +389,7 @@
             "internalType": "uint256"
           },
           {
-            "name": "weeklyInstallment",
+            "name": "monthlyInstallment",
             "type": "uint256",
             "internalType": "uint256"
           },
@@ -832,7 +832,7 @@
         "internalType": "bytes32"
       },
       {
-        "name": "newWeeks",
+        "name": "newMonths",
         "type": "uint8",
         "internalType": "uint8"
       },
@@ -1068,7 +1068,7 @@
         "internalType": "uint256"
       },
       {
-        "name": "termWeeks",
+        "name": "termMonths",
         "type": "uint8",
         "indexed": false,
         "internalType": "uint8"
@@ -1237,7 +1237,7 @@
         "internalType": "bytes32"
       },
       {
-        "name": "newWeeks",
+        "name": "newMonths",
         "type": "uint8",
         "indexed": false,
         "internalType": "uint8"
@@ -1555,7 +1555,7 @@
   },
   {
     "type": "error",
-    "name": "InvalidTermWeeks",
+    "name": "InvalidTermMonths",
     "inputs": []
   },
   {

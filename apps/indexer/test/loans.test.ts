@@ -42,7 +42,7 @@ const approve = (o = {}): Item =>
     {
       loanId: LOAN,
       principal: PRINCIPAL,
-      termWeeks: 4n,
+      termMonths: 6n,
       aprBps: 2400n,
       isOverride: true,
     },
@@ -124,7 +124,7 @@ describe("loan lifecycle", () => {
       consentCommitment: CONSENT,
       termsCommitment: TERMS,
       principal: PRINCIPAL,
-      termWeeks: 4,
+      termMonths: 6,
       aprBps: 2400,
       isOverride: true,
       totalDue: TOTAL_DUE,
@@ -286,7 +286,7 @@ describe("loan lifecycle", () => {
         {
           loanId: third,
           principal: PRINCIPAL,
-          termWeeks: 2n,
+          termMonths: 6n,
           aprBps: 1800n,
           isOverride: false,
         },
@@ -334,7 +334,7 @@ describe("loan lifecycle", () => {
         "LoanRestructured",
         {
           loanId: LOAN,
-          newWeeks: 8n,
+          newMonths: 12n,
           scheduleDue: 825_000n,
           reasonCommitment: REASON,
         },
@@ -344,7 +344,7 @@ describe("loan lifecycle", () => {
     expect(await indexer.Loan.getOrThrow(loanKey())).toMatchObject({
       status: "restructured",
       restructureCount: 1,
-      scheduleWeeks: 8,
+      scheduleMonths: 12,
       scheduleDue: 825_000n,
       totalDue: TOTAL_DUE,
       outstanding: 825_000n,
@@ -440,7 +440,7 @@ describe("loan lifecycle", () => {
         {
           loanId: second,
           principal: 400_000n,
-          termWeeks: 2n,
+          termMonths: 6n,
           aprBps: 1800n,
           isOverride: false,
         },

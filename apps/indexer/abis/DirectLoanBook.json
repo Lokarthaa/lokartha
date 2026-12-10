@@ -241,19 +241,9 @@
         "internalType": "uint256"
       },
       {
-        "name": "aprBps",
-        "type": "uint16",
-        "internalType": "uint16"
-      },
-      {
-        "name": "termWeeks",
+        "name": "termMonths",
         "type": "uint8",
         "internalType": "uint8"
-      },
-      {
-        "name": "totalDue",
-        "type": "uint256",
-        "internalType": "uint256"
       },
       {
         "name": "attestationId",
@@ -303,10 +293,44 @@
         "name": "amount",
         "type": "uint256",
         "internalType": "uint256"
+      },
+      {
+        "name": "aprBps",
+        "type": "uint16",
+        "internalType": "uint16"
       }
     ],
     "outputs": [],
     "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "fundNonce",
+    "inputs": [
+      {
+        "name": "id",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "aprBps",
+        "type": "uint16",
+        "internalType": "uint16"
+      },
+      {
+        "name": "salt",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "stateMutability": "view"
   },
   {
     "type": "function",
@@ -326,6 +350,11 @@
         "name": "amount",
         "type": "uint256",
         "internalType": "uint256"
+      },
+      {
+        "name": "aprBps",
+        "type": "uint16",
+        "internalType": "uint16"
       },
       {
         "name": "auth",
@@ -433,7 +462,7 @@
             "internalType": "enum DirectLoanBook.Status"
           },
           {
-            "name": "termWeeks",
+            "name": "termMonths",
             "type": "uint8",
             "internalType": "uint8"
           },
@@ -824,19 +853,7 @@
         "internalType": "uint256"
       },
       {
-        "name": "totalDue",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      },
-      {
-        "name": "aprBps",
-        "type": "uint16",
-        "indexed": false,
-        "internalType": "uint16"
-      },
-      {
-        "name": "termWeeks",
+        "name": "termMonths",
         "type": "uint8",
         "indexed": false,
         "internalType": "uint8"
@@ -868,6 +885,37 @@
       },
       {
         "name": "amount",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "RateSet",
+    "inputs": [
+      {
+        "name": "id",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "lender",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "aprBps",
+        "type": "uint16",
+        "indexed": false,
+        "internalType": "uint16"
+      },
+      {
+        "name": "totalDue",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
@@ -1004,6 +1052,11 @@
   {
     "type": "error",
     "name": "NothingToClaim",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "RateMismatch",
     "inputs": []
   },
   {
