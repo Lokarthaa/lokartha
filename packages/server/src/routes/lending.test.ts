@@ -207,7 +207,7 @@ describe("grade B and C: koperasi decision", () => {
         amount: segment === "small" ? 28_000_000 : 2_000_000,
         tenorMonths: 3,
         segment,
-        tenorDays: segment === "small" ? 60 : 28,
+        tenorDays: segment === "small" ? 60 : 90,
       });
       if (segment === "small") {
         const base = `/applications/${enrolled.applicationId}`;
