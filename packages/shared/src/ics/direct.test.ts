@@ -25,6 +25,15 @@ function evidence(
 
 const ask = { requested: 5_000_000, termMonths: 6, defaultedBefore: false };
 
+describe("rules version", () => {
+  it("is l1-3.0.0: monthly terms and sizing at the 12% ceiling changed the result of the same input", () => {
+    expect(DIRECT_RULES.version).toBe("l1-3.0.0");
+    expect(
+      scoreDirect({ ...evidence("warung_qris_lancar"), ...ask }).rulesVersion,
+    ).toBe("l1-3.0.0");
+  });
+});
+
 describe("weights (PRD §4.1)", () => {
   it("keeps the PRD weights of the variables level 1 can measure", () => {
     // Koperasi field validation (20) needs a koperasi, which level 1 has none of.

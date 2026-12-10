@@ -21,7 +21,7 @@ import type { Grade } from "./types";
 const { minPrincipal, maxPrincipal } = SEGMENT_PARAMS.micro;
 
 export const DIRECT_RULES = {
-  version: "l1-2.0.0",
+  version: "l1-3.0.0",
   weights: { stability: 35, cashflow: 25, utility: 10, external: 10 },
   /** ASSUMPTION: the PRD gives no scale for a loan under special mention. */
   specialMentionScore: 50,
