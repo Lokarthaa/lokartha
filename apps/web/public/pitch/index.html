@@ -169,29 +169,10 @@ body.tampil.catatan .panggung{right:0}
 #s1.main .masuk span:nth-child(3){animation-delay:3.6s;left:-30px}
 
 /* ---------- 02 solution ---------- */
-#s2 h1{position:absolute;left:84px;top:128px;font-size:60px;line-height:1.06;letter-spacing:-.045em;font-weight:800;max-width:1400px}
-#s2 h1 span{color:var(--langit)}
-#s2 .sisi{position:absolute;top:318px;width:470px;height:320px;border-radius:34px;padding:30px 34px;color:#fff;overflow:hidden}
-#s2 .sisi.umkm{left:84px;background:var(--siang)}
-#s2 .sisi.pendana{right:84px;background:var(--plum)}
-#s2 .sisi .pil{position:relative;z-index:2;font-size:20px;padding:6px 18px;background:rgba(255,255,255,.22)}
-#s2 .sisi ul{position:relative;z-index:2;list-style:none;margin-top:22px;display:flex;flex-direction:column;gap:12px}
-#s2 .sisi li{font-size:30px;font-weight:700;letter-spacing:-.02em;display:flex;align-items:center;gap:14px}
-#s2 .sisi li::before{content:"";width:12px;height:12px;border-radius:50%;background:#fff;opacity:.85;flex:none}
-#s2 .mesin{position:absolute;left:554px;right:554px;top:318px;height:320px;display:grid;place-items:center}
-#s2 .mesin .inti{width:250px;height:250px;border-radius:50%;background:var(--tinta);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;box-shadow:0 0 0 14px var(--langit-muda),0 30px 60px -24px rgba(15,30,61,.6)}
-#s2 .mesin .inti svg{width:62px;height:62px;background:#fff;border-radius:18px;padding:6px}
-#s2 .mesin .inti b{font-size:25px;line-height:1.15;letter-spacing:-.02em;max-width:170px}
-#s2 .mesin .pk{position:absolute;top:50%;margin-top:-22px;font-style:normal;font-size:40px;font-weight:800;color:var(--langit)}
-#s2 .mesin .pk.kiri{left:18px}#s2 .mesin .pk.kanan{right:18px;color:var(--daisy-tua)}
-#s2 .skema{position:absolute;left:84px;right:84px;top:668px;height:116px;display:grid;grid-template-columns:1fr 1fr .62fr;gap:18px}
-#s2 .skema > div{background:var(--meja);border-radius:24px;padding:18px 24px;display:flex;flex-direction:column;justify-content:center;gap:8px}
-#s2 .skema b{font-size:26px;letter-spacing:-.02em;line-height:1.15}
-#s2 .skema .tg2{align-self:flex-start;font-size:15px;font-weight:800;border-radius:999px;padding:3px 12px;background:var(--langit-muda);color:var(--langit-teks)}
-#s2 .skema .tg2.p{background:var(--daisy-muda);color:#9c2e77}
-#s2 .skema .nom{background:var(--tinta);color:#fff}
-#s2 .skema .nom b{font-size:36px}
-#s2 .skema .nom span{font-size:19px;font-weight:600;color:#c6d0e6}
+#s2 .nama{position:absolute;left:72px;top:250px;font-size:250px;font-weight:800;letter-spacing:-.06em;line-height:1;color:#fff;text-shadow:0 20px 60px rgba(60,20,110,.35);z-index:3}
+#s2 .nama i{font-style:normal;color:var(--daisy-muda)}
+#s2 .pesawat{right:140px;top:150px;width:520px;height:235px;z-index:2}
+#s2 .kaki{z-index:4}
 @keyframes denyut{0%,100%{transform:scale(1)}50%{transform:scale(1.08)}}
 #s2.main .lencana.p{animation:denyut 1.8s ease-in-out infinite}
 
@@ -447,18 +428,14 @@ body.catatan .samping{display:flex}
 </section>
 
 <!-- 02 SOLUSI -->
-<section class="slide putih" id="s2" data-label="Solusi" data-t="1:15–1:50" data-w="75,110">
-  <div class="mata" data-a="1"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Solusi</em></div>
-  <h1 data-a="1">UMKM mengajukan kebutuhan. Pendana menetapkan preferensi. <span>Lokartha mencocokkan.</span></h1>
-  <div class="sisi umkm butir" data-a="2"><span class="pil">UMKM</span><ul><li>Nominal</li><li>Tenor</li><li>Batas maks. bunga</li></ul></div>
-  <div class="mesin" data-a="3"><div class="inti"><svg viewBox="0 0 64 64" data-mark></svg><b>Scoring &amp; Matching</b></div><i class="pk kiri">→</i><i class="pk kanan">←</i></div>
-  <div class="sisi pendana butir" data-a="2"><span class="pil">Pendana</span><ul><li>Target imbal hasil</li><li>Dana tersedia</li><li>Tenor</li><li>Tingkat usaha</li></ul></div>
-  <div class="skema" data-a="4">
-    <div><span class="tg2">Skema A</span><b>Modal usaha berbasis arus kas</b></div>
-    <div><span class="tg2 p">Skema B</span><b>Pembiayaan faktur dikonfirmasi pembeli</b></div>
-    <div class="nom"><b>Rp2–10 jt</b><span>cicilan mingguan</span></div>
-  </div>
-  <div class="kaki"><span>Nominal, tenor dan cicilan: PRD Lokartha v3</span><span class="kn"><span class="proto">Prototipe · belum berizin OJK</span><b>03 / 07</b></span></div>
+<section class="slide senja butir" id="s2" data-label="Solusi" data-t="1:15–1:50" data-w="75,110">
+  <div class="awan h1a" data-svg="awanpink" style="right:-180px;top:40px;width:760px;height:360px;opacity:.85"></div>
+  <div class="awan h2a" data-svg="awan3" style="left:-120px;top:520px;width:420px;height:280px;opacity:.5"></div>
+  <div class="pesawat" data-svg="pesawat"></div>
+  <div class="bukit" data-svg="bukit"></div>
+  <div class="mata ts" data-a="1"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Solusi</em></div>
+  <div class="nama" data-a="2">Lokartha<i>.</i></div>
+  <div class="kaki"><span></span><span class="kn"><span class="proto">Prototipe · belum berizin OJK</span><b>03 / 07</b></span></div>
   <aside class="notes">
     <h5>Naskah · ~85 kata</h5>
     <p class="naskah">Lokartha membaca omzet yang tercatat pada rekening usaha dan QRIS. Dari sisi UMKM, pengguna mengajukan nominal, tenor, dan batas maksimal bunga yang sanggup dibayar. Dari sisi pendana, mereka lebih dulu menentukan preferensi: imbal hasil, dana yang tersedia, tenor, dan tingkat usaha yang ingin didanai. Platform melakukan credit scoring dan matching. UMKM kemudian bisa membandingkan penawaran yang sesuai. Ada dua jalur pembiayaan: modal usaha berbasis arus kas dan pembiayaan faktur yang dikonfirmasi pembeli.</p>
@@ -467,8 +444,31 @@ body.catatan .samping{display:flex}
   </aside>
 </section>
 
+<!-- 04 HOW IT WORKS -->
+<section class="slide malam" id="s4" data-label="Cara kerja" data-t="1:50–2:35" data-w="110,155">
+  <div class="bintang" data-bintang></div>
+  <div class="mata" data-a="1"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Cara kerja</em></div>
+  <h1 data-a="1">Matching dimulai dari data dan kriteria</h1>
+  <div class="legenda" data-a="2">
+    <span><i style="background:#fff;box-shadow:0 0 14px rgba(160,200,255,.9)"></i>Berjalan</span>
+    <span><i style="background:#1d3a84;box-shadow:inset 0 0 0 4px #9bbcf5"></i>Uji coba</span>
+    <span style="opacity:.6"><i style="border:2.5px dashed #fff"></i>Rencana</span>
+  </div>
+  <svg class="rute" viewBox="0 0 1600 900" data-a="2"><path id="rutePath" d="" fill="none" stroke="rgba(255,255,255,.45)" stroke-width="3" stroke-dasharray="2 14" stroke-linecap="round"/><g id="ruteJet"></g></svg>
+  <div id="stasiun"></div>
+  <div class="rinci" id="rinci"></div>
+  <div class="kaki"><span>Status per 11 Des 2026, dicek di kode · klik titik untuk detail</span><span class="kn"><span class="proto">Prototipe · belum berizin OJK</span><b>04 / 07</b></span></div>
+  <aside class="notes">
+    <h5>Naskah · ~95 kata</h5>
+    <p class="naskah">Alurnya dimulai dari dua sisi. Pendana mengatur preferensi dan kapasitas dana. UMKM menghubungkan sumber data usaha, lalu mengajukan nominal, tenor, dan batas maksimal bunga. Sistem menghitung credit grade dengan aturan yang bisa dijelaskan, bukan AI yang mengambil keputusan. Setelah itu platform mencocokkan kriteria kedua pihak dan menampilkan penawaran yang sesuai untuk dipilih UMKM. Untuk alokasi dana, konsep kami menggunakan mandat yang ditetapkan lender sejak awal, tetapi mekanisme ini masih perlu kajian hukum sebelum layanan nyata. Bagian yang belum jadi kami tandai sebagai rencana.</p>
+    <h5>Status (dicek di kode, 11 Des)</h5><ul><li>Data usaha: Uji coba. Provider bank kami terbukti end to end; cakupan QRIS dan bank Indonesia lain belum.</li><li>Credit scoring dan grade: Berjalan, berbasis aturan.</li><li>Matching, pilih penawaran: Rencana. Belum ada di kode.</li><li>Pendanaan dan cicilan: Uji coba (sandbox Xendit, Base Sepolia).</li></ul>
+    <h5>Untuk juri teknis (kalau ditanya)</h5><ul><li>Catatan pinjaman di jaringan uji Base Sepolia dengan IDRX tiruan. Sebut "uji coba". Tidak tampil di layar UMKM atau pendana.</li><li>Biaya jaringan dibayar server; paymaster masih rencana.</li></ul>
+    <h5>Jangan</h5><ul><li>"AI menilai kredit". Sebut "penilaian berbasis aturan".</li><li>Klaim mandat alokasi otomatis sudah sesuai regulasi.</li><li>Klaim semua bank atau penyedia QRIS tertentu didukung.</li></ul>
+  </aside>
+</section>
+
 <!-- 03 DEMO -->
-<section class="slide" id="s3" data-label="Demo" data-t="1:50–4:45" data-w="110,285">
+<section class="slide" id="s3" data-label="Demo" data-t="2:35–5:30" data-w="155,330">
   <div class="bintang" data-bintang style="opacity:.45"></div>
   <div class="mata" data-a="1"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>3 menit</em></div>
   <div class="demo" data-a="1">Demo<i>.</i></div>
@@ -476,7 +476,7 @@ body.catatan .samping{display:flex}
   <button class="btn" id="bVideo" data-a="3">▶ Video cadangan <kbd>V</kbd></button>
   <div class="meja3d" data-a="2"><div class="map"><div class="tab"></div><div class="badan" id="mapSekat"><div class="judulmap"><b>Map cicilan</b><span id="mapHit">0 / 12 lunas</span></div></div></div></div>
   <div class="peran" data-a="4"><span class="pil"><i style="background:var(--daisy)"></i>Pendana</span><span class="pil"><i style="background:var(--langit)"></i>UMKM</span></div>
-  <div class="kaki"><span>Akun uji di sandbox pembayaran dan jaringan uji. Bukan data klien.</span><span class="kn"><span class="proto">Prototipe · belum berizin OJK</span><b>04 / 07</b></span></div>
+  <div class="kaki"><span>Akun uji di sandbox pembayaran dan jaringan uji. Bukan data klien.</span><span class="kn"><span class="proto">Prototipe · belum berizin OJK</span><b>05 / 07</b></span></div>
   <div class="video" id="video">
     <button class="tutup" id="bTutupVideo">Tutup · Esc</button>
     <video id="vid" src="/pitch/demo.mp4" controls playsinline preload="metadata"></video>
@@ -497,30 +497,7 @@ body.catatan .samping{display:flex}
       <tr><td>170–180</td><td><b>Map cicilan</b>.<br>"Setelah pendanaan, setiap cicilan dapat dipantau secara transparan."</td></tr>
     </table>
     <h5>Penting: yang belum dibangun</h5><p>Per 11 Des, preferensi pendana, matching, pemilihan penawaran, dan mandat <b>belum ada di aplikasi</b>. Tampilkan hanya yang benar-benar jalan (login, data usaha, scoring, pendanaan, map cicilan) dan beri label "konsep" atau "rencana" untuk sisanya. Jangan membuat hasil matching manual seolah live.</p>
-    <h5>Kalau gagal</h5><ul><li>Internet putus: hotspot HP, lalu video (V). "Koneksi bermasalah, ini rekaman dari run yang sama."</li><li>Langkah macet &gt;10 detik: lanjut ke langkah berikutnya.</li><li>Salah akun: pindah ke jendela satunya.</li><li>Molor: lewati map cicilan, pindah ke slide 05.</li></ul>
-  </aside>
-</section>
-
-<!-- 04 HOW IT WORKS -->
-<section class="slide malam" id="s4" data-label="Cara kerja" data-t="4:45–5:30" data-w="285,330">
-  <div class="bintang" data-bintang></div>
-  <div class="mata" data-a="1"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Cara kerja</em></div>
-  <h1 data-a="1">Matching dimulai dari data dan kriteria</h1>
-  <div class="legenda" data-a="2">
-    <span><i style="background:#fff;box-shadow:0 0 14px rgba(160,200,255,.9)"></i>Berjalan</span>
-    <span><i style="background:#1d3a84;box-shadow:inset 0 0 0 4px #9bbcf5"></i>Uji coba</span>
-    <span style="opacity:.6"><i style="border:2.5px dashed #fff"></i>Rencana</span>
-  </div>
-  <svg class="rute" viewBox="0 0 1600 900" data-a="2"><path id="rutePath" d="" fill="none" stroke="rgba(255,255,255,.45)" stroke-width="3" stroke-dasharray="2 14" stroke-linecap="round"/><g id="ruteJet"></g></svg>
-  <div id="stasiun"></div>
-  <div class="rinci" id="rinci"></div>
-  <div class="kaki"><span>Status per 11 Des 2026, dicek di kode · klik titik untuk detail</span><span class="kn"><span class="proto">Prototipe · belum berizin OJK</span><b>05 / 07</b></span></div>
-  <aside class="notes">
-    <h5>Naskah · ~95 kata</h5>
-    <p class="naskah">Alurnya dimulai dari dua sisi. Pendana mengatur preferensi dan kapasitas dana. UMKM menghubungkan sumber data usaha, lalu mengajukan nominal, tenor, dan batas maksimal bunga. Sistem menghitung credit grade dengan aturan yang bisa dijelaskan, bukan AI yang mengambil keputusan. Setelah itu platform mencocokkan kriteria kedua pihak dan menampilkan penawaran yang sesuai untuk dipilih UMKM. Untuk alokasi dana, konsep kami menggunakan mandat yang ditetapkan lender sejak awal, tetapi mekanisme ini masih perlu kajian hukum sebelum layanan nyata. Bagian yang belum jadi kami tandai sebagai rencana.</p>
-    <h5>Status (dicek di kode, 11 Des)</h5><ul><li>Data usaha: Uji coba. Provider bank kami terbukti end to end; cakupan QRIS dan bank Indonesia lain belum.</li><li>Credit scoring dan grade: Berjalan, berbasis aturan.</li><li>Matching, pilih penawaran: Rencana. Belum ada di kode.</li><li>Pendanaan dan cicilan: Uji coba (sandbox Xendit, Base Sepolia).</li></ul>
-    <h5>Untuk juri teknis (kalau ditanya)</h5><ul><li>Catatan pinjaman di jaringan uji Base Sepolia dengan IDRX tiruan. Sebut "uji coba". Tidak tampil di layar UMKM atau pendana.</li><li>Biaya jaringan dibayar server; paymaster masih rencana.</li></ul>
-    <h5>Jangan</h5><ul><li>"AI menilai kredit". Sebut "penilaian berbasis aturan".</li><li>Klaim mandat alokasi otomatis sudah sesuai regulasi.</li><li>Klaim semua bank atau penyedia QRIS tertentu didukung.</li></ul>
+    <h5>Kalau gagal</h5><ul><li>Internet putus: hotspot HP, lalu video (V). "Koneksi bermasalah, ini rekaman dari run yang sama."</li><li>Langkah macet &gt;10 detik: lanjut ke langkah berikutnya.</li><li>Salah akun: pindah ke jendela satunya.</li><li>Molor: lewati map cicilan, pindah ke slide 06.</li></ul>
   </aside>
 </section>
 
@@ -893,7 +870,7 @@ const SUMBER = [
     ['Survei Katadata Insight Center, 309 UMKM peminjam pindar anggota AFPI (via CNN Indonesia, 5 Mar 2026). Dipaparkan di acara AFPI', 'media', 'https://www.cnnindonesia.com/ekonomi/20260305081019-78-1334489/riset-umkm-lebih-pilih-utang-pinjol-dibanding-ke-bank'],
     ['OJK (Agusman) soal gali lubang tutup lubang, via Warta Ekonomi, 12 Okt 2026', 'media', 'https://wartaekonomi.co.id/read640261/pinjol-dipakai-umkm-untuk-modal-kerja-ojk-waspadai-gali-lubang-tutup-lubang'],
   ]],
-  ['03, 05, 06, 07', [['PRD Lokartha v3 (nominal, tenor, cicilan, fase, contoh biaya platform). Status slide 05 dicek di kode, 11 Des 2026', 'primer', null]]],
+  ['03, 04, 06, 07', [['PRD Lokartha v3 (nominal, tenor, cicilan, fase, contoh biaya platform). Status slide 04 dicek di kode, 11 Des 2026', 'primer', null]]],
 ];
 const TAG = { primer: ['primer', 'Primer'], media: ['media', 'Media, berlabel'], sim: ['sim', 'Simulasi kami'], belum: ['belum', 'Belum terverifikasi'] };
 
