@@ -4,7 +4,7 @@
  */
 import { PLATFORM_FEE_BPS } from "@lokartha/shared";
 import type { Teks } from "./bahasa";
-import { TENOR_DAYS } from "./direct";
+import { MONTHS } from "./direct";
 import {
   AMOUNT,
   DEFAULT_DAYS,
@@ -70,8 +70,8 @@ export const PERTANYAAN: Tanya[] = [
       en: "How much can I borrow, and for how long?",
     },
     jawab: {
-      id: `Pinjaman mulai ${formatRupiah(AMOUNT.min)} sampai ${formatRupiah(AMOUNT.max)}, paling sebentar ${TENOR_DAYS.min} hari, selama apa pun yang kamu butuhkan. Cicilannya bisa harian, mingguan, dua mingguan, bulanan, sekali di akhir, atau tiap berapa hari yang kamu atur sendiri. Pinjaman maksimalmu ditentukan dari data usahamu.`,
-      en: `From ${formatRupiah(AMOUNT.min)} to ${formatRupiah(AMOUNT.max)}, for at least ${TENOR_DAYS.min} days and as long as you need. Pay daily, weekly, every two weeks, monthly, once at the end, or every so many days you choose. Your limit is set from your business data.`,
+      id: `Pinjaman mulai ${formatRupiah(AMOUNT.min)} sampai ${formatRupiah(AMOUNT.max)}, selama ${MONTHS.min} sampai ${MONTHS.max} bulan, dicicil sekali sebulan. Pinjaman maksimalmu ditentukan dari data usahamu.`,
+      en: `From ${formatRupiah(AMOUNT.min)} to ${formatRupiah(AMOUNT.max)}, for ${MONTHS.min} to ${MONTHS.max} months, paid back once a month. Your limit is set from your business data.`,
     },
   },
   {

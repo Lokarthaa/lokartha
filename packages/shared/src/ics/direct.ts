@@ -117,13 +117,20 @@ export function qrisMonths(
 export const belowQrisGate = (months: number | undefined): boolean =>
   months !== undefined && months < DIRECT_RULES.qrisMonths;
 
-/** The installment of a loan at the highest rate a lender may set, in whole Rupiah. */
-function installmentAtMaxRate(principal: number, termMonths: number): number {
+/**
+ * The installment of a loan at the highest rate it may get, in whole Rupiah:
+ * the highest a lender may set, or the borrower's own limit when lower.
+ */
+function installmentAtMaxRate(
+  principal: number,
+  termMonths: number,
+  aprBps: number = LENDER_APR_BPS.max,
+): number {
   return (
     Number(
       monthlyInstallmentUnits(
         toUnits(principal),
-        LENDER_APR_BPS.max,
+        Math.min(aprBps, LENDER_APR_BPS.max),
         termMonths,
       ),
     ) / 100
@@ -197,6 +204,11 @@ export function scoreDirect(input: {
   externalCheck?: "clear" | "special_mention" | "arrears";
   /** Months of the window with QRIS sales; the gate is off when left out. */
   qrisMonths?: number;
+  /**
+   * The highest rate the borrower said they can pay. No lender may set a rate
+   * above it, so the request is sized at it when it is below the top rate.
+   */
+  maxAprBps?: number;
 }): DirectScore {
   const { features, requested, termMonths } = input;
   const { months } = DIRECT_RULES;
@@ -204,7 +216,11 @@ export function scoreDirect(input: {
   // and debt service are sized at 12%, so any rate a lender picks stays affordable. The
   // installment is the same every month, so a month of debt service is one installment.
   const installmentOf = (principal: number) =>
-    installmentAtMaxRate(Math.max(0, Math.floor(principal)), termMonths);
+    installmentAtMaxRate(
+      Math.max(0, Math.floor(principal)),
+      termMonths,
+      input.maxAprBps,
+    );
   const perRupiah = installmentOf(10_000_000) / 10_000_000;
   const revenue = sum(features.inferred.monthlyIncome) / months;
   // Every non-loan debit is operating or living cost.

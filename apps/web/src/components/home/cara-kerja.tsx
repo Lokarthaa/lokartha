@@ -18,7 +18,7 @@ const LANGKAH = {
       en: "See the offer, agree if it suits you",
     },
     { id: "Dana cair ke saldomu", en: "The money lands in your balance" },
-    { id: "Cicil tiap minggu", en: "Pay back every week" },
+    { id: "Cicil tiap bulan", en: "Pay back every month" },
   ],
   pendana: [
     { id: "Masuk dan cek identitas", en: "Sign in and check your ID" },

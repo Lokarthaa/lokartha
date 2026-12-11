@@ -29,12 +29,12 @@ export async function generateMetadata(): Promise<Metadata> {
   const t = await teksServer();
   return {
     title: t(
-      "Lokartha — pinjaman usaha kecil, cicilan mingguan",
-      "Lokartha — small business loans, paid back weekly",
+      "Lokartha — pinjaman usaha kecil, cicilan bulanan",
+      "Lokartha — small business loans, paid back monthly",
     ),
     description: t(
-      "Pinjaman untuk usaha kecil dengan cicilan tiap minggu. Hitung sendiri berapa cicilanmu, risikonya ditulis jujur.",
-      "Loans for small businesses with weekly payments. Work out your payments yourself; the risks are written plainly.",
+      "Pinjaman untuk usaha kecil dengan cicilan tiap bulan. Hitung sendiri berapa cicilanmu, risikonya ditulis jujur.",
+      "Loans for small businesses with monthly payments. Work out your payments yourself; the risks are written plainly.",
     ),
   };
 }

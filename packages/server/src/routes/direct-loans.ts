@@ -1,4 +1,5 @@
 import {
+  BORROWER_MAX_APR_BPS,
   DevProofVerifier,
   LOAN_MONTHS,
   SEGMENT_PARAMS,
@@ -57,6 +58,7 @@ import {
   walletRelayStatus,
 } from "../services/direct-relay";
 import { requireIdrx } from "../services/idrx";
+import { runMatching } from "../services/matching";
 import { onchainTransactions } from "../services/onchain-proof";
 import { reclaimVerifier } from "../services/proof-intake";
 import {
@@ -92,6 +94,13 @@ const NewLoan = z.union([
     amount: z.number().int().min(minPrincipal).max(maxPrincipal),
     /** Whole months, 3 to 36: one installment a month, 30 days apart. */
     termMonths: z.number().int().min(LOAN_MONTHS.min).max(LOAN_MONTHS.max),
+    /** The highest yearly rate the borrower can pay, in basis points. */
+    maxAprBps: z
+      .number()
+      .int()
+      .min(BORROWER_MAX_APR_BPS.min)
+      .max(BORROWER_MAX_APR_BPS.max)
+      .optional(),
   }),
   // An invoice sets its own amount and term.
   z.strictObject({ ...Business, product: z.literal("invoice") }),
@@ -898,13 +907,25 @@ export const directLoanRoutes = ({
       .post("/buyer-invoices/:id/answer", limitBody(), limiter, async (c) => {
         const id = loanId(c.req.param("id"));
         const body = await parseBody(c, Answer);
-        return c.json(
-          await answerInvoice(buyerDeps(c.var.db), {
-            loanId: id,
-            userId: c.var.user.id,
-            ...body,
-          }),
-        );
+        const answered = await answerInvoice(buyerDeps(c.var.db), {
+          loanId: id,
+          userId: c.var.user.id,
+          ...body,
+        });
+        // Confirmed by its buyer: the invoice is listed, and matched at its rate.
+        if (body.agree) {
+          await runMatching(
+            c.var.db,
+            {
+              saldoOnchain: config.saldoOnchain === true,
+              idrx,
+              chain,
+              nowMs: clock.nowMs(),
+            },
+            id,
+          );
+        }
+        return c.json(answered);
       })
       .post("/buyer-invoices/:id/pay", limitBody(), limiter, async (c) => {
         const id = loanId(c.req.param("id"));
@@ -939,14 +960,23 @@ export const directLoanRoutes = ({
       .post("/direct-loans/:id/accept", limitBody(), limiter, async (c) => {
         const id = loanId(c.req.param("id"));
         await parseBody(c, Acceptance);
-        return c.json(
-          await acceptDirectOffer(c.var.db, {
-            loanId: id,
-            userId: c.var.user.id,
-            nowMs: clock.nowMs(),
-            chain,
-          }),
-        );
+        const money = { saldoOnchain: config.saldoOnchain === true, idrx };
+        const accepted = await acceptDirectOffer(c.var.db, {
+          loanId: id,
+          userId: c.var.user.id,
+          nowMs: clock.nowMs(),
+          chain,
+          money,
+        });
+        // Listed: the mandates that fit are matched now, and auto ones funded.
+        if (accepted.status === "open") {
+          await runMatching(
+            c.var.db,
+            { ...money, chain, nowMs: clock.nowMs() },
+            id,
+          );
+        }
+        return c.json(accepted);
       })
       .post(
         "/direct-loans/:id/payments/checkout",

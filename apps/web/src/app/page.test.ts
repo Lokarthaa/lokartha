@@ -54,7 +54,7 @@ describe("landing page", async () => {
   });
 
   it("reads in English when English is chosen", () => {
-    expect(english).toMatch(/Working capital, paid back weekly\./);
+    expect(english).toMatch(/Working capital, paid back monthly\./);
     expect(english).not.toMatch(/\b(dicicil|pinjaman|cicilan|pendana)\b/i);
   });
 });

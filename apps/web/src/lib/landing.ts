@@ -5,6 +5,7 @@
  */
 import {
   BPS,
+  DAYS_PER_MONTH,
   DIRECT_RULES,
   LATE_FEE_CAP_BPS,
   LATE_FEE_PER_DAY_BPS,
@@ -13,11 +14,10 @@ import type { Bahasa } from "./bahasa";
 import {
   AMOUNT,
   MIN_CONTRIBUTION,
+  MONTHS,
   planSchedule,
   RATES,
   simulateLoan,
-  TENOR_DAYS,
-  WEEKS,
 } from "./direct";
 
 /** Days a request has to fill before the money goes back (the server's FUNDING_DAYS). */
@@ -26,39 +26,21 @@ export const FUNDING_DAYS = 7;
 export const DEFAULT_DAYS = 90;
 /** Months of QRIS use a business needs. */
 export const QRIS_MONTHS = DIRECT_RULES.qrisMonths;
-export { AMOUNT, MIN_CONTRIBUTION, TENOR_DAYS, WEEKS };
+export { AMOUNT, MIN_CONTRIBUTION, MONTHS };
 
-/** A term typed as a number and a unit; any length from the shortest allowed. */
-export type Satuan = "hari" | "minggu" | "bulan";
-export const SATUAN: Satuan[] = ["hari", "minggu", "bulan"];
-export const HARI_PER: Record<Satuan, number> = {
-  hari: 1,
-  minggu: 7,
-  bulan: 30,
-};
-export const NAMA_SATUAN: Record<Satuan, { id: string; en: string }> = {
-  hari: { id: "hari", en: "days" },
-  minggu: { id: "minggu", en: "weeks" },
-  bulan: { id: "bulan", en: "months" },
-};
+/** Ready-made terms on the form and the calculator, in months. */
+export const PILIHAN_BULAN = [3, 6, 12, 24] as const;
 /** The term the calculator starts at. */
-export const LAMA_AWAL = { angka: 8, satuan: "minggu" as Satuan };
+export const BULAN_AWAL = 6;
 
-export const tenorInRange = (days: number): boolean =>
-  Number.isInteger(days) && days >= TENOR_DAYS.min && days <= TENOR_DAYS.max;
+export const bulanOk = (months: number): boolean =>
+  Number.isInteger(months) && months >= MONTHS.min && months <= MONTHS.max;
 
-/** A number of days in the largest unit that divides it: 60 → 2 months. */
-export function lamaDari(days: number): { angka: number; satuan: Satuan } {
-  if (days % 30 === 0) return { angka: days / 30, satuan: "bulan" };
-  if (days % 7 === 0) return { angka: days / 7, satuan: "minggu" };
-  return { angka: days, satuan: "hari" };
-}
-
-/** "8 minggu", "2 months", "45 hari". */
-export function tulisLama(days: number, b: Bahasa): string {
-  const { angka, satuan } = lamaDari(days);
-  const nama = NAMA_SATUAN[satuan][b];
-  return `${angka} ${b === "en" && angka === 1 ? nama.replace(/s$/, "") : nama}`;
+/** "3 bulan", "1 month". */
+export function tulisBulan(months: number, b: Bahasa): string {
+  return b === "id"
+    ? `${months} bulan`
+    : `${months} month${months === 1 ? "" : "s"}`;
 }
 
 /** What the daily late fee and its cap are, as the system states them. */
@@ -76,7 +58,7 @@ export interface HeroQuote {
     paid: number;
     status: "due";
   }>;
-  weekly: number;
+  monthly: number;
   total: number;
   /** What the loan costs on top of the amount. */
   cost: number;
@@ -90,35 +72,30 @@ export const amountInRange = (amount: number): boolean =>
   amount >= AMOUNT.min && amount <= AMOUNT.max;
 
 /**
- * The visitor's estimate. It uses the highest rate so that nothing is
- * promised; the real rate comes after the business check. Null outside the
- * allowed amounts.
+ * The visitor's estimate, paid monthly. Without a rate it uses the highest, so
+ * that nothing is promised; the real one comes from the lenders. Null outside
+ * the allowed amounts and terms.
  */
 export function heroQuote(
   amount: number,
-  weeks: number,
+  months: number,
   today: string,
-  /** A term in days and the days between installments, when not whole weeks paid weekly. */
-  plan?: { tenorDays: number; everyDays: number },
+  aprBps: number = RATES.worst,
 ): HeroQuote | null {
-  if (!amountInRange(amount)) return null;
-  const tenorDays = plan?.tenorDays ?? weeks * 7;
-  const everyDays = plan?.everyDays ?? 7;
+  if (!amountInRange(amount) || !bulanOk(months)) return null;
   const schedule = planSchedule({
     principal: amount,
-    aprBps: RATES.worst,
-    tenorDays,
-    everyDays,
+    aprBps,
+    tenorDays: months * DAYS_PER_MONTH,
+    everyDays: DAYS_PER_MONTH,
     startDate: today,
   });
   const sim = simulateLoan({
     amount,
-    weeks,
-    grade: "C",
+    months,
+    aprBps,
     lateDays: 1,
     startDate: today,
-    tenorDays,
-    everyDays,
   });
   return {
     rows: schedule.map((row) => ({
@@ -129,7 +106,7 @@ export function heroQuote(
       paid: 0,
       status: "due" as const,
     })),
-    weekly: sim.weekly,
+    monthly: sim.monthly,
     total: sim.total,
     cost: sim.cost,
     feePerDay: sim.lateFee,
@@ -137,25 +114,20 @@ export function heroQuote(
   };
 }
 
-/** The amount and length the visitor typed on the landing, carried to sign-in. */
-export function applyHref(amount: number, tenorDays: number): string {
-  if (!amountInRange(amount) || !tenorInRange(tenorDays)) return "/ajukan";
-  return `/ajukan?jumlah=${amount}&hari=${tenorDays}`;
+/** The amount and months the visitor typed on the landing, carried to sign-in. */
+export function applyHref(amount: number, months: number): string {
+  if (!amountInRange(amount) || !bulanOk(months)) return "/ajukan";
+  return `/ajukan?jumlah=${amount}&bulan=${months}`;
 }
 
-/**
- * Reads them back from an address; null unless both are within the allowed
- * range. An older link carries weeks instead of days.
- */
+/** Reads them back from an address; null unless both are within the allowed range. */
 export function readCarried(
   search: string,
-): { amount: number; tenorDays: number } | null {
+): { amount: number; months: number } | null {
   const params = new URLSearchParams(search);
   const amount = Number(params.get("jumlah"));
-  const tenorDays = params.has("hari")
-    ? Number(params.get("hari"))
-    : Number(params.get("minggu")) * 7;
+  const months = Number(params.get("bulan"));
   if (!Number.isInteger(amount) || !amountInRange(amount)) return null;
-  if (!tenorInRange(tenorDays)) return null;
-  return { amount, tenorDays };
+  if (!bulanOk(months)) return null;
+  return { amount, months };
 }

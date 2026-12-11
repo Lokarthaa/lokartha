@@ -48,7 +48,8 @@ export function useTandaTanganSaldo(): (
   return useCallback(
     async (typedData) => {
       const message = typedData.message;
-      const address = message.holder ?? message.from;
+      // The signer: `holder` (redeem), `from` (transfer) or `owner` (permit).
+      const address = message.holder ?? message.from ?? message.owner;
       // The signer adds the domain type itself.
       const { EIP712Domain: _, ...types } = typedData.types;
       const { signature } = await signTypedData(
@@ -73,14 +74,17 @@ const mintaTandaTangan = (cause: unknown): boolean =>
 export function useDanaiSaldo(): (
   loanId: string,
   amount: number,
+  /** The yearly rate the share lends at; left out for an invoice. */
+  aprBps?: number,
 ) => Promise<void> {
   const call = useApi();
   const tandatangani = useTandaTanganSaldo();
   return useCallback(
-    async (loanId, amount) => {
+    async (loanId, amount, aprBps) => {
+      const bunga = aprBps === undefined ? {} : { aprBps };
       try {
         await call(`/direct-loans/${loanId}/fund`, {
-          body: { amount, riskAccepted: true },
+          body: { amount, ...bunga, riskAccepted: true },
         });
         return;
       } catch (cause) {
@@ -89,7 +93,7 @@ export function useDanaiSaldo(): (
       const via = "saldo";
       try {
         await call(`/direct-loans/${loanId}/fund-wallet/reserve`, {
-          body: { amount, via },
+          body: { amount, ...bunga, via },
         });
       } catch (cause) {
         // A request that is not on the loan book: the saldo wallet sends the
@@ -101,7 +105,7 @@ export function useDanaiSaldo(): (
         }
         const permit = await call<SaldoPermit>(
           `/direct-loans/${loanId}/fund/permit`,
-          { body: { amount } },
+          { body: { amount, ...bunga } },
         );
         const signature = await tandatangani(permit.typedData);
         const { jobId } = await call<{ jobId: string }>(
@@ -109,6 +113,7 @@ export function useDanaiSaldo(): (
           {
             body: {
               amount,
+              ...bunga,
               riskAccepted: true,
               authorization: {
                 validAfter: permit.validAfter,

@@ -54,7 +54,7 @@ const MESSAGES: Record<string, string> = {
   LOAN_NOT_ONCHAIN_FIT:
     "Pinjaman bisa Rp2–25 juta selama 3–36 bulan, dibayar tiap bulan. Ubah jumlah atau lamanya.",
   RATE_OUT_OF_RANGE:
-    "Bunga harus bilangan bulat antara 7,5% sampai 12% per tahun.",
+    "Bunganya di luar batas pengajuan ini. Isi antara 7,5% dan bunga paling tinggi yang disanggupi usahanya.",
   RATE_MISMATCH:
     "Pendana lain sudah lebih dulu menentukan bunga. Muat ulang halaman lalu coba lagi.",
   TERM_UNIT_MISMATCH: "Satuan jangka waktu belum sesuai dengan jenis pinjaman.",
@@ -65,6 +65,8 @@ const MESSAGES: Record<string, string> = {
   LOAN_ALREADY_OPEN:
     "Pengajuanmu yang lain masih diproses. Selesaikan atau batalkan dulu.",
   LOAN_NOT_OPEN: "Pengajuan ini sudah didanai orang lain atau dibatalkan.",
+  MATCH_NOT_PENDING:
+    "Tawaran ini sudah lewat waktunya atau sudah dijawab. Muat ulang halaman.",
   OWN_LOAN: "Kamu tidak bisa mendanai pengajuanmu sendiri.",
   INVOICE_REQUIRED: "Isi data tagihan dulu.",
   INVOICE_VERIFIED: "Tagihan sudah dicek dan tidak bisa diubah.",
@@ -144,7 +146,8 @@ const MESSAGES_EN: Record<string, string> = {
     "This funding goes another way. Reload the page and try again.",
   LOAN_NOT_ONCHAIN_FIT:
     "Loans can be Rp2–25 million over 3–36 months, paid monthly. Change the amount or the length.",
-  RATE_OUT_OF_RANGE: "The yearly rate must be a whole number from 7.5% to 12%.",
+  RATE_OUT_OF_RANGE:
+    "That rate is outside this request's limits. Enter between 7.5% and the highest rate the business can pay.",
   RATE_MISMATCH:
     "Another lender already set the rate. Reload the page and try again.",
   TERM_UNIT_MISMATCH: "The term unit doesn't match this loan type.",
@@ -156,6 +159,8 @@ const MESSAGES_EN: Record<string, string> = {
   LOAN_ALREADY_OPEN:
     "Your other application is still in progress. Finish or cancel it first.",
   LOAN_NOT_OPEN: "This application was already funded by others or cancelled.",
+  MATCH_NOT_PENDING:
+    "This offer has expired or was already answered. Reload the page.",
   OWN_LOAN: "You can't fund your own application.",
   INVOICE_REQUIRED: "Fill in the invoice details first.",
   INVOICE_VERIFIED: "The invoice has been checked and can't be changed.",

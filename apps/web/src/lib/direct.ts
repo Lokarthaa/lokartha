@@ -7,8 +7,10 @@ import {
   DAYS_PER_YEAR,
   GRADE_APR_BPS,
   type Installment,
+  LENDER_APR_BPS,
   LOAN_MONTHS,
   lateFee,
+  lenderDue,
   PLATFORM_FEE_BPS,
 } from "@lokartha/shared";
 import type { WalletView } from "./wallet";
@@ -39,10 +41,18 @@ export interface DirectLoan {
   businessName: string;
   purpose: string;
   amount: number;
-  aprBps: number;
+  /** The yearly rate; null until matching or the first lender sets it. */
+  aprBps: number | null;
+  /** The highest rate the borrower said they can pay; null on older requests. */
+  maxAprBps?: number | null;
+  /** What the first lender may name while there is no rate yet. */
+  rateBounds?: { min: number; max: number } | null;
+  /** A rate another lender is funding at right now; one who joins must take it. */
+  heldAprBps?: number | null;
   tenorDays: number;
   /** Days between installments; missing from an older server means weekly. */
   everyDays?: number;
+  /** While there is no rate: the most it can come to, at the highest rate allowed. */
   totalDue: number;
   /** What lenders get of it; the platform keeps 1,5 points of the rate. */
   lenderDue: number;
@@ -126,10 +136,10 @@ export interface DirectOverview {
 }
 
 export const AMOUNT = { min: 2_000_000, max: 25_000_000, step: 500_000 };
-/** Whole weeks, so every installment is a full week (the server takes 14–90 days). */
-export const WEEKS = { min: 2, max: 12 };
-/** The rate depends on the grade (PRD §4.2): A gets the best, C the worst. */
-export const RATES = { best: GRADE_APR_BPS.A, worst: GRADE_APR_BPS.C };
+/** A loan runs whole months, with one installment every 30 days. */
+export const MONTHS = LOAN_MONTHS;
+/** What lenders may ask a year; a visitor's estimate uses the highest. */
+export const RATES = { best: LENDER_APR_BPS.min, worst: LENDER_APR_BPS.max };
 
 export type BorrowerStage =
   | { stage: "apply" }
@@ -190,9 +200,8 @@ export function borrowerStage(
 }
 
 /**
- * Transitional schedule and term helpers while the borrower/lender screens move
- * to `LOAN_MONTHS` and `LENDER_APR_BPS`: delegates to `@lokartha/shared` for
- * 3..36 whole 30-day months, and keeps arbitrary day/week previews working.
+ * Schedule helpers for a loan of any shape: whole months follow
+ * `@lokartha/shared`; older loans still run on days or weeks.
  */
 export function installmentCount(tenorDays: number, everyDays: number): number {
   if (everyDays !== 7 && everyDays >= tenorDays) return 1;
@@ -257,37 +266,6 @@ export function planSchedule(input: {
   return rows;
 }
 
-/** The weekly installment and total for an amount over whole weeks at a rate, from today. */
-export function directQuote(
-  amount: number,
-  weeks: number,
-  aprBps: number,
-): { tenorDays: number; weekly: number; total: number } {
-  const tenorDays = weeks * 7;
-  const schedule = planSchedule({
-    principal: amount,
-    aprBps,
-    tenorDays,
-    startDate: new Date().toISOString().slice(0, 10),
-  });
-  return {
-    tenorDays,
-    weekly: schedule[0]?.amount ?? 0,
-    total: schedule.reduce((sum, row) => sum + row.amount, 0),
-  };
-}
-
-/** Transitional day bounds until the form switches to `LOAN_MONTHS` (3..36 months). */
-export const TENOR_DAYS = { min: 14, max: 3_650 };
-
-/** The ready-made spacings of installments; any other number of days can be typed. */
-export const CICILAN_TIAP = [
-  { hari: 1, id: "Harian", en: "Daily" },
-  { hari: 7, id: "Mingguan", en: "Weekly" },
-  { hari: 14, id: "2 minggu sekali", en: "Every 2 weeks" },
-  { hari: 30, id: "Bulanan", en: "Monthly" },
-] as const;
-
 /** "every week", "every 3 days", "once at the end": how often a plan is paid. */
 export function tiapCicilan(
   everyDays: number,
@@ -322,8 +300,15 @@ export function perCicilan(
   return { id: "/cicilan", en: "/payment" };
 }
 
-/** "12 minggu", "45 hari": a term in the words a borrower uses. */
+/** "6 bulan", "45 hari": a term in the words a borrower uses. */
 export function lamaPinjam(tenorDays: number): { id: string; en: string } {
+  if (tenorDays > 0 && tenorDays % DAYS_PER_MONTH === 0) {
+    const months = tenorDays / DAYS_PER_MONTH;
+    return {
+      id: `${months} bulan`,
+      en: `${months} month${months === 1 ? "" : "s"}`,
+    };
+  }
   if (tenorDays % 7 === 0) {
     return { id: `${tenorDays / 7} minggu`, en: `${tenorDays / 7} weeks` };
   }
@@ -341,11 +326,11 @@ export interface Simulation {
   aprBps: number;
   /** What the borrower gets. */
   received: number;
-  weekly: number;
+  monthly: number;
   total: number;
   /** What the loan costs on top of what was received. */
   cost: number;
-  weeks: Array<{ week: number; amount: number }>;
+  months: Array<{ month: number; amount: number }>;
   /** Late fee if the first installment is paid `lateDays` after it was due and nothing before. */
   lateFee: number;
   /** What the first installment plus its fee comes to. */
@@ -353,26 +338,22 @@ export interface Simulation {
 }
 
 /**
- * "What if": the schedule of a loan at a grade's rate, and what paying the first
+ * "What if": the monthly schedule of a loan at a rate, and what paying the first
  * installment late would add. Uses the same schedule and fee rules the server charges.
  */
 export function simulateLoan(input: {
   amount: number;
-  weeks: number;
-  grade: SimGrade;
+  months: number;
+  aprBps: number;
   lateDays: number;
   startDate?: string;
-  /** The term in days, when it is not whole weeks. */
-  tenorDays?: number;
-  /** Days between installments; weekly when left out. */
-  everyDays?: number;
 }): Simulation {
-  const aprBps = GRADE_APR_BPS[input.grade];
+  const { aprBps } = input;
   const schedule = planSchedule({
     principal: input.amount,
     aprBps,
-    tenorDays: input.tenorDays ?? input.weeks * 7,
-    everyDays: input.everyDays ?? 7,
+    tenorDays: input.months * DAYS_PER_MONTH,
+    everyDays: DAYS_PER_MONTH,
     startDate: input.startDate ?? new Date().toISOString().slice(0, 10),
   });
   const total = schedule.reduce((sum, row) => sum + row.amount, 0);
@@ -397,18 +378,57 @@ export function simulateLoan(input: {
   return {
     aprBps,
     received: input.amount,
-    weekly: first?.amount ?? 0,
+    monthly: first?.amount ?? 0,
     total,
     cost: total - input.amount,
-    weeks: schedule.map((row, i) => ({ week: i + 1, amount: row.amount })),
+    months: schedule.map((row) => ({ month: row.seq, amount: row.amount })),
     lateFee: fee,
     firstWithFee: (first?.amount ?? 0) + fee,
   };
 }
 
 /** The platform's part of the rate; lenders earn the rest. */
-export const lenderRateBps = (loan: Pick<DirectLoan, "aprBps">): number =>
-  loan.aprBps - PLATFORM_FEE_BPS;
+export const lenderRateBps = (aprBps: number): number =>
+  Math.max(0, aprBps - PLATFORM_FEE_BPS);
+
+/**
+ * The rate a share must be lent at: the loan's own, or the one another lender
+ * is funding at now. Null when this lender is the first and names it.
+ */
+export const agreedRate = (
+  loan: Pick<DirectLoan, "aprBps" | "heldAprBps">,
+): number | null => loan.aprBps ?? loan.heldAprBps ?? null;
+
+/** What the first lender may name: up to the borrower's limit, 7,5% to 12%. */
+export const rateBounds = (
+  loan: Pick<DirectLoan, "rateBounds">,
+): { min: number; max: number } => loan.rateBounds ?? LENDER_APR_BPS;
+
+/** The rate as typed in percent ("9,5") in basis points; null when it is no number. */
+export function rateFromText(text: string): number | null {
+  const value = Number(text.replace(",", "."));
+  return text.trim() === "" || !Number.isFinite(value)
+    ? null
+    : Math.round(value * 100);
+}
+
+/** An open request with its amounts worked out at `aprBps`, as it would run. */
+export function atRate(loan: DirectLoan, aprBps: number): DirectLoan {
+  if (loan.invoice || loan.aprBps !== null) return loan;
+  const rows = planSchedule({
+    principal: loan.amount,
+    aprBps,
+    tenorDays: loan.tenorDays,
+    everyDays: loan.everyDays ?? DAYS_PER_MONTH,
+    startDate: new Date().toISOString().slice(0, 10),
+  });
+  const interest = rows.reduce((sum, row) => sum + row.interest, 0);
+  return {
+    ...loan,
+    totalDue: loan.amount + interest,
+    lenderDue: lenderDue(loan.amount, interest, aprBps),
+  };
+}
 
 /** What a lender's share should bring back, before any late fee. */
 export const expectedBack = (
@@ -663,4 +683,64 @@ export function fundsFromWallet(
     !!loan.chain.loanId &&
     !!loan.chain.bookAddress
   );
+}
+
+/** What matching would give a scored request now (GET /direct-loans/:id/match-preview). */
+export interface MatchPreview {
+  /** The one rate the request would be listed at, never above `maxAprBps`. */
+  aprBps: number;
+  maxAprBps: number;
+  /** How much the lenders who fit would put in now, and how many they are. */
+  filled: number;
+  lenders: number;
+  mandates: Array<{ minAprBps: number; fits: boolean; reason: string | null }>;
+}
+
+/** A lender's standing mandate (GET /lender-mandate). */
+export interface LenderMandate {
+  minAprBps: number;
+  minNetBps: number;
+  grades: string[];
+  maxPerLoan: number;
+  minTenorDays: number;
+  maxTenorDays: number;
+  allocation: number;
+  used: number;
+  mode: "auto" | "manual";
+  active: boolean;
+  permit: "none" | "pending" | "ready" | "failed";
+  updatedAt: string;
+}
+
+export interface MandateLimits {
+  minAprBps: { min: number; max: number };
+  borrowerMaxAprBps: { min: number; max: number; default: number };
+  tenorDays: { min: number; max: number };
+  minShare: number;
+  approvalHours: number;
+}
+
+/** One request matching put to the lender (GET /matches). */
+export interface LenderMatch {
+  id: string;
+  loanId: string;
+  product: "cashflow" | "invoice";
+  businessName: string;
+  grade: string | null;
+  tenorDays: number;
+  amount: number;
+  aprBps: number;
+  netBps: number;
+  minAprBps: number;
+  mode: "auto" | "manual";
+  status:
+    | "pending"
+    | "funding"
+    | "funded"
+    | "declined"
+    | "expired"
+    | "failed"
+    | "void";
+  expiresAt: string | null;
+  createdAt: string;
 }

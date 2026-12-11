@@ -3,6 +3,7 @@ import type { Deployments } from "../chain/deployments";
 import { submitConfirmed } from "../services/applications";
 import { recordConfirmed } from "../services/attestations";
 import { directChainHandlers } from "../services/direct-chain";
+import { matchFundedHandler } from "../services/matching";
 import { poolStepConfirmed } from "../services/pool-chain";
 import { saldoFundedHandler } from "../services/saldo-fund";
 import { saldoRepaidHandler } from "../services/saldo-repay";
@@ -57,6 +58,16 @@ export function registerJobHandlers(
       registry,
       "saldoFund",
       saldoFundedHandler({ idrx: deployments.mockIdrx, custody }),
+    );
+    registerHandler(
+      registry,
+      "matchFund",
+      matchFundedHandler({
+        book: deployments.directLoanBook,
+        invoiceBook: deployments.invoiceBook,
+        idrx: deployments.mockIdrx,
+        custody,
+      }),
     );
   }
 }

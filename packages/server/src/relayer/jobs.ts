@@ -47,6 +47,9 @@ export const JOB_KINDS = [
   "saldoRepay",
   // A lender's signed funding of a request off the book (services/saldo-fund.ts).
   "saldoFund",
+  // A lender's permit for their mandate, and custody's pull for a match (services/matching.ts).
+  "matchPermit",
+  "matchFund",
 ] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 

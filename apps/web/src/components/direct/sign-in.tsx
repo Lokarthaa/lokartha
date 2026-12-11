@@ -8,7 +8,7 @@ import { Ikon } from "@/components/d/ikon";
 import { Logo } from "@/components/d/logo";
 import { TombolTema } from "@/components/d/tema";
 import type { Teks } from "@/lib/bahasa";
-import { readCarried, tulisLama } from "@/lib/landing";
+import { readCarried, tulisBulan } from "@/lib/landing";
 import { formatRupiah } from "@/lib/loan";
 
 /** Borrowers and buyers sign in without a wallet; lenders may also use their own wallet. */
@@ -59,7 +59,7 @@ export function SignIn({ side }: { side: keyof typeof LOGIN_METHODS }) {
   });
   const [carried, setCarried] = useState<{
     amount: number;
-    tenorDays: number;
+    months: number;
   } | null>(null);
   useEffect(() => {
     setCarried(readCarried(window.location.search));
@@ -113,7 +113,7 @@ export function SignIn({ side }: { side: keyof typeof LOGIN_METHODS }) {
       </div>
       <h1 className="masuk-judul j">
         {t(
-          "Modal usaha, dicicil tiap minggu.",
+          "Modal usaha, dicicil tiap bulan.",
           "Working capital, paid back weekly.",
         )}
       </h1>
@@ -153,8 +153,8 @@ export function SignIn({ side }: { side: keyof typeof LOGIN_METHODS }) {
                 <Ikon nama="info" />
                 <span>
                   {t(
-                    `Kamu mau cek pinjaman ${formatRupiah(carried.amount)} untuk ${tulisLama(carried.tenorDays, "id")}.`,
-                    `You want to check a loan of ${formatRupiah(carried.amount)} over ${tulisLama(carried.tenorDays, "en")}.`,
+                    `Kamu mau cek pinjaman ${formatRupiah(carried.amount)} untuk ${tulisBulan(carried.months, "id")}.`,
+                    `You want to check a loan of ${formatRupiah(carried.amount)} over ${tulisBulan(carried.months, "en")}.`,
                   )}
                 </span>
               </div>

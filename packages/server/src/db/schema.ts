@@ -953,11 +953,14 @@ export const directLoans = pgTable(
     requested: money("requested").notNull(),
     principal: money("principal").notNull(),
     /**
-     * A cash-flow loan has no rate until its first lender names one (750 to
-     * 1200 bps a year); every later lender joins at it. An invoice loan is
-     * priced by its grade when scored (PRD §4.2).
+     * A cash-flow loan has no rate until matching sets it when the borrower
+     * says yes, or else its first lender names one (750 to 1200 bps a year);
+     * every later lender joins at it. An invoice loan is priced by its grade
+     * when scored (PRD §4.2).
      */
     aprBps: integer("apr_bps"),
+    /** The highest rate the borrower said they can pay; no rate goes above it. */
+    maxAprBps: integer("max_apr_bps"),
     /** A cash-flow loan: 30 days a month of its term. An invoice: the days to its due date. */
     tenorDays: integer("tenor_days").notNull(),
     /** Days between installments: 30 for a cash-flow loan (monthly); older loans may differ. */
@@ -1137,6 +1140,109 @@ export const directWalletReservations = pgTable(
   (t) => [
     check("direct_wallet_reservations_amount_check", sql`"amount" > 0`),
     index("direct_wallet_reservations_loan_idx").on(t.loanId),
+  ],
+);
+
+export const MANDATE_MODES = ["auto", "manual"] as const;
+
+/**
+ * What a lender agreed to in advance (one per lender): the lowest rate they
+ * accept on a loan, which grades and terms, how much per request and in all.
+ * In `auto` mode the platform funds every match within it; in `manual` mode
+ * each match waits for the lender's yes. Saved again on every change; pausing
+ * stops new matches, those already made stand.
+ */
+export const lenderMandates = pgTable(
+  "lender_mandates",
+  {
+    id: id(),
+    userId: uuid("user_id")
+      .notNull()
+      .unique()
+      .references(() => users.id),
+    /** Lowest yearly rate on the loan, in basis points; the platform fee comes out of it. */
+    minAprBps: integer("min_apr_bps").notNull(),
+    grades: text("grades").array().notNull(),
+    maxPerLoan: money("max_per_loan").notNull(),
+    minTenorDays: integer("min_tenor_days").notNull(),
+    maxTenorDays: integer("max_tenor_days").notNull(),
+    /** Everything this mandate may put in, over its life. */
+    allocation: money("allocation").notNull(),
+    mode: text("mode").notNull(),
+    active: boolean("active").notNull().default(true),
+    /** The lender read that their rate is a minimum and that nothing guarantees repayment. */
+    acceptedAt: at("accepted_at").notNull(),
+    /** SALDO_ONCHAIN, auto mode: the saldo wallet's permit to custody, up to `allocation`. */
+    permitJobKey: text("permit_job_key"),
+    permitDeadline: at("permit_deadline"),
+    createdAt: createdAt(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check("lender_mandates_mode_check", inList("mode", MANDATE_MODES)),
+    check("lender_mandates_rate_check", sql`"min_apr_bps" > 0`),
+    check(
+      "lender_mandates_amounts_check",
+      sql`"max_per_loan" > 0 and "allocation" > 0`,
+    ),
+    check(
+      "lender_mandates_tenor_check",
+      sql`"min_tenor_days" > 0 and "max_tenor_days" >= "min_tenor_days"`,
+    ),
+    index("lender_mandates_active_idx").on(t.active),
+  ],
+);
+
+export const MATCH_STATUSES = [
+  /** Manual mode: waiting for the lender's yes until `expires_at`. */
+  "pending",
+  /** Money on its way (a relayer job), or about to be taken from saldo. */
+  "funding",
+  "funded",
+  "declined",
+  "expired",
+  /** The money could not be taken (saldo short, allowance used up). */
+  "failed",
+  /** The request closed before the money was taken, or gave it back. */
+  "void",
+] as const;
+
+/** One mandate put to one request by matching, at the request's one rate. */
+export const directMatches = pgTable(
+  "direct_matches",
+  {
+    id: id(),
+    loanId: uuid("loan_id")
+      .notNull()
+      .references(() => directLoans.id),
+    mandateId: uuid("mandate_id")
+      .notNull()
+      .references(() => lenderMandates.id),
+    lenderUserId: uuid("lender_user_id")
+      .notNull()
+      .references(() => users.id),
+    amount: money("amount").notNull(),
+    aprBps: integer("apr_bps").notNull(),
+    /** The mandate's minimum when matched, to show why it was picked. */
+    minAprBps: integer("min_apr_bps").notNull(),
+    mode: text("mode").notNull(),
+    status: text("status").notNull(),
+    expiresAt: at("expires_at"),
+    decidedAt: at("decided_at"),
+    /** SALDO_ONCHAIN: the custody pull that moves the money. */
+    jobKey: text("job_key"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check("direct_matches_status_check", inList("status", MATCH_STATUSES)),
+    check("direct_matches_mode_check", inList("mode", MANDATE_MODES)),
+    check("direct_matches_amount_check", sql`"amount" > 0`),
+    // One live match per lender and request.
+    uniqueIndex("direct_matches_one_live")
+      .on(t.loanId, t.lenderUserId)
+      .where(sql`"status" in ('pending', 'funding', 'funded')`),
+    index("direct_matches_lender_idx").on(t.lenderUserId),
+    index("direct_matches_status_idx").on(t.status),
   ],
 );
 

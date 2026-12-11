@@ -8,14 +8,12 @@ import {
   AMOUNT,
   amountInRange,
   applyHref,
-  HARI_PER,
+  BULAN_AWAL,
+  bulanOk,
   heroQuote,
-  LAMA_AWAL,
-  NAMA_SATUAN,
-  SATUAN,
-  type Satuan,
-  TENOR_DAYS,
-  tenorInRange,
+  MONTHS,
+  PILIHAN_BULAN,
+  tulisBulan,
 } from "@/lib/landing";
 import { formatHari, formatRupiah } from "@/lib/loan";
 
@@ -27,7 +25,7 @@ const BARIS = 5;
 
 /**
  * "Hitung dulu, baru putuskan": the visitor sets an amount and a length and
- * sees the weekly installment, the total and the late fee. The schedule, rate
+ * sees the monthly installment, the total and the late fee. The schedule, rate
  * table and late fee are the system's own, at the highest rate so nothing is
  * promised.
  */
@@ -35,19 +33,12 @@ export function Hitung() {
   const { bahasa: bhs } = useBahasa();
   const t = useT();
   const [amountText, setAmountText] = useState(String(MULAI));
-  const [lamaAngka, setLamaAngka] = useState(String(LAMA_AWAL.angka));
-  const [lamaSatuan, setLamaSatuan] = useState<Satuan>(LAMA_AWAL.satuan);
+  const [lama, setLama] = useState(String(BULAN_AWAL));
   const amount = Number(amountText) || 0;
   const inRange = amountInRange(amount);
-  const tenorDays = (Number(lamaAngka) || 0) * HARI_PER[lamaSatuan];
-  const tenorOk = tenorInRange(tenorDays);
-  // Any length: paid weekly, the last payment on the last day.
-  const quote = tenorOk
-    ? heroQuote(amount, Math.max(1, Math.round(tenorDays / 7)), today(), {
-        tenorDays,
-        everyDays: 7,
-      })
-    : null;
+  const bulan = Number(lama) || 0;
+  const lamaOk = bulanOk(bulan);
+  const quote = heroQuote(amount, bulan, today());
 
   return (
     <div className="lp-hitung">
@@ -101,38 +92,40 @@ export function Hitung() {
               inputMode="numeric"
               autoComplete="off"
               aria-label={t("Lama pinjam", "Loan term")}
-              aria-invalid={!tenorOk}
-              value={lamaAngka}
+              aria-invalid={!lamaOk}
+              value={lama}
               onChange={(event) =>
-                setLamaAngka(event.target.value.replace(/\D/g, "").slice(0, 4))
+                setLama(event.target.value.replace(/\D/g, "").slice(0, 2))
               }
             />
-            <select
-              className="inp"
-              aria-label={t("Satuan lama pinjam", "Term unit")}
-              value={lamaSatuan}
-              onChange={(event) => setLamaSatuan(event.target.value as Satuan)}
-            >
-              {SATUAN.map((satuan) => (
-                <option key={satuan} value={satuan}>
-                  {t(NAMA_SATUAN[satuan])}
-                </option>
-              ))}
-            </select>
+            <span>{t("bulan", "months")}</span>
           </div>
-          <p className={tenorOk ? "bantu" : "bantu hitung-salah"}>
+          <div className="chip-baris cepat">
+            {PILIHAN_BULAN.map((n) => (
+              <button
+                key={n}
+                type="button"
+                className={n === bulan ? "chip on" : "chip"}
+                aria-pressed={n === bulan}
+                onClick={() => setLama(String(n))}
+              >
+                {t(tulisBulan(n, "id"), tulisBulan(n, "en"))}
+              </button>
+            ))}
+          </div>
+          <p className={lamaOk ? "bantu" : "bantu hitung-salah"}>
             {t(
-              `Paling sebentar ${TENOR_DAYS.min} hari, selebihnya bebas.`,
-              `At least ${TENOR_DAYS.min} days; any length after that.`,
+              `${MONTHS.min} sampai ${MONTHS.max} bulan, dicicil tiap bulan.`,
+              `${MONTHS.min} to ${MONTHS.max} months, paid every month.`,
             )}
           </p>
         </fieldset>
         {quote ? (
           <div className="lp-hitung-inv" aria-live="polite">
             <img src="/d/awan-3.svg" alt="" className="lp-hitung-awan" />
-            <p className="k">{t("Cicilan tiap minggu", "Weekly payment")}</p>
+            <p className="k">{t("Cicilan tiap bulan", "Monthly payment")}</p>
             <p className="n">
-              <NumberTicker value={quote.weekly} prefix="Rp" trigger="mount" />
+              <NumberTicker value={quote.monthly} prefix="Rp" trigger="mount" />
             </p>
             <p className="k">
               Total {formatRupiah(quote.total)} · {t("biaya", "cost")}{" "}
@@ -161,7 +154,7 @@ export function Hitung() {
             </p>
           </div>
         ) : null}
-        <Link className="btn btn-lebar" href={applyHref(amount, tenorDays)}>
+        <Link className="btn btn-lebar" href={applyHref(amount, bulan)}>
           {t("Cek apakah usahamu bisa", "Check if your business qualifies")}
         </Link>
       </div>
@@ -208,8 +201,8 @@ export function Hitung() {
           ) : (
             <p className="redup lp-jadwal-catatan">
               {t(
-                `Ketik jumlah antara ${formatRupiah(AMOUNT.min)} dan ${formatRupiah(AMOUNT.max)} untuk melihat jadwalnya.`,
-                `Type an amount between ${formatRupiah(AMOUNT.min)} and ${formatRupiah(AMOUNT.max)} to see the schedule.`,
+                `Isi jumlah antara ${formatRupiah(AMOUNT.min)} dan ${formatRupiah(AMOUNT.max)} dan lamanya untuk melihat jadwalnya.`,
+                `Enter an amount between ${formatRupiah(AMOUNT.min)} and ${formatRupiah(AMOUNT.max)} and a term to see the schedule.`,
               )}
             </p>
           )}

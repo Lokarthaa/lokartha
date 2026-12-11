@@ -48,6 +48,7 @@ import {
   directContributions,
   directInstallments,
   directLoans,
+  directMatches,
   relayerJobs,
   users,
   VERIFIER_KIND_DEV,
@@ -1483,6 +1484,18 @@ async function rateByBook(
     )
     .limit(1);
   if (share || (await custodyFundPending(db, loan.id))) return keep;
+  // Matching set it, and a matched lender is still to fund at it.
+  const [matched] = await db
+    .select({ id: directMatches.id })
+    .from(directMatches)
+    .where(
+      and(
+        eq(directMatches.loanId, loan.id),
+        inArray(directMatches.status, ["pending", "funding"]),
+      ),
+    )
+    .limit(1);
+  if (matched) return keep;
   return { aprBps: null, note: null };
 }
 

@@ -97,8 +97,6 @@ body.tampil.catatan .panggung{right:0}
 .putih .mata em{border-color:var(--garis)}
 .kaki{position:absolute;left:84px;right:84px;bottom:30px;display:flex;justify-content:space-between;align-items:center;gap:30px;font-size:15px;z-index:4;opacity:.8}
 .kaki .kn{display:flex;gap:18px;align-items:center;white-space:nowrap}
-.kaki .proto{padding:4px 11px;border-radius:999px;background:rgba(255,255,255,.16)}
-.putih .kaki .proto{background:var(--krem)}
 .kaki b{font-variant-numeric:tabular-nums}
 .ts{text-shadow:var(--sb)}
 .pil{display:inline-flex;align-items:center;gap:10px;border-radius:999px;padding:8px 20px;font-size:22px;font-weight:700;background:rgba(255,255,255,.2);color:#fff}
@@ -169,29 +167,10 @@ body.tampil.catatan .panggung{right:0}
 #s1.main .masuk span:nth-child(3){animation-delay:3.6s;left:-30px}
 
 /* ---------- 02 solution ---------- */
-#s2 h1{position:absolute;left:84px;top:128px;font-size:60px;line-height:1.06;letter-spacing:-.045em;font-weight:800;max-width:1400px}
-#s2 h1 span{color:var(--langit)}
-#s2 .sisi{position:absolute;top:318px;width:470px;height:320px;border-radius:34px;padding:30px 34px;color:#fff;overflow:hidden}
-#s2 .sisi.umkm{left:84px;background:var(--siang)}
-#s2 .sisi.pendana{right:84px;background:var(--plum)}
-#s2 .sisi .pil{position:relative;z-index:2;font-size:20px;padding:6px 18px;background:rgba(255,255,255,.22)}
-#s2 .sisi ul{position:relative;z-index:2;list-style:none;margin-top:22px;display:flex;flex-direction:column;gap:12px}
-#s2 .sisi li{font-size:30px;font-weight:700;letter-spacing:-.02em;display:flex;align-items:center;gap:14px}
-#s2 .sisi li::before{content:"";width:12px;height:12px;border-radius:50%;background:#fff;opacity:.85;flex:none}
-#s2 .mesin{position:absolute;left:554px;right:554px;top:318px;height:320px;display:grid;place-items:center}
-#s2 .mesin .inti{width:250px;height:250px;border-radius:50%;background:var(--tinta);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;box-shadow:0 0 0 14px var(--langit-muda),0 30px 60px -24px rgba(15,30,61,.6)}
-#s2 .mesin .inti svg{width:62px;height:62px;background:#fff;border-radius:18px;padding:6px}
-#s2 .mesin .inti b{font-size:25px;line-height:1.15;letter-spacing:-.02em;max-width:170px}
-#s2 .mesin .pk{position:absolute;top:50%;margin-top:-22px;font-style:normal;font-size:40px;font-weight:800;color:var(--langit)}
-#s2 .mesin .pk.kiri{left:18px}#s2 .mesin .pk.kanan{right:18px;color:var(--daisy-tua)}
-#s2 .skema{position:absolute;left:84px;right:84px;top:668px;height:116px;display:grid;grid-template-columns:1fr 1fr .62fr;gap:18px}
-#s2 .skema > div{background:var(--meja);border-radius:24px;padding:18px 24px;display:flex;flex-direction:column;justify-content:center;gap:8px}
-#s2 .skema b{font-size:26px;letter-spacing:-.02em;line-height:1.15}
-#s2 .skema .tg2{align-self:flex-start;font-size:15px;font-weight:800;border-radius:999px;padding:3px 12px;background:var(--langit-muda);color:var(--langit-teks)}
-#s2 .skema .tg2.p{background:var(--daisy-muda);color:#9c2e77}
-#s2 .skema .nom{background:var(--tinta);color:#fff}
-#s2 .skema .nom b{font-size:36px}
-#s2 .skema .nom span{font-size:19px;font-weight:600;color:#c6d0e6}
+#s2 .nama{position:absolute;left:72px;top:250px;font-size:250px;font-weight:800;letter-spacing:-.06em;line-height:1;color:#fff;text-shadow:0 20px 60px rgba(60,20,110,.35);z-index:3}
+#s2 .nama i{font-style:normal;color:var(--daisy-muda)}
+#s2 .pesawat{right:140px;top:150px;width:520px;height:235px;z-index:2}
+#s2 .kaki{z-index:4}
 @keyframes denyut{0%,100%{transform:scale(1)}50%{transform:scale(1.08)}}
 #s2.main .lencana.p{animation:denyut 1.8s ease-in-out infinite}
 
@@ -283,6 +262,9 @@ body.tampil.catatan .panggung{right:0}
 #s7 .rel{position:absolute;left:14px;right:14px;top:14px;height:3px;border-radius:3px;background:rgba(255,255,255,.35)}
 #s7 .rel i{display:block;height:100%;width:0;border-radius:3px;background:#fff;transition:width 1.6s cubic-bezier(.2,.7,.2,1) .7s}
 #s7.main .rel i{width:6%}
+.web{position:absolute;z-index:4;display:inline-flex;align-items:center;height:64px;padding:0 28px;border-radius:999px;background:#fff;color:var(--tinta);font-size:32px;font-weight:800;letter-spacing:-.02em;text-decoration:none;box-shadow:0 20px 40px -20px rgba(10,30,90,.6)}
+#s0 .web{left:84px;top:722px}
+#s7 .web{left:204px;top:126px}
 #s7 .fase{position:absolute;top:0;width:420px}
 #s7 .fase .bul{width:30px;height:30px;border-radius:50%;background:#fff;box-shadow:0 0 0 8px rgba(255,255,255,.22)}
 #s7 .fase.x .bul{background:transparent;border:3px solid #fff;box-shadow:none}
@@ -394,6 +376,7 @@ body.catatan .samping{display:flex}
   <div class="tanda" data-a="2"><svg viewBox="0 0 64 64" data-mark></svg></div>
   <div class="nama ts" data-a="3">Lokartha<i>.</i></div>
   <p class="sub ts" data-a="4">Matching small businesses and lenders<br>through recorded turnover.</p>
+  <a class="web" href="https://lokartha.web.id" target="_blank" rel="noopener" data-a="4">lokartha.web.id</a>
   <div class="kaki"><span>12 Dec 2026</span></div>
   <aside class="notes">
     <h5>When</h5><p>On screen while waiting to be called. Not part of the 7 minutes. Start the timer (T) when moving to slide 01.</p>
@@ -447,28 +430,47 @@ body.catatan .samping{display:flex}
 </section>
 
 <!-- 02 SOLUSI -->
-<section class="slide putih" id="s2" data-label="Solution" data-t="1:15–1:50" data-w="75,110">
-  <div class="mata" data-a="1"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Solution</em></div>
-  <h1 data-a="1">Businesses state their needs. Lenders set preferences. <span>Lokartha matches them.</span></h1>
-  <div class="sisi umkm butir" data-a="2"><span class="pil">Business</span><ul><li>Amount</li><li>Term</li><li>Max. interest rate</li></ul></div>
-  <div class="mesin" data-a="3"><div class="inti"><svg viewBox="0 0 64 64" data-mark></svg><b>Scoring &amp; Matching</b></div><i class="pk kiri">→</i><i class="pk kanan">←</i></div>
-  <div class="sisi pendana butir" data-a="2"><span class="pil">Lender</span><ul><li>Target return</li><li>Funds available</li><li>Term</li><li>Business grade</li></ul></div>
-  <div class="skema" data-a="4">
-    <div><span class="tg2">Scheme A</span><b>Working capital from cash flow</b></div>
-    <div><span class="tg2 p">Scheme B</span><b>Invoice financing, confirmed by the buyer</b></div>
-    <div class="nom"><b>Rp2–10M</b><span>weekly repayments</span></div>
-  </div>
-  <div class="kaki"><span>Amount, term and repayments: Lokartha PRD v3</span><span class="kn"><span class="proto">Prototype · not OJK-licensed</span><b>03 / 07</b></span></div>
+<section class="slide senja butir" id="s2" data-label="Solution" data-t="1:15–1:50" data-w="75,110">
+  <div class="awan h1a" data-svg="awanpink" style="right:-180px;top:40px;width:760px;height:360px;opacity:.85"></div>
+  <div class="awan h2a" data-svg="awan3" style="left:-120px;top:520px;width:420px;height:280px;opacity:.5"></div>
+  <div class="pesawat" data-svg="pesawat"></div>
+  <div class="bukit" data-svg="bukit"></div>
+  <div class="mata ts" data-a="1"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Solution</em></div>
+  <div class="nama" data-a="2">Lokartha<i>.</i></div>
+  <div class="kaki"><span></span><span class="kn"><b>03 / 07</b></span></div>
   <aside class="notes">
     <h5>Script · ~85 words</h5>
     <p class="naskah">Lokartha reads the turnover recorded in a business account and QRIS. On one side, the business requests an amount, a term, and the highest interest rate it can afford. On the other, lenders first set their preferences: return, funds available, term, and the business grade they want to fund. The platform does the credit scoring and the matching. The business can then compare the offers that fit. There are two routes: working capital based on cash flow, and invoice financing confirmed by the buyer.</p>
-    <h5>Don't</h5><ul><li>Mention blockchain, tokens or wallets on this slide.</li><li>Say automatic allocation already works. Lender preferences and matching aren't built yet (status on 11 Dec: Planned).</li><li>Sell weekly repayments or funding from Rp100k as unique.</li></ul>
+    <h5>Don't</h5><ul><li>Mention blockchain, tokens or wallets on this slide.</li><li>Say automatic allocation is already in use. Lender preferences and matching are built but still in testing (status on 12 Dec).</li><li>Sell weekly repayments or funding from Rp100k as unique.</li></ul>
     <h5>If asked about the segment</h5><p>Core: physical sellers paid mostly by QRIS (food stalls, coffee shops, grocery kiosks, laundries). Hybrid works, but only turnover into the business account and QRIS counts. Cash-only businesses aren't served yet.</p>
   </aside>
 </section>
 
+<!-- 04 HOW IT WORKS -->
+<section class="slide malam" id="s4" data-label="How it works" data-t="1:50–2:35" data-w="110,155">
+  <div class="bintang" data-bintang></div>
+  <div class="mata" data-a="1"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>How it works</em></div>
+  <h1 data-a="1">Matching starts from data and criteria</h1>
+  <div class="legenda" data-a="2">
+    <span><i style="background:#fff;box-shadow:0 0 14px rgba(160,200,255,.9)"></i>Live</span>
+    <span><i style="background:#1d3a84;box-shadow:inset 0 0 0 4px #9bbcf5"></i>Testing</span>
+    <span style="opacity:.6"><i style="border:2.5px dashed #fff"></i>Planned</span>
+  </div>
+  <svg class="rute" viewBox="0 0 1600 900" data-a="2"><path id="rutePath" d="" fill="none" stroke="rgba(255,255,255,.45)" stroke-width="3" stroke-dasharray="2 14" stroke-linecap="round"/><g id="ruteJet"></g></svg>
+  <div id="stasiun"></div>
+  <div class="rinci" id="rinci"></div>
+  <div class="kaki"><span></span><span class="kn"><b>04 / 07</b></span></div>
+  <aside class="notes">
+    <h5>Script · ~95 words</h5>
+    <p class="naskah">The flow starts from both sides. Lenders set their preferences and how much they can fund. The business connects its data sources, then requests an amount, a term and the highest rate it can pay. The system computes a credit grade with rules that can be explained; it is not AI making the decision. The platform then matches both sides' criteria and shows the business the offers that fit. For allocation, our concept is a mandate the lender sets up front, but that still needs legal review before a real service. What isn't built yet, we mark as planned.</p>
+    <h5>Status (checked in the code, 12 Dec)</h5><ul><li>Business data: Testing. Our bank provider is proven end to end; QRIS and other Indonesian banks are not.</li><li>Credit scoring and grade: Live, rule-based.</li><li>Matching: Testing. In the code and passing tests, not yet tried with real accounts.</li><li>Choosing an offer: Planned. A business can't compare several offers yet.</li><li>Funding and repayments: Testing (Xendit sandbox, Base Sepolia).</li></ul>
+    <h5>For technical judges (if asked)</h5><ul><li>Loan records on the Base Sepolia test network with mock IDRX. Say "testing". Not shown on business or lender screens.</li><li>The server pays network fees; a paymaster is planned.</li></ul>
+    <h5>Don't</h5><ul><li>"AI scores credit". Say "rule-based scoring".</li><li>Claim the allocation mandate is already compliant.</li><li>Claim every bank or a specific QRIS provider is supported.</li></ul>
+  </aside>
+</section>
+
 <!-- 03 DEMO -->
-<section class="slide" id="s3" data-label="Demo" data-t="1:50–4:45" data-w="110,285">
+<section class="slide" id="s3" data-label="Demo" data-t="2:35–5:30" data-w="155,330">
   <div class="bintang" data-bintang style="opacity:.45"></div>
   <div class="mata" data-a="1"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>3 minutes</em></div>
   <div class="demo" data-a="1">Demo<i>.</i></div>
@@ -476,7 +478,7 @@ body.catatan .samping{display:flex}
   <button class="btn" id="bVideo" data-a="3">▶ Backup video <kbd>V</kbd></button>
   <div class="meja3d" data-a="2"><div class="map"><div class="tab"></div><div class="badan" id="mapSekat"><div class="judulmap"><b>Repayment folder</b><span id="mapHit">0 / 12 paid</span></div></div></div></div>
   <div class="peran" data-a="4"><span class="pil"><i style="background:var(--daisy)"></i>Lender</span><span class="pil"><i style="background:var(--langit)"></i>Business</span></div>
-  <div class="kaki"><span>Test accounts on payment sandbox and test network. Not client data.</span><span class="kn"><span class="proto">Prototype · not OJK-licensed</span><b>04 / 07</b></span></div>
+  <div class="kaki"><span></span><span class="kn"><b>05 / 07</b></span></div>
   <div class="video" id="video">
     <button class="tutup" id="bTutupVideo">Close · Esc</button>
     <video id="vid" src="/pitch/demo.mp4" controls playsinline preload="metadata"></video>
@@ -496,31 +498,8 @@ body.catatan .samping{display:flex}
       <tr><td>150–170</td><td><b>Funding status</b> (simulation).<br>"Both sides see the funding status in the app."</td></tr>
       <tr><td>170–180</td><td><b>Repayment folder</b>.<br>"After funding, every repayment can be followed openly."</td></tr>
     </table>
-    <h5>Important: not built yet</h5><p>As of 11 Dec, lender preferences, matching, choosing an offer and the mandate <b>are not in the app</b>. Show only what really runs (sign-in, business data, scoring, funding, repayment folder) and label the rest "concept" or "planned". Never fake a live match by hand.</p>
-    <h5>If it fails</h5><ul><li>Internet down: phone hotspot, then the video (V). "Connection trouble, this is a recording of the same run."</li><li>A step hangs &gt;10 s: move to the next step.</li><li>Wrong account: switch to the other window.</li><li>Running long: skip the repayment folder, go to slide 05.</li></ul>
-  </aside>
-</section>
-
-<!-- 04 HOW IT WORKS -->
-<section class="slide malam" id="s4" data-label="How it works" data-t="4:45–5:30" data-w="285,330">
-  <div class="bintang" data-bintang></div>
-  <div class="mata" data-a="1"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>How it works</em></div>
-  <h1 data-a="1">Matching starts from data and criteria</h1>
-  <div class="legenda" data-a="2">
-    <span><i style="background:#fff;box-shadow:0 0 14px rgba(160,200,255,.9)"></i>Live</span>
-    <span><i style="background:#1d3a84;box-shadow:inset 0 0 0 4px #9bbcf5"></i>Testing</span>
-    <span style="opacity:.6"><i style="border:2.5px dashed #fff"></i>Planned</span>
-  </div>
-  <svg class="rute" viewBox="0 0 1600 900" data-a="2"><path id="rutePath" d="" fill="none" stroke="rgba(255,255,255,.45)" stroke-width="3" stroke-dasharray="2 14" stroke-linecap="round"/><g id="ruteJet"></g></svg>
-  <div id="stasiun"></div>
-  <div class="rinci" id="rinci"></div>
-  <div class="kaki"><span>Status as of 11 Dec 2026, checked in the code · click a stop for details</span><span class="kn"><span class="proto">Prototype · not OJK-licensed</span><b>05 / 07</b></span></div>
-  <aside class="notes">
-    <h5>Script · ~95 words</h5>
-    <p class="naskah">The flow starts from both sides. Lenders set their preferences and how much they can fund. The business connects its data sources, then requests an amount, a term and the highest rate it can pay. The system computes a credit grade with rules that can be explained; it is not AI making the decision. The platform then matches both sides' criteria and shows the business the offers that fit. For allocation, our concept is a mandate the lender sets up front, but that still needs legal review before a real service. What isn't built yet, we mark as planned.</p>
-    <h5>Status (checked in the code, 11 Dec)</h5><ul><li>Business data: Testing. Our bank provider is proven end to end; QRIS and other Indonesian banks are not.</li><li>Credit scoring and grade: Live, rule-based.</li><li>Matching, choosing an offer: Planned. Not in the code.</li><li>Funding and repayments: Testing (Xendit sandbox, Base Sepolia).</li></ul>
-    <h5>For technical judges (if asked)</h5><ul><li>Loan records on the Base Sepolia test network with mock IDRX. Say "testing". Not shown on business or lender screens.</li><li>The server pays network fees; a paymaster is planned.</li></ul>
-    <h5>Don't</h5><ul><li>"AI scores credit". Say "rule-based scoring".</li><li>Claim the allocation mandate is already compliant.</li><li>Claim every bank or a specific QRIS provider is supported.</li></ul>
+    <h5>Important: not ready yet</h5><p>As of 12 Dec, lender preferences, the mandate and matching are built but <b>not yet tried with real accounts</b>; comparing offers <b>is not in the app</b>. Show only what you have tried yourself (sign-in, business data, scoring, funding, repayment folder) and label the rest "concept" or "planned". Never fake a live match by hand.</p>
+    <h5>If it fails</h5><ul><li>Internet down: phone hotspot, then the video (V). "Connection trouble, this is a recording of the same run."</li><li>A step hangs &gt;10 s: move to the next step.</li><li>Wrong account: switch to the other window.</li><li>Running long: skip the repayment folder, go to slide 06.</li></ul>
   </aside>
 </section>
 
@@ -530,7 +509,7 @@ body.catatan .samping{display:flex}
   <h1 data-a="1">Two customer sides, one platform fee</h1>
   <div class="bmc" id="bmc" data-a="2"></div>
   <div class="pop" id="pop"></div>
-  <div class="kaki"><span>*Example figure from Lokartha PRD v3, not a pricing study · click a box for details</span><span class="kn"><span class="proto">Prototype · not OJK-licensed</span><b>06 / 07</b></span></div>
+  <div class="kaki"><span></span><span class="kn"><b>06 / 07</b></span></div>
   <aside class="notes">
     <h5>Script · ~80 words</h5>
     <p class="naskah">We serve two sides. Small businesses on QRIS that need small loans, and lenders who want to fund according to their preferences and capacity. For the business, the value is access to offers that fit its needs and what it can repay. For lenders, it is matching on criteria they set up front, with every repayment visible. The planned revenue is a platform fee of one and a half percent a year. That figure is an example for Demo Day, not a pricing study.</p>
@@ -542,6 +521,7 @@ body.catatan .samping{display:flex}
 <!-- 07 CLOSE -->
 <section class="slide langit butir" id="s7" data-label="Close" data-t="6:20–7:00" data-w="380,420">
   <div class="tanda" data-a="1"><svg viewBox="0 0 64 64" data-mark></svg></div>
+  <a class="web" href="https://lokartha.web.id" target="_blank" rel="noopener" data-a="1">lokartha.web.id</a>
   <p class="ucap ts" data-a="2">Business data meets<br><span>lender preferences.</span></p>
   <div class="garis ts" data-a="3">
     <div class="rel"><i></i></div>
@@ -844,9 +824,9 @@ const ALUR = [
   { t: 'Business data', s: 'uji', d: 'Bank statements and QRIS are read through data proofs (Reclaim). Our bank provider is proven end to end; QRIS and other Indonesian banks are not proven.' },
   { t: 'Credit scoring', s: 'jalan', d: 'Rule-based scoring, not AI. Every component can be explained.' },
   { t: 'Grade', s: 'jalan', d: 'Business grade A–D and a loan limit: 35% (A) or 25% (B) of average recorded monthly turnover.' },
-  { t: 'Matching', s: 'rencana', d: "Matches the business's request (amount, term, max. rate) with lender preferences and capacity. Not built yet." },
+  { t: 'Matching', s: 'uji', d: "Matches the business's request (amount, term, max. rate) with lender preferences and capacity. Built, not yet tested with real users." },
   { t: 'Choose an offer', s: 'rencana', d: "The business compares offers and picks one. Allocation under the lender's mandate is a concept and needs legal review." },
-  { t: 'Funding & repayment', s: 'uji', d: 'Virtual accounts, QRIS and disbursement through Xendit in sandbox mode. Repayments every Thursday, recorded on a test network. No real money.' },
+  { t: 'Funding & repayment', s: 'uji', d: 'Virtual accounts, QRIS and disbursement through Xendit in sandbox mode. Repayments every month, recorded on a test network. No real money.' },
 ];
 const STATUS = { jalan: 'Live', uji: 'Testing', rencana: 'Planned' };
 const POS = [[190, 690], [440, 560], [690, 640], [940, 500], [1190, 580], [1420, 430]];
@@ -861,7 +841,7 @@ const BMC = [
   { k: 'sal', a: '2 / 7 / 3 / 9', t: 'Channels', s: 'Mobile web', f: 'Mobile-first web, Google sign-in, Telegram reminders (optional).' },
   { k: 'seg', a: '1 / 9 / 3 / 11', t: 'Customer segments', ak: 'seg', dua: [['Business', 'QRIS merchants'], ['Lender', 'Individuals and institutions']], f: 'Small businesses on QRIS; individual and institutional lenders.' },
   { k: 'biaya', a: '3 / 1 / 4 / 6', t: 'Cost structure', s: 'Partners, infra, licensing', f: 'Payment and verification partner fees, infrastructure, compliance and licensing, collections.' },
-  { k: 'pen', a: '3 / 6 / 4 / 11', t: 'Revenue stream · platform fee per year', ak: 'pen', s: '1.5%<sup>*</sup>', f: 'A 1.5% yearly platform fee. Example figure for Demo Day (PRD v3), not a pricing study.' },
+  { k: 'pen', a: '3 / 6 / 4 / 11', t: 'Revenue stream · platform fee per year', ak: 'pen', s: '1.5%', f: 'A 1.5% yearly platform fee. Example figure for Demo Day (PRD v3), not a pricing study.' },
 ];
 
 /* ---------- sources ---------- */
@@ -892,7 +872,7 @@ const SUMBER = [
     ["OJK: revocation of Investree's license, KEP-53/D.06/2024", 'primer', 'https://ojk.go.id/id/berita-dan-kegiatan/pengumuman/Pages/OJK-Cabut-Izin-Usaha-Penyelenggara-LPBBTI-PT-Investree-Radhika-Jaya.aspx'],
     ['OJK: POJK 3/2024 on financial-sector technology innovation (sandbox)', 'primer', 'https://ojk.go.id/id/berita-dan-kegiatan/siaran-pers/Pages/OJK-Terbitkan-Aturan-Penyelenggaraan-Inovasi-Teknologi-Sektor-Keuangan-POJK-3-Tahun-2024.aspx'],
   ]],
-  ['03, 05, 06, 07', [['Lokartha PRD v3 (amount, term, repayments, phases, example platform fee). Slide 05 status checked in the code, 11 Dec 2026', 'primer', null]]],
+  ['03, 04, 06, 07', [['Lokartha PRD v3 (amount, term, repayments, phases, example platform fee). Slide 04 status checked in the code, 11 Dec 2026', 'primer', null]]],
 ];
 const TAG = { primer: ['primer', 'Primary'], media: ['media', 'Media, labelled'], sim: ['sim', 'Our simulation'], belum: ['belum', 'Unverified'] };
 

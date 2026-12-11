@@ -272,7 +272,7 @@ const MESSAGES: Record<string, string> = {
   LOAN_ON_CHAIN:
     "Pendanaan ini lewat jalur lain. Muat ulang halaman lalu coba lagi.",
   LOAN_NOT_ONCHAIN_FIT:
-    "Pinjaman bisa Rp2–25 juta selama 2–12 minggu, dibayar tiap minggu. Ubah jumlah atau lamanya.",
+    "Pinjaman bisa Rp2–25 juta selama 3–36 bulan, dibayar tiap bulan. Ubah jumlah atau lamanya.",
   CHAIN_SIGNER_NOT_ON_POOL: "Wallet ini bukan penanda tangan pool koperasi.",
   CHAIN_STATE_MISMATCH: "Status pinjaman di chain tidak cocok.",
   RATE_LIMITED: "Terlalu banyak permintaan. Tunggu sebentar.",

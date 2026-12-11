@@ -385,3 +385,44 @@ describe("the offer starts with the business check result", () => {
     expect(result).toBeLessThan(text.indexOf("Kalau telat"));
   });
 });
+
+describe("matching", () => {
+  it("asks the lender for a minimum rate and shows what they keep", () => {
+    const text = textOf("mandat-form", lenderFixtures);
+    expect(text).toMatch(/Bunga minimal yang kamu mau/);
+    expect(text).toMatch(/paling sedikit 7,5% per tahun/);
+    expect(text).toMatch(/batas minimal, bukan bunga tetap/);
+  });
+
+  it("puts a manual match to the lender with the time left", () => {
+    const text = textOf("mandat-panel", lenderFixtures);
+    expect(text).toMatch(/Setuju, danai/);
+    expect(text).toMatch(/jam untuk menjawab/);
+    expect(text).toMatch(/Didanai/);
+  });
+
+  it("asks the borrower for the highest rate they can pay", () => {
+    expect(textOf("apply")).toMatch(
+      /Bunga paling tinggi yang sanggup kamu bayar/,
+    );
+  });
+
+  it("asks for whole months, paid monthly", () => {
+    const text = textOf("apply");
+    expect(text).toMatch(/sekali sebulan/);
+    expect(text).not.toMatch(/minggu/i);
+  });
+
+  it("lets the first lender name the rate, up to what the business can pay", () => {
+    const text = textOf("request-first-lender", lenderFixtures);
+    expect(text).toMatch(/Kamu mau bunga berapa/);
+    expect(text).toMatch(/Usaha ini sanggup sampai 10,0%/);
+    expect(text).toMatch(/Kamu terima 8,5%/);
+  });
+
+  it("shows later lenders the rate that is set, with nothing to choose", () => {
+    const text = textOf("request-rate-set", lenderFixtures);
+    expect(text).toMatch(/Bunganya sudah ditentukan 9,5%/);
+    expect(text).not.toMatch(/Kamu mau bunga berapa/);
+  });
+});
