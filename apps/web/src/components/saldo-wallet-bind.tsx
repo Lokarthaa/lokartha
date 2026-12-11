@@ -48,7 +48,8 @@ export function useTandaTanganSaldo(): (
   return useCallback(
     async (typedData) => {
       const message = typedData.message;
-      const address = message.holder ?? message.from;
+      // The signer: `holder` (redeem), `from` (transfer) or `owner` (permit).
+      const address = message.holder ?? message.from ?? message.owner;
       // The signer adds the domain type itself.
       const { EIP712Domain: _, ...types } = typedData.types;
       const { signature } = await signTypedData(

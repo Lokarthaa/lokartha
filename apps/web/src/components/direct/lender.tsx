@@ -6,11 +6,18 @@ import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/components/d/bahasa";
 import { TransaksiBerhasil } from "@/components/d/berhasil";
 import { Layar } from "@/components/d/layar";
-import { useDanaiSaldo } from "@/components/saldo-wallet-bind";
-import type { LendingParams } from "@/lib/api";
+import {
+  useDanaiSaldo,
+  useTandaTanganSaldo,
+} from "@/components/saldo-wallet-bind";
+import { ApiError, type LendingParams } from "@/lib/api";
+import { borrowerErrorMessage } from "@/lib/borrower-copy";
 import {
   type DirectLoan,
   fundsFromWallet,
+  type LenderMandate,
+  type LenderMatch,
+  type MandateLimits,
   type WalletClaimable,
 } from "@/lib/direct";
 import type { UsdcInfo } from "@/lib/wallet";
@@ -26,6 +33,7 @@ import { IdentityCard } from "./borrower-screens";
 import type { CatatanPublikData } from "./catatan-publik";
 import { DompetRingkas } from "./dompet-ringkas";
 import { DanaBerhasil, LenderHome, type SumberDana } from "./lender-screens";
+import { MandatForm, type MandatIsian, MandatPanel } from "./mandat";
 import { Gerbang } from "./pilih-peran";
 import {
   pastikanTerhubung,
@@ -189,6 +197,68 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
     loadIdentity();
   }, [call, loadIdentity]);
 
+  // The lender's standing mandate and what it matched (undefined while loading).
+  const [mandat, setMandat] = useState<{
+    mandate: LenderMandate | null;
+    limits: MandateLimits;
+    saldoOnchain: boolean;
+  } | null>(null);
+  const [cocok, setCocok] = useState<LenderMatch[]>([]);
+  const [aturMandat, setAturMandat] = useState(false);
+  const [lewati, setLewati] = useState(false);
+  const [salahMandat, setSalahMandat] = useState<string | null>(null);
+  const tandatangani = useTandaTanganSaldo();
+  const muatMandat = useCallback(async () => {
+    const [m, daftar] = await Promise.all([
+      call<{
+        mandate: LenderMandate | null;
+        limits: MandateLimits;
+        saldoOnchain: boolean;
+      }>("/lender-mandate"),
+      call<LenderMatch[]>("/matches"),
+    ]);
+    setMandat(m);
+    setCocok(daftar);
+  }, [call]);
+  useEffect(() => {
+    if (identity !== "verified") return;
+    muatMandat().catch(() => {});
+    // New matches arrive while the page is open.
+    const id = window.setInterval(() => {
+      if (!document.hidden) muatMandat().catch(() => {});
+    }, 15_000);
+    return () => window.clearInterval(id);
+  }, [identity, muatMandat]);
+  const simpanMandat = (isian: MandatIsian) =>
+    run("mandat", async () => {
+      setSalahMandat(null);
+      try {
+        let permit: { deadline: number; signature: `0x${string}` } | undefined;
+        if (mandat?.saldoOnchain && isian.mode === "auto") {
+          // One signature: custody may take up to the allocation, never more.
+          const ask = await call<{
+            deadline: number;
+            typedData: Parameters<typeof tandatangani>[0];
+          }>("/lender-mandate/permit", {
+            body: { allocation: isian.allocation },
+          });
+          permit = {
+            deadline: ask.deadline,
+            signature: (await tandatangani(ask.typedData)) as `0x${string}`,
+          };
+        }
+        await call("/lender-mandate", {
+          method: "PUT",
+          body: { ...isian, ...(permit ? { permit } : {}) },
+        });
+        await muatMandat();
+        setAturMandat(false);
+      } catch (cause) {
+        setSalahMandat(borrowerErrorMessage(cause));
+        throw cause;
+      }
+    });
+
   const infoIdrx = (address: string) =>
     call<{
       chainId: number;
@@ -263,6 +333,72 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
     );
   }
   if (identity !== "verified") return kartuIdentitas;
+
+  // First visit after the identity check: ask how they fund, once.
+  if (
+    mandat &&
+    (aturMandat || (mandat.mandate === null && !lewati && bagian === "rak"))
+  ) {
+    return (
+      <MandatForm
+        awal={mandat.mandate}
+        limits={mandat.limits}
+        saldoOnchain={mandat.saldoOnchain}
+        busy={busy}
+        error={salahMandat}
+        onSimpan={simpanMandat}
+        {...(mandat.mandate
+          ? { onBatal: () => setAturMandat(false) }
+          : { onLewati: () => setLewati(true) })}
+      />
+    );
+  }
+
+  const panelMandat = mandat ? (
+    <MandatPanel
+      mandat={mandat.mandate}
+      matches={cocok}
+      busy={busy}
+      onAtur={() => setAturMandat(true)}
+      onUbah={() => setAturMandat(true)}
+      onJeda={(active) =>
+        run("jeda", async () => {
+          await call("/lender-mandate/active", { body: { active } });
+          await muatMandat();
+        })
+      }
+      onTolak={(m) =>
+        run(`cocok:${m.id}`, async () => {
+          await call(`/matches/${m.id}/decline`, { body: {} });
+          await muatMandat();
+        })
+      }
+      onDanai={(m) =>
+        run(`cocok:${m.id}`, async () => {
+          try {
+            await call(`/matches/${m.id}/approve`, { body: {} });
+          } catch (cause) {
+            // The saldo is on chain: the saldo wallet signs this share.
+            if (
+              !(
+                cause instanceof ApiError && cause.code === "SIGNATURE_REQUIRED"
+              )
+            ) {
+              throw cause;
+            }
+            await danaiSaldo(m.loanId, m.amount);
+          }
+          await muatMandat();
+          setBerhasil({
+            usaha: m.businessName,
+            jumlah: m.amount,
+            sumber: "saldo",
+            txHash: null,
+          });
+        })
+      }
+    />
+  ) : null;
 
   // Funds one request from the source the lender picked.
   const danai = async (
@@ -463,7 +599,12 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
           }
         })
       }
-      atas={<DompetRingkas />}
+      atas={
+        <>
+          <DompetRingkas />
+          {panelMandat}
+        </>
+      }
       busy={busy}
       verified={identity === "verified"}
       bagian={bagian}

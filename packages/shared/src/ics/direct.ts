@@ -206,6 +206,12 @@ export function scoreDirect(input: {
   externalCheck?: "clear" | "special_mention" | "arrears";
   /** Months of the window with QRIS sales; the gate is off when left out. */
   qrisMonths?: number;
+  /**
+   * The highest rate the borrower said they can pay. Matching never sets a
+   * rate above it, so the request is sized at it: the worst case they agreed
+   * to. The grade's rate when left out.
+   */
+  maxAprBps?: number;
 }): DirectScore {
   const { features, requested, tenorDays, everyDays } = input;
   const { months, monthDays } = DIRECT_RULES;
@@ -227,7 +233,8 @@ export function scoreDirect(input: {
     return service > 0 ? Math.max(0, freeCashFlow) / service : 0;
   };
 
-  const askedDscr = dscrFor(Math.min(requested, maxPrincipal), GRADE_APR_BPS.C);
+  const ceiling = input.maxAprBps ?? GRADE_APR_BPS.C;
+  const askedDscr = dscrFor(Math.min(requested, maxPrincipal), ceiling);
   const arrears = input.externalCheck === "arrears";
   const { score, grade, subscores, blocked } = assess({
     ...input,
@@ -246,7 +253,7 @@ export function scoreDirect(input: {
     grade,
     dscr: askedDscr,
     principal: 0,
-    aprBps: GRADE_APR_BPS.C,
+    aprBps: ceiling,
     rejectReason,
   });
 
@@ -256,7 +263,7 @@ export function scoreDirect(input: {
   if (belowQrisGate(input.qrisMonths)) return refuse("QRIS_REQUIRED");
   if (grade === "D") return refuse("GRADE_D");
 
-  const aprBps = GRADE_APR_BPS[grade];
+  const aprBps = input.maxAprBps ?? GRADE_APR_BPS[grade];
   const newServiceAllowed =
     Math.max(0, freeCashFlow) / DIRECT_RULES.minDscr - existingDebt;
   const dscrLimit = Math.max(

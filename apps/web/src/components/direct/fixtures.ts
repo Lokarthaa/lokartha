@@ -1,6 +1,15 @@
 /** Every level 1 screen with sample data, for the render test and for previews. */
 import { createElement, type ReactElement } from "react";
-import type { DirectLoan } from "../../lib/direct";
+import type { DirectLoan, MandateLimits } from "../../lib/direct";
+
+const MANDATE_LIMITS: MandateLimits = {
+  minAprBps: { min: 250, max: 2_400 },
+  borrowerMaxAprBps: { min: 500, max: 2_400, default: 1_200 },
+  tenorDays: { min: 14, max: 3_650 },
+  minShare: 100_000,
+  approvalHours: 24,
+};
+
 import { BayarQris } from "./bayar-qris";
 import {
   ApplyForm,
@@ -24,6 +33,7 @@ import {
 import { InvoiceConfirmView } from "./confirm-screens";
 import { JourneyBar } from "./journey";
 import { FundConfirm, LenderHome } from "./lender-screens";
+import { MandatForm, MandatPanel } from "./mandat";
 import { MetricsView } from "./metrics-view";
 import { SaldoRingkas } from "./saldo-ringkas";
 import { SendForm } from "./send-form";
@@ -1125,6 +1135,76 @@ export const lenderFixtures: Fixture[] = [
       },
     }),
     primary: 0,
+  },
+  {
+    name: "mandat-form",
+    element: createElement(MandatForm, {
+      awal: null,
+      limits: MANDATE_LIMITS,
+      saldoOnchain: true,
+      busy: null,
+      onSimpan: () => {},
+      onLewati: () => {},
+    }),
+    primary: 1,
+  },
+  {
+    name: "mandat-panel",
+    element: createElement(MandatPanel, {
+      mandat: {
+        minAprBps: 900,
+        minNetBps: 750,
+        grades: ["A", "B"],
+        maxPerLoan: 20_000_000,
+        minTenorDays: 14,
+        maxTenorDays: 3_650,
+        allocation: 100_000_000,
+        used: 15_000_000,
+        mode: "manual",
+        active: true,
+        permit: "none",
+        updatedAt: "2026-12-12T02:00:00.000Z",
+      },
+      matches: [
+        {
+          id: "m1",
+          loanId: "l1",
+          businessName: "Warung Bu Sari",
+          grade: "A",
+          tenorDays: 28,
+          amount: 15_000_000,
+          aprBps: 900,
+          netBps: 750,
+          minAprBps: 900,
+          mode: "manual",
+          status: "pending",
+          expiresAt: "2099-01-01T00:00:00.000Z",
+          createdAt: "2026-12-12T02:00:00.000Z",
+        },
+        {
+          id: "m2",
+          loanId: "l2",
+          businessName: "Kios Pak Budi",
+          grade: "B",
+          tenorDays: 56,
+          amount: 5_000_000,
+          aprBps: 1_000,
+          netBps: 850,
+          minAprBps: 900,
+          mode: "auto",
+          status: "funded",
+          expiresAt: null,
+          createdAt: "2026-12-11T02:00:00.000Z",
+        },
+      ],
+      busy: null,
+      onUbah: () => {},
+      onJeda: () => {},
+      onDanai: () => {},
+      onTolak: () => {},
+      onAtur: () => {},
+    }),
+    primary: 1,
   },
 ];
 

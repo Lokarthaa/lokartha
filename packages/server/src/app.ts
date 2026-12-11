@@ -21,6 +21,7 @@ import { directLoanRoutes } from "./routes/direct-loans";
 import { koperasiRoutes } from "./routes/koperasi";
 import { kycRoutes } from "./routes/kyc";
 import { lendingRoutes } from "./routes/lending";
+import { matchingRoutes } from "./routes/matching";
 import { meRoutes } from "./routes/me";
 import { membershipRoutes } from "./routes/memberships";
 import { poolChainRoutes } from "./routes/pool-chain";
@@ -168,6 +169,15 @@ export function createApp(deps: AppDeps): App {
       ...(deps.sourceLinkWaitMs !== undefined
         ? { sourceLinkWaitMs: deps.sourceLinkWaitMs }
         : {}),
+    }),
+  );
+
+  app.route(
+    "/",
+    matchingRoutes({
+      clock: deps.clock,
+      config: deps.config,
+      idrx: deps.idrx ?? chainIdrx(deps.config.chain),
     }),
   );
 

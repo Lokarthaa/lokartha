@@ -1,6 +1,7 @@
 import { privateKeyToAccount } from "viem/accounts";
 import { chainClients } from "../chain/clients";
 import { systemClock } from "../clock";
+import { chainIdrx } from "../integrations/idrx";
 import { logger } from "../logger";
 import { runtime } from "../runtime";
 import {
@@ -8,6 +9,7 @@ import {
   directChainOf,
   reconcileDirectChain,
 } from "../services/direct-chain";
+import { sweepMatches } from "../services/matching";
 import { poolChainOf, syncPoolLoans } from "../services/pool-chain";
 import { queueSaldoProofs } from "../services/saldo-chain";
 import { queueCutoverMints } from "../services/saldo-cutover";
@@ -61,6 +63,18 @@ export async function relayOnce(budgetMs: number): Promise<void> {
         nowMs: systemClock.nowMs(),
       });
     }
+    // Manual matches past their time, and pulls the chain refused, free
+    // their room for the next mandates; new money may fit waiting requests.
+    await sweepMatches(
+      db,
+      {
+        saldoOnchain: config.saldoOnchain === true,
+        idrx: directChain ? chainIdrx(config.chain) : null,
+        chain: directChain,
+        nowMs: systemClock.nowMs(),
+      },
+      { all: true },
+    );
     const total = Object.values(result).reduce((a, b) => a + b, 0);
     if (total > 0) logger.info("relayer_drained", { ...result });
     if (directChain) {

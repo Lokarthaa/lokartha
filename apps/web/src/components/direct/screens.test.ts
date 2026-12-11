@@ -385,3 +385,25 @@ describe("the offer starts with the business check result", () => {
     expect(result).toBeLessThan(text.indexOf("Kalau telat"));
   });
 });
+
+describe("matching", () => {
+  it("asks the lender for a minimum rate and shows what they keep", () => {
+    const text = textOf("mandat-form", lenderFixtures);
+    expect(text).toMatch(/Bunga minimal yang kamu mau/);
+    expect(text).toMatch(/paling sedikit 7,5% per tahun/);
+    expect(text).toMatch(/batas minimal, bukan bunga tetap/);
+  });
+
+  it("puts a manual match to the lender with the time left", () => {
+    const text = textOf("mandat-panel", lenderFixtures);
+    expect(text).toMatch(/Setuju, danai/);
+    expect(text).toMatch(/jam untuk menjawab/);
+    expect(text).toMatch(/Didanai/);
+  });
+
+  it("asks the borrower for the highest rate they can pay", () => {
+    expect(textOf("apply")).toMatch(
+      /Bunga paling tinggi yang sanggup kamu bayar/,
+    );
+  });
+});

@@ -98,15 +98,18 @@ export function heroQuote(
   amount: number,
   weeks: number,
   today: string,
-  /** A term in days and the days between installments, when not whole weeks paid weekly. */
-  plan?: { tenorDays: number; everyDays: number },
+  /**
+   * A term in days and the days between installments, when not whole weeks
+   * paid weekly; `aprBps` prices it at a rate other than the highest.
+   */
+  plan?: { tenorDays: number; everyDays: number; aprBps?: number },
 ): HeroQuote | null {
   if (!amountInRange(amount)) return null;
   const tenorDays = plan?.tenorDays ?? weeks * 7;
   const everyDays = plan?.everyDays ?? 7;
   const schedule = buildSchedule({
     principal: amount,
-    aprBps: RATES.worst,
+    aprBps: plan?.aprBps ?? RATES.worst,
     tenorDays,
     repayment: "weekly",
     everyDays,

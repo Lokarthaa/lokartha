@@ -13,6 +13,7 @@ const ABI = parseAbi([
   "function balanceOf(address account) view returns (uint256)",
   "function mintToWallet(address to, uint256 amount, bytes32 ref)",
   "function refUsed(bytes32 ref) view returns (bool)",
+  "function nonces(address owner) view returns (uint256)",
   "event Transfer(address indexed from, address indexed to, uint256 value)",
 ]);
 
@@ -47,6 +48,8 @@ export interface IdrxGateway {
   payOut(to: Address, units: bigint, ref: Hex): Promise<Hex>;
   /** Whether a pay-out reference was already used on the token, i.e. the mint happened. */
   minted(ref: Hex): Promise<boolean>;
+  /** The owner's next ERC-2612 permit nonce. */
+  nonces?(owner: Address): Promise<bigint>;
 }
 
 /** MockIDRX on the configured chain, with the bridge account (whose key the server holds) as custody. */
@@ -94,6 +97,13 @@ export function chainIdrx(chain: ChainConfig): IdrxGateway {
         .reduce((sum, log) => sum + log.args.value, 0n);
       return { from, units };
     },
+    nonces: (owner) =>
+      clients.public.readContract({
+        address: token,
+        abi: ABI,
+        functionName: "nonces",
+        args: [owner],
+      }),
     minted: (ref) =>
       clients.public.readContract({
         address: token,

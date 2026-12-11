@@ -1,8 +1,8 @@
 "use client";
 
 import {
+  BORROWER_MAX_APR_BPS,
   buildSchedule,
-  GRADE_APR_BPS,
   ICS_RULES_V1,
   installmentCount,
   PAYOUT_DESTINATION_CODES,
@@ -45,6 +45,7 @@ import {
   type DirectLoan,
   INVOICE_CLOSES_DAYS,
   lamaPinjam,
+  type MatchPreview,
   perCicilan,
   TENOR_DAYS,
   tiapCicilan,
@@ -1889,6 +1890,7 @@ export function ApplyForm({
     amount: number;
     tenorDays: number;
     everyDays: number;
+    maxAprBps: number;
   }) => void;
 }) {
   const { bahasa: bhs } = useBahasa();
@@ -1907,6 +1909,15 @@ export function ApplyForm({
   /** How often to pay: every N units, or once at the end. */
   const [tiapAngka, setTiapAngka] = useState("1");
   const [tiapSatuan, setTiapSatuan] = useState<Satuan | "akhir">("minggu");
+  /** The highest yearly rate they can pay, as typed in percent. */
+  const [batasTeks, setBatasTeks] = useState(
+    String(BORROWER_MAX_APR_BPS.default / 100),
+  );
+  const batas = Math.round(Number(batasTeks.replace(",", ".")) * 100);
+  const batasOk =
+    Number.isFinite(batas) &&
+    batas >= BORROWER_MAX_APR_BPS.min &&
+    batas <= BORROWER_MAX_APR_BPS.max;
   // What was typed on the landing page, if the visitor came from there.
   useEffect(() => {
     const carried = readCarried(window.location.search);
@@ -1930,6 +1941,7 @@ export function ApplyForm({
     amountOk &&
     tenorOk &&
     tiapOk &&
+    batasOk &&
     businessName.trim() !== "" &&
     jenis !== "" &&
     lama !== "" &&
@@ -1940,6 +1952,7 @@ export function ApplyForm({
     amountOk ? null : t("jumlah pinjaman", "loan amount"),
     tenorOk ? null : t("lama pinjam", "loan term"),
     tiapOk ? null : t("jadwal cicilan", "payment schedule"),
+    batasOk ? null : t("bunga paling tinggi", "highest rate"),
     businessName.trim() !== "" ? null : t("nama usaha", "business name"),
     jenis !== "" ? null : t("jenis usaha", "type of business"),
     lama !== "" ? null : t("lama usaha", "how long it's been running"),
@@ -1956,7 +1969,11 @@ export function ApplyForm({
   const geser = Math.min(Math.max(amount, AMOUNT.min), AMOUNT.max);
   const quote =
     tenorOk && tiapOk
-      ? heroQuote(amount, weeks, todayIso(), { tenorDays, everyDays: tiap })
+      ? heroQuote(amount, weeks, todayIso(), {
+          tenorDays,
+          everyDays: tiap,
+          ...(batasOk ? { aprBps: batas } : {}),
+        })
       : null;
   const satuCicilan = quote?.rows.length === 1;
   const judulPerkiraan = satuCicilan
@@ -1996,8 +2013,8 @@ export function ApplyForm({
       </dl>
       <p className="kk pudar perkiraan-catatan">
         {t(
-          "Dihitung dengan biaya tertinggi; angkamu bisa lebih kecil.",
-          "Worked out at the highest cost; yours may be lower.",
+          "Dihitung dengan bunga paling tinggi yang kamu pilih; angkamu bisa lebih kecil.",
+          "Worked out at the highest rate you chose; yours may be lower.",
         )}
       </p>
     </div>
@@ -2058,6 +2075,7 @@ export function ApplyForm({
             amount,
             tenorDays,
             everyDays: tiap,
+            maxAprBps: batas,
           });
         }}
       >
@@ -2232,6 +2250,53 @@ export function ApplyForm({
                     )}
               </p>
             ) : null}
+          </fieldset>
+          <fieldset className="kelompok">
+            <legend className="lbl">
+              {t(
+                "Bunga paling tinggi yang sanggup kamu bayar",
+                "The highest rate you can pay",
+              )}
+            </legend>
+            <div className="isian-satuan">
+              <input
+                className="inp"
+                inputMode="decimal"
+                aria-label={t("Bunga paling tinggi", "Highest rate")}
+                aria-invalid={!batasOk}
+                value={batasTeks}
+                onChange={(e) =>
+                  setBatasTeks(
+                    e.target.value.replace(/[^\d.,]/g, "").slice(0, 5),
+                  )
+                }
+              />
+              <span>{t("% per tahun", "% a year")}</span>
+            </div>
+            <div className="chip-baris cepat">
+              {[900, 1_000, 1_200, 1_500].map((bps) => (
+                <button
+                  key={bps}
+                  type="button"
+                  className={batas === bps ? "chip on" : "chip"}
+                  aria-pressed={batas === bps}
+                  onClick={() => setBatasTeks(String(bps / 100))}
+                >
+                  {formatBps(bps)}
+                </button>
+              ))}
+            </div>
+            <p className={batasOk ? "bantu" : "bantu salah"}>
+              {batasOk
+                ? t(
+                    "Sudah termasuk semua biaya. Kami carikan pendana dengan bunga serendah mungkin, dan tidak akan lebih dari angka ini.",
+                    "All costs included. We find lenders at the lowest rate we can, and never above this.",
+                  )
+                : t(
+                    `Isi antara ${formatBps(BORROWER_MAX_APR_BPS.min)} dan ${formatBps(BORROWER_MAX_APR_BPS.max)}.`,
+                    `Enter between ${formatBps(BORROWER_MAX_APR_BPS.min)} and ${formatBps(BORROWER_MAX_APR_BPS.max)}.`,
+                  )}
+            </p>
           </fieldset>
         </div>
         {perkiraan ? <div className="hp-saja">{perkiraan}</div> : null}
@@ -2511,7 +2576,10 @@ function HasilNilai({ loan }: { loan: DirectLoan }) {
             <span>
               {huruf === "D"
                 ? t("belum bisa", "not yet")
-                : `${percent(GRADE_APR_BPS[huruf])}/${t("thn", "yr")}`}
+                : t(
+                    `s.d. ${ICS_RULES_V1.limit.percentOfMonthlyLowerByGrade[huruf]}%`,
+                    `up to ${ICS_RULES_V1.limit.percentOfMonthlyLowerByGrade[huruf]}%`,
+                  )}
             </span>
           </li>
         ))}
@@ -2523,8 +2591,8 @@ function HasilNilai({ loan }: { loan: DirectLoan }) {
               "This rating can't get a loan yet.",
             )
           : t(
-              `Dihitung dari pemasukan, kestabilan, dan kebiasaan usahamu. Peringkat ${loan.grade} boleh meminjam sampai ${persen}% dari rata-rata pemasukan sebulan, dengan biaya ${percent(loan.aprBps)} per tahun.`,
-              `Worked out from your income, how steady it is, and your business habits. Rating ${loan.grade} may borrow up to ${persen}% of your average monthly income, at ${percent(loan.aprBps)} a year.`,
+              `Dihitung dari pemasukan, kestabilan, dan kebiasaan usahamu. Peringkat ${loan.grade} boleh meminjam sampai ${persen}% dari rata-rata pemasukan sebulan. Bunganya dari pendana yang cocok, tidak lebih dari batasmu.`,
+              `Worked out from your income, how steady it is, and your business habits. Rating ${loan.grade} may borrow up to ${persen}% of your average monthly income. The rate comes from lenders who fit, never above your limit.`,
             )}
       </p>
     </section>
@@ -2544,7 +2612,23 @@ export function OfferCard({
 }) {
   const { bahasa: bhs } = useBahasa();
   const t = useT();
+  const call = useApi();
   const [agreed, setAgreed] = useState(false);
+  // The rate matching would set now, read for this offer.
+  const [cocok, setCocok] = useState<MatchPreview | null>(null);
+  useEffect(() => {
+    if (loan.invoice) return;
+    let batal = false;
+    call<MatchPreview>(`/direct-loans/${loan.id}/match-preview`)
+      .then((preview) => {
+        if (!batal) setCocok(preview);
+      })
+      .catch(() => {});
+    return () => {
+      batal = true;
+    };
+  }, [call, loan.id, loan.invoice]);
+  const bunga = cocok?.aprBps ?? loan.aprBps;
   const tiap = loan.everyDays ?? 7;
   // The dates are fixed when the money is paid out, so the list shows the
   // order and the amounts, computed with the system's own schedule.
@@ -2552,15 +2636,20 @@ export function OfferCard({
     ? []
     : buildSchedule({
         principal: loan.amount,
-        aprBps: loan.aprBps,
+        aprBps: bunga,
         tenorDays: loan.tenorDays,
         repayment: "weekly",
         everyDays: tiap,
         startDate: todayIso(),
       });
   const kali = Math.max(1, rows.length);
-  const weekly = rows[0]?.amount ?? Math.round(loan.totalDue / kali);
-  const biaya = formatRupiah(loan.totalDue - loan.amount);
+  // Repriced at the matched rate once it is read; the server's figure until then.
+  const totalDue =
+    loan.invoice || cocok === null
+      ? loan.totalDue
+      : rows.reduce((total, row) => total + row.amount, 0);
+  const weekly = rows[0]?.amount ?? Math.round(totalDue / kali);
+  const biaya = formatRupiah(totalDue - loan.amount);
   return (
     <Bingkai
       judul={t("Penawaran untukmu", "Your offer")}
@@ -2656,7 +2745,7 @@ export function OfferCard({
               <p className="kk pudar">
                 {t("Total kamu kembalikan", "Total you pay back")}
               </p>
-              <p className="b">{formatRupiah(loan.totalDue)}</p>
+              <p className="b">{formatRupiah(totalDue)}</p>
             </div>
             <div>
               <p className="kk pudar tip-baris">
@@ -2688,6 +2777,37 @@ export function OfferCard({
           </p>
         ) : null}
       </div>
+      {loan.invoice ? null : (
+        <div className="kartu p isi-tumpuk rapat bunga-cocok">
+          <p className="kk redup">{t("Bunga", "Interest")}</p>
+          <p className="b">
+            {t(`${formatBps(bunga)} per tahun`, `${formatBps(bunga)} a year`)}
+            {loan.maxAprBps ? (
+              <span className="kk redup">
+                {" "}
+                ·{" "}
+                {t(
+                  `batasmu ${formatBps(loan.maxAprBps)}`,
+                  `your limit ${formatBps(loan.maxAprBps)}`,
+                )}
+              </span>
+            ) : null}
+          </p>
+          <p className="kk redup">
+            {cocok === null
+              ? t("Mencari pendana yang cocok…", "Finding lenders who fit…")
+              : cocok.lenders > 0
+                ? t(
+                    `${cocok.lenders} pendana cocok dan siap mendanai ${formatRupiah(Math.min(cocok.filled, loan.amount))} begitu kamu setuju. Semua pendana dapat bunga yang sama, dan kamu bayar satu angka ini saja.`,
+                    `${cocok.lenders} lender${cocok.lenders === 1 ? "" : "s"} fit and will fund ${formatRupiah(Math.min(cocok.filled, loan.amount))} as soon as you agree. Every lender gets the same rate, and you pay this one number.`,
+                  )
+                : t(
+                    "Belum ada pendana yang cocok sekarang. Pengajuanmu tetap ditawarkan ke pendana selama 7 hari dengan bunga ini.",
+                    "No lender fits right now. Your application stays open to lenders for 7 days at this rate.",
+                  )}
+          </p>
+        </div>
+      )}
       {loan.amount < loan.requested ? (
         <p className="k redup">
           {t(

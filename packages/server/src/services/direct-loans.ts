@@ -68,6 +68,13 @@ import {
   mirrorRepaid,
 } from "./direct-chain";
 import { jevExtractorOf } from "./jev";
+import {
+  heldByMatches,
+  type MandateMoney,
+  priceAtListing,
+  settleMatchOnShare,
+  voidMatchesOf,
+} from "./mandates";
 import { timed } from "./timing";
 import {
   credit,
@@ -116,6 +123,8 @@ export interface DirectLoanView {
   /** What is lent, in whole Rupiah. */
   amount: number;
   aprBps: number;
+  /** The highest rate the borrower said they can pay; null on requests from before limits. */
+  maxAprBps: number | null;
   tenorDays: number;
   /** Days between installments (7 weekly, 30 monthly, the term for one payment). */
   everyDays: number;
@@ -232,6 +241,7 @@ const unfilled = (loan: LoanRow, nowMs: number): boolean =>
  * `refund` from their own wallet once the book cancels the request too.
  */
 async function refund(tx: Db, loanId: string): Promise<void> {
+  await voidMatchesOf(tx, loanId);
   for (const row of await contributionsOf(tx, loanId)) {
     if (row.source === "wallet") continue;
     await lockWallet(tx, row.lenderUserId);
@@ -392,6 +402,7 @@ function view(
     purpose: loan.purpose,
     amount: loan.principal,
     aprBps: loan.aprBps,
+    maxAprBps: loan.maxAprBps,
     // A listed invoice loses a day of term every day it waits for money.
     tenorDays:
       invoice && ["open", "offered", "confirming"].includes(status)
@@ -715,6 +726,8 @@ export async function requestDirectLoan(
         tenorDays: number;
         /** Days between installments; weekly when left out. */
         everyDays?: number;
+        /** The highest yearly rate the borrower can pay, in basis points. */
+        maxAprBps?: number;
       }
     // The invoice, once checked, sets the amount and term.
     | { product: "invoice" }
@@ -732,7 +745,7 @@ export async function requestDirectLoan(
     const plan = mirrorPlan({
       product: "cashflow",
       principal: input.amount,
-      aprBps: GRADE_APR_BPS.C,
+      aprBps: input.maxAprBps ?? GRADE_APR_BPS.C,
       tenorDays: input.tenorDays,
       installmentDays: Math.min(input.everyDays ?? 7, input.tenorDays),
     });
@@ -757,8 +770,12 @@ export async function requestDirectLoan(
                   input.everyDays ?? 7,
                   input.tenorDays,
                 ),
+                maxAprBps: input.maxAprBps ?? null,
               }),
-          aprBps: GRADE_APR_BPS.C,
+          aprBps:
+            input.product === "invoice"
+              ? GRADE_APR_BPS.C
+              : (input.maxAprBps ?? GRADE_APR_BPS.C),
           createdAt: new Date(input.nowMs),
         })
         .returning();
@@ -829,7 +846,11 @@ async function reservedByOthers(
         gt(directWalletReservations.expiresAt, new Date(nowMs)),
       ),
     );
-  return sum(rows.map((row) => row.amount));
+  // Room matching gave other lenders is theirs until they answer.
+  return (
+    sum(rows.map((row) => row.amount)) +
+    (await heldByMatches(tx, loanId, exceptUserId))
+  );
 }
 
 /**
@@ -998,6 +1019,12 @@ async function addShare(
     })
     .returning({ id: directContributions.id });
   if (!share) throw new Error("contribution insert returned no row");
+  await settleMatchOnShare(tx, {
+    loanId: loan.id,
+    lenderUserId: input.userId,
+    amount: input.amount,
+    at: new Date(input.nowMs),
+  });
   if (!input.wallet) {
     await debit(tx, {
       userId: input.userId,
@@ -1116,6 +1143,8 @@ export async function acceptDirectOffer(
     userId: string;
     nowMs: number;
     chain?: DirectChain | undefined;
+    /** How lenders' money is read, to set the clearing rate; the scored rate stays when left out. */
+    money?: MandateMoney | undefined;
   },
 ): Promise<DirectLoanView> {
   const accepted = await db.transaction(async (tx) => {
@@ -1138,10 +1167,17 @@ export async function acceptDirectOffer(
     ) {
       throw new ApiError(409, "LOAN_NOT_OPEN");
     }
+    // One rate for the whole request, set before any money moves: the
+    // clearing rate of the mandates that fit, within the borrower's limit.
+    const aprBps =
+      !invoice && input.money
+        ? await priceAtListing(tx, input.money, loan, MIN_CONTRIBUTION)
+        : loan.aprBps;
     const [row] = await tx
       .update(directLoans)
       // An invoice is listed only after its buyer confirms it.
       .set({
+        aprBps,
         acceptedAt: new Date(input.nowMs),
         ...(invoice ? {} : { status: "open", listedAt: new Date(input.nowMs) }),
       })
@@ -1155,7 +1191,8 @@ export async function acceptDirectOffer(
       objectId: loan.id,
       meta: {
         grade: loan.grade,
-        aprBps: loan.aprBps,
+        aprBps,
+        maxAprBps: loan.maxAprBps,
         tenorDays: loan.tenorDays,
         rulesVersion: loan.rulesVersion,
       },
@@ -2322,6 +2359,7 @@ export async function proveDirectIncome(
           requested: loan.requested,
           tenorDays: loan.tenorDays,
           everyDays: loan.installmentDays,
+          ...(loan.maxAprBps === null ? {} : { maxAprBps: loan.maxAprBps }),
         });
       }
       const rejected = score.rejectReason !== null;

@@ -35,6 +35,8 @@ export interface DirectLoan {
   purpose: string;
   amount: number;
   aprBps: number;
+  /** The highest rate the borrower said they can pay; null on older requests. */
+  maxAprBps?: number | null;
   tenorDays: number;
   /** Days between installments; missing from an older server means weekly. */
   everyDays?: number;
@@ -592,4 +594,63 @@ export function fundsFromWallet(
     !!loan.chain.loanId &&
     !!loan.chain.bookAddress
   );
+}
+
+/** What matching would give a scored request now (GET /direct-loans/:id/match-preview). */
+export interface MatchPreview {
+  /** The one rate the request would be listed at, never above `maxAprBps`. */
+  aprBps: number;
+  maxAprBps: number;
+  /** How much the lenders who fit would put in now, and how many they are. */
+  filled: number;
+  lenders: number;
+  mandates: Array<{ minAprBps: number; fits: boolean; reason: string | null }>;
+}
+
+/** A lender's standing mandate (GET /lender-mandate). */
+export interface LenderMandate {
+  minAprBps: number;
+  minNetBps: number;
+  grades: string[];
+  maxPerLoan: number;
+  minTenorDays: number;
+  maxTenorDays: number;
+  allocation: number;
+  used: number;
+  mode: "auto" | "manual";
+  active: boolean;
+  permit: "none" | "pending" | "ready" | "failed";
+  updatedAt: string;
+}
+
+export interface MandateLimits {
+  minAprBps: { min: number; max: number };
+  borrowerMaxAprBps: { min: number; max: number; default: number };
+  tenorDays: { min: number; max: number };
+  minShare: number;
+  approvalHours: number;
+}
+
+/** One request matching put to the lender (GET /matches). */
+export interface LenderMatch {
+  id: string;
+  loanId: string;
+  businessName: string;
+  grade: string | null;
+  tenorDays: number;
+  amount: number;
+  aprBps: number;
+  netBps: number;
+  minAprBps: number;
+  mode: "auto" | "manual";
+  status:
+    | "pending"
+    | "funding"
+    | "funded"
+    | "declined"
+    | "expired"
+    | "failed"
+    | "void";
+  expiresAt: string | null;
+  createdAt: string;
 }

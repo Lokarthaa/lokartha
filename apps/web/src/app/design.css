@@ -2487,3 +2487,45 @@ html.tema-pindah *::after {
   align-items: center;
   gap: 10px;
 }
+
+/* ------------------------------------------------------------ lender mandate and matches */
+.mandat-kepala {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.mandat-rinci {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+  padding: 0;
+  border-top: 0;
+}
+.mandat-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--krem);
+  overflow: hidden;
+}
+.mandat-bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--rumput-tua);
+}
+.mandat-daftar {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mandat-daftar li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.mandat-form .sumber-opsi span {
+  line-height: 1.45;
+}

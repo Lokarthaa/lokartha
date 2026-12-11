@@ -60,6 +60,8 @@ const MESSAGES: Record<string, string> = {
   LOAN_ALREADY_OPEN:
     "Pengajuanmu yang lain masih diproses. Selesaikan atau batalkan dulu.",
   LOAN_NOT_OPEN: "Pengajuan ini sudah didanai orang lain atau dibatalkan.",
+  MATCH_NOT_PENDING:
+    "Tawaran ini sudah lewat waktunya atau sudah dijawab. Muat ulang halaman.",
   OWN_LOAN: "Kamu tidak bisa mendanai pengajuanmu sendiri.",
   INVOICE_REQUIRED: "Isi data tagihan dulu.",
   INVOICE_VERIFIED: "Tagihan sudah dicek dan tidak bisa diubah.",
@@ -147,6 +149,8 @@ const MESSAGES_EN: Record<string, string> = {
   LOAN_ALREADY_OPEN:
     "Your other application is still in progress. Finish or cancel it first.",
   LOAN_NOT_OPEN: "This application was already funded by others or cancelled.",
+  MATCH_NOT_PENDING:
+    "This offer has expired or was already answered. Reload the page.",
   OWN_LOAN: "You can't fund your own application.",
   INVOICE_REQUIRED: "Fill in the invoice details first.",
   INVOICE_VERIFIED: "The invoice has been checked and can't be changed.",
