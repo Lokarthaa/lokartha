@@ -17,6 +17,7 @@ import {
   lenderDue,
   type ProofVerifier,
   qrisMonths,
+  rateCeiling,
   SEGMENT_PARAMS,
   scoreDirect,
   scoreInvoice,
@@ -230,13 +231,18 @@ const daysBetween = (from: string, to: string): number =>
 
 /**
  * A cash-flow loan: equal monthly installments of the contract's annuity, due
- * every 30 days (at the highest rate a lender may set while it has none, to quote).
+ * every 30 days (at the highest rate it may get while it has none, to quote).
  * An invoice: everything on its due date.
  */
 function scheduleOf(
   loan: Pick<
     LoanRow,
-    "product" | "principal" | "aprBps" | "tenorDays" | "installmentDays"
+    | "product"
+    | "principal"
+    | "aprBps"
+    | "maxAprBps"
+    | "tenorDays"
+    | "installmentDays"
   >,
   startDate: string,
   invoice?: Pick<InvoiceRow, "dueDate">,
@@ -256,7 +262,12 @@ function scheduleOf(
       interest,
     }));
   }
-  return quoteSchedule(loan.principal, monthsOf(loan), startDate, loan.aprBps);
+  return quoteSchedule(
+    loan.principal,
+    monthsOf(loan),
+    startDate,
+    loan.aprBps ?? rateCeiling(loan.maxAprBps),
+  );
 }
 
 /**
@@ -264,11 +275,14 @@ function scheduleOf(
  * `DirectLoanBook.lendersDue`; an invoice and older loans, the shared rule.
  */
 function lenderDueOf(
-  loan: Pick<LoanRow, "product" | "aprBps" | "tenorDays" | "installmentDays">,
+  loan: Pick<
+    LoanRow,
+    "product" | "aprBps" | "maxAprBps" | "tenorDays" | "installmentDays"
+  >,
   principal: number,
   interest: number,
 ): number {
-  const aprBps = loan.aprBps ?? LENDER_APR_BPS.max;
+  const aprBps = loan.aprBps ?? rateCeiling(loan.maxAprBps);
   return monthsOf(loan) === null
     ? lenderDue(principal, interest, aprBps)
     : lendersDueRupiah(principal, interest, aprBps);
@@ -463,10 +477,7 @@ function view(
       loan.aprBps === null
         ? {
             min: LENDER_APR_BPS.min,
-            max: Math.min(
-              LENDER_APR_BPS.max,
-              loan.maxAprBps ?? LENDER_APR_BPS.max,
-            ),
+            max: rateCeiling(loan.maxAprBps),
           }
         : null,
     heldAprBps: loan.aprBps === null ? heldAprBps : null,

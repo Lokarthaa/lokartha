@@ -715,6 +715,8 @@ export async function pendingMatch(
 export interface LenderMatchView {
   id: string;
   loanId: string;
+  /** An invoice is priced by its grade, so funding one names no rate. */
+  product: "cashflow" | "invoice";
   businessName: string;
   grade: string | null;
   tenorDays: number;
@@ -744,6 +746,7 @@ export async function lenderMatches(
   return rows.map(({ match, loan }) => ({
     id: match.id,
     loanId: match.loanId,
+    product: loan.product === "invoice" ? "invoice" : "cashflow",
     businessName: loan.businessName,
     grade: loan.grade,
     tenorDays: loan.tenorDays,

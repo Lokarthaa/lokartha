@@ -211,6 +211,8 @@ describe("matching", () => {
       status: "open",
       aprBps: null,
       rateBounds: { min: 750, max: 1_000 },
+      // The most they can owe: at their own limit, not the book's 12%.
+      totalDue: 5_083_566,
     });
     // A lender browsing may not name more than the borrower can pay.
     await demoIdentity(t, "did:privy:browser");
