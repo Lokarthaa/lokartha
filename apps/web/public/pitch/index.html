@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="id">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -123,12 +123,41 @@ body.tampil.catatan .panggung{right:0}
 #s0 .sub{position:absolute;left:86px;top:582px;font-size:46px;font-weight:600;letter-spacing:-.02em;line-height:1.2;z-index:3}
 #s0 .pesawat{right:120px;top:120px;width:520px;height:235px;z-index:2}
 
-/* ---------- 01 problem ---------- */
-#s1 h1{position:absolute;left:84px;top:150px;font-size:66px;line-height:1.04;letter-spacing:-.04em;font-weight:800;max-width:760px;z-index:3}
-#s1 .besar{position:absolute;left:72px;top:356px;font-size:270px;line-height:.9;z-index:3}
-#s1 .besar small{font-size:150px;letter-spacing:-.05em}
-#s1 .lbl{position:absolute;left:86px;top:612px;font-size:40px;font-weight:700;z-index:3}
+/* ---------- 01 problem: the trap ---------- */
+#s1p h1{position:absolute;left:84px;top:132px;font-size:68px;line-height:1.04;letter-spacing:-.045em;font-weight:800;max-width:1300px}
+#s1p h1 span{color:var(--daisy-tua)}
+#s1p .survei{position:absolute;left:84px;top:330px;width:860px;height:440px;border-radius:30px;background:var(--meja);padding:28px 36px 24px;display:flex;flex-direction:column;gap:22px}
+#s1p .survei .jdl{font-size:20px;font-weight:700;color:var(--redup)}
+#s1p .baris{display:grid;grid-template-columns:190px 1fr;align-items:center;gap:22px}
+#s1p .baris .n{font-size:68px;font-weight:800;letter-spacing:-.05em;line-height:1;font-variant-numeric:tabular-nums}
+#s1p .baris .n small{font-size:.55em}
+#s1p .baris .lab{display:block;font-size:32px;font-weight:700;letter-spacing:-.015em;margin-bottom:10px}
+#s1p .trek{height:18px;border-radius:999px;background:var(--garis);overflow:hidden}
+#s1p .trek i{display:block;height:100%;width:0;border-radius:999px;background:var(--langit);transition:width 1.4s cubic-bezier(.2,.7,.2,1) .5s}
+#s1p.main .trek i{width:var(--w)}
+#s1p .baris:nth-child(3) .trek i{transition-delay:.65s}#s1p .baris:nth-child(4) .trek i{transition-delay:.8s}
+#s1p .survei .kcl{margin-top:auto;font-size:16px;font-weight:600;color:var(--redup)}
+#s1p .kanan{position:absolute;left:984px;right:84px;top:330px;height:440px;display:grid;grid-template-rows:1fr 1.15fr;gap:20px}
+#s1p .kartu{border-radius:30px;padding:28px 32px;display:flex;flex-direction:column;justify-content:flex-end;gap:8px}
+#s1p .kartu.gelap{background:var(--tinta);color:#fff}
+#s1p .kartu.gelap .n{font-size:96px;font-weight:800;letter-spacing:-.05em;line-height:1}
+#s1p .kartu.gelap p{font-size:23px;line-height:1.25;font-weight:600;color:#c6d0e6}
+#s1p .kartu.pink{background:var(--plum);color:#fff}
+#s1p .kartu.pink q{font-size:28px;line-height:1.25;font-weight:700;letter-spacing:-.015em;quotes:"“" "”"}
+#s1p .kartu.pink q em{font-style:normal;color:var(--pink-teks)}
+#s1p .kartu.pink p{font-size:23px;font-weight:600;color:#f3dbea}
+#s1p .kartu.pink .gl{font-size:56px;font-weight:800;letter-spacing:-.04em;line-height:1}
+#s1p .kaki{color:var(--tinta);opacity:.7;font-size:14px}
+
+/* ---------- 02 the overlooked proof ---------- */
+#s1 h1{position:absolute;left:84px;top:140px;font-size:54px;line-height:1.06;letter-spacing:-.04em;font-weight:800;max-width:1010px;z-index:3}
+#s1 .besar{position:absolute;left:72px;top:318px;font-size:230px;line-height:.9;z-index:3}
+#s1 .besar small{font-size:110px;letter-spacing:-.04em}
+#s1 .lbl{position:absolute;left:86px;top:540px;font-size:38px;font-weight:700;z-index:3}
 #s1 .lbl em{font-style:normal;color:var(--pink-teks)}
+#s1 .kedua{position:absolute;left:86px;top:626px;z-index:4;display:flex;align-items:center;gap:18px;background:rgba(255,255,255,.92);color:var(--tinta);border-radius:24px;padding:14px 26px;box-shadow:0 20px 40px -20px rgba(10,30,90,.6)}
+#s1 .kedua b{font-size:52px;font-weight:800;letter-spacing:-.04em;line-height:1}
+#s1 .kedua span{font-size:24px;font-weight:700;max-width:300px;line-height:1.2}
 #s1 .ilus.w{left:1000px;top:330px;width:520px;height:433px;z-index:3}
 #s1 .tokoh{position:absolute;left:1100px;top:772px;font-size:17px;font-weight:600;background:rgba(15,30,61,.6);padding:5px 12px;border-radius:999px;z-index:4}
 #s1 .masuk{position:absolute;left:1300px;top:480px;width:10px;height:10px;z-index:5}
@@ -140,22 +169,29 @@ body.tampil.catatan .panggung{right:0}
 #s1.main .masuk span:nth-child(3){animation-delay:3.6s;left:-30px}
 
 /* ---------- 02 solution ---------- */
-#s2 h1{position:absolute;left:84px;top:132px;font-size:72px;line-height:1.02;letter-spacing:-.045em;font-weight:800;max-width:1100px}
-#s2 .tag{position:absolute;right:84px;top:150px;display:flex;flex-direction:column;align-items:flex-end;gap:10px}
-#s2 .tag span{font-size:24px;font-weight:700;padding:9px 20px;border-radius:999px;background:var(--langit-muda);color:var(--langit-teks)}
-#s2 .tri{position:absolute;left:0;right:0;top:340px;bottom:0;display:grid;grid-template-columns:1fr 1fr 1fr}
-#s2 .pn{position:relative;overflow:hidden;padding:36px 44px}
-#s2 .pn .ilus{left:50%;top:70px;width:340px;height:283px;transform:translateX(-50%);z-index:2}
-#s2 .pn .bw{position:absolute;left:44px;right:44px;bottom:84px;z-index:3}
-#s2 .pn .pil{font-size:19px;padding:6px 16px}
-#s2 .pn h3{font-size:54px;letter-spacing:-.04em;line-height:1;margin-top:14px;font-weight:800}
-#s2 .pn.a{background:var(--siang)}
-#s2 .pn.b{background:linear-gradient(180deg,#b9488f,#d86fb2 45%,#f0b5d8)}
-#s2 .pn.c{background:var(--plum)}
-#s2 .pn .putihbg{position:absolute;left:50%;top:70px;width:340px;height:283px;transform:translateX(-50%);border-radius:40px;background:rgba(255,255,255,.92);box-shadow:0 30px 50px -30px rgba(10,20,70,.6)}
-#s2 .lencana{position:absolute;top:530px;width:84px;height:84px;margin-left:-42px;border-radius:50%;background:#fff;color:var(--tinta);display:grid;place-items:center;font-size:22px;font-weight:800;box-shadow:0 20px 40px -16px rgba(10,20,70,.6);z-index:6}
-#s2 .lencana.p{font-size:36px;color:var(--daisy-tua)}
-#s2 .kaki .proto{background:rgba(15,30,61,.4)}
+#s2 h1{position:absolute;left:84px;top:128px;font-size:60px;line-height:1.06;letter-spacing:-.045em;font-weight:800;max-width:1400px}
+#s2 h1 span{color:var(--langit)}
+#s2 .sisi{position:absolute;top:318px;width:470px;height:320px;border-radius:34px;padding:30px 34px;color:#fff;overflow:hidden}
+#s2 .sisi.umkm{left:84px;background:var(--siang)}
+#s2 .sisi.pendana{right:84px;background:var(--plum)}
+#s2 .sisi .pil{position:relative;z-index:2;font-size:20px;padding:6px 18px;background:rgba(255,255,255,.22)}
+#s2 .sisi ul{position:relative;z-index:2;list-style:none;margin-top:22px;display:flex;flex-direction:column;gap:12px}
+#s2 .sisi li{font-size:30px;font-weight:700;letter-spacing:-.02em;display:flex;align-items:center;gap:14px}
+#s2 .sisi li::before{content:"";width:12px;height:12px;border-radius:50%;background:#fff;opacity:.85;flex:none}
+#s2 .mesin{position:absolute;left:554px;right:554px;top:318px;height:320px;display:grid;place-items:center}
+#s2 .mesin .inti{width:250px;height:250px;border-radius:50%;background:var(--tinta);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;box-shadow:0 0 0 14px var(--langit-muda),0 30px 60px -24px rgba(15,30,61,.6)}
+#s2 .mesin .inti svg{width:62px;height:62px;background:#fff;border-radius:18px;padding:6px}
+#s2 .mesin .inti b{font-size:25px;line-height:1.15;letter-spacing:-.02em;max-width:170px}
+#s2 .mesin .pk{position:absolute;top:50%;margin-top:-22px;font-style:normal;font-size:40px;font-weight:800;color:var(--langit)}
+#s2 .mesin .pk.kiri{left:18px}#s2 .mesin .pk.kanan{right:18px;color:var(--daisy-tua)}
+#s2 .skema{position:absolute;left:84px;right:84px;top:668px;height:116px;display:grid;grid-template-columns:1fr 1fr .62fr;gap:18px}
+#s2 .skema > div{background:var(--meja);border-radius:24px;padding:18px 24px;display:flex;flex-direction:column;justify-content:center;gap:8px}
+#s2 .skema b{font-size:26px;letter-spacing:-.02em;line-height:1.15}
+#s2 .skema .tg2{align-self:flex-start;font-size:15px;font-weight:800;border-radius:999px;padding:3px 12px;background:var(--langit-muda);color:var(--langit-teks)}
+#s2 .skema .tg2.p{background:var(--daisy-muda);color:#9c2e77}
+#s2 .skema .nom{background:var(--tinta);color:#fff}
+#s2 .skema .nom b{font-size:36px}
+#s2 .skema .nom span{font-size:19px;font-weight:600;color:#c6d0e6}
 @keyframes denyut{0%,100%{transform:scale(1)}50%{transform:scale(1.08)}}
 #s2.main .lencana.p{animation:denyut 1.8s ease-in-out infinite}
 
@@ -163,7 +199,7 @@ body.tampil.catatan .panggung{right:0}
 #s3{background:radial-gradient(1200px 700px at 78% 40%,#1d3a84 0%,#0f2459 45%,#070f2b 100%)}
 #s3 .demo{position:absolute;left:70px;top:220px;font-size:240px;font-weight:800;letter-spacing:-.065em;line-height:.9}
 #s3 .demo i{font-style:normal;color:var(--langit)}
-#s3 .sub{position:absolute;left:86px;top:478px;font-size:44px;font-weight:600;letter-spacing:-.02em;opacity:.9}
+#s3 .sub{position:absolute;left:86px;top:462px;font-size:40px;line-height:1.15;font-weight:600;letter-spacing:-.02em;opacity:.9}
 #s3 .btn{position:absolute;left:84px;top:588px;height:76px;padding:0 32px;border-radius:999px;background:#fff;color:var(--tinta);font-size:25px;font-weight:800;display:inline-flex;align-items:center;gap:14px}
 #s3 .btn kbd{font:700 15px var(--f);border:1.5px solid #c8d1e1;border-radius:7px;padding:1px 8px;color:var(--redup)}
 #s3 .meja3d{position:absolute;right:84px;top:190px;width:620px;height:500px;perspective:1600px}
@@ -205,24 +241,18 @@ body.tampil.catatan .panggung{right:0}
 #s4 .rinci b{color:#fff}
 
 /* ---------- 05 risk ---------- */
-#s5 h1{position:absolute;left:84px;top:140px;font-size:72px;line-height:1.02;letter-spacing:-.045em;font-weight:800;max-width:900px;z-index:3}
-#s5 .pahlawan{position:absolute;left:78px;top:340px;font-size:230px;line-height:.9;z-index:3}
-#s5 .ket{position:absolute;left:88px;top:548px;font-size:36px;font-weight:700;line-height:1.2;max-width:640px;z-index:3}
-#s5 .grid{position:absolute;right:84px;top:300px;width:640px;height:330px;display:flex;flex-wrap:wrap;align-content:center;justify-content:center;z-index:3}
-#s5 .grid i{border-radius:50%;background:rgba(255,255,255,.92);box-shadow:0 8px 18px -8px rgba(60,20,110,.5);opacity:0;transform:scale(.3);transition:opacity .35s,transform .35s}
-#s5 .grid i.on{opacity:1;transform:none}
-#s5 .grid i.m{background:var(--telat);box-shadow:0 0 0 5px #fff,0 10px 24px -6px rgba(160,0,28,.7)}
-#s5 .kaca{position:absolute;left:84px;right:84px;top:664px;height:120px;border-radius:30px;background:rgba(255,255,255,.88);color:var(--tinta);display:grid;grid-template-columns:repeat(3,auto) 1fr;align-items:center;gap:14px;padding:0 26px;z-index:4;box-shadow:0 30px 60px -30px rgba(60,20,110,.6)}
-.hasil{height:78px;padding:0 22px;border-radius:22px;display:flex;flex-direction:column;justify-content:center;text-align:left;background:var(--krem);transition:box-shadow .2s}
-.hasil small{font-size:16px;font-weight:700;color:var(--redup)}
-.hasil span{font-size:32px;line-height:1.1}
-.hasil.ok span{color:var(--rumput-tua)}
-.hasil.mc span{color:var(--telat)}
-.hasil[aria-pressed="true"]{box-shadow:inset 0 0 0 3px var(--tinta);background:#fff}
-#s5 .geser{padding:0 10px 0 18px}
-#s5 .geser label{display:flex;justify-content:space-between;font-size:19px;font-weight:700}
-#s5 .geser output{color:var(--telat-teks);font-variant-numeric:tabular-nums}
-#s5 input[type=range]{width:100%;margin-top:10px;accent-color:var(--tinta);height:26px}
+#s5 h1{position:absolute;left:84px;top:140px;font-size:72px;line-height:1.02;letter-spacing:-.045em;font-weight:800;max-width:1440px;z-index:3}
+#s5 .tiga{position:absolute;left:84px;right:84px;top:300px;height:260px;display:grid;grid-template-columns:repeat(3,1fr);gap:22px;z-index:3}
+#s5 .kr{border-radius:32px;background:rgba(255,255,255,.94);color:var(--tinta);padding:30px 34px;display:flex;flex-direction:column;justify-content:space-between;box-shadow:0 30px 60px -30px rgba(60,20,110,.6)}
+#s5 .kr small{font-size:24px;font-weight:700;color:var(--redup)}
+#s5 .kr b{font-size:72px;font-weight:800;letter-spacing:-.05em;line-height:1}
+#s5 .kr.ok{box-shadow:inset 0 10px 0 var(--rumput),0 30px 60px -30px rgba(60,20,110,.6)}
+#s5 .kr.ok b{color:var(--rumput-tua)}
+#s5 .kr.mc{box-shadow:inset 0 10px 0 var(--telat),0 30px 60px -30px rgba(60,20,110,.6)}
+#s5 .kr.mc b{color:var(--telat)}
+#s5 .asumsi{position:absolute;left:88px;top:584px;font-size:21px;font-weight:600;opacity:.9;z-index:3}
+#s5 .tutupr{position:absolute;left:84px;top:652px;font-size:40px;font-weight:700;letter-spacing:-.025em;line-height:1.2;max-width:1300px;z-index:3}
+#s5 .tutupr b{font-weight:800}
 #s5 .kaki{bottom:24px;color:var(--tinta);opacity:.7}
 
 /* ---------- 06 business model ---------- */
@@ -245,18 +275,19 @@ body.tampil.catatan .panggung{right:0}
 .pop b{display:block;font-size:16px;color:var(--redup);margin-bottom:6px}
 
 /* ---------- 07 close ---------- */
-#s7 .ucap{position:absolute;left:84px;top:150px;font-size:100px;line-height:1.0;letter-spacing:-.05em;font-weight:800;max-width:1380px;z-index:3}
+#s7 .tanda{position:absolute;left:84px;top:110px;width:96px;height:96px;border-radius:28px;background:#fff;display:grid;place-items:center;box-shadow:0 2px 6px rgba(15,46,107,.18),0 30px 60px -20px rgba(10,30,90,.5);z-index:3}
+#s7 .tanda svg{width:68px;height:68px}
+#s7 .ucap{position:absolute;left:84px;top:270px;font-size:76px;line-height:1.08;letter-spacing:-.045em;font-weight:800;max-width:1200px;z-index:3}
 #s7 .ucap span{color:var(--pink-teks)}
-#s7 .pesawat{right:60px;top:40px;width:420px;height:190px;z-index:2}
-#s7 .garis{position:absolute;left:84px;right:84px;top:530px;height:150px;z-index:3}
-#s7 .rel{position:absolute;left:20px;right:20px;top:20px;height:4px;border-radius:4px;background:rgba(255,255,255,.35)}
-#s7 .rel i{display:block;height:100%;width:0;border-radius:4px;background:#fff;transition:width 1.6s cubic-bezier(.2,.7,.2,1) .7s}
+#s7 .garis{position:absolute;left:84px;right:84px;top:560px;height:120px;z-index:3}
+#s7 .rel{position:absolute;left:14px;right:14px;top:14px;height:3px;border-radius:3px;background:rgba(255,255,255,.35)}
+#s7 .rel i{display:block;height:100%;width:0;border-radius:3px;background:#fff;transition:width 1.6s cubic-bezier(.2,.7,.2,1) .7s}
 #s7.main .rel i{width:6%}
-#s7 .fase{position:absolute;top:0;width:440px}
-#s7 .fase .bul{width:44px;height:44px;border-radius:50%;background:#fff;box-shadow:0 0 0 10px rgba(255,255,255,.22)}
-#s7 .fase.x .bul{background:transparent;border:4px solid #fff;box-shadow:none}
-#s7 .fase small{display:block;font-size:22px;font-weight:700;margin-top:24px;opacity:.85}
-#s7 .fase b{display:block;font-size:36px;letter-spacing:-.02em;line-height:1.15;margin-top:6px}
+#s7 .fase{position:absolute;top:0;width:420px}
+#s7 .fase .bul{width:30px;height:30px;border-radius:50%;background:#fff;box-shadow:0 0 0 8px rgba(255,255,255,.22)}
+#s7 .fase.x .bul{background:transparent;border:3px solid #fff;box-shadow:none}
+#s7 .fase small{display:block;font-size:17px;font-weight:700;margin-top:20px;opacity:.8}
+#s7 .fase b{display:block;font-size:26px;letter-spacing:-.015em;line-height:1.2;margin-top:4px;font-weight:700}
 
 /* ---------- backups ---------- */
 .cad .strip{position:absolute;left:0;right:0;top:0;height:14px;background:var(--senja)}
@@ -267,6 +298,10 @@ body.tampil.catatan .panggung{right:0}
 .ck p{font-size:27px;line-height:1.25;color:#33405f;font-weight:600}
 .ck.gl{background:var(--tinta);color:#fff}.ck.gl p{color:#c6d0e6}
 .ck.pl{background:var(--plum);color:#fff}.ck.pl p{color:#f3dbea}
+#b8 .ck{min-height:390px;padding:30px 30px}
+#b8 .ck .bes{font-size:68px}
+#b8 .ck p{font-size:22px}
+#b8 .ck cite{font-style:normal;font-size:15px;font-weight:700;line-height:1.35;opacity:.7;margin-top:6px}
 .tg{display:inline-block;font-size:14px;font-weight:700;border-radius:999px;padding:3px 11px;margin-left:6px;vertical-align:middle}
 .tg.primer{background:var(--rumput-muda);color:var(--rumput-tua)}
 .tg.media{background:var(--langit-muda);color:var(--langit-teks)}
@@ -319,6 +354,7 @@ body.catatan .samping{display:flex}
 
 @page{size:1600px 900px;margin:0}
 @media print{
+  #s7 .rel i{width:6%!important}
   html,body{overflow:visible;height:auto;background:#fff}
   .bar,.bawah,.samping,.lapis,.video,.prog{display:none!important}
   .panggung{position:static;display:block}
@@ -328,29 +364,28 @@ body.catatan .samping{display:flex}
   .slide [data-a]{opacity:1!important;transform:none!important;transition:none!important}
   .slide *{animation:none!important}
   #s1 .masuk{display:none}
-  #s7 .rel i{width:6%!important}
-  #s5 .grid i{opacity:1;transform:none}
 }
 </style>
 </head>
 <body>
 
 <header class="bar">
-  <div class="merek"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<span>Graduation Day KR5 · 12 Dec 2026</span></div>
-  <button class="tb" id="bUlang">Replay <kbd>R</kbd></button>
-  <button class="tb" id="bSumber">Sources <kbd>S</kbd></button>
-  <button class="tb" id="bCatatan" aria-pressed="false">Notes <kbd>N</kbd></button>
-  <button class="tb" id="bIkhtisar">Overview <kbd>O</kbd></button>
-  <button class="tb" id="bCadangan" aria-pressed="false">Backup <kbd>B</kbd></button>
+  <div class="merek"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<span>Graduation Day KR5 · 12 Des 2026</span></div>
+  <button class="tb" id="bUlang">Ulang <kbd>R</kbd></button>
+  <button class="tb" id="bSumber">Sumber <kbd>S</kbd></button>
+  <button class="tb" id="bCatatan" aria-pressed="false">Catatan <kbd>N</kbd></button>
+  <button class="tb" id="bIkhtisar">Ikhtisar <kbd>O</kbd></button>
+  <button class="tb" id="bCadangan" aria-pressed="false">Cadangan <kbd>B</kbd></button>
   <button class="tb" id="bTimer" aria-pressed="false">Timer <kbd>T</kbd></button>
   <button class="tb" id="bPdf">PDF</button>
-  <button class="tb utama" id="bTampil">Present <kbd>F</kbd></button>
+  <a class="tb" id="bBahasa" href="/pitch/en.html">English <kbd>L</kbd></a>
+  <button class="tb utama" id="bTampil">Tampilkan <kbd>F</kbd></button>
 </header>
 
 <main class="panggung"><div class="bingkai" id="bingkai"><div id="stage">
 
 <!-- 00 COVER -->
-<section class="slide langit butir" id="s0" data-label="Cover" data-t="before 0:00" data-w="-">
+<section class="slide langit butir" id="s0" data-label="Sampul" data-t="sebelum 0:00" data-w="-">
   <div class="awan h1a" data-svg="awan1" style="left:-200px;top:60px;width:620px;height:393px;opacity:.55"></div>
   <div class="awan h2a" data-svg="awan2" style="right:-140px;top:300px;width:640px;height:405px;opacity:.9"></div>
   <div class="pesawat" data-svg="pesawat"></div>
@@ -358,274 +393,313 @@ body.catatan .samping{display:flex}
   <div class="mata" data-a="1"><span class="pil">Graduation Day · Kelas Rutin Batch 5</span></div>
   <div class="tanda" data-a="2"><svg viewBox="0 0 64 64" data-mark></svg></div>
   <div class="nama ts" data-a="3">Lokartha<i>.</i></div>
-  <p class="sub ts" data-a="4">Small-business loans, read from real turnover.</p>
-  <div class="kaki"><span>12 Dec 2026 · KOMDIGI HQ, Floor 21</span><span class="kn"><span class="proto">Prototype · not OJK-licensed</span></span></div>
+  <p class="sub ts" data-a="4">Mempertemukan UMKM dan pendana<br>lewat omzet yang tercatat.</p>
+  <div class="kaki"><span>12 Des 2026</span></div>
   <aside class="notes">
-    <h5>When</h5><p>On screen while waiting to be called. Not part of the 7 minutes. Start the timer (T) when you move to slide 01.</p>
-    <h5>Before you start</h5><ul><li>Two Chrome profiles (borrower, lender) logged in, on the first demo screen.</li><li>Notifications off, screen sleep off, charger in.</li><li>Backup video saved as <code>demo.mp4</code> next to this file.</li></ul>
+    <h5>Kapan</h5><p>Tampil selama menunggu dipanggil. Tidak masuk hitungan 7 menit. Nyalakan timer (T) saat pindah ke slide 01.</p>
+    <h5>Sebelum mulai</h5><ul><li>Dua profil Chrome (pendana dan UMKM) sudah login. Akun pendana sudah punya preferensi tersimpan, akun UMKM di halaman pengajuan.</li><li>Notifikasi mati, layar tidak tidur, charger terpasang. Browser selebar HP (~390 px), lalu perbesar.</li><li>Video cadangan tersimpan sebagai <code>demo.mp4</code> di sebelah file ini.</li></ul>
   </aside>
 </section>
 
-<!-- 01 PROBLEM -->
-<section class="slide langit butir" id="s1" data-label="Problem" data-t="0:00–0:50" data-w="0,50">
+<!-- 01 MASALAH: KENAPA TIDAK KE BANK -->
+<section class="slide putih" id="s1p" data-label="Masalah" data-t="0:00–0:35" data-w="0,35">
+  <div class="mata" data-a="1"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Masalah</em></div>
+  <h1 data-a="1">Tanpa dokumen, sulit ke bank. <span>Maka pinjam yang cepat.</span></h1>
+  <div class="survei" data-a="2">
+    <div class="jdl">Kenapa tidak ke bank</div>
+    <div class="baris"><div class="n"><span data-count="64">64</span><small>%</small></div><div><span class="lab">Prosesnya rumit</span><div class="trek"><i style="--w:64%"></i></div></div></div>
+    <div class="baris"><div class="n"><span data-count="41.6" data-dec="1">41,6</span><small>%</small></div><div><span class="lab">Dokumen tak terpenuhi</span><div class="trek"><i style="--w:41.6%"></i></div></div></div>
+    <div class="baris"><div class="n"><span data-count="32.9" data-dec="1">32,9</span><small>%</small></div><div><span class="lab">Tidak ada agunan</span><div class="trek"><i style="--w:32.9%"></i></div></div></div>
+    <div class="kcl">Survei 309 UMKM peminjam pindar · sejalan dengan Rosavina dkk. 2019</div>
+  </div>
+  <div class="kanan">
+    <div class="kartu gelap" data-a="3"><div class="n"><span data-count="2.2" data-dec="1">2,2</span>%</div><p>usaha mikro-kecil manufaktur bermodal utama pinjaman bank</p></div>
+    <div class="kartu pink" data-a="4"><div class="gl">Gali lubang<br>tutup lubang</div><p>OJK mencermati potensinya</p></div>
+  </div>
+  <div class="kaki"><span>Katadata via CNN Indonesia, Mar 2026 · BPS via J-PAL, 2025 · OJK via Warta Ekonomi, Oct 2026 · Rosavina et al., Qual. Res. Fin. Markets (2019)</span><span class="kn"><b>01 / 07</b></span></div>
+  <aside class="notes">
+    <h5>Naskah · ~65 kata</h5>
+    <p class="naskah">Banyak UMKM butuh modal cepat, tapi jalur bank terasa jauh. Survei Katadata terhadap 309 UMKM peminjam pindar: 64 persen bilang proses bank terlalu rumit, 41,6 persen tidak bisa memenuhi dokumen, sepertiga tidak punya agunan. Data BPS yang dikutip J-PAL: hanya 2,2 persen usaha mikro-kecil manufaktur bermodal utama pinjaman bank. Akibatnya mereka pinjam yang cepat, dan OJK sendiri mencermati potensi gali lubang tutup lubang.</p>
+    <h5>Jujur soal batasnya (kalau ditanya)</h5><ul><li>Survei Katadata dipaparkan di acara AFPI (asosiasi industri).</li><li>2,2% hanya untuk manufaktur.</li><li>OJK bilang mencermati; belum ada bukti sistematis gali lubang tutup lubang.</li></ul>
+    <h5>Jangan</h5><ul><li>Bilang UMKM "ditolak bank".</li></ul>
+  </aside>
+</section>
+
+<!-- 02 MASALAH: JEJAK QRIS -->
+<section class="slide langit butir" id="s1" data-label="Jejak digital" data-t="0:35–1:15" data-w="35,75">
   <div class="awan h1a" data-svg="awan3" style="left:880px;top:40px;width:560px;height:355px;opacity:.6"></div>
   <div class="bukit" data-svg="bukit"></div>
-  <div class="mata ts" data-a="1"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>The problem</em></div>
-  <h1 class="ts" data-a="1">Paid digitally every day. Still unreadable.</h1>
-  <div class="besar n ts" data-a="2"><span data-count="44.86" data-dec="2">44.86</span><small>M</small></div>
-  <div class="lbl ts" data-a="3">QRIS merchants · <em><span data-count="96.68" data-dec="2">96.68</span>% are MSMEs</em></div>
+  <div class="mata ts" data-a="1"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Jejak digital</em></div>
+  <h1 class="ts" data-a="1">Jejak transaksi UMKM belum otomatis menjadi akses pendanaan</h1>
+  <div class="besar n ts" data-a="2"><span data-count="44.86" data-dec="2">44,86</span><small> jt</small></div>
+  <div class="lbl ts" data-a="3">merchant QRIS · <em><span data-count="96.68" data-dec="2">96,68</span>% UMKM</em></div>
+  <div class="kedua" data-a="4"><b class="n">±17%</b><span>porsi kredit UMKM dari total kredit</span></div>
   <div class="ilus w" data-svg="warung" data-a="2"></div>
-  <div class="masuk" aria-hidden="true"><span><b>✓</b>QRIS +Rp18,000</span><span><b>✓</b>QRIS +Rp12,500</span><span><b>✓</b>QRIS +Rp25,000</span></div>
-  <div class="tokoh">Bu Sari · illustrative character</div>
-  <div class="kaki"><span>Bank Indonesia via Antara, 21 Aug 2026 (as of Jun 2026)</span><span class="kn"><b>01 / 07</b></span></div>
+  <div class="masuk" aria-hidden="true"><span><b>✓</b>QRIS +Rp18.000</span><span><b>✓</b>QRIS +Rp12.500</span><span><b>✓</b>QRIS +Rp25.000</span></div>
+  <div class="tokoh">Bu Sari · tokoh ilustrasi</div>
+  <div class="kaki"><span>BI via Antara, 21 Agu 2026 (per Jun 2026) · OJK SP 51/GKPB/OJK/III/2026, 10 Mar 2026 (per Jan 2026)</span><span class="kn"><b>02 / 07</b></span></div>
   <aside class="notes">
-    <h5>Script · ~105 words</h5>
-    <p class="naskah">Bu Sari sells rice. Every day her customers pay by QRIS, and for months her sales have been recorded in her business account. But when she needs five million rupiah to restock, there is no easy way to read that trail as proof of her business. This is not rare. Bank Indonesia counts 44.86 million QRIS merchants as of June 2026, and 96.68 percent of them are MSMEs. Meanwhile, MSME loans are only about 17 percent of all bank credit. The digital payments already exist. What is missing is a way to read them as proof of turnover.</p>
-    <h5>Data</h5><ul><li>QRIS: 44.86M merchants, 96.68% MSMEs, June 2026 (Antara, 21 Aug 2026, citing BI).</li><li>MSME credit share 17.33%, Jan 2026 (OJK SP 51/GKPB/OJK/III/2026). Spoken only, not on screen. <b>Read from a snippet: open the press release and re-check before 11 Dec.</b></li></ul>
-    <h5>Don't</h5><ul><li>State a total number of MSMEs (official sources disagree widely).</li><li>Claim MSMEs are "rejected by banks".</li><li>Imply the 17% alone proves a credit gap. If asked: compare with MSMEs' &gt;60% share of GDP (Coordinating Ministry for Economic Affairs).</li></ul>
+    <h5>Naskah · ~105 kata (kalau waktu mepet, mulai dari "Bank Indonesia mencatat")</h5>
+    <p class="naskah">Bu Sari jualan nasi. Tiap hari pembelinya bayar pakai QRIS, dan transaksi usahanya meninggalkan jejak digital. Tapi saat ia butuh modal lima juta untuk menambah stok, jejak itu belum tentu langsung terbaca sebagai dasar penilaian pendanaan. Ini bukan kasus langka. Bank Indonesia mencatat 44,86 juta merchant QRIS per Juni 2026, dan 96,68 persen di antaranya UMKM. Di sisi lain, kredit UMKM baru sekitar 17 persen dari total kredit. Pembayaran digitalnya sudah ada. Tantangannya adalah bagaimana data itu bisa dinilai dan dipertemukan dengan pendana yang kriterianya sesuai.</p>
+    <h5>Data</h5><ul><li>QRIS: 44,86 jt merchant, 96,68% UMKM, per Juni 2026 (Antara, 21 Agu 2026, mengutip BI).</li><li>Porsi kredit UMKM 17,33% (Rp1.482,9 triliun) per Januari 2026: siaran pers OJK SP 51/GKPB/OJK/III/2026, 10 Mar 2026. Dicek 11 Des lewat beberapa media yang mengutip siaran pers itu; PDF-nya belum dibuka utuh.</li></ul>
+    <h5>Jangan</h5><ul><li>Menyebut jumlah total UMKM (sumber resmi berbeda jauh).</li><li>Bilang UMKM "ditolak bank".</li><li>Menyiratkan 17% itu sendiri membuktikan UMKM kekurangan kredit.</li></ul>
   </aside>
 </section>
 
-<!-- 02 SOLUTION -->
-<section class="slide putih" id="s2" data-label="Solution" data-t="0:50–1:30" data-w="50,90">
-  <div class="mata" data-a="1"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>The solution</em></div>
-  <h1 data-a="1">We read the turnover. Many lenders fund it.</h1>
-  <div class="tag" data-a="2"><span>Rp2–10M loans</span><span>Weekly repayments</span></div>
-  <div class="tri">
-    <div class="pn a butir" data-a="2"><div class="awan h1a" data-svg="awan2" style="left:-140px;top:200px;width:520px;height:330px;opacity:.5"></div><div class="putihbg"></div><div class="ilus" data-svg="warung"></div><div class="bw"><span class="pil">Scheme A</span><h3>Working capital</h3></div></div>
-    <div class="pn b butir" data-a="3"><div class="putihbg"></div><div class="ilus" data-svg="faktur"></div><div class="bw"><span class="pil">Scheme B</span><h3>Buyer invoices</h3></div></div>
-    <div class="pn c butir" data-a="4"><div class="awan h2a" data-svg="awanpink" style="right:-160px;top:220px;width:520px;height:330px;opacity:.35"></div><div class="putihbg"></div><div class="ilus" data-svg="patungan"></div><div class="bw"><span class="pil">Funded by</span><h3>Many lenders</h3></div></div>
+<!-- 02 SOLUSI -->
+<section class="slide putih" id="s2" data-label="Solusi" data-t="1:15–1:50" data-w="75,110">
+  <div class="mata" data-a="1"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Solusi</em></div>
+  <h1 data-a="1">UMKM mengajukan kebutuhan. Pendana menetapkan preferensi. <span>Lokartha mencocokkan.</span></h1>
+  <div class="sisi umkm butir" data-a="2"><span class="pil">UMKM</span><ul><li>Nominal</li><li>Tenor</li><li>Batas maks. bunga</li></ul></div>
+  <div class="mesin" data-a="3"><div class="inti"><svg viewBox="0 0 64 64" data-mark></svg><b>Scoring &amp; Matching</b></div><i class="pk kiri">→</i><i class="pk kanan">←</i></div>
+  <div class="sisi pendana butir" data-a="2"><span class="pil">Pendana</span><ul><li>Target imbal hasil</li><li>Dana tersedia</li><li>Tenor</li><li>Tingkat usaha</li></ul></div>
+  <div class="skema" data-a="4">
+    <div><span class="tg2">Skema A</span><b>Modal usaha berbasis arus kas</b></div>
+    <div><span class="tg2 p">Skema B</span><b>Pembiayaan faktur dikonfirmasi pembeli</b></div>
+    <div class="nom"><b>Rp2–10 jt</b><span>cicilan mingguan</span></div>
   </div>
-  <div class="lencana" style="left:533px" data-a="5">or</div>
-  <div class="lencana p" style="left:1067px" data-a="5">←</div>
-  <div class="kaki" style="color:#fff"><span>Loan size, term and repayments: Lokartha PRD v3</span><span class="kn"><span class="proto">Prototype · not OJK-licensed</span><b>02 / 07</b></span></div>
+  <div class="kaki"><span>Nominal, tenor dan cicilan: PRD Lokartha v3</span><span class="kn"><span class="proto">Prototipe · belum berizin OJK</span><b>03 / 07</b></span></div>
   <aside class="notes">
-    <h5>Script · ~85 words</h5>
-    <p class="naskah">Lokartha reads turnover straight from bank statements and QRIS, then offers loans of two to ten million rupiah funded by many lenders together. There are two tracks. Scheme A: a working-capital loan based on cash flow. Scheme B: an invoice to a buyer, confirmed by that buyer. The business owner only sees rupiah and weekly repayments. Lenders see every repayment in one folder. Let's see it live.</p>
-    <h5>Don't</h5><ul><li>Say blockchain, token or wallet on this slide.</li><li>Sell weekly repayments or the Rp100k minimum as unique (Modalku also starts at Rp100k).</li></ul>
-    <h5>If asked about segments</h5><p>Core: physical sellers paid mostly by QRIS (food stalls, coffee shops, grocers, laundries). Hybrid works, but only turnover that lands in the business account and QRIS counts. Cash-only is not served yet.</p>
+    <h5>Naskah · ~85 kata</h5>
+    <p class="naskah">Lokartha membaca omzet yang tercatat pada rekening usaha dan QRIS. Dari sisi UMKM, pengguna mengajukan nominal, tenor, dan batas maksimal bunga yang sanggup dibayar. Dari sisi pendana, mereka lebih dulu menentukan preferensi: imbal hasil, dana yang tersedia, tenor, dan tingkat usaha yang ingin didanai. Platform melakukan credit scoring dan matching. UMKM kemudian bisa membandingkan penawaran yang sesuai. Ada dua jalur pembiayaan: modal usaha berbasis arus kas dan pembiayaan faktur yang dikonfirmasi pembeli.</p>
+    <h5>Jangan</h5><ul><li>Menyebut blockchain, token, atau wallet di slide ini.</li><li>Bilang alokasi otomatis sudah berjalan. Preferensi pendana dan matching belum dibangun (status per 11 Des: Rencana).</li><li>Menjual cicilan mingguan atau pendanaan mulai Rp100 ribu sebagai hal unik.</li></ul>
+    <h5>Kalau ditanya segmen</h5><p>Inti: penjual fisik yang dominan dibayar QRIS (warung makan, kedai kopi, kelontong, laundry). Hybrid bisa, tapi hanya omzet yang masuk rekening usaha dan QRIS yang dihitung. Tunai penuh belum dilayani.</p>
   </aside>
 </section>
 
 <!-- 03 DEMO -->
-<section class="slide" id="s3" data-label="Demo" data-t="1:30–4:30" data-w="90,270">
+<section class="slide" id="s3" data-label="Demo" data-t="1:50–4:45" data-w="110,285">
   <div class="bintang" data-bintang style="opacity:.45"></div>
-  <div class="mata" data-a="1"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>3 minutes</em></div>
+  <div class="mata" data-a="1"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>3 menit</em></div>
   <div class="demo" data-a="1">Demo<i>.</i></div>
-  <p class="sub" data-a="2">One loan, from request to paid off.</p>
-  <button class="btn" id="bVideo" data-a="3">▶ Backup video <kbd>V</kbd></button>
-  <div class="meja3d" data-a="2"><div class="map"><div class="tab"></div><div class="badan" id="mapSekat"><div class="judulmap"><b>Repayment folder</b><span id="mapHit">0 / 12 paid</span></div></div></div></div>
-  <div class="peran" data-a="4"><span class="pil"><i style="background:var(--langit)"></i>Borrower</span><span class="pil"><i style="background:var(--daisy)"></i>Lender</span></div>
-  <div class="kaki"><span>Test accounts on payment sandbox and test network. Not client data.</span><span class="kn"><span class="proto">Prototype · not OJK-licensed</span><b>03 / 07</b></span></div>
+  <p class="sub" data-a="2">Dari preferensi pendana<br>sampai UMKM memilih penawaran.</p>
+  <button class="btn" id="bVideo" data-a="3">▶ Video cadangan <kbd>V</kbd></button>
+  <div class="meja3d" data-a="2"><div class="map"><div class="tab"></div><div class="badan" id="mapSekat"><div class="judulmap"><b>Map cicilan</b><span id="mapHit">0 / 12 lunas</span></div></div></div></div>
+  <div class="peran" data-a="4"><span class="pil"><i style="background:var(--daisy)"></i>Pendana</span><span class="pil"><i style="background:var(--langit)"></i>UMKM</span></div>
+  <div class="kaki"><span>Akun uji di sandbox pembayaran dan jaringan uji. Bukan data klien.</span><span class="kn"><span class="proto">Prototipe · belum berizin OJK</span><b>04 / 07</b></span></div>
   <div class="video" id="video">
-    <button class="tutup" id="bTutupVideo">Close · Esc</button>
-    <video id="vid" src="demo.mp4" controls playsinline preload="metadata"></video>
-    <div class="kosong" id="vidKosong" hidden>No backup video yet.<br>Save the recording as <code>demo.mp4</code> next to <code>index.html</code>.</div>
+    <button class="tutup" id="bTutupVideo">Tutup · Esc</button>
+    <video id="vid" src="/pitch/demo.mp4" controls playsinline preload="metadata"></video>
+    <div class="kosong" id="vidKosong" hidden>Video cadangan belum ada.<br>Simpan rekaman sebagai <code>demo.mp4</code> di sebelah <code>index.html</code>.</div>
   </div>
   <aside class="notes">
-    <h5>Rule</h5><p>One step, one sentence. Don't explain features while clicking.</p>
-    <h5>Storyboard</h5>
+    <h5>Aturan</h5><p>Satu langkah, satu kalimat. Jangan menjelaskan fitur sambil mengeklik. Akun uji dan label prototipe/simulasi; jangan klaim dana sungguhan berpindah.</p>
+    <h5>Storyboard (detik)</h5>
     <table>
-      <tr><td>0–10</td><td><b>Sign in (borrower)</b>: Sign in with Google.<br>"Business owners sign in with Google, no new password."</td></tr>
-      <tr><td>10–30</td><td><b>Business data</b>: bank and QRIS linked, status passed.<br>"Turnover is read from the bank account and QRIS, not typed in."</td></tr>
-      <tr><td>30–60</td><td><b>Offer</b>: slide amount and term, open the "if late" simulator.<br>"The borrower sees the weekly repayment and what happens if late, before agreeing."</td></tr>
-      <tr><td>60–90</td><td><b>Lender: Browse → Detail</b>: slide the share, tick the risk statement, fund.<br>"Lenders pool together, and must confirm they understand the money is not guaranteed."</td></tr>
-      <tr><td>90–105</td><td><b>Borrower: Funding</b>: fully funded, then paid out.<br>"Fully funded, paid out in rupiah."</td></tr>
-      <tr><td>105–135</td><td><b>Borrower: Folder</b>: open a slot, pay via QRIS or VA, slot turns green.<br>"Each repayment is one slot. Paid, the slot is done."</td></tr>
-      <tr><td>135–160</td><td><b>Lender: Live folder</b>: the same slot is paid.<br>"The lender sees the same thing, right away."</td></tr>
-      <tr><td>160–180</td><td><b>Proof of payoff</b> (optional): stamp and receipt.<br>"At the end there is proof of payoff."</td></tr>
+      <tr><td>0–15</td><td><b>Pendana: Preferensi</b> yang sudah disiapkan (imbal hasil, dana, tenor, tingkat usaha).<br>"Pendana menentukan kriteria dan kapasitas pendanaan sejak awal."</td></tr>
+      <tr><td>15–35</td><td><b>UMKM: Data usaha</b>, rekening dan QRIS terhubung.<br>"Platform membaca data usaha yang terhubung, bukan hanya mengandalkan angka yang diketik."</td></tr>
+      <tr><td>35–55</td><td><b>UMKM: Pengajuan</b>, nominal, tenor, batas maks. bunga.<br>"UMKM menyampaikan kebutuhan dan batas kemampuan bayarnya."</td></tr>
+      <tr><td>55–80</td><td><b>Credit scoring</b>: ringkasan data dan grade.<br>"Sistem menghitung tingkat kelayakan berdasarkan aturan yang dapat dijelaskan."</td></tr>
+      <tr><td>80–105</td><td><b>Matching</b>: penawaran yang lolos kriteria.<br>"Platform mencocokkan pengajuan dengan preferensi pendana yang sesuai."</td></tr>
+      <tr><td>105–130</td><td><b>UMKM: Bandingkan dan pilih</b> penawaran.<br>"UMKM dapat membandingkan lalu memilih penawaran yang sesuai batas kemampuannya."</td></tr>
+      <tr><td>130–150</td><td><b>Mandat dan alokasi</b> (konsep).<br>"Alokasi hanya dalam batas kriteria dan mandat yang disetujui pendana; mekanismenya masih perlu kajian hukum."</td></tr>
+      <tr><td>150–170</td><td><b>Status pendanaan</b> (simulasi).<br>"Kedua pihak dapat melihat status pendanaan pada aplikasi."</td></tr>
+      <tr><td>170–180</td><td><b>Map cicilan</b>.<br>"Setelah pendanaan, setiap cicilan dapat dipantau secara transparan."</td></tr>
     </table>
-    <h5>If it fails</h5><ul><li>Internet down: phone hotspot, then video (V). "Connection trouble, this is a recording of the same run."</li><li>A step stalls &gt;10 s: move to the next step.</li><li>Wrong account: switch to the other window.</li><li>Running long: skip proof of payoff, go to slide 04.</li></ul>
-    <h5>Linking the bank</h5><p>Reclaim coverage of Indonesian banks and QRIS is not proven. If this step was prepared beforehand, say so.</p>
+    <h5>Penting: yang belum dibangun</h5><p>Per 11 Des, preferensi pendana, matching, pemilihan penawaran, dan mandat <b>belum ada di aplikasi</b>. Tampilkan hanya yang benar-benar jalan (login, data usaha, scoring, pendanaan, map cicilan) dan beri label "konsep" atau "rencana" untuk sisanya. Jangan membuat hasil matching manual seolah live.</p>
+    <h5>Kalau gagal</h5><ul><li>Internet putus: hotspot HP, lalu video (V). "Koneksi bermasalah, ini rekaman dari run yang sama."</li><li>Langkah macet &gt;10 detik: lanjut ke langkah berikutnya.</li><li>Salah akun: pindah ke jendela satunya.</li><li>Molor: lewati map cicilan, pindah ke slide 05.</li></ul>
   </aside>
 </section>
 
 <!-- 04 HOW IT WORKS -->
-<section class="slide malam" id="s4" data-label="How it works" data-t="4:30–5:15" data-w="270,315">
+<section class="slide malam" id="s4" data-label="Cara kerja" data-t="4:45–5:30" data-w="285,330">
   <div class="bintang" data-bintang></div>
-  <div class="mata" data-a="1"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>How it works</em></div>
-  <h1 data-a="1">Read at the source, never typed.</h1>
+  <div class="mata" data-a="1"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Cara kerja</em></div>
+  <h1 data-a="1">Matching dimulai dari data dan kriteria</h1>
   <div class="legenda" data-a="2">
-    <span><i style="background:#fff;box-shadow:0 0 14px rgba(160,200,255,.9)"></i>Live</span>
-    <span><i style="background:#1d3a84;box-shadow:inset 0 0 0 4px #9bbcf5"></i>Testing</span>
-    <span style="opacity:.6"><i style="border:2.5px dashed #fff"></i>Planned</span>
+    <span><i style="background:#fff;box-shadow:0 0 14px rgba(160,200,255,.9)"></i>Berjalan</span>
+    <span><i style="background:#1d3a84;box-shadow:inset 0 0 0 4px #9bbcf5"></i>Uji coba</span>
+    <span style="opacity:.6"><i style="border:2.5px dashed #fff"></i>Rencana</span>
   </div>
   <svg class="rute" viewBox="0 0 1600 900" data-a="2"><path id="rutePath" d="" fill="none" stroke="rgba(255,255,255,.45)" stroke-width="3" stroke-dasharray="2 14" stroke-linecap="round"/><g id="ruteJet"></g></svg>
   <div id="stasiun"></div>
   <div class="rinci" id="rinci"></div>
-  <div class="kaki"><span>Status as of 9 Dec 2026 · click a stop for details</span><span class="kn"><span class="proto">Prototype · not OJK-licensed</span><b>04 / 07</b></span></div>
+  <div class="kaki"><span>Status per 11 Des 2026, dicek di kode · klik titik untuk detail</span><span class="kn"><span class="proto">Prototipe · belum berizin OJK</span><b>05 / 07</b></span></div>
   <aside class="notes">
-    <h5>Script · ~95 words</h5>
-    <p class="naskah">Here is the flow. The business owner signs in with Google and passes an identity check. Then they link their business bank account and QRIS. The data is pulled with a cryptographic proof, so no number is typed in by hand. The score is calculated with explainable rules, not an AI deciding on credit. Lenders pool their money, the loan is paid out in rupiah, and repayments are split by share. Some parts are still in testing. What isn't finished, we label, not hide.</p>
-    <h5>Team: confirm before final</h5><p>Each stop's status lives in <code>ALUR</code> in this file's script.</p>
-    <h5>For technical judges (if asked)</h5><ul><li>Loan records on Base Sepolia test network with mock IDRX. Say "testing". Never shown to borrowers or lenders.</li><li>Network fees are paid by the server today; a paymaster is planned.</li></ul>
-    <h5>Don't</h5><ul><li>"AI scores credit". Say "rule-based scoring".</li><li>Claim all banks or a specific QRIS provider is supported.</li></ul>
+    <h5>Naskah · ~95 kata</h5>
+    <p class="naskah">Alurnya dimulai dari dua sisi. Pendana mengatur preferensi dan kapasitas dana. UMKM menghubungkan sumber data usaha, lalu mengajukan nominal, tenor, dan batas maksimal bunga. Sistem menghitung credit grade dengan aturan yang bisa dijelaskan, bukan AI yang mengambil keputusan. Setelah itu platform mencocokkan kriteria kedua pihak dan menampilkan penawaran yang sesuai untuk dipilih UMKM. Untuk alokasi dana, konsep kami menggunakan mandat yang ditetapkan lender sejak awal, tetapi mekanisme ini masih perlu kajian hukum sebelum layanan nyata. Bagian yang belum jadi kami tandai sebagai rencana.</p>
+    <h5>Status (dicek di kode, 11 Des)</h5><ul><li>Data usaha: Uji coba. Provider bank kami terbukti end to end; cakupan QRIS dan bank Indonesia lain belum.</li><li>Credit scoring dan grade: Berjalan, berbasis aturan.</li><li>Matching, pilih penawaran: Rencana. Belum ada di kode.</li><li>Pendanaan dan cicilan: Uji coba (sandbox Xendit, Base Sepolia).</li></ul>
+    <h5>Untuk juri teknis (kalau ditanya)</h5><ul><li>Catatan pinjaman di jaringan uji Base Sepolia dengan IDRX tiruan. Sebut "uji coba". Tidak tampil di layar UMKM atau pendana.</li><li>Biaya jaringan dibayar server; paymaster masih rencana.</li></ul>
+    <h5>Jangan</h5><ul><li>"AI menilai kredit". Sebut "penilaian berbasis aturan".</li><li>Klaim mandat alokasi otomatis sudah sesuai regulasi.</li><li>Klaim semua bank atau penyedia QRIS tertentu didukung.</li></ul>
   </aside>
 </section>
 
-<!-- 05 RISK -->
-<section class="slide senja butir" id="s5" data-label="Risk" data-t="5:15–6:00" data-w="315,360">
-  <div class="mata ts" data-a="1"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Risk for lenders</em></div>
-  <h1 class="ts" data-a="1">Lenders carry the risk. We show it.</h1>
-  <div class="pahlawan n ts" id="pahlawan" data-a="2">1 = 35</div>
-  <div class="ket ts" id="ketRisiko" data-a="3">One default wipes out the profit of 35 good loans.</div>
-  <div class="grid" id="grid" aria-hidden="true"></div>
-  <div class="kaca" data-a="4">
-    <button class="hasil ok" data-n="12"><small>Paid in full</small><span class="n">+Rp93,750</span></button>
-    <button class="hasil mc" data-n="8" id="hMid"><small id="hMidL">Default at repayment 8</small><span class="n" id="hMidV">−Rp3.25M</span></button>
-    <button class="hasil mc" data-n="0"><small>Total default</small><span class="n">−Rp10M</span></button>
-    <div class="geser"><label for="rgN"><span>Default after repayment</span><output id="outN">8 of 12</output></label><input type="range" id="rgN" min="0" max="12" step="1" value="8"></div>
-  </div>
-  <div class="kaki"><span>Our simulation · Rp10M, 12 weeks, grade A · "NOT GUARANTEED": SEOJK 19/SEOJK.06/2025</span><span class="kn"><b>05 / 07</b></span></div>
-  <aside class="notes">
-    <h5>Script · ~95 words</h5>
-    <p class="naskah">We don't promise a guarantee, and that's deliberate. OJK rules require lenders to state that their money is not guaranteed by the platform, so we show the math instead. A ten-million loan over twelve weeks: the lender earns about ninety-four thousand rupiah. If it defaults at the eighth repayment, the lender loses about three point two five million. One default wipes out the profit of about thirty-five good loans. That's why loans are small, repayments are weekly, and one lender can fund at most twenty-five percent of a loan.</p>
-    <h5>Assumptions (if asked)</h5><p>Rp10M, 12 equal principal repayments (Rp833,333), 9%/yr (grade A) on the outstanding principal, 1.5%/yr platform fee taken from the lender's share, no late payments. Borrower pays Rp112,500 interest, platform fee Rp18,750, lender nets Rp93,750. Grade B is in backup B1.</p>
-    <h5>Don't</h5><ul><li>"guaranteed", "safe", "reserve fund".</li><li>Present a hold-back or first-loss as a feature.</li><li>Quote "Article 158 forbids guarantees" as the article's wording.</li><li>Give a Lokartha default rate (no data yet).</li></ul>
-    <h5>If running long</h5><p>Never cut this slide. Cut slide 06 to 20 seconds.</p>
-  </aside>
-</section>
-
-<!-- 06 BUSINESS MODEL -->
-<section class="slide putih" id="s6" data-label="Business model" data-t="6:00–6:40" data-w="360,400">
-  <div class="mata" data-a="1"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Business model</em></div>
-  <h1 data-a="1">Two customers. One fee.</h1>
+<!-- 06 MODEL BISNIS -->
+<section class="slide putih" id="s6" data-label="Model bisnis" data-t="5:30–6:20" data-w="330,380">
+  <div class="mata" data-a="1"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Model bisnis</em></div>
+  <h1 data-a="1">Dua sisi pelanggan, satu biaya platform</h1>
   <div class="bmc" id="bmc" data-a="2"></div>
   <div class="pop" id="pop"></div>
-  <div class="kaki"><span>*Example figure from Lokartha PRD v3, not a pricing study · click a box for details</span><span class="kn"><span class="proto">Prototype · not OJK-licensed</span><b>06 / 07</b></span></div>
+  <div class="kaki"><span>*Angka contoh dari PRD Lokartha v3, bukan studi harga · klik kotak untuk detail</span><span class="kn"><span class="proto">Prototipe · belum berizin OJK</span><b>06 / 07</b></span></div>
   <aside class="notes">
-    <h5>Script · ~80 words (read the 3 coloured boxes)</h5>
-    <p class="naskah">We serve two sides. Business owners who take QRIS and need small working capital, and lenders who want to fund real businesses in small portions. For the business: a loan based on real turnover, with clear weekly repayments. For lenders: every repayment is visible, and risk is spread across many loans. Our revenue is a platform fee of one point five percent a year. That number is an example for Demo Day, not the result of a pricing study.</p>
-    <h5>If running long</h5><p>20-second version: "Two sides: QRIS merchants and lenders. Revenue is a 1.5% yearly platform fee, an example figure."</p>
-    <h5>Don't</h5><ul><li>Market size, user targets, revenue projections.</li></ul>
+    <h5>Naskah · ~80 kata</h5>
+    <p class="naskah">Pelanggan kami dua sisi. UMKM pengguna QRIS yang membutuhkan modal kecil, dan pendana yang ingin menyalurkan dana sesuai preferensi serta kapasitasnya. Nilai untuk UMKM adalah akses ke penawaran pendanaan yang sesuai kebutuhan dan kemampuan bayar. Nilai untuk pendana adalah proses pencocokan berdasarkan kriteria yang mereka tentukan sejak awal, disertai transparansi cicilan. Pendapatan yang dirancang adalah biaya platform satu koma lima persen per tahun. Angka ini contoh untuk Demo Day, bukan hasil studi harga.</p>
+    <h5>Kalau molor (versi 20 detik)</h5><p>"Dua sisi: UMKM pengguna QRIS dan pendana. Pendapatan dari biaya platform 1,5% per tahun, angka contoh."</p>
+    <h5>Jangan</h5><ul><li>Angka pasar, target pengguna, proyeksi pendapatan.</li></ul>
   </aside>
 </section>
 
 <!-- 07 CLOSE -->
-<section class="slide langit butir" id="s7" data-label="Close" data-t="6:40–7:00" data-w="400,420">
-  <div class="pesawat" data-svg="pesawat"></div>
-  <div class="bukit" data-svg="bukit"></div>
-  <p class="ucap ts" data-a="1">MSMEs already leave a digital trail. <span>Lokartha makes it readable.</span></p>
+<section class="slide langit butir" id="s7" data-label="Penutup" data-t="6:20–7:00" data-w="380,420">
+  <div class="tanda" data-a="1"><svg viewBox="0 0 64 64" data-mark></svg></div>
+  <p class="ucap ts" data-a="2">Data usaha bertemu dengan<br><span>preferensi pendanaan.</span></p>
   <div class="garis ts" data-a="3">
     <div class="rel"><i></i></div>
-    <div class="fase" style="left:0"><div class="bul"></div><small>Now</small><b>Two-scheme prototype</b></div>
-    <div class="fase x" style="left:500px"><div class="bul"></div><small>Next</small><b>Invoice verification</b></div>
-    <div class="fase x" style="left:1000px"><div class="bul"></div><small>Later</small><b>License &amp; credit insurance</b></div>
+    <div class="fase" style="left:0"><div class="bul"></div><small>Sekarang</small><b>Prototipe scoring dan matching</b></div>
+    <div class="fase x" style="left:480px"><div class="bul"></div><small>Berikutnya</small><b>Validasi data dan alur mandat</b></div>
+    <div class="fase x" style="left:960px"><div class="bul"></div><small>Nanti</small><b>Mitra berizin, asuransi kredit, koperasi</b></div>
   </div>
-  <div class="kaki"><span>Phases from Lokartha PRD v3</span><span class="kn"><span class="proto">Prototype · not OJK-licensed</span><b>07 / 07</b></span></div>
+  <div class="kaki"><span></span><span class="kn"><b>07 / 07</b></span></div>
   <aside class="notes">
-    <h5>Script · ~45 words</h5>
-    <p class="naskah">MSMEs already leave a digital trail. Lokartha makes it readable. Today we are a prototype, and the road to a real service needs a lending license and licensed credit insurance. We're looking for legal input, a licensed partner, and a few businesses to pilot with. Thank you.</p>
-    <h5>Phase detail (if asked)</h5><ul><li>Next: contract revision, network fees paid by the platform (paymaster), scheme B invoice verification.</li><li>Later: own license or a licensed partner, licensed credit insurance, cooperatives and field surveys.</li></ul>
-    <h5>Don't</h5><ul><li>Promise a launch date or "licensed soon".</li></ul>
-    <h5>Feedback session</h5><p>Open backups with B. Max 3 sentences per answer. Don't know: "we haven't tested that yet", then name the next step.</p>
+    <h5>Naskah · ~45 kata</h5>
+    <p class="naskah">Lokartha ingin membuat proses pendanaan lebih terarah: UMKM menyampaikan kebutuhannya, pendana menetapkan preferensinya, dan platform mempertemukan keduanya berdasarkan data usaha. Hari ini kami masih prototipe. Langkah berikutnya adalah validasi scoring, pengujian matching, dan kajian hukum sebelum bekerja sama dengan penyelenggara berizin. Terima kasih.</p>
+    <h5>Detail fase (kalau ditanya)</h5><ul><li>Nanti: kemitraan penyelenggara berizin, asuransi kredit, koperasi dan survei lapangan.</li></ul>
+    <h5>Jangan</h5><ul><li>Menjanjikan tanggal peluncuran atau "segera berizin".</li></ul>
+    <h5>Sesi feedback (3 menit)</h5><p>Buka backup dengan B. Maksimal 3 kalimat per jawaban, bergantian sesuai keahlian. Tidak tahu: "itu belum kami uji", lalu sebut langkah berikutnya.</p>
   </aside>
 </section>
 
 <!-- BACKUPS -->
-<section class="slide putih cad" id="b1" data-label="B1 Risk math">
-  <div class="strip"></div>
-  <div class="mata"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Backup B1</em></div>
-  <h1>Break-even: about 1% of loans defaulting</h1>
-  <div class="isi" style="grid-template-columns:repeat(3,1fr)">
-    <div class="seg2" id="segGrade" style="grid-column:1/-1"><button aria-pressed="true" data-g="A">Grade A · 9%</button><button aria-pressed="false" data-g="B">Grade B · 10.5%</button></div>
-    <div class="ck"><div class="bes n" id="b1Untung">Rp93,750</div><p id="b1Thn">net profit · 7.5% a year</p></div>
-    <div class="ck"><div class="bes n" id="b1Impas">0.94%</div><p>defaults per cycle to break even</p></div>
-    <div class="ck gl"><div class="bes n">5.36%</div><p>industry TWP90, Sep 2026. Aggregate, not ours</p></div>
+<!-- B0 RISIKO (dulu slide 05) -->
+<section class="slide senja butir cad" id="s5" data-label="B0 Risiko">
+  <div class="mata ts" data-a="1"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Cadangan B0</em></div>
+  <h1 class="ts" data-a="1">Risiko pendanaan terlihat sejak awal</h1>
+  <div class="tiga">
+    <div class="kr ok" data-a="2"><small>Lancar</small><b class="n">+Rp93.750</b></div>
+    <div class="kr mc" data-a="3"><small>Macet setelah cicilan ke-8</small><b class="n">−Rp3,25 jt</b></div>
+    <div class="kr mc" data-a="4"><small>Macet total</small><b class="n">−Rp10 jt</b></div>
   </div>
-  <div class="kaki"><span>Our simulation <span class="tg sim">simulation</span> · TWP90: Kontan &amp; Bisnis, 5 Nov 2026, citing OJK <span class="tg media">media</span></span><span class="kn"><b>B1</b></span></div>
-  <aside class="notes"><h5>Use when</h5><p>"How much do lenders earn?" or "Does the return make sense?"</p>
-  <h5>3-sentence answer</h5><p class="naskah">Our simulation, a Rp10 million loan over 12 weeks: about Rp93,750 (grade A) or Rp112,500 (grade B) after fees. Break-even is about 0.94% and 1.13% of loans defaulting per cycle. The assumptions are in the notes.</p>
-  <h5>TWP90, two rough readings (not forecasts)</h5><ul><li>Treated as yearly loss: net return about 2.1% (A) and 3.6% (B).</li><li>Each cohort defaulting mid-term, losing 33–50% of principal: loss about 1.7–2.7% per cycle, larger than profit per cycle.</li><li>June 2026: 4.26% (OJK SP 158/OJK/DKPU/VIII/2026, primary).</li></ul></aside>
+  <p class="asumsi ts" data-a="4">Bunga 9% per tahun atas sisa pokok, biaya platform 1,5% per tahun, hasil bersih pendana.</p>
+  <p class="tutupr ts" data-a="5">Satu pinjaman macet menghapus untung sekitar <b>35 pinjaman lancar</b>.</p>
+  <div class="kaki"><span>Simulasi kami · Rp10 jt, 12 minggu, grade A · "TIDAK DIJAMIN": SEOJK 19/SEOJK.06/2025</span><span class="kn"><b>B0</b></span></div>
+  <aside class="notes">
+    <h5>Pakai kalau juri tanya risiko · ~95 kata</h5>
+    <p class="naskah">Kami tidak menjanjikan jaminan. Pendana perlu memahami risiko sebelum memilih penawaran. Pinjaman sepuluh juta, dua belas minggu: dalam simulasi ini pendana mendapat sekitar sembilan puluh empat ribu rupiah setelah biaya platform. Kalau macet di cicilan kedelapan, pendana rugi sekitar tiga juta dua ratus lima puluh ribu. Satu pinjaman macet dapat menghapus untung sekitar tiga puluh lima pinjaman lancar. Karena itu kami menampilkan informasi risiko, membatasi porsi pendanaan per pinjaman, dan tidak menyebut pendanaan ini bebas risiko.</p>
+    <h5>Asumsi (kalau ditanya)</h5><p>Rp10 jt, 12 cicilan pokok sama besar (Rp833.333), bunga 9%/thn (grade A) atas sisa pokok, biaya platform 1,5%/thn dipotong dari bagian pendana, tanpa keterlambatan. UMKM bayar bunga Rp112.500, biaya platform Rp18.750, pendana bersih Rp93.750. Grade B ada di B1.</p>
+    <h5>Jangan</h5><ul><li>"dijamin", "aman", "dana cadangan".</li><li>Menyebut dana tahan atau first-loss sebagai fitur.</li><li>Mengutip "Pasal 158 melarang jaminan" sebagai bunyi pasal.</li><li>Menyebut angka gagal bayar Lokartha (belum ada data).</li></ul>
+    
+  </aside>
+</section>
+<section class="slide putih cad" id="b1" data-label="B1 Hitungan risiko">
+  <div class="strip"></div>
+  <div class="mata"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Cadangan B1</em></div>
+  <h1>Titik impas: sekitar 1% pinjaman macet</h1>
+  <div class="isi" style="grid-template-columns:repeat(3,1fr)">
+    <div class="seg2" id="segGrade" style="grid-column:1/-1"><button aria-pressed="true" data-g="A">Grade A · 9%</button><button aria-pressed="false" data-g="B">Grade B · 10,5%</button></div>
+    <div class="ck"><div class="bes n" id="b1Untung">Rp93.750</div><p id="b1Thn">untung bersih · 7,5% per tahun</p></div>
+    <div class="ck"><div class="bes n" id="b1Impas">0,94%</div><p>pinjaman macet per siklus untuk impas</p></div>
+    <div class="ck gl"><div class="bes n">5,36%</div><p>TWP90 industri pindar, Sep 2026. Agregat, bukan milik kami</p></div>
+  </div>
+  <div class="kaki"><span>Simulasi kami <span class="tg sim">simulasi</span> · TWP90: Kontan &amp; Bisnis, 5 Nov 2026, mengutip OJK <span class="tg media">media</span></span><span class="kn"><b>B1</b></span></div>
+  <aside class="notes"><h5>Pakai kalau</h5><p>"Pendana dapat berapa?" atau "Imbal hasilnya masuk akal?"</p>
+  <h5>Jawaban 3 kalimat</h5><p class="naskah">Simulasi kami, pinjaman Rp10 juta selama 12 minggu: sekitar Rp93.750 (grade A) atau Rp112.500 (grade B) setelah biaya. Titik impasnya sekitar 0,94% dan 1,13% pinjaman macet per siklus. Asumsinya ada di catatan.</p>
+  <h5>TWP90, dua bacaan kasar (bukan prediksi)</h5><ul><li>Dianggap kerugian tahunan: imbal hasil bersih sekitar 2,1% (A) dan 3,6% (B).</li><li>Tiap kohort macet di tengah tenor, kehilangan 33–50% pokok: rugi sekitar 1,7–2,7% per siklus, lebih besar dari untung per siklus.</li><li>Juni 2026: 4,26% (OJK SP 158/OJK/DKPU/VIII/2026, primer).</li></ul></aside>
 </section>
 
-<section class="slide putih cad" id="b2" data-label="B2 Rules">
+<section class="slide putih cad" id="b2" data-label="B2 Aturan">
   <div class="strip"></div>
-  <div class="mata"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Backup B2</em></div>
-  <h1>Four OJK rules we follow</h1>
+  <div class="mata"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Cadangan B2</em></div>
+  <h1>Empat aturan OJK yang kami ikuti</h1>
   <div class="isi" style="grid-template-columns:repeat(4,1fr)">
-    <div class="ck gl"><div class="bes" style="font-size:54px">Not guaranteed</div><p>lenders must state it</p></div>
-    <div class="ck"><div class="bes n">0.275%</div><p>daily cost cap. Ours ~0.03%</p></div>
-    <div class="ck"><div class="bes n">20%</div><p>max retail lenders, from 1 Jan 2027</p></div>
-    <div class="ck"><div class="bes n">≥2</div><p>credit insurers, or one consortium</p></div>
+    <div class="ck gl"><div class="bes" style="font-size:54px">Tidak dijamin</div><p>wajib dinyatakan pendana</p></div>
+    <div class="ck"><div class="bes n">0,275%</div><p>batas biaya per hari. Kami ~0,03%</p></div>
+    <div class="ck"><div class="bes n">20%</div><p>maks. pendana nonprofesional, mulai 1 Jan 2027</p></div>
+    <div class="ck"><div class="bes n">≥2</div><p>asuransi kredit, atau satu konsorsium</p></div>
   </div>
-  <div class="kaki"><span>Read directly from SEOJK 19/SEOJK.06/2025 <span class="tg primer">primary</span></span><span class="kn"><b>B2</b></span></div>
-  <aside class="notes"><h5>References</h5><ul><li>Not guaranteed: Appendix Example Format 3, item A.2, "TIDAK DIJAMIN oleh Penyelenggara dan Lembaga Penjamin Simpanan".</li><li>0.275%/day: Roman XIV, points 3 and 4. Lokartha ~0.029–0.033%/day, late fee 0.1%/day. Whether the platform fee counts toward the cap: not confirmed by legal.</li><li>20%: Roman IX point 3 and XXI point 2.</li><li>Insurance: Roman XV points 7 and 12, lender as the insured.</li></ul><h5>Remember</h5><p>The ban on guarantees (POJK 40/2024 Art. 158) is only from Kontan. Don't quote it as the article's wording.</p></aside>
+  <div class="kaki"><span>Dibaca langsung dari SEOJK 19/SEOJK.06/2025 <span class="tg primer">primer</span></span><span class="kn"><b>B2</b></span></div>
+  <aside class="notes"><h5>Rujukan</h5><ul><li>Tidak dijamin: Lampiran Contoh Format 3, butir A.2, "TIDAK DIJAMIN oleh Penyelenggara dan Lembaga Penjamin Simpanan".</li><li>0,275%/hari: romawi XIV angka 3 dan 4. Lokartha ~0,029–0,033%/hari, denda telat 0,1%/hari. Apakah biaya platform ikut dihitung dalam batas itu: belum dikonfirmasi ahli hukum.</li><li>20%: romawi IX angka 3 dan XXI angka 2.</li><li>Asuransi: romawi XV angka 7 dan 12, pendana sebagai tertanggung.</li></ul><h5>Ingat</h5><p>Larangan jaminan (POJK 40/2024 Pasal 158) hanya dari Kontan. Jangan kutip sebagai bunyi pasal.</p></aside>
 </section>
 
-<section class="slide putih cad" id="b3" data-label="B3 Protection">
+<section class="slide putih cad" id="b3" data-label="B3 Perlindungan">
   <div class="strip"></div>
-  <div class="mata"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Backup B3</em></div>
-  <h1>Protection options, not decided yet</h1>
+  <div class="mata"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Cadangan B3</em></div>
+  <h1>Opsi perlindungan, belum diputuskan</h1>
   <div class="isi" style="grid-template-columns:repeat(3,1fr)">
-    <div class="ck"><div class="bes n">5–10%</div><p>hold-back covers only 5–10% of a total default</p></div>
-    <div class="ck"><div class="bes n">~530</div><p>good loans of fees to cover one total default</p></div>
-    <div class="ck pl"><div class="bes n">Rp5M</div><p>current credit-insurance cap, per news</p></div>
+    <div class="ck"><div class="bes n">5–10%</div><p>dana tahan hanya menutup 5–10% saat macet total</p></div>
+    <div class="ck"><div class="bes n">~530</div><p>pinjaman lancar untuk menutup satu macet total</p></div>
+    <div class="ck pl"><div class="bes n">Rp5 jt</div><p>plafon asuransi kredit saat ini, menurut berita</p></div>
   </div>
-  <div class="kaki"><span>Our recalculation <span class="tg sim">simulation</span> · insurance cap: news <span class="tg belum">unverified</span></span><span class="kn"><b>B3</b></span></div>
-  <aside class="notes"><h5>Use when</h5><p>"Where's the guarantee if the business defaults?"</p><h5>Answer</h5><p class="naskah">There is no guarantee, and regulation requires us to say so. We show the risk up front, cap loans at 25–35% of average monthly turnover, and cap each lender at 25% of a loan. Scheme B and licensed credit insurance are part of the plan for a real launch.</p><h5>Detail</h5><ul><li>Hold-back: the business receives Rp9–9.5M but pays interest on Rp10M, effective cost ~9.5% (5%) and ~10.0% (10%).</li><li>Reserve from fees: Rp18,750 per loan. Conflicts with the ban on guarantees.</li><li>Insurance: the only risk transfer explicitly recognised (SEOJK Roman XV).</li></ul><h5>Don't</h5><p>Use the 9.9% and 11.0% figures from the research summary.</p></aside>
+  <div class="kaki"><span>Hitungan ulang kami <span class="tg sim">simulasi</span> · plafon asuransi: berita <span class="tg belum">belum terverifikasi</span></span><span class="kn"><b>B3</b></span></div>
+  <aside class="notes"><h5>Pakai kalau</h5><p>"Jaminannya apa kalau usahanya macet?"</p><h5>Jawaban</h5><p class="naskah">Tidak ada jaminan, dan regulasi mewajibkan kami menyatakannya. Kami menampilkan risiko sejak awal, membatasi pinjaman 25–35% dari rata-rata omzet bulanan, dan membatasi tiap pendana 25% dari satu pinjaman. Skema B dan asuransi kredit berizin bagian dari rencana untuk peluncuran nyata.</p><h5>Detail</h5><ul><li>Dana tahan: UMKM menerima Rp9–9,5 jt tapi membayar bunga atas Rp10 jt, biaya efektif ~9,5% (5%) dan ~10,0% (10%).</li><li>Cadangan dari biaya: Rp18.750 per pinjaman. Bertentangan dengan larangan jaminan.</li><li>Asuransi: satu-satunya pengalihan risiko yang diakui secara eksplisit (SEOJK romawi XV).</li></ul><h5>Jangan</h5><p>Memakai angka 9,9% dan 11,0% dari ringkasan riset.</p></aside>
 </section>
 
-<section class="slide putih cad" id="b4" data-label="B4 Scheme B">
+<section class="slide putih cad" id="b4" data-label="B4 Skema B">
   <div class="strip"></div>
-  <div class="mata"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Backup B4</em></div>
-  <h1>The buyer pays into a per-invoice account</h1>
+  <div class="mata"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Cadangan B4</em></div>
+  <h1>Pembeli bayar ke rekening khusus per faktur</h1>
   <div class="isi" style="grid-template-columns:repeat(4,1fr)">
-    <div class="ck"><div class="bes n">1</div><p>Business sends invoice</p></div>
-    <div class="ck"><div class="bes n">2</div><p>Buyer confirms</p></div>
-    <div class="ck"><div class="bes n">3</div><p>Lenders pool</p></div>
-    <div class="ck pl"><div class="bes n">4</div><p>Buyer pays the invoice's virtual account</p></div>
+    <div class="ck"><div class="bes n">1</div><p>UMKM kirim faktur</p></div>
+    <div class="ck"><div class="bes n">2</div><p>Pembeli konfirmasi</p></div>
+    <div class="ck"><div class="bes n">3</div><p>Pendana patungan</p></div>
+    <div class="ck pl"><div class="bes n">4</div><p>Pembeli bayar ke rekening virtual faktur</p></div>
   </div>
-  <div class="kaki"><span>Art. 613 Indonesian Civil Code, via Hukumonline · invoice verification: Next phase</span><span class="kn"><b>B4</b></span></div>
-  <aside class="notes"><h5>Use when</h5><p>Judges ask about scheme B or lenders' rights to the receivable.</p><h5>Answer</h5><p class="naskah">For lenders' rights to hold legally, we need a deed of assignment (cessie) or a fiduciary over the receivable, and the buyer must be notified or agree in writing. Whether the buyer may pay directly into the platform's account is not yet verified.</p><h5>Remember</h5><p>Risk shifts to invoice authenticity and the buyer's health.</p></aside>
+  <div class="kaki"><span>Pasal 613 KUHPerdata, via Hukumonline · verifikasi faktur: fase berikutnya</span><span class="kn"><b>B4</b></span></div>
+  <aside class="notes"><h5>Pakai kalau</h5><p>Juri tanya skema B atau hak pendana atas piutang.</p><h5>Jawaban</h5><p class="naskah">Supaya hak pendana sah secara hukum, perlu akta pengalihan piutang (cessie) atau fidusia atas piutang, dan pembeli harus diberi tahu atau setuju secara tertulis. Apakah pembeli boleh membayar langsung ke rekening platform belum kami verifikasi.</p><h5>Ingat</h5><p>Risikonya bergeser ke keaslian faktur dan kesehatan keuangan pembeli.</p></aside>
 </section>
 
-<section class="slide putih cad" id="b5" data-label="B5 Comparison">
+<section class="slide putih cad" id="b5" data-label="B5 Pembanding">
   <div class="strip"></div>
-  <div class="mata"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Backup B5</em></div>
-  <h1>Comparison, from official sources only</h1>
+  <div class="mata"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Cadangan B5</em></div>
+  <h1>Pembanding, hanya dari sumber resmi</h1>
   <div class="isi" style="grid-template-columns:1fr 1fr">
-    <div class="ck"><div class="bes n">99.20%</div><p>Modalku TKB90 on its homepage (no date). Licensed by OJK</p></div>
-    <div class="ck gl"><div class="bes" style="font-size:72px">Revoked</div><p>Investree's license, OJK, 21 Oct 2024</p></div>
+    <div class="ck"><div class="bes n">99,20%</div><p>TKB90 Modalku di berandanya (tanpa tanggal). Berizin OJK</p></div>
+    <div class="ck gl"><div class="bes" style="font-size:72px">Dicabut</div><p>izin Investree, OJK, 21 Okt 2024</p></div>
   </div>
-  <div class="kaki"><span>modalku.co.id and OJK notice KEP-53/D.06/2024, opened 8 Dec 2026 <span class="tg primer">official</span></span><span class="kn"><b>B5</b></span></div>
-  <aside class="notes"><h5>Use when</h5><p>"Why not use an existing bank or P2P lender?"</p><h5>Answer</h5><p class="naskah">We focus on small Rp2–10M loans scored from daily turnover that is already recorded. The difference: turnover is read without paperwork, every repayment is visible, and invoices are paid by the buyer into a dedicated account.</p><h5>Don't</h5><p>Attack competitors, or mention alleged crimes or disputes at other platforms.</p></aside>
+  <div class="kaki"><span>modalku.co.id dan pengumuman OJK KEP-53/D.06/2024, dibuka 8 Des 2026 <span class="tg primer">resmi</span></span><span class="kn"><b>B5</b></span></div>
+  <aside class="notes"><h5>Pakai kalau</h5><p>"Kenapa tidak pakai bank atau pindar yang sudah ada?"</p><h5>Jawaban</h5><p class="naskah">Kami fokus pada pinjaman kecil Rp2–10 juta yang dinilai dari omzet harian yang sudah tercatat. Bedanya: omzet dibaca tanpa dokumen, setiap cicilan terlihat, dan faktur dibayar pembeli ke rekening khusus.</p><h5>Jangan</h5><p>Menyerang pesaing, atau menyebut dugaan pidana atau sengketa di platform lain.</p></aside>
 </section>
 
-<section class="slide putih cad" id="b6" data-label="B6 Data proofs">
+<section class="slide putih cad" id="b6" data-label="B6 Bukti data">
   <div class="strip"></div>
-  <div class="mata"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Backup B6</em></div>
-  <h1>Proof of data, password never revealed</h1>
+  <div class="mata"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Cadangan B6</em></div>
+  <h1>Bukti data, kata sandi tak pernah terlihat</h1>
   <div class="isi" style="grid-template-columns:repeat(3,1fr)">
-    <div class="ck"><div class="bes n">1</div><p>User signs in to their bank</p></div>
-    <div class="ck"><div class="bes n">2</div><p>A relay signs what it saw</p></div>
-    <div class="ck gl"><div class="bes n">3</div><p>We verify, then score</p></div>
+    <div class="ck"><div class="bes n">1</div><p>Pengguna masuk ke banknya</p></div>
+    <div class="ck"><div class="bes n">2</div><p>Perantara menandatangani yang dilihat</p></div>
+    <div class="ck gl"><div class="bes n">3</div><p>Kami verifikasi, lalu menilai</p></div>
   </div>
-  <div class="kaki"><span>Reclaim Protocol docs (zkTLS) · Indonesian banks and QRIS <span class="tg belum">not proven</span></span><span class="kn"><b>B6</b></span></div>
-  <aside class="notes"><h5>Analogy</h5><p class="naskah">A trusted witness who watches the bank screen and testifies, without ever knowing the password.</p><h5>Detail</h5><p>The relay only forwards encrypted data, then signs a claim that the user really accessed that source. A provider can be built for a single site. Our bank provider is proven end to end; general coverage of Indonesian banks and QRIS is not.</p></aside>
+  <div class="kaki"><span>Dokumentasi Reclaim Protocol (zkTLS) · bank dan QRIS Indonesia <span class="tg belum">belum terbukti</span></span><span class="kn"><b>B6</b></span></div>
+  <aside class="notes"><h5>Analogi</h5><p class="naskah">Saksi tepercaya yang melihat layar bank lalu bersaksi, tanpa pernah tahu kata sandinya.</p><h5>Detail</h5><p>Perantara hanya meneruskan data terenkripsi, lalu menandatangani klaim bahwa pengguna benar-benar mengakses sumber itu. Provider bisa dibuat untuk satu situs. Provider bank kami terbukti end to end; cakupan umum bank dan QRIS Indonesia belum.</p></aside>
 </section>
 
-<section class="slide putih cad" id="b7" data-label="B7 Path to launch">
+<section class="slide putih cad" id="b7" data-label="B7 Jalan ke layanan">
   <div class="strip"></div>
-  <div class="mata"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Backup B7</em></div>
-  <h1>Two roads to a real service</h1>
+  <div class="mata"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Cadangan B7</em></div>
+  <h1>Dua jalan ke layanan sungguhan</h1>
   <div class="isi" style="grid-template-columns:1fr 1fr">
-    <div class="ck"><div class="bes n">Rp12.5B</div><p>minimum equity for our own license</p></div>
-    <div class="ck pl"><div class="bes" style="font-size:72px">or partner</div><p>with a licensed lending platform</p></div>
+    <div class="ck"><div class="bes n">Rp12,5 M</div><p>ekuitas minimum untuk izin sendiri</p></div>
+    <div class="ck pl"><div class="bes" style="font-size:72px">atau mitra</div><p>dengan penyelenggara pindar berizin</p></div>
   </div>
-  <div class="kaki"><span>Research 8 Dec 2026 <span class="tg belum">needs legal counsel</span></span><span class="kn"><b>B7</b></span></div>
-  <aside class="notes"><h5>Use when</h5><p>"How will you get licensed?"</p><h5>Answer</h5><p class="naskah">This prototype is not licensed. For launch, the path is a licensed P2P lending operator, or partnering with one. Legal details are still being confirmed.</p><h5>Note</h5><p>The POJK 3/2024 regulatory sandbox exists, but whether this model qualifies is unknown.</p></aside>
+  <div class="kaki"><span>Riset 8 Des 2026 <span class="tg belum">perlu konsultan hukum</span></span><span class="kn"><b>B7</b></span></div>
+  <aside class="notes"><h5>Pakai kalau</h5><p>"Bagaimana cara dapat izin?"</p><h5>Jawaban</h5><p class="naskah">Prototipe ini belum berizin. Untuk peluncuran, jalannya menjadi penyelenggara pindar berizin, atau bermitra dengan yang sudah berizin. Detail hukumnya masih kami konfirmasi.</p><h5>Catatan</h5><p>Sandbox regulasi POJK 3/2024 ada, tapi belum diketahui apakah model ini memenuhi syarat.</p></aside>
 </section>
+
+<section class="slide putih cad" id="b8" data-label="B8 Riset">
+  <div class="strip"></div>
+  <div class="mata"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Cadangan B8</em></div>
+  <h1>Kenapa pendana sulit menilai usaha kecil</h1>
+  <div class="isi" style="grid-template-columns:repeat(3,1fr)">
+    <div class="ck"><div class="bes">Buram</div><p>Usaha kecil tidak punya informasi keras yang jadi dasar bank memberi kredit.</p><cite>Berger &amp; Udell 2006 · Journal of Banking &amp; Finance 30(11)</cite></div>
+    <div class="ck"><div class="bes">Proses</div><p>UMKM memilih P2P karena proses, biaya, jumlah, dan fleksibilitasnya.</p><cite>Rosavina et al. 2019 · Qualitative Research in Financial Markets 11(2)</cite></div>
+    <div class="ck gl"><div class="bes n">2,2%</div><p>usaha mikro-kecil manufaktur bermodal utama pinjaman bank.</p><cite>J-PAL SEA 2025, mengutip BPS 2024</cite></div>
+    
+  </div>
+  <div class="kaki"><span>Jurnal peer-reviewed <span class="tg primer">jurnal</span> · memo kebijakan J-PAL <span class="tg primer">primer</span> · referensi lengkap di Sumber (S)</span><span class="kn"><b>B8</b></span></div>
+  <aside class="notes"><h5>Pakai kalau</h5><p>"Masalah ini nyata, atau cuma berita?" atau "Risetnya bilang apa?"</p>
+  <h5>Jawaban 3 kalimat</h5><p class="naskah">Literatur menyebut usaha kecil buram secara informasi: bank memberi kredit berdasarkan informasi keras seperti laporan keuangan dan agunan, yang tidak dimiliki warung. Memo J-PAL 2025 tentang Indonesia: riwayat kredit tipis dan tanpa agunan membuat penilaian mahal, sehingga banyak pemberi pinjaman enggan atau meminta agunan. Omzet QRIS dan rekening adalah informasi keras yang sudah mereka hasilkan; kami membuatnya terbaca.</p>
+  <h5>Batas yang jujur</h5><ul><li>Rosavina dkk. adalah sepuluh wawancara di Bandung (kualitatif).</li><li>Kami membaca abstrak kedua jurnal, bukan teks lengkap. Jangan kutip nomor halaman.</li><li>Kedua jurnal terindeks Scopus; kuartilnya belum dicek.</li><li>Angka celah pembiayaan UMKM dari IFC sengaja tidak dipakai: brief melarang angka celah pembiayaan (sumbernya berbeda-beda).</li><li>Tidak ada jurnal SINTA: belum ada yang sempat diverifikasi di portal SINTA.</li></ul></aside>
+</section>
+
 
 </div><div class="prog" id="prog"></div></div></main>
 
 <nav class="bawah">
-  <button class="panah" id="bPrev" aria-label="Previous">←</button>
+  <button class="panah" id="bPrev" aria-label="Sebelumnya">←</button>
   <span class="hit" id="hit"></span>
   <div class="titik" id="titikNav"></div>
-  <button class="panah" id="bNext" aria-label="Next">→</button>
+  <button class="panah" id="bNext" aria-label="Berikutnya">→</button>
   <span class="jam" id="jam">0:00 / 7:00</span>
-  <span class="petunjuk">← → move · F fullscreen · N notes · T timer · B backup</span>
+  <span class="petunjuk">← → pindah · F layar penuh · N catatan · T timer · B cadangan · L English</span>
 </nav>
 
 <aside class="samping" id="panelCatatan">
@@ -634,8 +708,8 @@ body.catatan .samping{display:flex}
   <div class="lanjut" id="nLanjut"></div>
 </aside>
 
-<div class="lapis" id="lapisIkh"><div class="kotakl"><h2>Overview <button class="tb" data-tutup>Close · Esc</button></h2><div class="ikh" id="ikh"></div></div></div>
-<div class="lapis" id="lapisSumber"><div class="kotakl sumber"><h2>Sources and data status <button class="tb" data-tutup>Close · Esc</button></h2><div id="sumberIsi"></div></div></div>
+<div class="lapis" id="lapisIkh"><div class="kotakl"><h2>Ikhtisar <button class="tb" data-tutup>Tutup · Esc</button></h2><div class="ikh" id="ikh"></div></div></div>
+<div class="lapis" id="lapisSumber"><div class="kotakl sumber"><h2>Sumber dan status data <button class="tb" data-tutup>Tutup · Esc</button></h2><div id="sumberIsi"></div></div></div>
 
 <script>
 {
@@ -721,8 +795,8 @@ const SVG = {
 <linearGradient id="pk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F0C6DF"/><stop offset="1" stop-color="#F9E2EF"/></linearGradient>
 <linearGradient id="rd" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9CCB72"/><stop offset="1" stop-color="#7CB052"/></linearGradient>
 <linearGradient id="hl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8FC266"/><stop offset="1" stop-color="#6FA548"/></linearGradient></defs>
-<path d="M0 170 C120 110 250 96 380 150 C470 186 520 170 560 160 L560 380 L0 380Z" fill="url(#bk)" opacity=".9"/>
-<path d="M880 168 C1010 92 1200 84 1440 150 L1440 380 L880 380Z" fill="url(#bk)" opacity=".85"/>
+<path d="M0 176 C120 132 250 124 380 160 C470 186 560 182 650 198 C690 205 720 210 760 214 L760 380 L0 380Z" fill="url(#bk)" opacity=".9"/>
+<path d="M640 214 C720 208 800 196 880 176 C1010 132 1200 126 1440 164 L1440 380 L640 380Z" fill="url(#bk)" opacity=".85"/>
 <path d="M0 200 C300 182 700 210 1440 190 L1440 380 L0 380Z" fill="url(#pk)"/>
 <path d="M0 236 C360 224 820 250 1440 228 L1440 380 L0 380Z" fill="#F9E2EF" opacity=".7"/>
 <path d="M650 380 C700 330 760 290 860 262 C930 242 1010 228 1090 214 L1100 220 C1020 236 950 254 900 274 C820 306 790 340 780 380Z" fill="url(#rd)"/>
@@ -768,53 +842,60 @@ const LOGO = '<rect width="96" height="96" rx="26" fill="#fff"/><g transform="tr
 
 /* ---------- slide 04 stops (team: confirm status before 11 Dec) ---------- */
 const ALUR = [
-  { t: 'Sign in', s: 'jalan', d: 'Google sign-in via Privy, ID check via Didit.' },
-  { t: 'Link bank', s: 'uji', d: 'zkTLS data proofs via Reclaim. Our bank provider is proven end to end; QRIS and wider Indonesian bank coverage are not.' },
-  { t: 'Score', s: 'jalan', d: 'Rule-based scoring, not AI. Loan cap 35% (A) or 25% (B) of average recorded monthly turnover.' },
-  { t: 'Pool & pay out', s: 'uji', d: 'Virtual accounts, QRIS and payouts via Xendit in sandbox mode. Funds are held until the 7-day target is met.' },
-  { t: 'Weekly repayments', s: 'uji', d: 'Due every Thursday, split to lenders by share. Recorded on the Base Sepolia test network (mock IDRX).' },
-  { t: 'Invoice check', s: 'rencana', d: 'Real buyer confirmation and e-Faktur. Next phase.' },
+  { t: 'Data usaha', s: 'uji', d: 'Mutasi rekening dan QRIS dibaca lewat bukti data (Reclaim). Provider bank kami terbukti end to end; cakupan QRIS dan bank Indonesia lain belum terbukti.' },
+  { t: 'Credit scoring', s: 'jalan', d: 'Penilaian berbasis aturan, bukan AI. Bisa dijelaskan per komponen.' },
+  { t: 'Grade', s: 'jalan', d: 'Tingkat usaha A–D dan batas pinjaman: 35% (A) atau 25% (B) dari rata-rata omzet bulanan yang tercatat.' },
+  { t: 'Matching', s: 'rencana', d: 'Mencocokkan pengajuan UMKM (nominal, tenor, batas bunga) dengan preferensi dan kapasitas pendana. Belum dibangun.' },
+  { t: 'Pilih penawaran', s: 'rencana', d: 'UMKM membandingkan dan memilih penawaran. Alokasi sesuai mandat pendana masih konsep dan perlu kajian hukum.' },
+  { t: 'Dana & cicilan', s: 'uji', d: 'Rekening virtual, QRIS dan pencairan lewat Xendit mode sandbox. Cicilan tiap Kamis, tercatat di jaringan uji. Tidak ada dana sungguhan.' },
 ];
-const STATUS = { jalan: 'Live', uji: 'Testing', rencana: 'Planned' };
+const STATUS = { jalan: 'Berjalan', uji: 'Uji coba', rencana: 'Rencana' };
 const POS = [[190, 690], [440, 560], [690, 640], [940, 500], [1190, 580], [1420, 430]];
 
 /* ---------- business model canvas ---------- */
 const BMC = [
-  { k: 'mitra', a: '1 / 1 / 3 / 3', t: 'Key partners', s: 'Payments, ID, data', f: 'Xendit (virtual accounts, QRIS, payouts), Didit (ID check), Reclaim (data proofs), Privy (sign-in). For a real launch: a licensed lending operator and licensed credit insurers.' },
-  { k: 'akt', a: '1 / 3 / 2 / 5', t: 'Key activities', s: 'Verify, score, collect', f: 'Data verification and scoring, running pooled funding and repayments, reminders and collection.' },
-  { k: 'sd', a: '2 / 3 / 3 / 5', t: 'Key resources', s: 'Verified turnover', f: 'Verified bank and QRIS data, a rule-based scoring engine, the web platform.' },
-  { k: 'pro', a: '1 / 5 / 3 / 7', t: 'Value', ak: 'pro', dua: [['Business', 'Capital from real turnover'], ['Lender', 'See every repayment']], f: 'Business: Rp2–10M from real turnover, weekly repayments, plain rupiah. Lender: pick small loans, pool from Rp100k, see every repayment.' },
-  { k: 'hub', a: '1 / 7 / 2 / 9', t: 'Relationships', s: 'Repayment folder', f: 'Repayment notifications, the repayment folder, a help page.' },
-  { k: 'sal', a: '2 / 7 / 3 / 9', t: 'Channels', s: 'Mobile web', f: 'Mobile-first web, Google sign-in, optional Telegram reminders.' },
-  { k: 'seg', a: '1 / 9 / 3 / 11', t: 'Customers', ak: 'seg', dua: [['Business', 'QRIS merchants'], ['Lender', 'People and institutions']], f: 'Businesses taking QRIS for at least 6 months with a separate business account. Lenders: individuals and institutions.' },
-  { k: 'biaya', a: '3 / 1 / 4 / 6', t: 'Costs', s: 'Partners, licensing, collection', f: 'Payment and verification partners, infrastructure, compliance and licensing, collection.' },
-  { k: 'pen', a: '3 / 6 / 4 / 11', t: 'Revenue · platform fee per year', ak: 'pen', s: '1.5%<sup>*</sup>', f: 'Platform fee of 1.5% a year on principal, taken from the lender share. Example figure for Demo Day (PRD v3), not a pricing study.' },
+  { k: 'mitra', a: '1 / 1 / 3 / 3', t: 'Mitra utama', s: 'Xendit, Didit, Reclaim, Privy', f: 'Xendit (rekening virtual, QRIS, pencairan), Didit (cek identitas), Reclaim (bukti data), Privy (login). Untuk rilis nyata: penyelenggara berizin dan perusahaan asuransi kredit berizin.' },
+  { k: 'akt', a: '1 / 3 / 2 / 5', t: 'Aktivitas utama', s: 'Verifikasi, scoring, matching', f: 'Verifikasi data, credit scoring, matching, pengelolaan pendanaan dan cicilan.' },
+  { k: 'sd', a: '2 / 3 / 3 / 5', t: 'Sumber daya utama', s: 'Data terverifikasi', f: 'Data transaksi terverifikasi, mesin skor berbasis aturan, mesin matching, platform web.' },
+  { k: 'pro', a: '1 / 5 / 3 / 7', t: 'Proposisi nilai', ak: 'pro', dua: [['UMKM', 'Penawaran sesuai kemampuan'], ['Pendana', 'Matching sesuai preferensi']], f: 'UMKM: penawaran sesuai kebutuhan dan batas bayar. Pendana: matching sesuai preferensi, dengan transparansi tiap cicilan.' },
+  { k: 'hub', a: '1 / 7 / 2 / 9', t: 'Hubungan', s: 'Map cicilan', f: 'Notifikasi cicilan, map cicilan, halaman bantuan.' },
+  { k: 'sal', a: '2 / 7 / 3 / 9', t: 'Saluran', s: 'Web mobile', f: 'Web mobile-first, login Google, pengingat Telegram (opsional).' },
+  { k: 'seg', a: '1 / 9 / 3 / 11', t: 'Segmen pelanggan', ak: 'seg', dua: [['UMKM', 'Pengguna QRIS'], ['Pendana', 'Individu dan institusi']], f: 'UMKM pengguna QRIS; pendana individu dan institusi.' },
+  { k: 'biaya', a: '3 / 1 / 4 / 6', t: 'Struktur biaya', s: 'Mitra, infrastruktur, izin', f: 'Biaya mitra pembayaran dan verifikasi, infrastruktur, kepatuhan dan izin, penagihan.' },
+  { k: 'pen', a: '3 / 6 / 4 / 11', t: 'Arus pendapatan · biaya platform per tahun', ak: 'pen', s: '1,5%<sup>*</sup>', f: 'Biaya platform 1,5% per tahun. Angka contoh untuk Demo Day (PRD v3), bukan studi harga.' },
 ];
 
 /* ---------- sources ---------- */
 const SUMBER = [
-  ['01 Problem', [
-    ['Bank Indonesia via Antara, 21 Aug 2026: 44.86M QRIS merchants, 96.68% MSMEs (as of Jun 2026)', 'media', null],
-    ['OJK SP 51/GKPB/OJK/III/2026, 10 Mar 2026: MSME credit share 17.33% (Jan 2026). Spoken only; from a snippet, re-check', 'belum', null],
+  ['02 Jejak digital', [
+    ['Bank Indonesia via Antara, 21 Agu 2026: 44,86 jt merchant QRIS, 96,68% UMKM (per Jun 2026)', 'media', null],
+    ['OJK SP 51/GKPB/OJK/III/2026, 10 Mar 2026: kredit UMKM Rp1.482,9 triliun, 17,33% dari total kredit (per Jan 2026). Dicek lewat media yang mengutipnya', 'primer', 'https://ojk.go.id/id/berita-dan-kegiatan/siaran-pers/Pages/Perkuat-Akses-Pembiayaan-OJK-Proyeksi-Kredit-UMKM-Tumbuh-7-9-Persen-pada-2026.aspx'],
   ]],
-  ['05 Risk and B1–B3', [
-    ['SEOJK 19/SEOJK.06/2025 on LPBBTI (NOT GUARANTEED statement, cost cap, 20% limit, credit insurance)', 'primer', 'https://www.ojk.go.id/id/regulasi/Documents/Pages/SEOJK-19-SEOJK06-2025-Penyelenggaraan-LPBBTI/SEOJK%2019-SEOJK06-2025%20Penyelenggaraan%20Layanan%20Pendanaan%20Bersama%20Berbasis%20Teknologi%20Informasi.pdf'],
-    ['OJK SP 158/OJK/DKPU/VIII/2026: P2P TWP90 4.26% (Jun 2026)', 'primer', null],
-    ['Kontan and Bisnis, 5 Nov 2026, citing OJK: TWP90 4.32% / 4.73% / 5.36% (Jul–Sep 2026)', 'media', null],
-    ['CNBC Indonesia, 18 Aug 2026: 16 P2P lenders with TWP90 above 5%', 'media', 'https://www.cnbcindonesia.com/market/20260818173401-17-760394/16-pindar-kredit-macetnya-tinggi-ojk-ingatkan-risiko-ini'],
-    ['Kontan: prohibitions in POJK 40/2024 (Art. 158). Article text not read directly', 'belum', 'https://keuangan.kontan.co.id/news/ada-pojk-baru-ini-sederet-larangan-dalam-bisnis-fintech-lending'],
-    ['Kontan: risk mitigation through credit insurance', 'media', 'https://keuangan.kontan.co.id/news/pojk-402024-atur-mitigasi-risiko-pendanaan-di-fintech-lending-lewat-asuransi-kredit'],
-    ['Profit, loss and break-even: our simulation (research, 8 Dec 2026)', 'sim', null],
+  ['B0 Risiko dan B1–B3', [
+    ['SEOJK 19/SEOJK.06/2025 tentang LPBBTI (pernyataan TIDAK DIJAMIN, batas biaya, batas 20%, asuransi kredit)', 'primer', 'https://www.ojk.go.id/id/regulasi/Documents/Pages/SEOJK-19-SEOJK06-2025-Penyelenggaraan-LPBBTI/SEOJK%2019-SEOJK06-2025%20Penyelenggaraan%20Layanan%20Pendanaan%20Bersama%20Berbasis%20Teknologi%20Informasi.pdf'],
+    ['OJK SP 158/OJK/DKPU/VIII/2026: TWP90 pindar 4,26% (Jun 2026)', 'primer', null],
+    ['Kontan dan Bisnis, 5 Nov 2026, mengutip OJK: TWP90 4,32% / 4,73% / 5,36% (Jul–Sep 2026)', 'media', null],
+    ['CNBC Indonesia, 18 Agu 2026: 16 pindar dengan TWP90 di atas 5%', 'media', 'https://www.cnbcindonesia.com/market/20260818173401-17-760394/16-pindar-kredit-macetnya-tinggi-ojk-ingatkan-risiko-ini'],
+    ['Kontan: larangan dalam POJK 40/2024 (Pasal 158). Teks pasal belum dibaca langsung', 'belum', 'https://keuangan.kontan.co.id/news/ada-pojk-baru-ini-sederet-larangan-dalam-bisnis-fintech-lending'],
+    ['Kontan: mitigasi risiko lewat asuransi kredit', 'media', 'https://keuangan.kontan.co.id/news/pojk-402024-atur-mitigasi-risiko-pendanaan-di-fintech-lending-lewat-asuransi-kredit'],
+    ['Untung, rugi dan titik impas: simulasi kami (riset 8 Des 2026)', 'sim', null],
   ]],
   ['B4–B7', [
-    ['Hukumonline: legal basis of cessie (Art. 613 Civil Code)', 'media', 'https://www.hukumonline.com/klinik/a/dasar-hukum-cessie-danpenjelasannya-cl311/'],
-    ['Modalku homepage and lender page (opened 8 Dec 2026)', 'primer', 'https://modalku.co.id/'],
-    ['OJK: Investree license revoked, KEP-53/D.06/2024', 'primer', 'https://ojk.go.id/id/berita-dan-kegiatan/pengumuman/Pages/OJK-Cabut-Izin-Usaha-Penyelenggara-LPBBTI-PT-Investree-Radhika-Jaya.aspx'],
-    ['OJK: POJK 3/2024 financial-sector innovation (sandbox)', 'primer', 'https://ojk.go.id/id/berita-dan-kegiatan/siaran-pers/Pages/OJK-Terbitkan-Aturan-Penyelenggaraan-Inovasi-Teknologi-Sektor-Keuangan-POJK-3-Tahun-2024.aspx'],
+    ['Hukumonline: dasar hukum cessie (Pasal 613 KUHPerdata)', 'media', 'https://www.hukumonline.com/klinik/a/dasar-hukum-cessie-danpenjelasannya-cl311/'],
+    ['Beranda dan halaman pendana Modalku (dibuka 8 Des 2026)', 'primer', 'https://modalku.co.id/'],
+    ['OJK: pencabutan izin Investree, KEP-53/D.06/2024', 'primer', 'https://ojk.go.id/id/berita-dan-kegiatan/pengumuman/Pages/OJK-Cabut-Izin-Usaha-Penyelenggara-LPBBTI-PT-Investree-Radhika-Jaya.aspx'],
+    ['OJK: POJK 3/2024 inovasi teknologi sektor keuangan (sandbox)', 'primer', 'https://ojk.go.id/id/berita-dan-kegiatan/siaran-pers/Pages/OJK-Terbitkan-Aturan-Penyelenggaraan-Inovasi-Teknologi-Sektor-Keuangan-POJK-3-Tahun-2024.aspx'],
   ]],
-  ['02, 04, 06, 07', [['Lokartha PRD v3 (loan size, term, repayments, phases, example platform fee)', 'primer', null]]],
+  ['01 Masalah dan B8 Riset', [
+    ['Berger &amp; Udell (2006), A more complete conceptual framework for SME finance, Journal of Banking &amp; Finance 30(11):2945–2966. Abstrak dibaca', 'primer', 'https://ideas.repec.org/a/eee/jbfina/v30y2006i11p2945-2966.html'],
+    ['Rosavina, Rahadi, Kitri, Nuraeni, Mayangsari (2019), P2P lending adoption by SMEs in Indonesia, Qualitative Research in Financial Markets 11(2):260–279. Abstrak dibaca', 'primer', 'https://ideas.repec.org/a/eme/qrfmpp/qrfm-09-2018-0103.html'],
+    ['J-PAL Southeast Asia (Cai, Gaduh, Sarah), memo Innovative Credit Scoring, Feb 2025: 2,2% usaha mikro-kecil manufaktur bermodal utama pinjaman bank (BPS 2024)', 'primer', 'https://www.povertyactionlab.org/sites/default/files/review-paper/Innovative%20credit%20scoring_Unlocking%20financial%20opportunities%20for%20micro%2C%20small%2C%20and%20medium%20enterprises%20.pdf'],
+    ['Survei Katadata Insight Center, 309 UMKM peminjam pindar anggota AFPI (via CNN Indonesia, 5 Mar 2026). Dipaparkan di acara AFPI', 'media', 'https://www.cnnindonesia.com/ekonomi/20260305081019-78-1334489/riset-umkm-lebih-pilih-utang-pinjol-dibanding-ke-bank'],
+    ['OJK (Agusman) soal gali lubang tutup lubang, via Warta Ekonomi, 12 Okt 2026', 'media', 'https://wartaekonomi.co.id/read640261/pinjol-dipakai-umkm-untuk-modal-kerja-ojk-waspadai-gali-lubang-tutup-lubang'],
+  ]],
+  ['03, 05, 06, 07', [['PRD Lokartha v3 (nominal, tenor, cicilan, fase, contoh biaya platform). Status slide 05 dicek di kode, 11 Des 2026', 'primer', null]]],
 ];
-const TAG = { primer: ['primer', 'Primary'], media: ['media', 'Media, labelled'], sim: ['sim', 'Our simulation'], belum: ['belum', 'Unverified'] };
+const TAG = { primer: ['primer', 'Primer'], media: ['media', 'Media, berlabel'], sim: ['sim', 'Simulasi kami'], belum: ['belum', 'Belum terverifikasi'] };
 
 /* ---------- build ---------- */
 document.querySelectorAll('[data-logo]').forEach(e => e.innerHTML = LOGO);
@@ -886,47 +967,17 @@ function hasil(n, bunga) {
 }
 const rp = x => {
   const sg = x < 0 ? '−' : '+', a = Math.abs(x);
-  if (a >= 1e6) return sg + 'Rp' + (Math.round(a / 1e4) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 }) + 'M';
-  return sg + 'Rp' + Math.round(a).toLocaleString('en-US');
+  if (a >= 1e6) return sg + 'Rp' + (Math.round(a / 1e4) / 100).toLocaleString('id-ID', { maximumFractionDigits: 2 }) + ' jt';
+  return sg + 'Rp' + Math.round(a).toLocaleString('id-ID');
 };
-const rg = document.getElementById('rgN'), grid = document.getElementById('grid');
-function aturRisiko(n) {
-  rg.value = n;
-  document.getElementById('outN').textContent = n + ' of 12';
-  const h = hasil(n, 0.09), u = hasil(12, 0.09);
-  if (n > 0 && n < 12) {
-    document.getElementById('hMid').dataset.n = n;
-    document.getElementById('hMidL').textContent = 'Default at repayment ' + n;
-    document.getElementById('hMidV').textContent = rp(h);
-  }
-  document.querySelectorAll('#s5 .hasil').forEach(k => k.setAttribute('aria-pressed', String(+k.dataset.n === n)));
-  if (h >= 0) {
-    document.getElementById('pahlawan').textContent = '+Rp93,750';
-    document.getElementById('ketRisiko').textContent = 'What one lender nets when every repayment arrives.';
-    grid.innerHTML = '';
-    return;
-  }
-  const k = Math.round(-h / u);
-  document.getElementById('pahlawan').textContent = '1 = ' + k;
-  document.getElementById('ketRisiko').textContent = `One default wipes out the profit of ${k} good loans.`;
-  const total = k + 1, W = 640, H = 330;
-  const cols = Math.ceil(Math.sqrt(total * W / H)), size = Math.min(W / cols, H / Math.ceil(total / cols));
-  const dot = Math.floor(size * 0.72), gap = Math.floor(size * 0.28);
-  grid.style.gap = gap + 'px';
-  grid.style.width = (cols * (dot + gap)) + 'px';
-  grid.innerHTML = '<i class="m"></i>' + '<i></i>'.repeat(k);
-  grid.querySelectorAll('i').forEach((d, i) => { d.style.width = d.style.height = dot + 'px'; setTimeout(() => d.classList.add('on'), Math.min(i * 14, 900)); });
-}
-rg.addEventListener('input', () => aturRisiko(+rg.value));
-document.querySelectorAll('#s5 .hasil').forEach(k => k.onclick = () => aturRisiko(+k.dataset.n));
 
 // B1 grade toggle
 document.querySelectorAll('#segGrade button').forEach(b => b.onclick = () => {
   document.querySelectorAll('#segGrade button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
   const bunga = b.dataset.g === 'A' ? 0.09 : 0.105, u = hasil(12, bunga);
   document.getElementById('b1Untung').textContent = rp(u).replace('+', '');
-  document.getElementById('b1Thn').textContent = 'net profit · ' + ((bunga - 0.015) * 100).toLocaleString('en-US') + '% a year';
-  document.getElementById('b1Impas').textContent = (u / 10e6 * 100).toFixed(2) + '%';
+  document.getElementById('b1Thn').textContent = 'untung bersih · ' + ((bunga - 0.015) * 100).toLocaleString('id-ID') + '% per tahun';
+  document.getElementById('b1Impas').textContent = (u / 10e6 * 100).toFixed(2).replace('.', ',') + '%';
 });
 
 // slide 03: repayment folder
@@ -939,7 +990,7 @@ function jalankanMap() {
   let i = 0;
   const step = () => {
     sk.forEach((s, j) => { s.classList.toggle('l', j < i); s.classList.toggle('k', j === i); });
-    document.getElementById('mapHit').textContent = i + ' / 12 paid';
+    document.getElementById('mapHit').textContent = i + ' / 12 lunas';
     i = i >= 12 ? 0 : i + 1;
   };
   step(); mapT = setInterval(step, 850);
@@ -964,7 +1015,7 @@ addEventListener('resize', skala);
 function hitung(slide) {
   slide.querySelectorAll('[data-count]').forEach(e => {
     const target = +e.dataset.count, dec = +e.dataset.dec || 0, t0 = performance.now();
-    const fmt = v => v.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+    const fmt = v => v.toLocaleString('id-ID', { minimumFractionDigits: dec, maximumFractionDigits: dec });
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) { e.textContent = fmt(target); return; }
     const f = t => { const p = Math.min((t - t0) / 1500, 1); e.textContent = fmt(target * (1 - Math.pow(1 - p, 3))); if (p < 1) requestAnimationFrame(f); };
     requestAnimationFrame(f);
@@ -981,10 +1032,9 @@ function tampilkan(i) {
   requestAnimationFrame(() => requestAnimationFrame(() => s.classList.add('main')));
   hitung(s);
   if (s.id === 's3') jalankanMap(); else clearInterval(mapT);
-  if (s.id === 's5') aturRisiko(+rg.value);
   if (s.id !== 's6') pop.classList.remove('buka');
   history.replaceState(null, '', '#' + s.id);
-  document.getElementById('hit').textContent = modeCad ? 'Backup' : `${idx} / 7`;
+  document.getElementById('hit').textContent = modeCad ? 'Cadangan' : `${idx} / ${MAIN.length - 1}`;
   document.getElementById('bPrev').disabled = idx === 0;
   document.getElementById('bNext').disabled = idx === L.length - 1;
   const tn = document.getElementById('titikNav');
@@ -1020,10 +1070,10 @@ function tick() {
   const s = daftar()[idx], tgt = document.getElementById('nTarget');
   if (!modeCad && s.dataset.w && s.dataset.w !== '-') {
     const [, b] = s.dataset.w.split(',').map(Number);
-    tgt.textContent = `Target ${s.dataset.t} · ${t <= b ? fmtT(b - t) + ' left' : fmtT(t - b) + ' over'}`;
+    tgt.textContent = `Target ${s.dataset.t} · ${t <= b ? fmtT(b - t) + ' lagi' : fmtT(t - b) + ' lewat'}`;
     tgt.className = 'tgt' + (t > b ? ' lewat' : (mulai || jeda) ? ' pas' : '');
   } else {
-    tgt.textContent = modeCad ? 'Backup: only if judges ask' : 'Before you start';
+    tgt.textContent = modeCad ? 'Cadangan: hanya kalau juri tanya' : 'Sebelum mulai';
     tgt.className = 'tgt';
   }
 }
@@ -1039,7 +1089,7 @@ function isiCatatan() {
   document.getElementById('nJudul').textContent = (modeCad ? '' : String(idx).padStart(2, '0') + ' · ') + s.dataset.label;
   document.getElementById('nBadan').innerHTML = n ? n.innerHTML : '';
   const nx = L[idx + 1];
-  document.getElementById('nLanjut').textContent = nx ? 'Next: ' + nx.dataset.label : 'Last slide';
+  document.getElementById('nLanjut').textContent = nx ? 'Berikutnya: ' + nx.dataset.label : 'Slide terakhir';
   tick();
 }
 function toggleCatatan(on) {
@@ -1064,13 +1114,13 @@ function bukaIkhtisar() {
     g.appendChild(b);
   });
   tambah(MAIN, false);
-  const h = document.createElement('h3'); h.textContent = 'Backup (open only if judges ask)'; g.appendChild(h);
+  const h = document.createElement('h3'); h.textContent = 'Cadangan (buka hanya kalau juri tanya)'; g.appendChild(h);
   tambah(CAD, true);
   document.getElementById('lapisIkh').classList.add('buka');
   requestAnimationFrame(() => g.querySelectorAll('.mini').forEach(m => m.firstChild.style.transform = `scale(${m.clientWidth / 1600})`));
 }
 function bukaSumber() {
-  document.getElementById('sumberIsi').innerHTML = '<p style="font-size:14px;color:var(--redup)">Every number on a slide carries its source in the footer. Media figures say "per [outlet], citing OJK". Internal maths says "our simulation" with its assumptions.</p>' +
+  document.getElementById('sumberIsi').innerHTML = '<p style="font-size:14px;color:var(--redup)">Setiap angka di slide punya sumber di footer. Angka media ditulis "menurut [media], mengutip OJK". Hitungan internal ditulis "simulasi kami" lengkap dengan asumsinya.</p>' +
     SUMBER.map(([h, L]) => `<h3>${h}</h3><ul>` + L.map(([t, k, u]) => `<li>${u ? `<a href="${u}" target="_blank" rel="noopener">${t}</a>` : t} <span class="tg ${TAG[k][0]}">${TAG[k][1]}</span></li>`).join('') + '</ul>').join('');
   document.getElementById('lapisSumber').classList.add('buka');
 }
@@ -1083,7 +1133,7 @@ const vid = document.getElementById('vid'), vbox = document.getElementById('vide
 // at /pitch (no trailing slash) a bare relative path would point at the site root
 if (location.pathname.endsWith('/pitch')) vid.src = 'pitch/demo.mp4';
 vid.addEventListener('error', () => { vid.hidden = true; document.getElementById('vidKosong').hidden = false; });
-function bukaVideo() { if (daftar()[idx].id !== 's3') { modeCad = false; tampilkan(3); } vbox.classList.add('buka'); if (!vid.hidden) vid.play().catch(() => {}); }
+function bukaVideo() { if (daftar()[idx].id !== 's3') { modeCad = false; tampilkan(MAIN.findIndex(x => x.id === 's3')); } vbox.classList.add('buka'); if (!vid.hidden) vid.play().catch(() => {}); }
 function tutupVideo() { vbox.classList.remove('buka'); vid.pause(); }
 document.getElementById('bVideo').onclick = bukaVideo;
 document.getElementById('bTutupVideo').onclick = tutupVideo;
@@ -1107,6 +1157,8 @@ document.getElementById('bTimer').onclick = toggleTimer;
 document.getElementById('bTimer').ondblclick = resetTimer;
 document.getElementById('bPdf').onclick = () => window.print();
 document.getElementById('bTampil').onclick = toggleTampil;
+const gantiBahasa = () => { location.href = document.getElementById('bBahasa').getAttribute('href') + location.hash; };
+document.getElementById('bBahasa').onclick = e => { e.preventDefault(); gantiBahasa(); };
 
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -1116,6 +1168,7 @@ addEventListener('keydown', e => {
   if (k === 'Escape') { if (vbox.classList.contains('buka')) tutupVideo(); else if (document.querySelector('.lapis.buka')) tutupLapis(); else if (modeCad) toggleCad(false); return; }
   if (vbox.classList.contains('buka') && k !== 'v' && k !== 'V') return;
   if (document.querySelector('.lapis.buka')) return;
+  if (k === 'l' || k === 'L') { gantiBahasa(); return; }
   if (k === 'ArrowRight' || k === 'PageDown' || k === ' ') { e.preventDefault(); maju(1); }
   else if (k === 'ArrowLeft' || k === 'PageUp') { e.preventDefault(); maju(-1); }
   else if (k === 'Home') tampilkan(0);
