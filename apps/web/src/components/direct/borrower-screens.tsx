@@ -2,6 +2,7 @@
 
 import {
   BORROWER_MAX_APR_BPS,
+  DAYS_PER_MONTH,
   ICS_RULES_V1,
   PAYOUT_DESTINATION_CODES,
   PAYOUT_DESTINATIONS,
@@ -45,24 +46,22 @@ import {
   installmentCount,
   lamaPinjam,
   type MatchPreview,
-  perCicilan,
   planSchedule,
-  TENOR_DAYS,
+  rateBounds,
   tiapCicilan,
-  WEEKS,
 } from "@/lib/direct";
 import {
+  BULAN_AWAL,
+  bulanOk,
   DEFAULT_DAYS,
   FUNDING_DAYS,
-  HARI_PER,
   heroQuote,
   LATE_FEE,
-  lamaDari,
-  NAMA_SATUAN,
+  MONTHS,
+  PILIHAN_BULAN,
   QRIS_MONTHS,
   readCarried,
-  SATUAN,
-  type Satuan,
+  tulisBulan,
 } from "@/lib/landing";
 import { formatBps, formatDay, formatHari, formatRupiah } from "@/lib/loan";
 import { useApi } from "@/lib/use-api";
@@ -1788,8 +1787,8 @@ export function ChooseProduct({
             </span>
             <span className="k redup">
               {t(
-                "Pinjam sesuai penjualan, cicil tiap minggu dari omzet.",
-                "Borrow in line with your sales, and pay back weekly from what you sell.",
+                "Pinjam sesuai penjualan, cicil tiap bulan dari omzet.",
+                "Borrow in line with your sales, and pay back monthly from what you sell.",
               )}
             </span>
             <span className="chip-baris">
@@ -1799,8 +1798,8 @@ export function ChooseProduct({
               </span>
               <span className="chip c-l">
                 {t(
-                  `Mulai ${TENOR_DAYS.min} hari, lamanya bebas`,
-                  `From ${TENOR_DAYS.min} days, any length`,
+                  `${MONTHS.min} sampai ${MONTHS.max} bulan`,
+                  `${MONTHS.min} to ${MONTHS.max} months`,
                 )}
               </span>
             </span>
@@ -1861,11 +1860,6 @@ export function ChooseProduct({
   );
 }
 
-/** The units a term or a payment spacing is typed in; a month counts as 30 days. */
-
-const PILIHAN_MINGGU = [4, 8, 12].filter(
-  (w) => w >= WEEKS.min && w <= WEEKS.max,
-);
 const PILIHAN_JUMLAH = [2_000_000, 5_000_000, 10_000_000, 25_000_000].filter(
   (v) => v >= AMOUNT.min && v <= AMOUNT.max,
 );
@@ -1888,8 +1882,8 @@ export function ApplyForm({
     businessName: string;
     purpose: string;
     amount: number;
-    tenorDays: number;
-    everyDays: number;
+    /** Whole months, one installment a month. */
+    termMonths: number;
     maxAprBps: number;
   }) => void;
 }) {
@@ -1901,14 +1895,8 @@ export function ApplyForm({
   const [tentang, setTentang] = useState("");
   const [rencana, setRencana] = useState("");
   const [amount, setAmount] = useState(0);
-  /** The term as typed: a number and its unit. */
-  const [lamaAngka, setLamaAngka] = useState(
-    String(PILIHAN_MINGGU[0] ?? WEEKS.min),
-  );
-  const [lamaSatuan, setLamaSatuan] = useState<Satuan>("minggu");
-  /** How often to pay: every N units, or once at the end. */
-  const [tiapAngka, setTiapAngka] = useState("1");
-  const [tiapSatuan, setTiapSatuan] = useState<Satuan | "akhir">("minggu");
+  /** The term in months, as typed. */
+  const [lamaTeks, setLamaTeks] = useState<string>(String(BULAN_AWAL));
   /** The highest yearly rate they can pay, as typed in percent. */
   const [batasTeks, setBatasTeks] = useState(
     String(BORROWER_MAX_APR_BPS.default / 100),
@@ -1923,24 +1911,14 @@ export function ApplyForm({
     const carried = readCarried(window.location.search);
     if (!carried) return;
     setAmount(carried.amount);
-    const lamaBawaan = lamaDari(carried.tenorDays);
-    setLamaAngka(String(lamaBawaan.angka));
-    setLamaSatuan(lamaBawaan.satuan);
+    setLamaTeks(String(carried.months));
   }, []);
-  const tenorDays = (Number(lamaAngka) || 0) * HARI_PER[lamaSatuan];
-  const weeks = Math.max(1, Math.round(tenorDays / 7));
-  const tenorOk = tenorDays >= TENOR_DAYS.min && tenorDays <= TENOR_DAYS.max;
-  // The spacing actually sent: one payment at the end is the whole term.
-  const tiap =
-    tiapSatuan === "akhir"
-      ? tenorDays
-      : (Number(tiapAngka) || 0) * HARI_PER[tiapSatuan];
-  const tiapOk = tiap >= 1 && tiap <= tenorDays;
+  const bulan = Number(lamaTeks) || 0;
+  const lamaOk = bulanOk(bulan);
   const amountOk = amount >= AMOUNT.min && amount <= AMOUNT.max;
   const lengkap =
     amountOk &&
-    tenorOk &&
-    tiapOk &&
+    lamaOk &&
     batasOk &&
     businessName.trim() !== "" &&
     jenis !== "" &&
@@ -1950,8 +1928,7 @@ export function ApplyForm({
   // What still blocks the button, in the order it appears on the form.
   const kurang = [
     amountOk ? null : t("jumlah pinjaman", "loan amount"),
-    tenorOk ? null : t("lama pinjam", "loan term"),
-    tiapOk ? null : t("jadwal cicilan", "payment schedule"),
+    lamaOk ? null : t("lama pinjam", "loan term"),
     batasOk ? null : t("bunga paling tinggi", "highest rate"),
     businessName.trim() !== "" ? null : t("nama usaha", "business name"),
     jenis !== "" ? null : t("jenis usaha", "type of business"),
@@ -1967,33 +1944,28 @@ export function ApplyForm({
       : t("rencana pakai uang", "what the money is for"),
   ].filter((item): item is string => item !== null);
   const geser = Math.min(Math.max(amount, AMOUNT.min), AMOUNT.max);
-  const quote =
-    tenorOk && tiapOk
-      ? heroQuote(amount, weeks, todayIso(), {
-          tenorDays,
-          everyDays: tiap,
-          ...(batasOk ? { aprBps: batas } : {}),
-        })
-      : null;
-  const satuCicilan = quote?.rows.length === 1;
-  const judulPerkiraan = satuCicilan
-    ? t("Perkiraan yang dibayar di akhir", "Estimated payment at the end")
-    : t(
-        `Perkiraan cicilan ${tiapCicilan(tiap, tenorDays).id}`,
-        `Estimated payment ${tiapCicilan(tiap, tenorDays).en}`,
-      );
+  const quote = heroQuote(
+    amount,
+    bulan,
+    todayIso(),
+    batasOk ? batas : undefined,
+  );
+  const judulPerkiraan = t(
+    "Perkiraan cicilan tiap bulan",
+    "Estimated monthly payment",
+  );
 
   const perkiraan = quote ? (
     <div className="gelap-kartu perkiraan" aria-live="polite">
       <p className="k pudar">{judulPerkiraan}</p>
       <p className="n perkiraan-angka">
-        {formatRupiah(quote.weekly)}
-        <span className="perkiraan-per">{t(perCicilan(tiap, tenorDays))}</span>
+        {formatRupiah(quote.monthly)}
+        <span className="perkiraan-per">{t("/bulan", "/month")}</span>
       </p>
       <dl className="perkiraan-rinci">
         <div>
           <dt>{t("Lama", "Term")}</dt>
-          <dd>{t(lamaPinjam(tenorDays))}</dd>
+          <dd>{t(tulisBulan(bulan, "id"), tulisBulan(bulan, "en"))}</dd>
         </div>
         <div>
           <dt>{t("Berapa kali bayar", "Payments")}</dt>
@@ -2073,8 +2045,7 @@ export function ApplyForm({
             businessName: businessName.trim(),
             purpose: buatCerita({ jenis, lama, tentang, rencana }),
             amount,
-            tenorDays,
-            everyDays: tiap,
+            termMonths: bulan,
             maxAprBps: batas,
           });
         }}
@@ -2153,103 +2124,40 @@ export function ApplyForm({
               <input
                 className="inp"
                 inputMode="numeric"
+                autoComplete="off"
                 aria-label={t("Lama pinjam", "Loan term")}
-                aria-invalid={!tenorOk}
-                value={lamaAngka}
+                aria-invalid={!lamaOk}
+                value={lamaTeks}
                 onChange={(e) =>
-                  setLamaAngka(e.target.value.replace(/\D/g, "").slice(0, 3))
+                  setLamaTeks(e.target.value.replace(/\D/g, "").slice(0, 2))
                 }
               />
-              <select
-                className="inp"
-                aria-label={t("Satuan lama pinjam", "Term unit")}
-                value={lamaSatuan}
-                onChange={(e) => setLamaSatuan(e.target.value as Satuan)}
-              >
-                {SATUAN.map((satuan) => (
-                  <option key={satuan} value={satuan}>
-                    {t(NAMA_SATUAN[satuan])}
-                  </option>
-                ))}
-              </select>
+              <span>{t("bulan", "months")}</span>
             </div>
-            <p className={tenorOk ? "bantu" : "bantu salah"}>
-              {t(
-                `Paling sebentar ${TENOR_DAYS.min} hari.`,
-                `At least ${TENOR_DAYS.min} days.`,
-              )}
-              {tenorOk && lamaSatuan !== "hari"
+            <div className="chip-baris cepat">
+              {PILIHAN_BULAN.map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  className={n === bulan ? "chip on" : "chip"}
+                  aria-pressed={n === bulan}
+                  onClick={() => setLamaTeks(String(n))}
+                >
+                  {t(tulisBulan(n, "id"), tulisBulan(n, "en"))}
+                </button>
+              ))}
+            </div>
+            <p className={lamaOk ? "bantu" : "bantu salah"}>
+              {lamaOk
                 ? t(
-                    ` Sama dengan ${tenorDays} hari.`,
-                    ` That's ${tenorDays} days.`,
+                    `Dicicil ${bulan} kali, sekali sebulan. Cicilan pertama ${DAYS_PER_MONTH} hari setelah dana cair.`,
+                    `${bulan} payments, once a month. The first is due ${DAYS_PER_MONTH} days after the payout.`,
                   )
-                : ""}
+                : t(
+                    `Isi antara ${MONTHS.min} dan ${MONTHS.max} bulan.`,
+                    `Enter between ${MONTHS.min} and ${MONTHS.max} months.`,
+                  )}
             </p>
-          </fieldset>
-          <fieldset className="kelompok">
-            <legend className="lbl">
-              {t("Bayar cicilannya kapan?", "How often do you pay?")}
-            </legend>
-            <div className="isian-satuan">
-              {tiapSatuan === "akhir" ? null : (
-                <>
-                  <span>{t("Tiap", "Every")}</span>
-                  <input
-                    className="inp"
-                    inputMode="numeric"
-                    aria-label={t(
-                      "Jarak antar cicilan",
-                      "Time between payments",
-                    )}
-                    aria-invalid={!tiapOk}
-                    value={tiapAngka}
-                    onChange={(e) =>
-                      setTiapAngka(
-                        e.target.value.replace(/\D/g, "").slice(0, 3),
-                      )
-                    }
-                  />
-                </>
-              )}
-              <select
-                className="inp"
-                aria-label={t("Satuan jarak cicilan", "Payment spacing unit")}
-                value={tiapSatuan}
-                onChange={(e) =>
-                  setTiapSatuan(e.target.value as Satuan | "akhir")
-                }
-              >
-                {SATUAN.map((satuan) => (
-                  <option key={satuan} value={satuan}>
-                    {t(NAMA_SATUAN[satuan])}
-                  </option>
-                ))}
-                <option value="akhir">
-                  {t("Sekali di akhir", "Once at the end")}
-                </option>
-              </select>
-            </div>
-            {tiapOk ? null : (
-              <p className="bantu salah">
-                {t(
-                  `Jarak cicilan paling lama ${lamaPinjam(tenorDays).id}, sama dengan lama pinjam.`,
-                  `Payments can be at most ${lamaPinjam(tenorDays).en} apart, the length of the loan.`,
-                )}
-              </p>
-            )}
-            {quote ? (
-              <p className="bantu">
-                {satuCicilan
-                  ? t(
-                      `Dibayar sekali, ${lamaPinjam(tenorDays).id} setelah dana cair.`,
-                      `Paid once, ${lamaPinjam(tenorDays).en} after the payout.`,
-                    )
-                  : t(
-                      `${quote.rows.length} kali bayar, ${tiapCicilan(tiap, tenorDays).id}. Cicilan pertama ${tiap} hari setelah dana cair.`,
-                      `${quote.rows.length} payments, ${tiapCicilan(tiap, tenorDays).en}. The first is due ${tiap} days after the payout.`,
-                    )}
-              </p>
-            ) : null}
           </fieldset>
           <fieldset className="kelompok">
             <legend className="lbl">
@@ -2303,8 +2211,7 @@ export function ApplyForm({
         {quote ? (
           <PratinjauMap
             rows={quote.rows}
-            tiap={tiap}
-            tenorDays={tenorDays}
+            tiap={DAYS_PER_MONTH}
             judul={businessName.trim() || t("Modal usaha", "Working capital")}
             catatan={t(
               "Perkiraan. Tanggal pasti ditentukan saat dana cair.",
@@ -3326,7 +3233,25 @@ export function WaitingCard({
         <div className="kartu p bar-kartu">
           <Bar kiri={t("Pinjaman", "Loan")} kanan={formatRupiah(loan.amount)} />
           <Bar
-            kiri={t("Biaya pinjam", "Borrowing cost")}
+            kiri={t("Bunga", "Interest")}
+            kanan={
+              loan.aprBps === null
+                ? t(
+                    `Paling tinggi ${formatBps(rateBounds(loan).max)} per tahun`,
+                    `At most ${formatBps(rateBounds(loan).max)} a year`,
+                  )
+                : t(
+                    `${formatBps(loan.aprBps)} per tahun`,
+                    `${formatBps(loan.aprBps)} a year`,
+                  )
+            }
+          />
+          <Bar
+            kiri={
+              loan.aprBps === null
+                ? t("Biaya pinjam paling banyak", "Borrowing cost at most")
+                : t("Biaya pinjam", "Borrowing cost")
+            }
             kanan={formatRupiah(loan.totalDue - loan.amount)}
           />
           <Bar
@@ -3805,7 +3730,7 @@ const sisaCicilan = (row: Installment): number =>
 /** The installments as folder slots, colored and worded by their state. */
 /**
  * The planned payments as the design's folder, before any money moves: one
- * slot per week, the first marked as next. Dates are estimates until payout.
+ * slot per payment, the first marked as next. Dates are estimates until payout.
  */
 function PratinjauMap({
   rows,

@@ -406,4 +406,23 @@ describe("matching", () => {
       /Bunga paling tinggi yang sanggup kamu bayar/,
     );
   });
+
+  it("asks for whole months, paid monthly", () => {
+    const text = textOf("apply");
+    expect(text).toMatch(/sekali sebulan/);
+    expect(text).not.toMatch(/minggu/i);
+  });
+
+  it("lets the first lender name the rate, up to what the business can pay", () => {
+    const text = textOf("request-first-lender", lenderFixtures);
+    expect(text).toMatch(/Kamu mau bunga berapa/);
+    expect(text).toMatch(/Usaha ini sanggup sampai 10,0%/);
+    expect(text).toMatch(/Kamu terima 8,5%/);
+  });
+
+  it("shows later lenders the rate that is set, with nothing to choose", () => {
+    const text = textOf("request-rate-set", lenderFixtures);
+    expect(text).toMatch(/Bunganya sudah ditentukan 9,5%/);
+    expect(text).not.toMatch(/Kamu mau bunga berapa/);
+  });
 });

@@ -28,11 +28,11 @@ const percent = (bps: number): string => formatBps(bps).replace(",0%", "%");
  */
 export function SimulatorTelat({
   amount,
-  weeks,
+  months,
   grade: fixed,
 }: {
   amount: number;
-  weeks: number;
+  months: number;
   /** The rate already decided; hides the choice. */
   grade?: SimGrade;
 }) {
@@ -40,7 +40,12 @@ export function SimulatorTelat({
   const [chosen, setChosen] = useState<SimGrade>("C");
   const [lateDays, setLateDays] = useState(0);
   const grade = fixed ?? chosen;
-  const sim = simulateLoan({ amount, weeks, grade, lateDays });
+  const sim = simulateLoan({
+    amount,
+    months,
+    aprBps: GRADE_APR_BPS[grade],
+    lateDays,
+  });
 
   return (
     <div className="sim">
@@ -74,8 +79,8 @@ export function SimulatorTelat({
       )}
 
       <AngkaUtama
-        label={t("Cicilan tiap minggu", "Weekly payment")}
-        angka={formatRupiah(sim.weekly)}
+        label={t("Cicilan tiap bulan", "Monthly payment")}
+        angka={formatRupiah(sim.monthly)}
       />
       <dl className="sim-rows">
         <div>
@@ -94,13 +99,16 @@ export function SimulatorTelat({
 
       <details>
         <summary>
-          {t(`Lihat jadwal ${weeks} minggu`, `See the ${weeks}-week schedule`)}
+          {t(
+            `Lihat jadwal ${months} bulan`,
+            `See the ${months}-month schedule`,
+          )}
         </summary>
         <ol className="sim-weeks">
-          {sim.weeks.map((row) => (
-            <li key={row.week}>
+          {sim.months.map((row) => (
+            <li key={row.month}>
               <span>
-                {t("Minggu", "Week")} {row.week}
+                {t("Bulan", "Month")} {row.month}
               </span>
               <strong>{formatRupiah(row.amount)}</strong>
             </li>

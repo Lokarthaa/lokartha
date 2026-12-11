@@ -10,6 +10,8 @@ import { Layar } from "@/components/d/layar";
 import { type Bahasa, LOKAL, type Teks } from "@/lib/bahasa";
 import { bacaCerita, namaPilihan } from "@/lib/cerita-usaha";
 import {
+  agreedRate,
+  atRate,
   contributionProblem,
   type DirectLoan,
   type DirectOverview,
@@ -21,6 +23,8 @@ import {
   lendingTotals,
   MIN_CONTRIBUTION,
   publicRecordUrl,
+  rateBounds,
+  rateFromText,
   stillLent,
   tiapCicilan,
   tokenRecordUrl,
@@ -36,6 +40,14 @@ import { KantongMini, usahaDariPinjaman } from "./wallet-panel";
 
 /** Where a funding amount comes from. The lender picks exactly one. */
 export type SumberDana = "saldo" | "idrx" | "usdc";
+
+/** Funds a request. `aprBps` is the rate the share lends at; an invoice has none. */
+export type DanaiPengajuan = (
+  id: string,
+  amount: number,
+  sumber?: SumberDana,
+  aprBps?: number,
+) => void;
 
 export interface PilihanDana {
   id: SumberDana;
@@ -71,7 +83,7 @@ const persenTerkumpul = (loan: DirectLoan): number =>
     ? Math.min(100, Math.round((loan.funded / loan.amount) * 100))
     : 0;
 
-/** "8 minggu · tiap minggu", or "45 hari" for an invoice, which is paid in one go. */
+/** "6 bulan · tiap bulan", or "45 hari" for an invoice, which is paid in one go. */
 const lamaPinjaman = (loan: DirectLoan): Teks => {
   if (loan.invoice) {
     return { id: `${loan.tenorDays} hari`, en: `${loan.tenorDays} days` };
@@ -274,8 +286,25 @@ function pinjamanLain(loan: DirectLoan, t: Terjemah): string {
   return bagian.join(", ");
 }
 
+/** 950 as it is typed: "9,5". */
+const persenTeks = (bps: number): string => String(bps / 100).replace(".", ",");
+
+/** Ready-made rates inside what this request allows, its highest included. */
+const pilihanBunga = (batas: { min: number; max: number }): number[] =>
+  [...new Set([800, 900, 1_000, batas.max])].filter(
+    (bps) => bps >= batas.min && bps <= batas.max,
+  );
+
+/** The rate of a listed request in a few words; the first lender may still name it. */
+function bungaPengajuan(loan: DirectLoan, t: Terjemah): string {
+  const sepakat = agreedRate(loan);
+  if (sepakat !== null) return formatBps(sepakat);
+  const maks = formatBps(rateBounds(loan).max);
+  return t(`kamu tentukan, maks. ${maks}`, `you set it, up to ${maks}`);
+}
+
 /** One request opened (design Pendana-Detail). */
-function RequestDetail({
+export function RequestDetail({
   loan,
   saldo,
   busy,
@@ -293,7 +322,7 @@ function RequestDetail({
   /** The sources that hold money for this request; with two or more, one is picked. */
   pilihan?: PilihanDana[];
   busy: string | null;
-  onFund: (id: string, amount: number, sumber?: SumberDana) => void;
+  onFund: DanaiPengajuan;
   onTopUp: () => void;
   verified: boolean;
   identity?: ReactNode;
@@ -319,6 +348,16 @@ function RequestDetail({
         ? t("isi wallet-mu", "what's in your wallet")
         : t("saldomu", "your balance");
   const [typed, setTyped] = useState<string | null>(null);
+  // The first lender names the rate; everyone after lends at the same one.
+  const sepakat = agreedRate(loan);
+  const batas = rateBounds(loan);
+  const [bungaTeks, setBungaTeks] = useState(persenTeks(batas.max));
+  const bunga = sepakat ?? rateFromText(bungaTeks);
+  const bungaOk =
+    bunga !== null &&
+    (sepakat !== null || (bunga >= batas.min && bunga <= batas.max));
+  // What comes back, worked out at that rate (at the highest while it is being typed).
+  const hitungan = atRate(loan, bungaOk ? bunga : batas.max);
   const remaining = Math.max(0, loan.amount - loan.funded);
   const amount =
     typed === null
@@ -454,7 +493,14 @@ function RequestDetail({
       <div className="kartu p fakta-bunga">
         <div className="bar">
           <span>{t("Bunga untuk pendana", "Interest for lenders")}</span>
-          <span className="b">{formatBps(lenderRateBps(loan))} per tahun</span>
+          <span className="b">
+            {bungaOk
+              ? t(
+                  `${formatBps(lenderRateBps(bunga))} per tahun`,
+                  `${formatBps(lenderRateBps(bunga))} a year`,
+                )
+              : "–"}
+          </span>
         </div>
         <div className="bar">
           <span>
@@ -468,7 +514,9 @@ function RequestDetail({
                   `Paid back to all lenders over ${lamaPinjaman(loan).en}`,
                 )}
           </span>
-          <span className="b">{formatRupiah(loan.lenderDue)}</span>
+          <span className="b">
+            {bungaOk ? formatRupiah(hitungan.lenderDue) : "–"}
+          </span>
         </div>
         <p className="kk redup">
           {t("Sudah dipotong bagian platform.", "After the platform's share.")}
@@ -506,6 +554,67 @@ function RequestDetail({
         </div>
       ) : (
         <>
+          {loan.invoice ? null : sepakat === null ? (
+            <div className="kartu p isi-tumpuk rapat">
+              <label className="lbl" htmlFor={`bunga-${loan.id}`}>
+                {t("Kamu mau bunga berapa?", "What rate do you want?")}
+              </label>
+              <div className="isian-satuan">
+                <input
+                  id={`bunga-${loan.id}`}
+                  className="inp"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  value={bungaTeks}
+                  aria-invalid={!bungaOk}
+                  aria-describedby={`bunga-pesan-${loan.id}`}
+                  onChange={(event) =>
+                    setBungaTeks(
+                      event.target.value.replace(/[^\d.,]/g, "").slice(0, 5),
+                    )
+                  }
+                />
+                <span>{t("% per tahun", "% a year")}</span>
+              </div>
+              <div className="chip-baris cepat">
+                {pilihanBunga(batas).map((bps) => (
+                  <button
+                    key={bps}
+                    type="button"
+                    className={bunga === bps ? "chip on" : "chip"}
+                    aria-pressed={bunga === bps}
+                    onClick={() => setBungaTeks(persenTeks(bps))}
+                  >
+                    {formatBps(bps)}
+                  </button>
+                ))}
+              </div>
+              <p
+                id={`bunga-pesan-${loan.id}`}
+                className={bungaOk ? "bantu" : "bantu salah"}
+              >
+                {bungaOk
+                  ? t(
+                      `Usaha ini sanggup sampai ${formatBps(batas.max)}. Kamu pendana pertama, jadi bungamu berlaku untuk semua pendana. Kamu terima ${formatBps(lenderRateBps(bunga))} setelah bagian platform.`,
+                      `This business can pay up to ${formatBps(batas.max)}. You're the first lender, so your rate applies to every lender. You receive ${formatBps(lenderRateBps(bunga))} after the platform's share.`,
+                    )
+                  : t(
+                      `Isi antara ${formatBps(batas.min)} dan ${formatBps(batas.max)}.`,
+                      `Enter between ${formatBps(batas.min)} and ${formatBps(batas.max)}.`,
+                    )}
+              </p>
+            </div>
+          ) : (
+            <p className="info">
+              <Ikon nama="info" />
+              <span>
+                {t(
+                  `Bunganya sudah ditentukan ${formatBps(sepakat)} per tahun, sama untuk semua pendana. Kamu terima ${formatBps(lenderRateBps(sepakat))} setelah bagian platform.`,
+                  `The rate is set at ${formatBps(sepakat)} a year, the same for every lender. You receive ${formatBps(lenderRateBps(sepakat))} after the platform's share.`,
+                )}
+              </span>
+            </p>
+          )}
           <div className="kartu p">
             <label className="lbl" htmlFor={`porsi-${loan.id}`}>
               {t(
@@ -555,12 +664,15 @@ function RequestDetail({
             >
               {pesan}
             </p>
-            {valid ? (
+            {valid && bungaOk ? (
               <div className="hasil-kisi">
                 <div className="hasil lancar">
                   <p className="kk b">{t("Kalau lancar", "If it goes well")}</p>
                   <p className="b">
-                    ± {formatRupiah(expectedBack({ ...loan, myShare: amount }))}
+                    ±{" "}
+                    {formatRupiah(
+                      expectedBack({ ...hitungan, myShare: amount }),
+                    )}
                   </p>
                   <p className="kk redup">
                     {t(
@@ -648,8 +760,15 @@ function RequestDetail({
             amount={amount}
             businessName={loan.businessName}
             busy={busy === `fund:${loan.id}`}
-            locked={busy !== null || !valid}
-            onConfirm={() => onFund(loan.id, amount, dipakai?.id)}
+            locked={busy !== null || !valid || !bungaOk}
+            onConfirm={() =>
+              onFund(
+                loan.id,
+                amount,
+                dipakai?.id,
+                loan.invoice || bunga === null ? undefined : bunga,
+              )
+            }
           />
           {langkah && busy === `fund:${loan.id}` ? (
             <p className="bantu" role="status" aria-live="polite">
@@ -1206,10 +1325,10 @@ type Tampil = { jenis: "daftar" } | { jenis: "buka"; id: string };
 const CONTOH_DANA = 500_000;
 
 /** What {@link CONTOH_DANA} in this request is likely to bring back, after the platform's part. */
-const contohKembali = (loan: DirectLoan): number =>
-  loan.amount > 0
-    ? Math.round((CONTOH_DANA * loan.lenderDue) / loan.amount)
-    : 0;
+const contohKembali = (loan: DirectLoan): number => {
+  const due = atRate(loan, agreedRate(loan) ?? rateBounds(loan).max).lenderDue;
+  return loan.amount > 0 ? Math.round((CONTOH_DANA * due) / loan.amount) : 0;
+};
 
 /** The desktop column beside the Explore deck: the top request in full. */
 function RincianAtas({
@@ -1267,7 +1386,7 @@ function RincianAtas({
           ))}
           <div className="dk-baris">
             <span>{t("Bunga per tahun", "Interest a year")}</span>
-            <span>{formatBps(loan.aprBps)}</span>
+            <span>{bungaPengajuan(loan, t)}</span>
           </div>
           <div className="dk-baris">
             <span>{t("Pinjaman", "Loan")}</span>
@@ -1299,7 +1418,8 @@ function RincianAtas({
             )}
           </p>
           <p className="b" style={{ marginTop: 4 }}>
-            ± {formatRupiah(contohKembali(loan))}
+            {agreedRate(loan) === null ? t("s.d.", "up to") : "±"}{" "}
+            {formatRupiah(contohKembali(loan))}
           </p>
           <p className="kk redup">
             {t("perkiraan, bukan jaminan", "an estimate, not a guarantee")}
@@ -1367,7 +1487,7 @@ export function LenderHome({
   /** What the lender can put in right now: the saldo plus IDRX in their own wallet. */
   daya?: number;
   busy: string | null;
-  onFund: (id: string, amount: number, sumber?: SumberDana) => void;
+  onFund: DanaiPengajuan;
   onTopUp: () => void;
   /** The lender's identity has been checked. */
   verified?: boolean;
@@ -1827,7 +1947,7 @@ export function LenderHome({
               "Baca rinciannya sebelum mendanai.",
               "Read the details before you fund.",
             ),
-      est: `± ${formatRupiah(contohKembali(loan))} ${t("kembali", "back")}`,
+      est: `${agreedRate(loan) === null ? t("s.d.", "up to") : "±"} ${formatRupiah(contohKembali(loan))} ${t("kembali", "back")}`,
     };
   });
   const dek = (

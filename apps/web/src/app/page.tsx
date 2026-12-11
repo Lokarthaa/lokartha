@@ -18,8 +18,8 @@ import {
   heroQuote,
   LATE_FEE,
   MIN_CONTRIBUTION,
+  MONTHS,
   QRIS_MONTHS,
-  WEEKS,
 } from "@/lib/landing";
 import { formatBps, formatHari, formatRupiah } from "@/lib/loan";
 import { bacaPeran, KUKI_PERAN } from "@/lib/peran-rumah";
@@ -29,18 +29,18 @@ export async function generateMetadata() {
   const t = await teksServer();
   return {
     title: t(
-      "Lokartha: pinjaman usaha kecil, cicilan mingguan",
-      "Lokartha: small business loans, paid back weekly",
+      "Lokartha: pinjaman usaha kecil, cicilan bulanan",
+      "Lokartha: small business loans, paid back monthly",
     ),
     description: t(
-      "Pinjam untuk usahamu dan cicil tiap minggu. Hitung sendiri cicilanmu, risiko dan biayanya ditulis jujur.",
-      "Borrow for your business and pay back every week. Work out your payments yourself; the risks and costs are written plainly.",
+      "Pinjam untuk usahamu dan cicil tiap bulan. Hitung sendiri cicilanmu, risiko dan biayanya ditulis jujur.",
+      "Borrow for your business and pay back every month. Work out your payments yourself; the risks and costs are written plainly.",
     ),
   };
 }
 
 /** The phone in the hero shows this loan, worked out by the system's own math. */
-const CONTOH = heroQuote(3_000_000, 8, new Date().toISOString().slice(0, 10));
+const CONTOH = heroQuote(3_000_000, 6, new Date().toISOString().slice(0, 10));
 
 const SYARAT: Teks[] = [
   {
@@ -84,8 +84,8 @@ const TANYA: Array<[Teks, Teks]> = [
   [
     { id: "Lokartha itu apa?", en: "What is Lokartha?" },
     {
-      id: "Tempat usaha kecil meminjam dengan cicilan mingguan, dan pendana ikut mendanai sebagian pinjamannya.",
-      en: "A place where small businesses borrow with weekly payments, and lenders each fund part of a loan.",
+      id: "Tempat usaha kecil meminjam dengan cicilan bulanan, dan pendana ikut mendanai sebagian pinjamannya.",
+      en: "A place where small businesses borrow with monthly payments, and lenders each fund part of a loan.",
     },
   ],
   [
@@ -104,8 +104,8 @@ const TANYA: Array<[Teks, Teks]> = [
       en: "How do I make payments?",
     },
     {
-      id: "Lewat halaman bayar, tiap minggu. Pengingat Telegram tersedia kalau kamu mau.",
-      en: "On the payment page, every week. Telegram reminders are there if you want them.",
+      id: "Lewat halaman bayar, tiap bulan. Pengingat Telegram tersedia kalau kamu mau.",
+      en: "On the payment page, every month. Telegram reminders are there if you want them.",
     },
   ],
   [
@@ -206,8 +206,8 @@ export default async function Home() {
             <span className="dot" aria-hidden="true" />
             <span className="lp-chip-panjang">
               {t(
-                "Pinjaman usaha kecil · cicilan mingguan",
-                "Small business loans · weekly payments",
+                "Pinjaman usaha kecil · cicilan bulanan",
+                "Small business loans · monthly payments",
               )}
             </span>
             <span className="lp-chip-pendek">
@@ -216,8 +216,8 @@ export default async function Home() {
           </span>
           <h1 id="judul" className="j j1">
             {t(
-              "Modal usaha, dicicil tiap minggu.",
-              "Working capital, paid back weekly.",
+              "Modal usaha, dicicil tiap bulan.",
+              "Working capital, paid back monthly.",
             )}
           </h1>
           <p className="lp-lead">
@@ -239,7 +239,7 @@ export default async function Home() {
 
         {CONTOH && berikut ? (
           <HeroHp
-            cicilan={formatRupiah(CONTOH.weekly)}
+            cicilan={formatRupiah(CONTOH.monthly)}
             tanggal={formatHari(berikut.dueDate, bahasa)}
             sisa={formatRupiah(sisa)}
           >
@@ -389,7 +389,7 @@ export default async function Home() {
               <div className="bar">
                 <span>{t("Cicilan", "Payments")}</span>
                 <span>
-                  {WEEKS.min}–{WEEKS.max} {t("minggu", "weeks")}
+                  {MONTHS.min}–{MONTHS.max} {t("bulan", "months")}
                 </span>
               </div>
               <div className="bar">
@@ -429,10 +429,10 @@ export default async function Home() {
             <p className="b lp-tile-label">{t("Lama cicilan", "Loan term")}</p>
             <div className="lp-tile-isi">
               <p className="n">
-                {WEEKS.min}–{WEEKS.max}
+                {MONTHS.min}–{MONTHS.max}
               </p>
               <p>
-                {t("minggu, bayar tiap minggu.", "weeks, paid every week.")}
+                {t("bulan, bayar tiap bulan.", "months, paid every month.")}
               </p>
             </div>
           </div>

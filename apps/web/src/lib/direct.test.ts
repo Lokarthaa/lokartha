@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  agreedRate,
+  atRate,
   type BorrowerStage,
   bankConnectPath,
   borrowerStage,
   contributionProblem,
   type DirectLoan,
   defaultContribution,
-  directQuote,
   expectedBack,
   fundedBadge,
   fundedStatus,
@@ -14,11 +15,11 @@ import {
   lenderRateBps,
   lendingTotals,
   RATES,
+  rateFromText,
   received,
   showWallet,
   simulateLoan,
   stillLent,
-  WEEKS,
 } from "./direct";
 
 function loan(patch: Partial<DirectLoan>): DirectLoan {
@@ -120,23 +121,9 @@ describe("borrowerStage", () => {
   });
 });
 
-describe("directQuote", () => {
-  it("quotes equal weekly payments that cover the amount at a rate", () => {
-    const quote = directQuote(5_000_000, 4, 1_200);
-    expect(quote.tenorDays).toBe(28);
-    expect(quote.weekly).toBeGreaterThan(5_000_000 / 4);
-    expect(quote.total).toBeGreaterThan(5_000_000);
-    expect(directQuote(5_000_000, 4, 900).total).toBeLessThan(quote.total);
-  });
-
-  it("allows 2 to 12 weeks, inside the 14 to 90 days the server accepts", () => {
-    expect(WEEKS).toEqual({ min: 2, max: 12 });
-    expect(directQuote(2_000_000, WEEKS.min, 900).tenorDays).toBe(14);
-    expect(directQuote(2_000_000, WEEKS.max, 900).tenorDays).toBe(84);
-  });
-
-  it("ranges from the best grade's rate to the worst", () => {
-    expect(RATES).toEqual({ best: 900, worst: 1_200 });
+describe("rates", () => {
+  it("spans what lenders may ask", () => {
+    expect(RATES).toEqual({ best: 750, worst: 1_200 });
   });
 });
 
@@ -199,7 +186,7 @@ describe("what a lender earns", () => {
       myShare: 1_000_000,
     });
     expect(expectedBack(funded)).toBe(1_010_000);
-    expect(lenderRateBps(funded)).toBe(750);
+    expect(lenderRateBps(900)).toBe(750);
   });
 });
 
@@ -372,41 +359,74 @@ describe("the journey bar", () => {
 });
 
 describe("simulateLoan", () => {
-  const base = { amount: 5_000_000, weeks: 4, startDate: "2026-12-01" };
+  const base = { amount: 5_000_000, months: 4, startDate: "2026-12-01" };
 
   it("lists every installment and adds up to the total", () => {
-    const sim = simulateLoan({ ...base, grade: "C", lateDays: 0 });
-    expect(sim.weeks).toHaveLength(4);
-    expect(sim.weeks.reduce((sum, row) => sum + row.amount, 0)).toBe(sim.total);
+    const sim = simulateLoan({ ...base, aprBps: 1_200, lateDays: 0 });
+    expect(sim.months).toHaveLength(4);
+    expect(sim.months.reduce((sum, row) => sum + row.amount, 0)).toBe(
+      sim.total,
+    );
     expect(sim.cost).toBe(sim.total - 5_000_000);
-    expect(sim.weekly).toBe(sim.weeks[0]?.amount);
+    expect(sim.monthly).toBe(sim.months[0]?.amount);
     expect(sim.lateFee).toBe(0);
   });
 
-  it("agrees with directQuote for the same rate", () => {
-    const sim = simulateLoan({ ...base, grade: "A", lateDays: 0 });
-    expect(sim.total).toBe(directQuote(5_000_000, 4, 900).total);
-  });
-
-  it("costs less at a better grade", () => {
-    const [a, b, c] = (["A", "B", "C"] as const).map(
-      (grade) => simulateLoan({ ...base, grade, lateDays: 0 }).total,
+  it("costs less at a lower rate", () => {
+    const [a, b] = [900, 1_200].map(
+      (aprBps) => simulateLoan({ ...base, aprBps, lateDays: 0 }).total,
     );
     expect(a).toBeLessThan(b as number);
-    expect(b).toBeLessThan(c as number);
   });
 
   it("charges 0,1% of the installment for each day late, and nothing on time", () => {
-    const sim = simulateLoan({ ...base, grade: "C", lateDays: 3 });
-    expect(sim.lateFee).toBe(Math.floor((sim.weekly * 3) / 1000));
-    expect(sim.firstWithFee).toBe(sim.weekly + sim.lateFee);
-    expect(simulateLoan({ ...base, grade: "C", lateDays: 0 }).lateFee).toBe(0);
+    const sim = simulateLoan({ ...base, aprBps: 1_200, lateDays: 3 });
+    expect(sim.lateFee).toBe(Math.floor((sim.monthly * 3) / 1000));
+    expect(sim.firstWithFee).toBe(sim.monthly + sim.lateFee);
+    expect(simulateLoan({ ...base, aprBps: 1_200, lateDays: 0 }).lateFee).toBe(
+      0,
+    );
   });
 
   it("stops at fourteen days, the end of the slider", () => {
-    const fourteen = simulateLoan({ ...base, grade: "C", lateDays: 14 });
-    expect(simulateLoan({ ...base, grade: "C", lateDays: 40 }).lateFee).toBe(
+    const fourteen = simulateLoan({ ...base, aprBps: 1_200, lateDays: 14 });
+    expect(simulateLoan({ ...base, aprBps: 1_200, lateDays: 40 }).lateFee).toBe(
       fourteen.lateFee,
     );
+  });
+});
+
+describe("the rate of a request", () => {
+  const open = loan({
+    id: "r",
+    status: "open",
+    amount: 5_000_000,
+    aprBps: null,
+    tenorDays: 90,
+    everyDays: 30,
+    rateBounds: { min: 750, max: 1_000 },
+  });
+
+  it("is the first lender's to name, unless one is agreed or held", () => {
+    expect(agreedRate(open)).toBeNull();
+    expect(agreedRate({ ...open, heldAprBps: 900 })).toBe(900);
+    expect(agreedRate({ ...open, aprBps: 950, heldAprBps: null })).toBe(950);
+  });
+
+  it("reads a percentage typed with a comma or a dot", () => {
+    expect(rateFromText("9,5")).toBe(950);
+    expect(rateFromText("8.25")).toBe(825);
+    expect(rateFromText("")).toBeNull();
+    expect(rateFromText("9,5,")).toBeNull();
+  });
+
+  it("brings lenders back more at a higher rate, after the platform's part", () => {
+    const low = atRate(open, 800);
+    const high = atRate(open, 1_000);
+    expect(high.lenderDue).toBeGreaterThan(low.lenderDue);
+    expect(high.lenderDue).toBeLessThan(high.totalDue);
+    // A rate already set is never repriced.
+    const set = { ...open, aprBps: 900 };
+    expect(atRate(set, 1_000)).toBe(set);
   });
 });

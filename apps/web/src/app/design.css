@@ -2529,3 +2529,6 @@ html.tema-pindah *::after {
 .mandat-form .sumber-opsi span {
   line-height: 1.45;
 }
+.isian-satuan + .chip-baris {
+  margin-top: 10px;
+}

@@ -128,12 +128,17 @@ export async function danaiDariWallet(
     chainLoanId: Hex;
     loanId: string;
     rupiah: number;
+    /** The yearly rate the share lends at; undefined for an invoice. */
+    aprBps?: number | undefined;
     onLangkah: (langkah: LangkahWallet) => void;
   },
 ): Promise<{ tokenId: string | null; txHash: Hex }> {
   // Hold the room first, so a saldo share cannot take it while the wallet signs.
   await call(`/direct-loans/${input.loanId}/fund-wallet/reserve`, {
-    body: { amount: input.rupiah },
+    body: {
+      amount: input.rupiah,
+      ...(input.aprBps === undefined ? {} : { aprBps: input.aprBps }),
+    },
   });
   const permit = await call<FundingPermit>(
     `/direct-loans/${input.loanId}/fund-wallet/permit`,
@@ -247,6 +252,8 @@ export async function danaiPakaiUsdc(
     chainId: number;
     loanId: string;
     rupiah: number;
+    /** The yearly rate the share lends at; undefined for an invoice. */
+    aprBps?: number | undefined;
     onLangkah: (langkah: LangkahWallet) => void;
   },
 ): Promise<string | null> {
@@ -272,6 +279,7 @@ export async function danaiPakaiUsdc(
         validBefore: quote.validBefore,
         signature,
         amount: input.rupiah,
+        ...(input.aprBps === undefined ? {} : { aprBps: input.aprBps }),
         riskAccepted: true,
       },
     },

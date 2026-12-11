@@ -386,7 +386,11 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
             ) {
               throw cause;
             }
-            await danaiSaldo(m.loanId, m.amount);
+            await danaiSaldo(
+              m.loanId,
+              m.amount,
+              m.product === "invoice" ? undefined : m.aprBps,
+            );
           }
           await muatMandat();
           setBerhasil({
@@ -405,13 +409,15 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
     id: string,
     amount: number,
     sumber?: SumberDana,
+    /** The rate the share lends at; undefined for an invoice. */
+    aprBps?: number,
   ): Promise<string | null> => {
     const loan: DirectLoan | undefined = overview.open.find(
       (row) => row.id === id,
     );
     // The lender picked one source: use that one and nothing else.
     if (sumber === "saldo") {
-      await danaiSaldo(id, amount);
+      await danaiSaldo(id, amount, aprBps);
       return null;
     }
     if (sumber === "usdc") {
@@ -429,6 +435,7 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
           chainId: usdc.chainId,
           loanId: id,
           rupiah: amount,
+          aprBps,
           onLangkah: setLangkah,
         });
       } finally {
@@ -465,7 +472,7 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
           ),
         );
       }
-      await danaiSaldo(id, amount);
+      await danaiSaldo(id, amount, aprBps);
       // The wallet's own transaction: its IDRX going to Lokartha.
       return setoran;
     }
@@ -487,6 +494,7 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
           chainLoanId: loan.chain.loanId as `0x${string}`,
           loanId: id,
           rupiah: amount,
+          aprBps,
           onLangkah: setLangkah,
         });
         return txHash;
@@ -505,6 +513,7 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
           chainId: usdc.chainId,
           loanId: id,
           rupiah: amount,
+          aprBps,
           onLangkah: setLangkah,
         });
       } finally {
@@ -532,7 +541,7 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
           ),
         );
     }
-    await danaiSaldo(id, amount);
+    await danaiSaldo(id, amount, aprBps);
     return setoran;
   };
 
@@ -610,11 +619,11 @@ function Lending({ bagian }: { bagian: "rak" | "jelajah" }) {
       bagian={bagian}
       onTopUp={() => router.push("/saldo")}
       muatCatatan={muatCatatan}
-      onFund={(id, amount, sumber) =>
+      onFund={(id, amount, sumber, aprBps) =>
         run(`fund:${id}`, async () => {
           const usaha =
             overview.open.find((row) => row.id === id)?.businessName ?? "";
-          const txHash = await danai(id, amount, sumber);
+          const txHash = await danai(id, amount, sumber, aprBps);
           setBerhasil({
             usaha,
             jumlah: amount,

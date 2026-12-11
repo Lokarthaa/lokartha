@@ -10,7 +10,7 @@ import { formatHari, formatRupiah } from "@/lib/loan";
 
 type Keadaan = "lunas" | "telat" | "belum";
 
-const CONTOH = { jumlah: 3_000_000, minggu: 8 };
+const CONTOH = { jumlah: 3_000_000, bulan: 6 };
 const awal = (n: number): Keadaan[] =>
   Array.from({ length: n }, (_, i) => (i < 3 ? "lunas" : "belum"));
 
@@ -23,7 +23,7 @@ export function Amplop({ children }: { children?: ReactNode }) {
   const t = useT();
   const quote = heroQuote(
     CONTOH.jumlah,
-    CONTOH.minggu,
+    CONTOH.bulan,
     new Date().toISOString().slice(0, 10),
   );
   const rows = quote?.rows ?? [];
@@ -77,7 +77,7 @@ export function Amplop({ children }: { children?: ReactNode }) {
           pilih={pilih}
           onPilih={setPilih}
           jatuh={jatuh}
-          slip={{ jumlah: quote?.weekly ?? 0 }}
+          slip={{ jumlah: quote?.monthly ?? 0 }}
           rows={rows.map((row, i) => {
             const k = keadaan[i] ?? "belum";
             return {
@@ -120,8 +120,8 @@ export function Amplop({ children }: { children?: ReactNode }) {
         </div>
         <p className="kk redup">
           {t(
-            `Contoh pinjaman ${formatRupiah(CONTOH.jumlah)}, ${CONTOH.minggu} minggu. Geser mapnya untuk memutar. Ketuk tab angka untuk membuka sekat.`,
-            `Example loan of ${formatRupiah(CONTOH.jumlah)}, ${CONTOH.minggu} weeks. Drag the folder to turn it. Tap a number tab to open its pocket.`,
+            `Contoh pinjaman ${formatRupiah(CONTOH.jumlah)}, ${CONTOH.bulan} bulan. Geser mapnya untuk memutar. Ketuk tab angka untuk membuka sekat.`,
+            `Example loan of ${formatRupiah(CONTOH.jumlah)}, ${CONTOH.bulan} months. Drag the folder to turn it. Tap a number tab to open its pocket.`,
           )}
         </p>
       </div>
