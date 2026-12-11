@@ -97,8 +97,6 @@ body.tampil.catatan .panggung{right:0}
 .putih .mata em{border-color:var(--garis)}
 .kaki{position:absolute;left:84px;right:84px;bottom:30px;display:flex;justify-content:space-between;align-items:center;gap:30px;font-size:15px;z-index:4;opacity:.8}
 .kaki .kn{display:flex;gap:18px;align-items:center;white-space:nowrap}
-.kaki .proto{padding:4px 11px;border-radius:999px;background:rgba(255,255,255,.16)}
-.putih .kaki .proto{background:var(--krem)}
 .kaki b{font-variant-numeric:tabular-nums}
 .ts{text-shadow:var(--sb)}
 .pil{display:inline-flex;align-items:center;gap:10px;border-radius:999px;padding:8px 20px;font-size:22px;font-weight:700;background:rgba(255,255,255,.2);color:#fff}
@@ -439,11 +437,11 @@ body.catatan .samping{display:flex}
   <div class="bukit" data-svg="bukit"></div>
   <div class="mata ts" data-a="1"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Solution</em></div>
   <div class="nama" data-a="2">Lokartha<i>.</i></div>
-  <div class="kaki"><span></span><span class="kn"><span class="proto">Prototype · not OJK-licensed</span><b>03 / 07</b></span></div>
+  <div class="kaki"><span></span><span class="kn"><b>03 / 07</b></span></div>
   <aside class="notes">
     <h5>Script · ~85 words</h5>
     <p class="naskah">Lokartha reads the turnover recorded in a business account and QRIS. On one side, the business requests an amount, a term, and the highest interest rate it can afford. On the other, lenders first set their preferences: return, funds available, term, and the business grade they want to fund. The platform does the credit scoring and the matching. The business can then compare the offers that fit. There are two routes: working capital based on cash flow, and invoice financing confirmed by the buyer.</p>
-    <h5>Don't</h5><ul><li>Mention blockchain, tokens or wallets on this slide.</li><li>Say automatic allocation already works. Lender preferences and matching aren't built yet (status on 11 Dec: Planned).</li><li>Sell weekly repayments or funding from Rp100k as unique.</li></ul>
+    <h5>Don't</h5><ul><li>Mention blockchain, tokens or wallets on this slide.</li><li>Say automatic allocation is already in use. Lender preferences and matching are built but still in testing (status on 12 Dec).</li><li>Sell weekly repayments or funding from Rp100k as unique.</li></ul>
     <h5>If asked about the segment</h5><p>Core: physical sellers paid mostly by QRIS (food stalls, coffee shops, grocery kiosks, laundries). Hybrid works, but only turnover into the business account and QRIS counts. Cash-only businesses aren't served yet.</p>
   </aside>
 </section>
@@ -461,11 +459,11 @@ body.catatan .samping{display:flex}
   <svg class="rute" viewBox="0 0 1600 900" data-a="2"><path id="rutePath" d="" fill="none" stroke="rgba(255,255,255,.45)" stroke-width="3" stroke-dasharray="2 14" stroke-linecap="round"/><g id="ruteJet"></g></svg>
   <div id="stasiun"></div>
   <div class="rinci" id="rinci"></div>
-  <div class="kaki"><span>Status as of 11 Dec 2026, checked in the code · click a stop for details</span><span class="kn"><span class="proto">Prototype · not OJK-licensed</span><b>04 / 07</b></span></div>
+  <div class="kaki"><span></span><span class="kn"><b>04 / 07</b></span></div>
   <aside class="notes">
     <h5>Script · ~95 words</h5>
     <p class="naskah">The flow starts from both sides. Lenders set their preferences and how much they can fund. The business connects its data sources, then requests an amount, a term and the highest rate it can pay. The system computes a credit grade with rules that can be explained; it is not AI making the decision. The platform then matches both sides' criteria and shows the business the offers that fit. For allocation, our concept is a mandate the lender sets up front, but that still needs legal review before a real service. What isn't built yet, we mark as planned.</p>
-    <h5>Status (checked in the code, 11 Dec)</h5><ul><li>Business data: Testing. Our bank provider is proven end to end; QRIS and other Indonesian banks are not.</li><li>Credit scoring and grade: Live, rule-based.</li><li>Matching, choosing an offer: Planned. Not in the code.</li><li>Funding and repayments: Testing (Xendit sandbox, Base Sepolia).</li></ul>
+    <h5>Status (checked in the code, 12 Dec)</h5><ul><li>Business data: Testing. Our bank provider is proven end to end; QRIS and other Indonesian banks are not.</li><li>Credit scoring and grade: Live, rule-based.</li><li>Matching: Testing. In the code and passing tests, not yet tried with real accounts.</li><li>Choosing an offer: Planned. A business can't compare several offers yet.</li><li>Funding and repayments: Testing (Xendit sandbox, Base Sepolia).</li></ul>
     <h5>For technical judges (if asked)</h5><ul><li>Loan records on the Base Sepolia test network with mock IDRX. Say "testing". Not shown on business or lender screens.</li><li>The server pays network fees; a paymaster is planned.</li></ul>
     <h5>Don't</h5><ul><li>"AI scores credit". Say "rule-based scoring".</li><li>Claim the allocation mandate is already compliant.</li><li>Claim every bank or a specific QRIS provider is supported.</li></ul>
   </aside>
@@ -480,7 +478,7 @@ body.catatan .samping{display:flex}
   <button class="btn" id="bVideo" data-a="3">▶ Backup video <kbd>V</kbd></button>
   <div class="meja3d" data-a="2"><div class="map"><div class="tab"></div><div class="badan" id="mapSekat"><div class="judulmap"><b>Repayment folder</b><span id="mapHit">0 / 12 paid</span></div></div></div></div>
   <div class="peran" data-a="4"><span class="pil"><i style="background:var(--daisy)"></i>Lender</span><span class="pil"><i style="background:var(--langit)"></i>Business</span></div>
-  <div class="kaki"><span>Test accounts on payment sandbox and test network. Not client data.</span><span class="kn"><span class="proto">Prototype · not OJK-licensed</span><b>05 / 07</b></span></div>
+  <div class="kaki"><span></span><span class="kn"><b>05 / 07</b></span></div>
   <div class="video" id="video">
     <button class="tutup" id="bTutupVideo">Close · Esc</button>
     <video id="vid" src="/pitch/demo.mp4" controls playsinline preload="metadata"></video>
@@ -500,7 +498,7 @@ body.catatan .samping{display:flex}
       <tr><td>150–170</td><td><b>Funding status</b> (simulation).<br>"Both sides see the funding status in the app."</td></tr>
       <tr><td>170–180</td><td><b>Repayment folder</b>.<br>"After funding, every repayment can be followed openly."</td></tr>
     </table>
-    <h5>Important: not built yet</h5><p>As of 11 Dec, lender preferences, matching, choosing an offer and the mandate <b>are not in the app</b>. Show only what really runs (sign-in, business data, scoring, funding, repayment folder) and label the rest "concept" or "planned". Never fake a live match by hand.</p>
+    <h5>Important: not ready yet</h5><p>As of 12 Dec, lender preferences, the mandate and matching are built but <b>not yet tried with real accounts</b>; comparing offers <b>is not in the app</b>. Show only what you have tried yourself (sign-in, business data, scoring, funding, repayment folder) and label the rest "concept" or "planned". Never fake a live match by hand.</p>
     <h5>If it fails</h5><ul><li>Internet down: phone hotspot, then the video (V). "Connection trouble, this is a recording of the same run."</li><li>A step hangs &gt;10 s: move to the next step.</li><li>Wrong account: switch to the other window.</li><li>Running long: skip the repayment folder, go to slide 06.</li></ul>
   </aside>
 </section>
@@ -511,7 +509,7 @@ body.catatan .samping{display:flex}
   <h1 data-a="1">Two customer sides, one platform fee</h1>
   <div class="bmc" id="bmc" data-a="2"></div>
   <div class="pop" id="pop"></div>
-  <div class="kaki"><span>*Example figure from Lokartha PRD v3, not a pricing study · click a box for details</span><span class="kn"><span class="proto">Prototype · not OJK-licensed</span><b>06 / 07</b></span></div>
+  <div class="kaki"><span></span><span class="kn"><b>06 / 07</b></span></div>
   <aside class="notes">
     <h5>Script · ~80 words</h5>
     <p class="naskah">We serve two sides. Small businesses on QRIS that need small loans, and lenders who want to fund according to their preferences and capacity. For the business, the value is access to offers that fit its needs and what it can repay. For lenders, it is matching on criteria they set up front, with every repayment visible. The planned revenue is a platform fee of one and a half percent a year. That figure is an example for Demo Day, not a pricing study.</p>
@@ -826,9 +824,9 @@ const ALUR = [
   { t: 'Business data', s: 'uji', d: 'Bank statements and QRIS are read through data proofs (Reclaim). Our bank provider is proven end to end; QRIS and other Indonesian banks are not proven.' },
   { t: 'Credit scoring', s: 'jalan', d: 'Rule-based scoring, not AI. Every component can be explained.' },
   { t: 'Grade', s: 'jalan', d: 'Business grade A–D and a loan limit: 35% (A) or 25% (B) of average recorded monthly turnover.' },
-  { t: 'Matching', s: 'rencana', d: "Matches the business's request (amount, term, max. rate) with lender preferences and capacity. Not built yet." },
+  { t: 'Matching', s: 'uji', d: "Matches the business's request (amount, term, max. rate) with lender preferences and capacity. Built, not yet tested with real users." },
   { t: 'Choose an offer', s: 'rencana', d: "The business compares offers and picks one. Allocation under the lender's mandate is a concept and needs legal review." },
-  { t: 'Funding & repayment', s: 'uji', d: 'Virtual accounts, QRIS and disbursement through Xendit in sandbox mode. Repayments every Thursday, recorded on a test network. No real money.' },
+  { t: 'Funding & repayment', s: 'uji', d: 'Virtual accounts, QRIS and disbursement through Xendit in sandbox mode. Repayments every month, recorded on a test network. No real money.' },
 ];
 const STATUS = { jalan: 'Live', uji: 'Testing', rencana: 'Planned' };
 const POS = [[190, 690], [440, 560], [690, 640], [940, 500], [1190, 580], [1420, 430]];
@@ -843,7 +841,7 @@ const BMC = [
   { k: 'sal', a: '2 / 7 / 3 / 9', t: 'Channels', s: 'Mobile web', f: 'Mobile-first web, Google sign-in, Telegram reminders (optional).' },
   { k: 'seg', a: '1 / 9 / 3 / 11', t: 'Customer segments', ak: 'seg', dua: [['Business', 'QRIS merchants'], ['Lender', 'Individuals and institutions']], f: 'Small businesses on QRIS; individual and institutional lenders.' },
   { k: 'biaya', a: '3 / 1 / 4 / 6', t: 'Cost structure', s: 'Partners, infra, licensing', f: 'Payment and verification partner fees, infrastructure, compliance and licensing, collections.' },
-  { k: 'pen', a: '3 / 6 / 4 / 11', t: 'Revenue stream · platform fee per year', ak: 'pen', s: '1.5%<sup>*</sup>', f: 'A 1.5% yearly platform fee. Example figure for Demo Day (PRD v3), not a pricing study.' },
+  { k: 'pen', a: '3 / 6 / 4 / 11', t: 'Revenue stream · platform fee per year', ak: 'pen', s: '1.5%', f: 'A 1.5% yearly platform fee. Example figure for Demo Day (PRD v3), not a pricing study.' },
 ];
 
 /* ---------- sources ---------- */

@@ -97,8 +97,6 @@ body.tampil.catatan .panggung{right:0}
 .putih .mata em{border-color:var(--garis)}
 .kaki{position:absolute;left:84px;right:84px;bottom:30px;display:flex;justify-content:space-between;align-items:center;gap:30px;font-size:15px;z-index:4;opacity:.8}
 .kaki .kn{display:flex;gap:18px;align-items:center;white-space:nowrap}
-.kaki .proto{padding:4px 11px;border-radius:999px;background:rgba(255,255,255,.16)}
-.putih .kaki .proto{background:var(--krem)}
 .kaki b{font-variant-numeric:tabular-nums}
 .ts{text-shadow:var(--sb)}
 .pil{display:inline-flex;align-items:center;gap:10px;border-radius:999px;padding:8px 20px;font-size:22px;font-weight:700;background:rgba(255,255,255,.2);color:#fff}
@@ -439,11 +437,11 @@ body.catatan .samping{display:flex}
   <div class="bukit" data-svg="bukit"></div>
   <div class="mata ts" data-a="1"><svg viewBox="0 0 96 96" data-logo></svg>Lokartha<em>Solusi</em></div>
   <div class="nama" data-a="2">Lokartha<i>.</i></div>
-  <div class="kaki"><span></span><span class="kn"><span class="proto">Prototipe · belum berizin OJK</span><b>03 / 07</b></span></div>
+  <div class="kaki"><span></span><span class="kn"><b>03 / 07</b></span></div>
   <aside class="notes">
     <h5>Naskah · ~85 kata</h5>
     <p class="naskah">Lokartha membaca omzet yang tercatat pada rekening usaha dan QRIS. Dari sisi UMKM, pengguna mengajukan nominal, tenor, dan batas maksimal bunga yang sanggup dibayar. Dari sisi pendana, mereka lebih dulu menentukan preferensi: imbal hasil, dana yang tersedia, tenor, dan tingkat usaha yang ingin didanai. Platform melakukan credit scoring dan matching. UMKM kemudian bisa membandingkan penawaran yang sesuai. Ada dua jalur pembiayaan: modal usaha berbasis arus kas dan pembiayaan faktur yang dikonfirmasi pembeli.</p>
-    <h5>Jangan</h5><ul><li>Menyebut blockchain, token, atau wallet di slide ini.</li><li>Bilang alokasi otomatis sudah berjalan. Preferensi pendana dan matching belum dibangun (status per 11 Des: Rencana).</li><li>Menjual cicilan mingguan atau pendanaan mulai Rp100 ribu sebagai hal unik.</li></ul>
+    <h5>Jangan</h5><ul><li>Menyebut blockchain, token, atau wallet di slide ini.</li><li>Bilang alokasi otomatis sudah dipakai pengguna. Preferensi pendana dan matching sudah dibuat, tapi masih uji coba (status per 12 Des).</li><li>Menjual cicilan mingguan atau pendanaan mulai Rp100 ribu sebagai hal unik.</li></ul>
     <h5>Kalau ditanya segmen</h5><p>Inti: penjual fisik yang dominan dibayar QRIS (warung makan, kedai kopi, kelontong, laundry). Hybrid bisa, tapi hanya omzet yang masuk rekening usaha dan QRIS yang dihitung. Tunai penuh belum dilayani.</p>
   </aside>
 </section>
@@ -461,11 +459,11 @@ body.catatan .samping{display:flex}
   <svg class="rute" viewBox="0 0 1600 900" data-a="2"><path id="rutePath" d="" fill="none" stroke="rgba(255,255,255,.45)" stroke-width="3" stroke-dasharray="2 14" stroke-linecap="round"/><g id="ruteJet"></g></svg>
   <div id="stasiun"></div>
   <div class="rinci" id="rinci"></div>
-  <div class="kaki"><span>Status per 11 Des 2026, dicek di kode · klik titik untuk detail</span><span class="kn"><span class="proto">Prototipe · belum berizin OJK</span><b>04 / 07</b></span></div>
+  <div class="kaki"><span></span><span class="kn"><b>04 / 07</b></span></div>
   <aside class="notes">
     <h5>Naskah · ~95 kata</h5>
     <p class="naskah">Alurnya dimulai dari dua sisi. Pendana mengatur preferensi dan kapasitas dana. UMKM menghubungkan sumber data usaha, lalu mengajukan nominal, tenor, dan batas maksimal bunga. Sistem menghitung credit grade dengan aturan yang bisa dijelaskan, bukan AI yang mengambil keputusan. Setelah itu platform mencocokkan kriteria kedua pihak dan menampilkan penawaran yang sesuai untuk dipilih UMKM. Untuk alokasi dana, konsep kami menggunakan mandat yang ditetapkan lender sejak awal, tetapi mekanisme ini masih perlu kajian hukum sebelum layanan nyata. Bagian yang belum jadi kami tandai sebagai rencana.</p>
-    <h5>Status (dicek di kode, 11 Des)</h5><ul><li>Data usaha: Uji coba. Provider bank kami terbukti end to end; cakupan QRIS dan bank Indonesia lain belum.</li><li>Credit scoring dan grade: Berjalan, berbasis aturan.</li><li>Matching, pilih penawaran: Rencana. Belum ada di kode.</li><li>Pendanaan dan cicilan: Uji coba (sandbox Xendit, Base Sepolia).</li></ul>
+    <h5>Status (dicek di kode, 12 Des)</h5><ul><li>Data usaha: Uji coba. Provider bank kami terbukti end to end; cakupan QRIS dan bank Indonesia lain belum.</li><li>Credit scoring dan grade: Berjalan, berbasis aturan.</li><li>Matching: Uji coba. Sudah ada di kode dan lolos test, belum dicoba dengan akun sungguhan.</li><li>Pilih penawaran: Rencana. UMKM belum bisa membandingkan beberapa penawaran.</li><li>Pendanaan dan cicilan: Uji coba (sandbox Xendit, Base Sepolia).</li></ul>
     <h5>Untuk juri teknis (kalau ditanya)</h5><ul><li>Catatan pinjaman di jaringan uji Base Sepolia dengan IDRX tiruan. Sebut "uji coba". Tidak tampil di layar UMKM atau pendana.</li><li>Biaya jaringan dibayar server; paymaster masih rencana.</li></ul>
     <h5>Jangan</h5><ul><li>"AI menilai kredit". Sebut "penilaian berbasis aturan".</li><li>Klaim mandat alokasi otomatis sudah sesuai regulasi.</li><li>Klaim semua bank atau penyedia QRIS tertentu didukung.</li></ul>
   </aside>
@@ -480,7 +478,7 @@ body.catatan .samping{display:flex}
   <button class="btn" id="bVideo" data-a="3">▶ Video cadangan <kbd>V</kbd></button>
   <div class="meja3d" data-a="2"><div class="map"><div class="tab"></div><div class="badan" id="mapSekat"><div class="judulmap"><b>Map cicilan</b><span id="mapHit">0 / 12 lunas</span></div></div></div></div>
   <div class="peran" data-a="4"><span class="pil"><i style="background:var(--daisy)"></i>Pendana</span><span class="pil"><i style="background:var(--langit)"></i>UMKM</span></div>
-  <div class="kaki"><span>Akun uji di sandbox pembayaran dan jaringan uji. Bukan data klien.</span><span class="kn"><span class="proto">Prototipe · belum berizin OJK</span><b>05 / 07</b></span></div>
+  <div class="kaki"><span></span><span class="kn"><b>05 / 07</b></span></div>
   <div class="video" id="video">
     <button class="tutup" id="bTutupVideo">Tutup · Esc</button>
     <video id="vid" src="/pitch/demo.mp4" controls playsinline preload="metadata"></video>
@@ -500,7 +498,7 @@ body.catatan .samping{display:flex}
       <tr><td>150–170</td><td><b>Status pendanaan</b> (simulasi).<br>"Kedua pihak dapat melihat status pendanaan pada aplikasi."</td></tr>
       <tr><td>170–180</td><td><b>Map cicilan</b>.<br>"Setelah pendanaan, setiap cicilan dapat dipantau secara transparan."</td></tr>
     </table>
-    <h5>Penting: yang belum dibangun</h5><p>Per 11 Des, preferensi pendana, matching, pemilihan penawaran, dan mandat <b>belum ada di aplikasi</b>. Tampilkan hanya yang benar-benar jalan (login, data usaha, scoring, pendanaan, map cicilan) dan beri label "konsep" atau "rencana" untuk sisanya. Jangan membuat hasil matching manual seolah live.</p>
+    <h5>Penting: yang belum siap</h5><p>Per 12 Des, preferensi pendana, mandat, dan matching sudah dibuat tapi <b>belum dicoba dengan akun sungguhan</b>; membandingkan penawaran <b>belum ada di aplikasi</b>. Tampilkan hanya yang sudah kamu coba sendiri (login, data usaha, scoring, pendanaan, map cicilan) dan beri label "konsep" atau "rencana" untuk sisanya. Jangan membuat hasil matching manual seolah live.</p>
     <h5>Kalau gagal</h5><ul><li>Internet putus: hotspot HP, lalu video (V). "Koneksi bermasalah, ini rekaman dari run yang sama."</li><li>Langkah macet &gt;10 detik: lanjut ke langkah berikutnya.</li><li>Salah akun: pindah ke jendela satunya.</li><li>Molor: lewati map cicilan, pindah ke slide 06.</li></ul>
   </aside>
 </section>
@@ -511,7 +509,7 @@ body.catatan .samping{display:flex}
   <h1 data-a="1">Dua sisi pelanggan, satu biaya platform</h1>
   <div class="bmc" id="bmc" data-a="2"></div>
   <div class="pop" id="pop"></div>
-  <div class="kaki"><span>*Angka contoh dari PRD Lokartha v3, bukan studi harga · klik kotak untuk detail</span><span class="kn"><span class="proto">Prototipe · belum berizin OJK</span><b>06 / 07</b></span></div>
+  <div class="kaki"><span></span><span class="kn"><b>06 / 07</b></span></div>
   <aside class="notes">
     <h5>Naskah · ~80 kata</h5>
     <p class="naskah">Pelanggan kami dua sisi. UMKM pengguna QRIS yang membutuhkan modal kecil, dan pendana yang ingin menyalurkan dana sesuai preferensi serta kapasitasnya. Nilai untuk UMKM adalah akses ke penawaran pendanaan yang sesuai kebutuhan dan kemampuan bayar. Nilai untuk pendana adalah proses pencocokan berdasarkan kriteria yang mereka tentukan sejak awal, disertai transparansi cicilan. Pendapatan yang dirancang adalah biaya platform satu koma lima persen per tahun. Angka ini contoh untuk Demo Day, bukan hasil studi harga.</p>
@@ -827,9 +825,9 @@ const ALUR = [
   { t: 'Data usaha', s: 'uji', d: 'Mutasi rekening dan QRIS dibaca lewat bukti data (Reclaim). Provider bank kami terbukti end to end; cakupan QRIS dan bank Indonesia lain belum terbukti.' },
   { t: 'Credit scoring', s: 'jalan', d: 'Penilaian berbasis aturan, bukan AI. Bisa dijelaskan per komponen.' },
   { t: 'Grade', s: 'jalan', d: 'Tingkat usaha A–D dan batas pinjaman: 35% (A) atau 25% (B) dari rata-rata omzet bulanan yang tercatat.' },
-  { t: 'Matching', s: 'rencana', d: 'Mencocokkan pengajuan UMKM (nominal, tenor, batas bunga) dengan preferensi dan kapasitas pendana. Belum dibangun.' },
+  { t: 'Matching', s: 'uji', d: 'Mencocokkan pengajuan UMKM (nominal, tenor, batas bunga) dengan preferensi dan kapasitas pendana. Sudah dibuat, belum diuji dengan pengguna sungguhan.' },
   { t: 'Pilih penawaran', s: 'rencana', d: 'UMKM membandingkan dan memilih penawaran. Alokasi sesuai mandat pendana masih konsep dan perlu kajian hukum.' },
-  { t: 'Dana & cicilan', s: 'uji', d: 'Rekening virtual, QRIS dan pencairan lewat Xendit mode sandbox. Cicilan tiap Kamis, tercatat di jaringan uji. Tidak ada dana sungguhan.' },
+  { t: 'Dana & cicilan', s: 'uji', d: 'Rekening virtual, QRIS dan pencairan lewat Xendit mode sandbox. Cicilan tiap bulan, tercatat di jaringan uji. Tidak ada dana sungguhan.' },
 ];
 const STATUS = { jalan: 'Berjalan', uji: 'Uji coba', rencana: 'Rencana' };
 const POS = [[190, 690], [440, 560], [690, 640], [940, 500], [1190, 580], [1420, 430]];
@@ -844,7 +842,7 @@ const BMC = [
   { k: 'sal', a: '2 / 7 / 3 / 9', t: 'Saluran', s: 'Web mobile', f: 'Web mobile-first, login Google, pengingat Telegram (opsional).' },
   { k: 'seg', a: '1 / 9 / 3 / 11', t: 'Segmen pelanggan', ak: 'seg', dua: [['UMKM', 'Pengguna QRIS'], ['Pendana', 'Individu dan institusi']], f: 'UMKM pengguna QRIS; pendana individu dan institusi.' },
   { k: 'biaya', a: '3 / 1 / 4 / 6', t: 'Struktur biaya', s: 'Mitra, infrastruktur, izin', f: 'Biaya mitra pembayaran dan verifikasi, infrastruktur, kepatuhan dan izin, penagihan.' },
-  { k: 'pen', a: '3 / 6 / 4 / 11', t: 'Arus pendapatan · biaya platform per tahun', ak: 'pen', s: '1,5%<sup>*</sup>', f: 'Biaya platform 1,5% per tahun. Angka contoh untuk Demo Day (PRD v3), bukan studi harga.' },
+  { k: 'pen', a: '3 / 6 / 4 / 11', t: 'Arus pendapatan · biaya platform per tahun', ak: 'pen', s: '1,5%', f: 'Biaya platform 1,5% per tahun. Angka contoh untuk Demo Day (PRD v3), bukan studi harga.' },
 ];
 
 /* ---------- sources ---------- */
