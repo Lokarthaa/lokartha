@@ -1,8 +1,13 @@
 /** Level 1 lending (a business borrows straight from a lender): types and pure helpers. */
 import {
+  addDaysIso,
+  BPS,
   buildSchedule,
-  DIRECT_TENOR_DAYS,
+  DAYS_PER_MONTH,
+  DAYS_PER_YEAR,
   GRADE_APR_BPS,
+  type Installment,
+  LOAN_MONTHS,
   lateFee,
   PLATFORM_FEE_BPS,
 } from "@lokartha/shared";
@@ -184,6 +189,74 @@ export function borrowerStage(
   return { stage: "apply" };
 }
 
+/**
+ * Transitional schedule and term helpers while the borrower/lender screens move
+ * to `LOAN_MONTHS` and `LENDER_APR_BPS`: delegates to `@lokartha/shared` for
+ * 3..36 whole 30-day months, and keeps arbitrary day/week previews working.
+ */
+export function installmentCount(tenorDays: number, everyDays: number): number {
+  if (everyDays !== 7 && everyDays >= tenorDays) return 1;
+  return Math.max(1, Math.ceil(tenorDays / Math.max(1, everyDays)));
+}
+
+export function planSchedule(input: {
+  principal: number;
+  aprBps: number;
+  tenorDays: number;
+  everyDays?: number;
+  startDate: string;
+}): Installment[] {
+  const { principal, aprBps, tenorDays, startDate } = input;
+  const every = Math.max(1, Math.round(input.everyDays ?? 7));
+  if (every !== 7 && every >= tenorDays) {
+    return buildSchedule({
+      principal,
+      aprBps,
+      repayment: "bullet",
+      tenorDays,
+      startDate,
+    });
+  }
+  const months = tenorDays / DAYS_PER_MONTH;
+  if (
+    every === DAYS_PER_MONTH &&
+    Number.isInteger(months) &&
+    months >= LOAN_MONTHS.min &&
+    months <= LOAN_MONTHS.max
+  ) {
+    return buildSchedule({
+      principal,
+      aprBps,
+      repayment: "monthly",
+      termMonths: months,
+      startDate,
+    });
+  }
+  const n = installmentCount(tenorDays, every);
+  const rate =
+    every === 7 ? aprBps / BPS / 52 : (aprBps / BPS) * (every / DAYS_PER_YEAR);
+  const payment =
+    rate === 0 ? principal / n : (principal * rate) / (1 - (1 + rate) ** -n);
+  const rows: Installment[] = [];
+  let remaining = principal;
+  for (let seq = 1; seq <= n; seq += 1) {
+    const interest = Math.round(remaining * rate);
+    const principalPart =
+      seq === n
+        ? remaining
+        : Math.min(remaining, Math.round(payment) - interest);
+    remaining -= principalPart;
+    rows.push({
+      seq,
+      dueDate: addDaysIso(startDate, Math.min(tenorDays, seq * every)),
+      principal: principalPart,
+      interest,
+      amount: principalPart + interest,
+    });
+  }
+  return rows;
+}
+
 /** The weekly installment and total for an amount over whole weeks at a rate, from today. */
 export function directQuote(
   amount: number,
@@ -191,11 +264,10 @@ export function directQuote(
   aprBps: number,
 ): { tenorDays: number; weekly: number; total: number } {
   const tenorDays = weeks * 7;
-  const schedule = buildSchedule({
+  const schedule = planSchedule({
     principal: amount,
     aprBps,
     tenorDays,
-    repayment: "weekly",
     startDate: new Date().toISOString().slice(0, 10),
   });
   return {
@@ -205,8 +277,8 @@ export function directQuote(
   };
 }
 
-/** The term a borrower can pick, in days: a short floor, no real ceiling. */
-export const TENOR_DAYS = DIRECT_TENOR_DAYS;
+/** Transitional day bounds until the form switches to `LOAN_MONTHS` (3..36 months). */
+export const TENOR_DAYS = { min: 14, max: 3_650 };
 
 /** The ready-made spacings of installments; any other number of days can be typed. */
 export const CICILAN_TIAP = [
@@ -296,11 +368,10 @@ export function simulateLoan(input: {
   everyDays?: number;
 }): Simulation {
   const aprBps = GRADE_APR_BPS[input.grade];
-  const schedule = buildSchedule({
+  const schedule = planSchedule({
     principal: input.amount,
     aprBps,
     tenorDays: input.tenorDays ?? input.weeks * 7,
-    repayment: "weekly",
     everyDays: input.everyDays ?? 7,
     startDate: input.startDate ?? new Date().toISOString().slice(0, 10),
   });

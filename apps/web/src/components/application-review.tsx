@@ -283,7 +283,10 @@ function ScoreSection({ score, small }: { score: ScoreView; small: boolean }) {
               <dt>{t("Tenor", "Term")}</dt>
               <dd>
                 {score.limit > 0
-                  ? t(`${score.termWeeks} minggu`, `${score.termWeeks} weeks`)
+                  ? t(
+                      `${score.recommendedMonths} bulan`,
+                      `${score.recommendedMonths} months`,
+                    )
                   : "–"}
               </dd>
             </>
