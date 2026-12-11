@@ -47,10 +47,13 @@ const config: NextConfig = {
   rewrites: async () => {
     // The pitch deck is one static page in public/pitch; serve it at /pitch too.
     const pitch = { source: "/pitch", destination: "/pitch/index.html" };
+    const pitchEn = { source: "/pitch/en", destination: "/pitch/en.html" };
     const sources = process.env.DEMO_SOURCES_URL?.replace(/\/+$/, "");
-    if (!sources || process.env.LENDING_DEMO_TOOLS !== "true") return [pitch];
+    if (!sources || process.env.LENDING_DEMO_TOOLS !== "true")
+      return [pitch, pitchEn];
     return [
       pitch,
+      pitchEn,
       {
         source: "/:service(bank|qris|hr|ideb)/:path*",
         destination: `${sources}/:service/:path*`,
