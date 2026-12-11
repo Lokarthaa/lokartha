@@ -55,7 +55,7 @@ contract WalletAuthorizationTest is Test {
     bytes32 internal constant ATT2 = keccak256("attestation-2");
     bytes32 internal constant ATT3 = keccak256("attestation-3");
     uint16 internal constant APR = 900;
-    uint8 internal constant WEEKS = 4;
+    uint8 internal constant MONTHS = 4;
     uint256 internal refs;
 
     function setUp() public {
@@ -123,17 +123,16 @@ contract WalletAuthorizationTest is Test {
         });
     }
 
-    function openLoan(bytes32 id, bytes32 att, uint256 principal) internal returns (uint256 due) {
-        due = LoanMath.weeklyInstallment(principal, APR, WEEKS) * WEEKS;
+    function openLoan(bytes32 id, bytes32 att, uint256 principal) internal {
         vm.prank(operator);
-        book.create(id, borrower, principal, APR, WEEKS, due, att);
+        book.create(id, borrower, principal, MONTHS, att);
     }
 
     function fundSigned(bytes32 id, uint256 amount, bytes32 salt) internal {
         Authorization memory auth =
-            bookAuth(lenderKey, lender, address(book), amount, book.intentNonce(book.FUND_INTENT(), id, salt), salt);
+            bookAuth(lenderKey, lender, address(book), amount, book.fundNonce(id, APR, salt), salt);
         vm.prank(relayer);
-        book.fundWithAuthorization(id, lender, amount, auth);
+        book.fundWithAuthorization(id, lender, amount, APR, auth);
     }
 
     // ------------------------------------------------------------------ token: EIP-3009 and permit
@@ -304,19 +303,61 @@ contract WalletAuthorizationTest is Test {
         openLoan(ID2, ATT2, rp(2_000_000));
         topUp(lender, rp(4_000_000));
         bytes32 salt = keccak256("s1");
-        Authorization memory auth = bookAuth(
-            lenderKey, lender, address(book), rp(500_000), book.intentNonce(book.FUND_INTENT(), ID, salt), salt
-        );
+        Authorization memory auth =
+            bookAuth(lenderKey, lender, address(book), rp(500_000), book.fundNonce(ID, APR, salt), salt);
 
         vm.startPrank(relayer);
         vm.expectRevert(MockIDRX.InvalidSignature.selector);
-        book.fundWithAuthorization(ID2, lender, rp(500_000), auth);
+        book.fundWithAuthorization(ID2, lender, rp(500_000), APR, auth);
         vm.expectRevert(MockIDRX.InvalidSignature.selector);
-        book.fundWithAuthorization(ID, lender, rp(600_000), auth);
-        book.fundWithAuthorization(ID, lender, rp(500_000), auth);
+        book.fundWithAuthorization(ID, lender, rp(600_000), APR, auth);
+        book.fundWithAuthorization(ID, lender, rp(500_000), APR, auth);
         vm.expectRevert(MockIDRX.AuthorizationAlreadyUsed.selector);
-        book.fundWithAuthorization(ID, lender, rp(500_000), auth);
+        book.fundWithAuthorization(ID, lender, rp(500_000), APR, auth);
         vm.stopPrank();
+    }
+
+    function test_direct_aFundingSignatureForOneRateCannotBeReplayedWithAnother() public {
+        openLoan(ID, ATT, rp(2_000_000));
+        topUp(lender, rp(2_000_000));
+        bytes32 salt = keccak256("s1");
+        // The lender agreed to 7,5% only.
+        Authorization memory auth =
+            bookAuth(lenderKey, lender, address(book), rp(500_000), book.fundNonce(ID, 750, salt), salt);
+
+        // A relayer that sends it with another rate fails the token's check on the signed nonce, so it
+        // can neither set a rate for the first lender nor make a later lender join at another one.
+        vm.startPrank(relayer);
+        vm.expectRevert(MockIDRX.InvalidSignature.selector);
+        book.fundWithAuthorization(ID, lender, rp(500_000), 900, auth);
+        assertEq(book.loanOf(ID).aprBps, 0);
+
+        book.fundWithAuthorization(ID, lender, rp(500_000), 750, auth);
+        vm.stopPrank();
+        assertEq(book.loanOf(ID).aprBps, 750);
+        assertEq(book.shareOf(ID, lender), rp(500_000));
+    }
+
+    function test_direct_aLaterSignedFundingAtAnotherRateRevertsRateMismatch() public {
+        openLoan(ID, ATT, rp(2_000_000));
+        topUp(lender, rp(2_000_000));
+        fundSigned(ID, rp(500_000), keccak256("s1"));
+
+        bytes32 salt = keccak256("s2");
+        Authorization memory auth =
+            bookAuth(lenderKey, lender, address(book), rp(500_000), book.fundNonce(ID, 1000, salt), salt);
+        vm.prank(relayer);
+        vm.expectRevert(DirectLoanBook.RateMismatch.selector);
+        book.fundWithAuthorization(ID, lender, rp(500_000), 1000, auth);
+    }
+
+    function test_direct_aFundingNonceBindsTheRate() public view {
+        bytes32 salt = keccak256("s");
+        assertTrue(book.fundNonce(ID, 750, salt) != book.fundNonce(ID, 900, salt));
+        assertEq(
+            book.fundNonce(ID, 750, salt),
+            keccak256(abi.encode(book.FUND_INTENT(), address(book), ID, uint16(750), salt))
+        );
     }
 
     function test_direct_repayWithAuthorization_paysFromTheBorrowersSaldo() public {
@@ -341,7 +382,7 @@ contract WalletAuthorizationTest is Test {
             bookAuth(lenderKey, lender, address(book), amount, book.intentNonce(book.REPAY_INTENT(), ID2, salt), salt);
         vm.prank(relayer);
         vm.expectRevert(MockIDRX.InvalidSignature.selector);
-        book.fundWithAuthorization(ID2, lender, amount, fake);
+        book.fundWithAuthorization(ID2, lender, amount, APR, fake);
     }
 
     function test_direct_claimFor_andRefundFor_onlyEverPayTheLender() public {

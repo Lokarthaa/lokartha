@@ -3,9 +3,9 @@ import { createElement, type ReactElement } from "react";
 import type { DirectLoan, MandateLimits } from "../../lib/direct";
 
 const MANDATE_LIMITS: MandateLimits = {
-  minAprBps: { min: 250, max: 2_400 },
-  borrowerMaxAprBps: { min: 500, max: 2_400, default: 1_200 },
-  tenorDays: { min: 14, max: 3_650 },
+  minAprBps: { min: 750, max: 1_200 },
+  borrowerMaxAprBps: { min: 750, max: 1_200, default: 1_200 },
+  tenorDays: { min: 90, max: 1_080 },
   minShare: 100_000,
   approvalHours: 24,
 };

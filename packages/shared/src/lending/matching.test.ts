@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   lenderNetBps,
-  listingRate,
   type MatchMandate,
   type MatchRequest,
   matchRequest,
+  rateCeiling,
 } from "./matching";
 
 const JT = 1_000_000;
@@ -132,10 +132,10 @@ describe("matchRequest", () => {
   });
 });
 
-describe("listingRate", () => {
-  it("is the clearing rate, else the grade's, never above the limit", () => {
-    expect(listingRate({ aprBps: 950 }, "A", 1_000)).toBe(950);
-    expect(listingRate({ aprBps: null }, "B", 1_200)).toBe(1_050);
-    expect(listingRate({ aprBps: null }, "C", 1_000)).toBe(1_000);
+describe("rateCeiling", () => {
+  it("keeps the borrower's limit inside the book's range", () => {
+    expect(rateCeiling(1_000)).toBe(1_000);
+    expect(rateCeiling(null)).toBe(1_200);
+    expect(rateCeiling(1_500)).toBe(1_200);
   });
 });

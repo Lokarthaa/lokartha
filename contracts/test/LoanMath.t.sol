@@ -7,18 +7,18 @@ import {Limits} from "../src/types/LokarthaTypes.sol";
 
 /// @dev Exposes the internal LoanMath functions so tests can call and expect reverts.
 contract LoanMathHarness {
-    function weeklyInstallment(uint256 principal, uint16 aprBps, uint8 termWeeks) external pure returns (uint256) {
-        return LoanMath.weeklyInstallment(principal, aprBps, termWeeks);
+    function monthlyInstallment(uint256 principal, uint16 aprBps, uint8 termMonths) external pure returns (uint256) {
+        return LoanMath.monthlyInstallment(principal, aprBps, termMonths);
     }
 
     function daysPastDue(
         uint256 scheduleStart,
         uint256 scheduleDue,
-        uint8 scheduleWeeks,
+        uint8 scheduleMonths,
         uint256 paidSinceSchedule,
         uint256 nowTs
     ) external pure returns (uint256) {
-        return LoanMath.daysPastDue(scheduleStart, scheduleDue, scheduleWeeks, paidSinceSchedule, nowTs);
+        return LoanMath.daysPastDue(scheduleStart, scheduleDue, scheduleMonths, paidSinceSchedule, nowTs);
     }
 
     function interestPart(uint256 amount, uint256 totalInterest, uint256 totalDue) external pure returns (uint256) {
@@ -37,68 +37,80 @@ contract LoanMathTest is Test {
         h = new LoanMathHarness();
     }
 
-    // ---- weeklyInstallment: reference values from exact rational arithmetic ----
+    // ---- monthlyInstallment: reference values from exact rational arithmetic ----
 
-    function test_weeklyInstallment_reference() public view {
-        assertEq(h.weeklyInstallment(500_000_000, 2100, 8), 63_641_200);
-        assertEq(h.weeklyInstallment(200_000_000, 1800, 2), 100_519_600);
-        assertEq(h.weeklyInstallment(2_500_000_000, 2400, 12), 214_636_100);
-        assertEq(h.weeklyInstallment(500_000_000, 0, 8), 62_500_000);
-        assertEq(h.weeklyInstallment(1_200_000_000, 1800, 12), 102_264_300);
-        assertEq(h.weeklyInstallment(1_000_000_000, 2100, 4), 252_529_200);
+    function test_monthlyInstallment_knownValue() public view {
+        // Annuity at 1% a month over 12 months on Rp10.000.000, rounded up to whole Rupiah.
+        assertEq(h.monthlyInstallment(1_000_000_000, 1200, 12), 88_848_800);
     }
 
-    function test_weeklyInstallment_zeroAprRoundsUpToRupiah() public view {
-        // 200_000_001 / 3 = 66_666_667 (ceil) -> 66_666_700
-        assertEq(h.weeklyInstallment(200_000_001, 0, 3), 66_666_700);
+    function test_monthlyInstallment_reference() public view {
+        assertEq(h.monthlyInstallment(500_000_000, 750, 6), 85_165_800);
+        assertEq(h.monthlyInstallment(200_000_000, 1200, 3), 68_004_500);
+        assertEq(h.monthlyInstallment(2_500_000_000, 900, 36), 79_499_400);
     }
 
-    function test_weeklyInstallment_revertsOnTermOutOfRange() public {
+    function test_monthlyInstallment_revertsOnTermOutOfRange() public {
         vm.expectRevert(LoanMath.InvalidTerm.selector);
-        h.weeklyInstallment(500_000_000, 2100, 1);
+        h.monthlyInstallment(500_000_000, 900, 2);
         vm.expectRevert(LoanMath.InvalidTerm.selector);
-        h.weeklyInstallment(500_000_000, 2100, 13);
+        h.monthlyInstallment(500_000_000, 900, 37);
         vm.expectRevert(LoanMath.InvalidTerm.selector);
-        h.weeklyInstallment(500_000_000, 0, 0);
+        h.monthlyInstallment(500_000_000, 900, 0);
     }
 
-    function test_weeklyInstallment_revertsOnAprAboveMax() public {
+    function test_monthlyInstallment_acceptsTermBounds() public view {
+        h.monthlyInstallment(500_000_000, 900, 3);
+        h.monthlyInstallment(500_000_000, 900, 36);
+    }
+
+    function test_monthlyInstallment_revertsOnAprOutOfRange() public {
         vm.expectRevert(LoanMath.InvalidApr.selector);
-        h.weeklyInstallment(500_000_000, 3601, 8);
+        h.monthlyInstallment(500_000_000, 749, 6);
+        vm.expectRevert(LoanMath.InvalidApr.selector);
+        h.monthlyInstallment(500_000_000, 1201, 6);
+        vm.expectRevert(LoanMath.InvalidApr.selector);
+        h.monthlyInstallment(500_000_000, 0, 6);
     }
 
-    function testFuzz_installmentCoversPrincipal(uint256 principal, uint16 aprBps, uint8 termWeeks) public view {
-        principal = bound(principal, 200_000_000, 2_500_000_000);
-        aprBps = uint16(bound(aprBps, 0, 3600));
-        termWeeks = uint8(bound(termWeeks, 2, 12));
+    function test_monthlyInstallment_acceptsAprBounds() public view {
+        h.monthlyInstallment(500_000_000, 750, 6);
+        h.monthlyInstallment(500_000_000, 1200, 6);
+    }
 
-        uint256 inst = h.weeklyInstallment(principal, aprBps, termWeeks);
+    function testFuzz_installmentCoversPrincipal(uint256 principal, uint16 aprBps, uint8 termMonths) public view {
+        principal = bound(principal, 200_000_000, 2_500_000_000);
+        aprBps = uint16(bound(aprBps, Limits.MIN_APR_BPS, Limits.MAX_APR_BPS));
+        termMonths = uint8(bound(termMonths, Limits.MIN_MONTHS, Limits.MAX_MONTHS));
+
+        uint256 inst = h.monthlyInstallment(principal, aprBps, termMonths);
 
         assertEq(inst % Limits.RUPIAH, 0, "multiple of 100");
-        assertGe(inst * termWeeks, principal, "covers principal");
+        assertGe(inst * termMonths, principal, "covers principal");
     }
 
-    function test_weeklyInstallment_maxAprDoesNotRevert() public view {
-        h.weeklyInstallment(2_500_000_000, 3600, 12);
-        h.weeklyInstallment(200_000_000, 3600, 2);
+    function test_monthlyInstallment_extremesDoNotRevert() public view {
+        h.monthlyInstallment(2_500_000_000, 1200, 36);
+        h.monthlyInstallment(2_500_000_000, 750, 36);
+        h.monthlyInstallment(200_000_000, 1200, 3);
     }
 
-    // ---- daysPastDue ----
+    // ---- daysPastDue: installment k is due at start + k * 30 days ----
 
     function test_daysPastDue_notYetDue() public view {
-        assertEq(h.daysPastDue(T, DUE, 8, 0, T + 7 days), 0);
+        assertEq(h.daysPastDue(T, DUE, 8, 0, T + 30 days), 0);
     }
 
-    function test_daysPastDue_firstInstallmentLate() public view {
-        assertEq(h.daysPastDue(T, DUE, 8, 0, T + 10 days), 3);
+    function test_daysPastDue_fiveDaysLate() public view {
+        assertEq(h.daysPastDue(T, DUE, 8, 0, T + 35 days), 5);
     }
 
     function test_daysPastDue_firstPaidSecondNotDue() public view {
-        assertEq(h.daysPastDue(T, DUE, 8, INSTALLMENT, T + 10 days), 0);
+        assertEq(h.daysPastDue(T, DUE, 8, INSTALLMENT, T + 40 days), 0);
     }
 
     function test_daysPastDue_firstPaidSecondLate() public view {
-        assertEq(h.daysPastDue(T, DUE, 8, INSTALLMENT, T + 20 days), 6);
+        assertEq(h.daysPastDue(T, DUE, 8, INSTALLMENT, T + 66 days), 6);
     }
 
     function test_daysPastDue_fullyPaid() public view {
@@ -109,9 +121,9 @@ contract LoanMathTest is Test {
         assertEq(h.daysPastDue(T, 0, 0, 0, T + 999 days), 0);
     }
 
-    function test_daysPastDue_revertsOnZeroWeeks() public {
+    function test_daysPastDue_revertsOnZeroMonths() public {
         vm.expectRevert(LoanMath.InvalidSchedule.selector);
-        h.daysPastDue(T, DUE, 0, 0, T + 10 days);
+        h.daysPastDue(T, DUE, 0, 0, T + 40 days);
     }
 
     // ---- interestPart ----

@@ -1,6 +1,6 @@
 {
-  "id": "f52e5d86-5f1e-4679-8b7a-93207ac170ec",
-  "prevId": "6695f0d4-2879-459e-b4bb-a6284cbc1332",
+  "id": "71bf2bff-17cb-4cae-bd5a-0633d9a1d444",
+  "prevId": "74cbd5d9-9bcd-43e6-9ea2-e85a40edf931",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -110,8 +110,8 @@
           "primaryKey": false,
           "notNull": true
         },
-        "tenor_weeks": {
-          "name": "tenor_weeks",
+        "tenor_months": {
+          "name": "tenor_months",
           "type": "integer",
           "primaryKey": false,
           "notNull": true
@@ -192,9 +192,9 @@
       },
       "policies": {},
       "checkConstraints": {
-        "applications_tenor_weeks_check": {
-          "name": "applications_tenor_weeks_check",
-          "value": "\"applications\".\"tenor_weeks\" between 2 and 26"
+        "applications_tenor_months_check": {
+          "name": "applications_tenor_months_check",
+          "value": "\"applications\".\"tenor_months\" between 3 and 36"
         },
         "applications_segment_check": {
           "name": "applications_segment_check",
@@ -202,7 +202,7 @@
         },
         "applications_tenor_days_check": {
           "name": "applications_tenor_days_check",
-          "value": "\"applications\".\"tenor_days\" is null or \"applications\".\"tenor_days\" between 14 and 180"
+          "value": "\"applications\".\"tenor_days\" is null or \"applications\".\"tenor_days\" between 14 and 1080"
         },
         "applications_amount_check": {
           "name": "applications_amount_check",
@@ -1717,7 +1717,7 @@
           "name": "apr_bps",
           "type": "integer",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "max_apr_bps": {
           "name": "max_apr_bps",
@@ -2210,6 +2210,12 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": true
+        },
+        "apr_bps": {
+          "name": "apr_bps",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
         },
         "expires_at": {
           "name": "expires_at",
@@ -3863,8 +3869,8 @@
           "primaryKey": false,
           "notNull": true
         },
-        "term_weeks": {
-          "name": "term_weeks",
+        "term_months": {
+          "name": "term_months",
           "type": "integer",
           "primaryKey": false,
           "notNull": true

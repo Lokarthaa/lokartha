@@ -6,7 +6,7 @@ const request = {
   businessName: "Warung Bu Sari",
   purpose: "Tambah stok dagangan",
   amount: 5_000_000,
-  tenorDays: 28,
+  termMonths: 4,
 };
 
 describe("demo identity", () => {

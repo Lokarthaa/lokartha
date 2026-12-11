@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { weeklyInstallmentUnits } from "../economics";
+import { monthlyInstallmentUnits } from "../economics";
 import {
   APPLICANT,
   buildStatement,
@@ -17,7 +17,7 @@ import { ICS_RULES_HASH, ICS_RULES_VERSION } from "./rules";
 import { gradeForScore, scoreIcs, toIcsInput } from "./score";
 import type { IcsInput } from "./types";
 
-const APR = { A: 1800, B: 2100, C: 2400 };
+const APR = { A: 900, B: 1050, C: 1200 };
 
 describe("gradeForScore", () => {
   it("uses the thresholds 80 / 65 / 50", () => {
@@ -47,63 +47,65 @@ describe("scoreIcs", () => {
     });
     expect(r.limit).toBe(10_500_000);
     expect(r.limit % 100_000).toBe(0);
-    expect(r.termWeeks).toBeGreaterThanOrEqual(2);
-    expect(r.termWeeks).toBeLessThanOrEqual(12);
+    expect(r.recommendedMonths).toBeGreaterThanOrEqual(3);
+    expect(r.recommendedMonths).toBeLessThanOrEqual(36);
   });
 
-  it("picks the smallest term whose installment fits 30% of weekly net", () => {
+  it("picks the smallest term whose installment fits 30% of monthly net", () => {
     const input = strongInput();
     const r = scoreIcs(input);
-    const net = Math.floor((91_000_000 - 40_000_000) / 13);
+    // Net over the 91-day window, scaled to a 30-day month like the confidence band.
+    const net = Math.floor(((91_000_000 - 40_000_000) * 30) / 91);
     const cap = (toUnits(net) * 30n) / 100n;
     const fits = (t: number): boolean =>
-      weeklyInstallmentUnits(toUnits(r.limit), APR.A, t) <= cap;
-    expect(fits(r.termWeeks)).toBe(true);
-    if (r.termWeeks > 2) expect(fits(r.termWeeks - 1)).toBe(false);
+      monthlyInstallmentUnits(toUnits(r.limit), APR.A, t) <= cap;
+    expect(fits(r.recommendedMonths)).toBe(true);
+    if (r.recommendedMonths > 3)
+      expect(fits(r.recommendedMonths - 1)).toBe(false);
   });
 
   it("uses the grade APR from options", () => {
-    const loose = scoreIcs(strongInput({ businessExpense: 80_000_000 }), {
-      aprBpsByGrade: { A: 0, B: 0, C: 0 },
+    const loose = scoreIcs(strongInput({ businessExpense: 89_000_000 }), {
+      aprBpsByGrade: { A: 750, B: 750, C: 750 },
     });
-    const dear = scoreIcs(strongInput({ businessExpense: 80_000_000 }), {
-      aprBpsByGrade: { A: 3600, B: 3600, C: 3600 },
+    const dear = scoreIcs(strongInput({ businessExpense: 89_000_000 }), {
+      aprBpsByGrade: { A: 1200, B: 1200, C: 1200 },
     });
     expect(loose.limit).toBeGreaterThan(dear.limit);
   });
 
-  it("lowers the limit when even 12 weeks do not fit", () => {
-    // Net weekly lower (91M - 80M)/13 = 846k, cap 253k per week.
-    const r = scoreIcs(strongInput({ businessExpense: 80_000_000 }));
-    expect(r.grade).toBe("A");
-    expect(r.limit).toBeLessThan(10_500_000);
+  it("lowers the limit when even 36 months do not fit", () => {
+    // Net (91M - 89M) = 2M over the window: 659k a month, cap 198k a month.
+    const r = scoreIcs(strongInput({ businessExpense: 89_000_000 }));
+    expect(r.grade).toBe("B");
+    expect(r.limit).toBeLessThan(7_500_000);
     expect(r.limit).toBeGreaterThanOrEqual(2_000_000);
     expect(r.limit % 100_000).toBe(0);
-    const cap = (toUnits(Math.floor(11_000_000 / 13)) * 30n) / 100n;
+    const cap = (toUnits(Math.floor((2_000_000 * 30) / 91)) * 30n) / 100n;
     expect(
-      weeklyInstallmentUnits(toUnits(r.limit), APR.A, r.termWeeks),
+      monthlyInstallmentUnits(toUnits(r.limit), APR.B, r.recommendedMonths),
     ).toBeLessThanOrEqual(cap);
-    // One more step of Rp100.000 would not fit even at 12 weeks.
+    // One more step of Rp100.000 would not fit even at 36 months.
     expect(
-      weeklyInstallmentUnits(toUnits(r.limit + 100_000), APR.A, 12),
+      monthlyInstallmentUnits(toUnits(r.limit + 100_000), APR.B, 36),
     ).toBeGreaterThan(cap);
     expect(r.reasons.map((x) => x.code)).toContain("LIMIT_REDUCED_BY_CASHFLOW");
   });
 
   it("rejects with LIMIT_BELOW_MINIMUM when the reduced limit is under Rp2 juta", () => {
-    // Net weekly lower (91M - 88M)/13 = 230k, cap 69k per week.
-    const r = scoreIcs(strongInput({ businessExpense: 88_000_000 }));
+    // Net (91M - 90,5M) = 500k over the window: 165k a month, cap 49k a month.
+    const r = scoreIcs(strongInput({ businessExpense: 90_500_000 }));
     expect(r.grade).not.toBe("D");
     expect(r.limit).toBe(0);
-    expect(r.termWeeks).toBe(0);
+    expect(r.recommendedMonths).toBe(0);
     expect(r.recommendation).toBe("reject");
     expect(r.reasons.map((x) => x.code)).toContain("LIMIT_BELOW_MINIMUM");
   });
 
-  it("subtracts other debits from the weekly net lower bound", () => {
-    const a = scoreIcs(strongInput({ businessExpense: 70_000_000 }));
+  it("subtracts other debits from the monthly net lower bound", () => {
+    const a = scoreIcs(strongInput({ businessExpense: 80_000_000 }));
     const b = scoreIcs(
-      strongInput({ businessExpense: 70_000_000, otherDebits: 15_000_000 }),
+      strongInput({ businessExpense: 80_000_000, otherDebits: 9_000_000 }),
     );
     expect(b.limit).toBeLessThan(a.limit);
   });
@@ -128,7 +130,7 @@ describe("scoreIcs", () => {
     );
     expect(r.grade).toBe("D");
     expect(r.limit).toBe(0);
-    expect(r.termWeeks).toBe(0);
+    expect(r.recommendedMonths).toBe(0);
     expect(r.recommendation).toBe("reject");
     expect(r.needsManualReview).toBe(true);
     const codes = r.reasons.map((x) => x.code);
@@ -183,7 +185,7 @@ describe("scoreIcs", () => {
     );
     expect(r.grade).toBe("D");
     expect(r.limit).toBe(0);
-    expect(r.termWeeks).toBe(0);
+    expect(r.recommendedMonths).toBe(0);
     expect(Number.isNaN(r.score)).toBe(false);
     for (const v of Object.values(r.subscores))
       expect(Number.isNaN(v)).toBe(false);
@@ -309,11 +311,11 @@ describe("toIcsInput", () => {
   it("echoes the APR table it used, default or supplied", () => {
     const input = toIcsInput(features);
     expect(scoreIcs(input).aprBpsByGrade).toStrictEqual({
-      A: 1800,
-      B: 2100,
-      C: 2400,
+      A: 900,
+      B: 1050,
+      C: 1200,
     });
-    const custom = { A: 1000, B: 1100, C: 1200 };
+    const custom = { A: 800, B: 1100, C: 1200 };
     const r = scoreIcs(input, { aprBpsByGrade: custom });
     expect(r.aprBpsByGrade).toStrictEqual(custom);
     expect(r.aprBpsByGrade).not.toBe(custom);
@@ -322,6 +324,6 @@ describe("toIcsInput", () => {
   it("scores a healthy extractor output", () => {
     const r = scoreIcs(toIcsInput(features));
     expect(Number.isNaN(r.score)).toBe(false);
-    expect(r.rulesVersion).toBe("ics-1.1.0");
+    expect(r.rulesVersion).toBe("ics-1.2.0");
   });
 });

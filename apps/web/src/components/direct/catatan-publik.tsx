@@ -28,6 +28,7 @@ export type MuatCatatan = (loanId: string) => Promise<CatatanPublikData>;
 
 const KEJADIAN: Record<string, Teks> = {
   created: { id: "Dicatat", en: "Recorded" },
+  rate: { id: "Bunga ditetapkan", en: "Rate set" },
   funded: { id: "Didanai", en: "Funded" },
   activated: { id: "Dana cair", en: "Paid out" },
   repaid: { id: "Cicilan dibayar", en: "Installment paid" },

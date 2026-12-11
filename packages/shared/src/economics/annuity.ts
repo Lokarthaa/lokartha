@@ -4,17 +4,16 @@
  * contract, so nothing here uses floating point. Contract reverts become `RangeError`.
  */
 
+import { DAYS_PER_MONTH, LENDER_APR_BPS, LOAN_MONTHS } from "../lending/params";
+
 const WAD = 10n ** 18n;
-/** `BPS * 52`: converts an APR in bps to a weekly rate. */
-const BPS_TIMES_WEEKS_PER_YEAR = 520_000n;
+/** `BPS * 12`: converts an APR in bps to a monthly rate. */
+const BPS_TIMES_MONTHS_PER_YEAR = 120_000n;
 /** Installments round up to whole Rupiah (100 token units). */
 const RUPIAH = 100n;
-const MIN_WEEKS = 2;
-const MAX_WEEKS = 12;
-const MAX_APR_BPS = 3600;
 const MAX_UINT8 = 255;
 const SECONDS_PER_DAY = 86_400n;
-const SECONDS_PER_WEEK = 7n * SECONDS_PER_DAY;
+const SECONDS_PER_MONTH = BigInt(DAYS_PER_MONTH) * SECONDS_PER_DAY;
 
 export type Rounding = "floor" | "ceil";
 
@@ -46,53 +45,55 @@ function roundUpToRupiah(units: bigint): bigint {
   return ceilDiv(units, RUPIAH) * RUPIAH;
 }
 
-function assertTermWeeks(termWeeks: number): void {
+function assertTermMonths(termMonths: number): void {
   if (
-    !Number.isInteger(termWeeks) ||
-    termWeeks < MIN_WEEKS ||
-    termWeeks > MAX_WEEKS
+    !Number.isInteger(termMonths) ||
+    termMonths < LOAN_MONTHS.min ||
+    termMonths > LOAN_MONTHS.max
   ) {
     throw new RangeError(
-      `termWeeks must be an integer from ${MIN_WEEKS} to ${MAX_WEEKS}`,
+      `termMonths must be an integer from ${LOAN_MONTHS.min} to ${LOAN_MONTHS.max}`,
     );
   }
 }
 
 function assertAprBps(aprBps: number): void {
-  if (!Number.isInteger(aprBps) || aprBps < 0 || aprBps > MAX_APR_BPS) {
-    throw new RangeError(`aprBps must be an integer from 0 to ${MAX_APR_BPS}`);
+  if (
+    !Number.isInteger(aprBps) ||
+    aprBps < LENDER_APR_BPS.min ||
+    aprBps > LENDER_APR_BPS.max
+  ) {
+    throw new RangeError(
+      `aprBps must be an integer from ${LENDER_APR_BPS.min} to ${LENDER_APR_BPS.max}`,
+    );
   }
 }
 
 /**
- * Equal weekly installment that amortizes `principalUnits` over `termWeeks`, in token units
- * rounded up to a multiple of 100. Mirrors `LoanMath.weeklyInstallment`.
+ * Equal monthly installment that amortizes `principalUnits` over `termMonths`, in token units
+ * rounded up to a multiple of 100. Mirrors `LoanMath.monthlyInstallment`: it reverts, here throws
+ * `RangeError`, outside 3 to 36 months and 750 to 1200 bps, and has no zero-rate branch.
  */
-export function weeklyInstallmentUnits(
+export function monthlyInstallmentUnits(
   principalUnits: bigint,
   aprBps: number,
-  termWeeks: number,
+  termMonths: number,
 ): bigint {
-  assertTermWeeks(termWeeks);
+  assertTermMonths(termMonths);
   assertAprBps(aprBps);
   if (principalUnits < 0n) {
     throw new RangeError("principalUnits must be non-negative");
   }
 
-  let raw: bigint;
-  if (aprBps === 0) {
-    raw = ceilDiv(principalUnits, BigInt(termWeeks));
-  } else {
-    // Weekly rate is a deliberately truncated WAD fraction, exactly like the contract.
-    const r = (BigInt(aprBps) * WAD) / BPS_TIMES_WEEKS_PER_YEAR;
-    const growth = WAD + r;
-    let pow = WAD;
-    for (let i = 0; i < termWeeks; i++) {
-      pow = mulDiv(pow, growth, WAD);
-    }
-    // installment = P * r * pow / (pow - 1), a single ceiling mulDiv.
-    raw = mulDiv(principalUnits, r * pow, (pow - WAD) * WAD, "ceil");
+  // Monthly rate is a deliberately truncated WAD fraction, exactly like the contract.
+  const r = (BigInt(aprBps) * WAD) / BPS_TIMES_MONTHS_PER_YEAR;
+  const growth = WAD + r;
+  let pow = WAD;
+  for (let i = 0; i < termMonths; i++) {
+    pow = mulDiv(pow, growth, WAD);
   }
+  // installment = P * r * pow / (pow - 1), a single ceiling mulDiv.
+  const raw = mulDiv(principalUnits, r * pow, (pow - WAD) * WAD, "ceil");
   return roundUpToRupiah(raw);
 }
 
@@ -102,44 +103,49 @@ export interface LoanTotals {
   totalInterest: bigint;
 }
 
-/** Disbursement totals as `KoperasiPool.disburse` computes them. */
+/** Disbursement totals as `KoperasiPool.disburse` and `DirectLoanBook`'s first funding compute them. */
 export function loanTotals(
   principalUnits: bigint,
   aprBps: number,
-  termWeeks: number,
+  termMonths: number,
 ): LoanTotals {
-  const installment = weeklyInstallmentUnits(principalUnits, aprBps, termWeeks);
-  const totalDue = installment * BigInt(termWeeks);
+  const installment = monthlyInstallmentUnits(
+    principalUnits,
+    aprBps,
+    termMonths,
+  );
+  const totalDue = installment * BigInt(termMonths);
   return { installment, totalDue, totalInterest: totalDue - principalUnits };
 }
 
 /**
  * Whole days the oldest unpaid installment is overdue; 0 when current or fully paid.
- * Timestamps are unix seconds. Mirrors `LoanMath.daysPastDue`.
+ * Installment `k` is due at `scheduleStart + k * 30 days`. Timestamps are unix seconds.
+ * Mirrors `LoanMath.daysPastDue`.
  */
 export function daysPastDue(
   scheduleStart: number,
   scheduleDue: bigint,
-  scheduleWeeks: number,
+  scheduleMonths: number,
   paidSinceSchedule: bigint,
   now: number,
 ): number {
   if (scheduleDue === 0n) return 0;
   if (
-    !Number.isInteger(scheduleWeeks) ||
-    scheduleWeeks < 1 ||
-    scheduleWeeks > MAX_UINT8
+    !Number.isInteger(scheduleMonths) ||
+    scheduleMonths < 1 ||
+    scheduleMonths > MAX_UINT8
   ) {
     throw new RangeError(
-      "scheduleWeeks must be an integer from 1 to 255 when scheduleDue is greater than 0",
+      "scheduleMonths must be an integer from 1 to 255 when scheduleDue is greater than 0",
     );
   }
 
-  const weeks = BigInt(scheduleWeeks);
-  const k = (paidSinceSchedule * weeks) / scheduleDue + 1n;
-  if (k > weeks) return 0;
+  const months = BigInt(scheduleMonths);
+  const k = (paidSinceSchedule * months) / scheduleDue + 1n;
+  if (k > months) return 0;
 
-  const dueTs = BigInt(scheduleStart) + k * SECONDS_PER_WEEK;
+  const dueTs = BigInt(scheduleStart) + k * SECONDS_PER_MONTH;
   const nowTs = BigInt(now);
   return nowTs > dueTs ? Number((nowTs - dueTs) / SECONDS_PER_DAY) : 0;
 }
@@ -204,16 +210,16 @@ export function splitRepayment(
 }
 
 /**
- * Installment after `KoperasiPool.restructure`: the remaining due spread over `newWeeks`,
- * `ceil(ceil(remainingDue / newWeeks) / 100) * 100`.
+ * Installment after `KoperasiPool.restructure`: the remaining due spread over `newMonths`,
+ * `ceil(ceil(remainingDue / newMonths) / 100) * 100`.
  */
 export function restructuredInstallment(
   remainingDue: bigint,
-  newWeeks: number,
+  newMonths: number,
 ): bigint {
-  assertTermWeeks(newWeeks);
+  assertTermMonths(newMonths);
   if (remainingDue < 0n) {
     throw new RangeError("remainingDue must be non-negative");
   }
-  return roundUpToRupiah(ceilDiv(remainingDue, BigInt(newWeeks)));
+  return roundUpToRupiah(ceilDiv(remainingDue, BigInt(newMonths)));
 }

@@ -16,8 +16,10 @@ import {Limits, Roles} from "./types/LokarthaTypes.sol";
 ///         out when it is full, repayments are split between the lenders by share, and a loan more than 90
 ///         days late is marked in default. There is no koperasi and no pool; this contract only keeps the
 ///         record of who owes whom and holds the tokens in between.
-/// @dev Amounts are token units (MockIDRX: 1 Rupiah = 100 units). The borrower's score and the schedule are
-///      decided off-chain; the contract bounds them (see {create}) and does not trust the operator beyond that.
+/// @dev Amounts are token units (MockIDRX: 1 Rupiah = 100 units). The borrower's score is decided off-chain;
+///      the contract bounds the request (see {create}) and does not trust the operator beyond that. The yearly
+///      rate is not set by the operator: the first lender to fund names it (7,5% to 12%), the total due follows
+///      from it by the monthly annuity of {LoanMath}, and every later lender must join at that rate.
 ///      Lenders are paid first, up to everything the schedule owes them; the platform's part of the interest
 ///      is paid last, from what is repaid above that. A late fee is charged and kept off-chain.
 ///      Rounding: each lender's claim is rounded down, so up to one unit per lender stays in the contract.
@@ -38,15 +40,16 @@ contract DirectLoanBook is ReentrancyGuard {
     struct Loan {
         address borrower;
         Status status;
-        uint8 termWeeks;
+        uint8 termMonths;
+        /// @dev Yearly rate in basis points; 0 until the first funding sets it.
         uint16 aprBps;
         /// @dev Last second lenders may fund.
         uint64 fundingEnds;
-        /// @dev When it was paid out; the weekly schedule counts from here.
+        /// @dev When it was paid out; the monthly schedule counts from here.
         uint64 startedAt;
         uint256 principal;
         uint256 funded;
-        /// @dev Principal plus interest, as scheduled off-chain.
+        /// @dev Principal plus interest, from the monthly annuity at the rate the first lender set; 0 until then.
         uint256 totalDue;
         uint256 repaid;
         /// @dev The score attestation this request was opened on, see {create}.
@@ -59,7 +62,7 @@ contract DirectLoanBook is ReentrancyGuard {
     uint256 public constant MIN_CONTRIBUTION = 100_000 * Limits.RUPIAH;
     /// @notice The platform's part of the borrower's yearly rate, in basis points (PRD v3 5.2).
     uint256 public constant PLATFORM_FEE_BPS = 150;
-    /// @notice Tag of a signed funding, part of its EIP-3009 nonce (see {intentNonce}).
+    /// @notice Tag of a signed funding, part of its EIP-3009 nonce (see {fundNonce}).
     bytes32 public constant FUND_INTENT = keccak256("Lokartha.DirectLoanBook.fund");
     /// @notice Tag of a signed repayment, part of its EIP-3009 nonce (see {intentNonce}).
     bytes32 public constant REPAY_INTENT = keccak256("Lokartha.DirectLoanBook.repay");
@@ -111,17 +114,15 @@ contract DirectLoanBook is ReentrancyGuard {
     error NotInDefault();
     /// @notice The score attestation is missing, expired, or belongs to another request.
     error NoAttestation();
+    /// @notice The loan already has a rate, set by its first lender, and this funding names another.
+    error RateMismatch();
 
-    /// @notice A request was opened to lenders.
+    /// @notice A request was opened to lenders. It has no rate yet: see {RateSet}.
     event LoanCreated(
-        bytes32 indexed id,
-        address indexed borrower,
-        uint256 principal,
-        uint256 totalDue,
-        uint16 aprBps,
-        uint8 termWeeks,
-        uint64 fundingEnds
+        bytes32 indexed id, address indexed borrower, uint256 principal, uint8 termMonths, uint64 fundingEnds
     );
+    /// @notice The first lender set the loan's rate, which fixed what the borrower owes.
+    event RateSet(bytes32 indexed id, address indexed lender, uint16 aprBps, uint256 totalDue);
     /// @notice A lender funded part of a loan.
     event Funded(bytes32 indexed id, address indexed lender, uint256 amount, uint256 funded);
     /// @notice The loan is full and the principal was paid to the borrower.
@@ -161,86 +162,93 @@ contract DirectLoanBook is ReentrancyGuard {
     // ------------------------------------------------------------------ opening
 
     /// @notice Opens a scored request to lenders. OPERATOR only.
-    /// @dev `totalDue` comes from the off-chain schedule, which rounds each installment to the Rupiah. It may
-    ///      not be below the principal or above the on-chain annuity (rounded up), so the operator cannot
-    ///      charge more than the formula allows. The term and rate are checked by {LoanMath}.
+    /// @dev The request has no rate: the first lender names it in {fund}. The term must work at the highest
+    ///      rate, which {LoanMath} checks.
     /// @param id Reference of the request, the same as in the database.
     /// @param borrower Receives the principal once the loan is full.
     /// @param principal Amount asked, Rp2 million to Rp25 million.
-    /// @param aprBps Yearly rate in basis points.
-    /// @param termWeeks Number of weekly installments, 2 to 12.
-    /// @param totalDue Principal plus interest.
+    /// @param termMonths Number of monthly installments, 3 to 36.
     /// @param attestationId A fresh attestation, recorded for this `id` as its application reference, whose
     ///        commitment covers the score, grade, rules version and proof claim id (no personal data).
-    function create(
-        bytes32 id,
-        address borrower,
-        uint256 principal,
-        uint16 aprBps,
-        uint8 termWeeks,
-        uint256 totalDue,
-        bytes32 attestationId
-    ) external {
+    function create(bytes32 id, address borrower, uint256 principal, uint8 termMonths, bytes32 attestationId) external {
         if (!roles.hasRole(Roles.OPERATOR, msg.sender)) revert NotOperator();
         if (borrower == address(0)) revert ZeroAddress();
         if (_loans[id].status != Status.None) revert LoanExists();
         if (!attestations.isValidFor(attestationId, id)) revert NoAttestation();
-        if (
-            principal < Limits.MIN_PRINCIPAL || principal > Limits.MAX_PRINCIPAL || principal % Limits.RUPIAH != 0
-                || totalDue < principal || totalDue % Limits.RUPIAH != 0
-                || totalDue > LoanMath.weeklyInstallment(principal, aprBps, termWeeks) * termWeeks
-        ) revert InvalidAmount();
+        if (principal < Limits.MIN_PRINCIPAL || principal > Limits.MAX_PRINCIPAL || principal % Limits.RUPIAH != 0) {
+            revert InvalidAmount();
+        }
+        // Only the revert matters: a term outside 3 to 36 months. The highest rate costs the most.
+        // slither-disable-next-line unused-return
+        LoanMath.monthlyInstallment(principal, Limits.MAX_APR_BPS, termMonths);
 
         // forge-lint: disable-next-line(unsafe-typecast)
         uint64 fundingEnds = uint64(block.timestamp + FUNDING_WINDOW);
         _loans[id] = Loan({
             borrower: borrower,
             status: Status.Open,
-            termWeeks: termWeeks,
-            aprBps: aprBps,
+            termMonths: termMonths,
+            aprBps: 0,
             fundingEnds: fundingEnds,
             startedAt: 0,
             principal: principal,
             funded: 0,
-            totalDue: totalDue,
+            totalDue: 0,
             repaid: 0,
             attestationId: attestationId
         });
-        // The only external call before this is a view on the role registry.
+        // The only external calls before this are views on the role registry and the attestation registry.
         // forge-lint: disable-next-line(reentrancy-events)
-        emit LoanCreated(id, borrower, principal, totalDue, aprBps, termWeeks, fundingEnds);
+        emit LoanCreated(id, borrower, principal, termMonths, fundingEnds);
     }
 
     // ------------------------------------------------------------------ funding
 
     /// @notice Puts `amount` of the caller's tokens into an open loan. When the loan is full the principal is
     ///         paid to the borrower. The caller must have approved this contract for `amount`.
+    /// @dev The first funding of a loan sets its yearly rate to `aprBps`; every later one must name the same.
     /// @param id Loan to fund.
     /// @param amount At least {MIN_CONTRIBUTION}, unless it is exactly what is left; never more than is left.
-    function fund(bytes32 id, uint256 amount) external nonReentrant {
-        bool full = _recordFunding(id, msg.sender, amount);
+    /// @param aprBps Yearly rate the lender lends at, 750 to 1200 for the first lender, and equal to the
+    ///        loan's rate for everyone after.
+    function fund(bytes32 id, uint256 amount, uint16 aprBps) external nonReentrant {
+        bool full = _recordFunding(id, msg.sender, amount, aprBps);
         asset.safeTransferFrom(msg.sender, address(this), amount);
         _activateIfFull(id, full);
     }
 
     /// @notice {fund} for `lender`, paid by their signed EIP-3009 transfer to this contract. Anyone may send it
     ///         (Lokartha's relayer), so the lender needs no gas. The transfer's nonce must be
-    ///         `intentNonce(FUND_INTENT, id, salt)`: a signature for one loan cannot fund another, or repay one.
+    ///         `fundNonce(id, aprBps, salt)`: a signature for one loan cannot fund another, or repay one, and one
+    ///         made for a rate cannot be sent with another.
     /// @param id Loan to fund.
     /// @param lender Wallet that signed and is credited with the share.
     /// @param amount As for {fund}.
+    /// @param aprBps As for {fund}; it is part of the signed nonce.
     /// @param auth The lender's signed transfer.
-    function fundWithAuthorization(bytes32 id, address lender, uint256 amount, Authorization calldata auth)
-        external
-        nonReentrant
-    {
-        bool full = _recordFunding(id, lender, amount);
-        _pull(lender, amount, intentNonce(FUND_INTENT, id, auth.salt), auth);
+    function fundWithAuthorization(
+        bytes32 id,
+        address lender,
+        uint256 amount,
+        uint16 aprBps,
+        Authorization calldata auth
+    ) external nonReentrant {
+        bool full = _recordFunding(id, lender, amount, aprBps);
+        _pull(lender, amount, fundNonce(id, aprBps, auth.salt), auth);
         _activateIfFull(id, full);
     }
 
-    /// @notice The EIP-3009 nonce a signed funding or repayment must carry.
-    /// @param intent {FUND_INTENT} or {REPAY_INTENT}.
+    /// @notice The EIP-3009 nonce a signed funding must carry.
+    /// @param id Loan.
+    /// @param aprBps Yearly rate the lender signed for.
+    /// @param salt Chosen by the signer.
+    /// @return The nonce.
+    function fundNonce(bytes32 id, uint16 aprBps, bytes32 salt) public view returns (bytes32) {
+        return keccak256(abi.encode(FUND_INTENT, address(this), id, aprBps, salt));
+    }
+
+    /// @notice The EIP-3009 nonce a signed repayment must carry.
+    /// @param intent {REPAY_INTENT}.
     /// @param id Loan.
     /// @param salt Chosen by the signer.
     /// @return The nonce.
@@ -314,7 +322,8 @@ contract DirectLoanBook is ReentrancyGuard {
         Loan storage loan = _loans[id];
         if (loan.status != Status.Active) revert WrongStatus(loan.status);
         // forge-lint: disable-next-line(block-timestamp)
-        uint256 late = LoanMath.daysPastDue(loan.startedAt, loan.totalDue, loan.termWeeks, loan.repaid, block.timestamp);
+        uint256 late =
+            LoanMath.daysPastDue(loan.startedAt, loan.totalDue, loan.termMonths, loan.repaid, block.timestamp);
         if (late <= Limits.DEFAULT_AFTER_DAYS) revert NotInDefault();
         loan.status = Status.Defaulted;
         emit Defaulted(id, loan.repaid, loan.totalDue);
@@ -328,9 +337,11 @@ contract DirectLoanBook is ReentrancyGuard {
     /// @return What lenders are owed in all.
     function lendersDue(bytes32 id) public view returns (uint256) {
         Loan storage loan = _existing(id);
+        // Nothing is owed until the first lender has set the rate.
+        if (loan.totalDue == 0) return 0;
         uint256 interest = loan.totalDue - loan.principal;
         // Rounded to the nearest unit, like the schedule off-chain.
-        uint256 platform = loan.aprBps == 0 ? 0 : (interest * PLATFORM_FEE_BPS + loan.aprBps / 2) / loan.aprBps;
+        uint256 platform = (interest * PLATFORM_FEE_BPS + loan.aprBps / 2) / loan.aprBps;
         return loan.totalDue - Math.min(platform, interest);
     }
 
@@ -388,8 +399,9 @@ contract DirectLoanBook is ReentrancyGuard {
 
     // ------------------------------------------------------------------ internal
 
-    /// @dev Checks a funding and records the share; returns whether the loan is now full.
-    function _recordFunding(bytes32 id, address lender, uint256 amount) private returns (bool full) {
+    /// @dev Checks a funding and records the share; returns whether the loan is now full. The first funding
+    ///      sets the loan's rate and total due; a later one must name that rate.
+    function _recordFunding(bytes32 id, address lender, uint256 amount, uint16 aprBps) private returns (bool full) {
         Loan storage loan = _open(id);
         // forge-lint: disable-next-line(block-timestamp)
         if (block.timestamp > loan.fundingEnds) revert FundingClosed();
@@ -399,6 +411,18 @@ contract DirectLoanBook is ReentrancyGuard {
         if (amount == 0 || amount > left) revert ExceedsRemaining();
         if (amount < MIN_CONTRIBUTION && amount != left) revert BelowMinimum();
 
+        if (loan.aprBps == 0) {
+            // Reverts for a rate outside 7,5% to 12%.
+            uint256 totalDue = LoanMath.monthlyInstallment(loan.principal, aprBps, loan.termMonths) * loan.termMonths;
+            loan.aprBps = aprBps;
+            loan.totalDue = totalDue;
+            // {LoanMath} is an internal library; there is no external call before this event.
+            // forge-lint: disable-next-line(reentrancy-events)
+            emit RateSet(id, lender, aprBps, totalDue);
+        } else if (aprBps != loan.aprBps) {
+            revert RateMismatch();
+        }
+
         shareOf[id][lender] += amount;
         loan.funded += amount;
         full = loan.funded == loan.principal;
@@ -407,6 +431,7 @@ contract DirectLoanBook is ReentrancyGuard {
             // forge-lint: disable-next-line(unsafe-typecast)
             loan.startedAt = uint64(block.timestamp);
         }
+        // forge-lint: disable-next-line(reentrancy-events)
         emit Funded(id, lender, amount, loan.funded);
     }
 

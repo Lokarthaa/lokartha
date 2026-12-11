@@ -23,7 +23,7 @@ import {
 
 /// @title Demo
 /// @notice Local demo on anvil: creates the synthetic koperasi "Koperasi Sejahtera", deposits Rp50.000.000 and
-///         takes one Rp5.000.000, 8-week, grade B loan to `Active`.
+///         takes one Rp5.000.000, 8-month, grade B loan to `Active`.
 /// @dev ANVIL ONLY: reverts unless `block.chainid == 31337`. Run {Deploy} first; this script reads
 ///      `deployments/31337.json`. The koperasi signers (officer, manager, supervisor) are anvil's well-known
 ///      development accounts 5, 6 and 7, derived from the public anvil mnemonic. Those keys are PUBLIC test
@@ -53,7 +53,7 @@ contract Demo is Script {
     bytes32 internal constant WITHDRAWAL_ACCOUNT_REF = keccak256("Koperasi Sejahtera/withdrawal-account");
     uint256 internal constant DEPOSIT = 50_000_000 * Limits.RUPIAH;
     uint256 internal constant PRINCIPAL = 5_000_000 * Limits.RUPIAH;
-    uint8 internal constant TERM_WEEKS = 8;
+    uint8 internal constant TERM_MONTHS = 8;
 
     uint256 private _nonce;
 
@@ -124,17 +124,18 @@ contract Demo is Script {
             applicationRef: LOAN_ID,
             grade: Grade.B,
             recommendedLimit: PRINCIPAL,
-            recommendedWeeks: TERM_WEEKS,
+            recommendedMonths: TERM_MONTHS,
             featureCommitment: keccak256("demo-features"),
             attestationsHash: keccak256(abi.encodePacked(attestationId)),
             rulesVersion: keccak256("rules-v1"),
             nonce: ++_nonce,
             deadline: block.timestamp + 1 hours
         });
-        ApproveInput memory input =
-            ApproveInput({principal: PRINCIPAL, termWeeks: TERM_WEEKS, decisionCommitment: keccak256("demo-decision")});
+        ApproveInput memory input = ApproveInput({
+            principal: PRINCIPAL, termMonths: TERM_MONTHS, decisionCommitment: keccak256("demo-decision")
+        });
         bytes32 paramsHash = keccak256(
-            abi.encode(input.principal, input.termWeeks, input.decisionCommitment, factory.scoreDigest(score))
+            abi.encode(input.principal, input.termMonths, input.decisionCommitment, factory.scoreDigest(score))
         );
         bytes memory scoreSig = _sign(vm.envUint("SCORER_PRIVATE_KEY"), factory.scoreDigest(score));
         SignedApproval memory reviewApproval =

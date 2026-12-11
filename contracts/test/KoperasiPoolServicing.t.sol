@@ -14,10 +14,10 @@ contract KoperasiPoolServicingTest is Fixture {
     uint256 internal constant POOL_FUNDS = 5_000_000_000;
     /// @dev Rp5 million, in token units.
     uint256 internal constant PRINCIPAL = 500_000_000;
-    /// @dev Installment of Rp5 million, grade B, 8 weeks.
-    uint256 internal constant INSTALLMENT = 63_641_200;
-    uint256 internal constant TOTAL_DUE = 509_129_600;
-    uint256 internal constant TOTAL_INTEREST = 9_129_600;
+    /// @dev Installment of Rp5 million, grade B, 8 months.
+    uint256 internal constant INSTALLMENT = 64_986_000;
+    uint256 internal constant TOTAL_DUE = 519_888_000;
+    uint256 internal constant TOTAL_INTEREST = 19_888_000;
     bytes32 internal constant LOAN = keccak256("loan-1");
     bytes32 internal constant REASON = keccak256("reason-1");
 
@@ -30,7 +30,7 @@ contract KoperasiPoolServicingTest is Fixture {
         bytes32 paymentRef
     );
     event LoanFullyRepaid(bytes32 indexed loanId);
-    event LoanRestructured(bytes32 indexed loanId, uint8 newWeeks, uint256 scheduleDue, bytes32 reasonCommitment);
+    event LoanRestructured(bytes32 indexed loanId, uint8 newMonths, uint256 scheduleDue, bytes32 reasonCommitment);
     event LoanDefaulted(bytes32 indexed loanId, uint256 daysPastDue);
     event LoanWrittenDown(bytes32 indexed loanId, uint256 amount, uint256 remainingPrincipal);
 
@@ -56,8 +56,8 @@ contract KoperasiPoolServicingTest is Fixture {
             assertEscrowInvariant();
         }
 
-        assertEq(token.balanceOf(feeRecipientAddr), 912_960);
-        assertEq(koperasiPool.idleCash(), 5_008_216_640);
+        assertEq(token.balanceOf(feeRecipientAddr), 1_988_800);
+        assertEq(koperasiPool.idleCash(), 5_017_899_200);
         assertEq(koperasiPool.outstandingPrincipal(), 0);
         Loan memory loan = koperasiPool.getLoan(loanId);
         assertEq(uint8(loan.status), uint8(LoanStatus.Repaid));
@@ -183,24 +183,24 @@ contract KoperasiPoolServicingTest is Fixture {
 
     function test_daysPastDue_zeroBeforeFirstDueDate() public {
         assertEq(koperasiPool.daysPastDue(LOAN), 0);
-        vm.warp(START_TIME + 7 days);
+        vm.warp(START_TIME + 30 days);
         assertEq(koperasiPool.daysPastDue(LOAN), 0);
     }
 
     function test_daysPastDue_threeAfterTenDaysUnpaid() public {
-        vm.warp(START_TIME + 10 days);
+        vm.warp(START_TIME + 33 days);
         assertEq(koperasiPool.daysPastDue(LOAN), 3);
     }
 
     function test_daysPastDue_zeroForNonServicingStatuses() public {
         assertEq(koperasiPool.daysPastDue(keccak256("nope")), 0);
-        vm.warp(START_TIME + 10 days);
+        vm.warp(START_TIME + 33 days);
         repay(LOAN, TOTAL_DUE, keccak256("pay-all"));
         assertEq(koperasiPool.daysPastDue(LOAN), 0);
     }
 
     function test_daysPastDue_dropsWhenInstallmentPaid() public {
-        vm.warp(START_TIME + 10 days);
+        vm.warp(START_TIME + 33 days);
         repay(LOAN, INSTALLMENT, keccak256("pay-1"));
         assertEq(koperasiPool.daysPastDue(LOAN), 0);
     }
@@ -209,7 +209,7 @@ contract KoperasiPoolServicingTest is Fixture {
 
     function test_restructure_resetsScheduleAndKeepsTotalDue() public {
         repay(LOAN, INSTALLMENT, keccak256("pay-1"));
-        vm.warp(START_TIME + 30 days);
+        vm.warp(START_TIME + 70 days);
         assertGt(koperasiPool.daysPastDue(LOAN), 0);
 
         vm.expectEmit(true, false, false, true);
@@ -219,26 +219,26 @@ contract KoperasiPoolServicingTest is Fixture {
         Loan memory loan = koperasiPool.getLoan(LOAN);
         assertEq(uint8(loan.status), uint8(LoanStatus.Restructured));
         assertEq(loan.restructureCount, 1);
-        assertEq(loan.scheduleStart, START_TIME + 30 days);
+        assertEq(loan.scheduleStart, START_TIME + 70 days);
         assertEq(loan.scheduleDue, TOTAL_DUE - INSTALLMENT);
-        assertEq(loan.scheduleWeeks, 4);
+        assertEq(loan.scheduleMonths, 4);
         assertEq(loan.paidSinceSchedule, 0);
         assertEq(loan.totalDue, TOTAL_DUE);
         assertEq(loan.paid, INSTALLMENT);
-        // ceil((509_129_600 - 63_641_200) / 4) = 111_372_100, already a multiple of 100
-        assertEq(loan.weeklyInstallment, 111_372_100);
+        // ceil((519_888_000 - 64_986_000) / 4) = 113_725_500, already a multiple of 100
+        assertEq(loan.monthlyInstallment, 113_725_500);
         assertEq(koperasiPool.daysPastDue(LOAN), 0);
     }
 
     function test_restructure_roundsInstallmentUpToWholeRupiah() public {
-        vm.warp(START_TIME + 10 days);
+        vm.warp(START_TIME + 33 days);
         _restructure(LOAN, 11, REASON);
-        // ceil(509_129_600 / 11) = 46_284_510, rounded up to a multiple of 100
-        assertEq(koperasiPool.getLoan(LOAN).weeklyInstallment, 46_284_600);
+        // ceil(519_888_000 / 11) = 47_262_546, rounded up to a multiple of 100
+        assertEq(koperasiPool.getLoan(LOAN).monthlyInstallment, 47_262_600);
     }
 
     function test_restructure_repaymentAfterwardsKeepsLoanRestructuredUntilPaid() public {
-        vm.warp(START_TIME + 10 days);
+        vm.warp(START_TIME + 33 days);
         _restructure(LOAN, 4, REASON);
         repay(LOAN, 100_000_000, keccak256("pay-1"));
         assertEq(uint8(koperasiPool.getLoan(LOAN).status), uint8(LoanStatus.Restructured));
@@ -249,7 +249,7 @@ contract KoperasiPoolServicingTest is Fixture {
     }
 
     function test_restructure_revertsWhenNotPastDue() public {
-        vm.warp(START_TIME + 7 days); // exactly due, 0 days past
+        vm.warp(START_TIME + 30 days); // exactly due, 0 days past
         SignedApproval memory a = _officerApproval(Action.Restructure, LOAN, _restructureHash(4, REASON));
         vm.prank(operatorAddr);
         vm.expectRevert(abi.encodeWithSelector(KoperasiPool.RestructureNotAllowed.selector, 0));
@@ -257,25 +257,25 @@ contract KoperasiPoolServicingTest is Fixture {
     }
 
     function test_restructure_allowedAtDay90RevertsAtDay91() public {
-        vm.warp(START_TIME + 7 days + 91 days);
+        vm.warp(START_TIME + 30 days + 91 days);
         SignedApproval memory a = _officerApproval(Action.Restructure, LOAN, _restructureHash(4, REASON));
         vm.prank(operatorAddr);
         vm.expectRevert(abi.encodeWithSelector(KoperasiPool.RestructureNotAllowed.selector, 91));
         koperasiPool.restructure(LOAN, 4, REASON, a);
 
-        vm.warp(START_TIME + 7 days + 90 days);
+        vm.warp(START_TIME + 30 days + 90 days);
         _restructure(LOAN, 4, REASON);
         assertEq(uint8(koperasiPool.getLoan(LOAN).status), uint8(LoanStatus.Restructured));
     }
 
     function test_restructure_thirdTimeReverts() public {
-        vm.warp(START_TIME + 10 days);
+        vm.warp(START_TIME + 33 days);
         _restructure(LOAN, 4, REASON);
-        vm.warp(vm.getBlockTimestamp() + 10 days);
+        vm.warp(vm.getBlockTimestamp() + 33 days);
         _restructure(LOAN, 4, REASON);
         assertEq(koperasiPool.getLoan(LOAN).restructureCount, 2);
 
-        vm.warp(vm.getBlockTimestamp() + 10 days);
+        vm.warp(vm.getBlockTimestamp() + 33 days);
         SignedApproval memory a = _officerApproval(Action.Restructure, LOAN, _restructureHash(4, REASON));
         vm.prank(operatorAddr);
         vm.expectRevert(KoperasiPool.RestructureLimitReached.selector);
@@ -283,16 +283,16 @@ contract KoperasiPoolServicingTest is Fixture {
     }
 
     function test_restructure_revertsOnInvalidInputs() public {
-        vm.warp(START_TIME + 10 days);
-        SignedApproval memory a = _officerApproval(Action.Restructure, LOAN, _restructureHash(1, REASON));
+        vm.warp(START_TIME + 33 days);
+        SignedApproval memory a = _officerApproval(Action.Restructure, LOAN, _restructureHash(2, REASON));
         vm.prank(operatorAddr);
-        vm.expectRevert(KoperasiPool.InvalidTermWeeks.selector);
-        koperasiPool.restructure(LOAN, 1, REASON, a);
+        vm.expectRevert(KoperasiPool.InvalidTermMonths.selector);
+        koperasiPool.restructure(LOAN, 2, REASON, a);
 
-        a = _officerApproval(Action.Restructure, LOAN, _restructureHash(13, REASON));
+        a = _officerApproval(Action.Restructure, LOAN, _restructureHash(37, REASON));
         vm.prank(operatorAddr);
-        vm.expectRevert(KoperasiPool.InvalidTermWeeks.selector);
-        koperasiPool.restructure(LOAN, 13, REASON, a);
+        vm.expectRevert(KoperasiPool.InvalidTermMonths.selector);
+        koperasiPool.restructure(LOAN, 37, REASON, a);
 
         a = _officerApproval(Action.Restructure, LOAN, _restructureHash(4, bytes32(0)));
         vm.prank(operatorAddr);
@@ -301,7 +301,7 @@ contract KoperasiPoolServicingTest is Fixture {
     }
 
     function test_restructure_revertsWhenApprovalBindsOtherParams() public {
-        vm.warp(START_TIME + 10 days);
+        vm.warp(START_TIME + 33 days);
         SignedApproval memory a = _officerApproval(Action.Restructure, LOAN, _restructureHash(4, REASON));
         vm.prank(operatorAddr);
         vm.expectRevert(abi.encodeWithSelector(PoolGovernance.InvalidSignature.selector, officer));
@@ -309,7 +309,7 @@ contract KoperasiPoolServicingTest is Fixture {
     }
 
     function test_restructure_revertsForNonOperatorAndWrongStatus() public {
-        vm.warp(START_TIME + 10 days);
+        vm.warp(START_TIME + 33 days);
         SignedApproval memory a = _officerApproval(Action.Restructure, LOAN, _restructureHash(4, REASON));
         vm.expectRevert(KoperasiPool.NotOperator.selector);
         koperasiPool.restructure(LOAN, 4, REASON, a);
@@ -323,7 +323,7 @@ contract KoperasiPoolServicingTest is Fixture {
     }
 
     function test_restructure_worksWhilePaused() public {
-        vm.warp(START_TIME + 10 days);
+        vm.warp(START_TIME + 33 days);
         vm.prank(pauserAddr);
         factory.pauseAll();
         _restructure(LOAN, 4, REASON);
@@ -333,7 +333,7 @@ contract KoperasiPoolServicingTest is Fixture {
     // -- default ---------------------------------------------------------------
 
     function test_markDefault_revertsAtDay90() public {
-        vm.warp(START_TIME + 7 days + 90 days);
+        vm.warp(START_TIME + 30 days + 90 days);
         assertEq(koperasiPool.daysPastDue(LOAN), 90);
         SignedApproval memory a = _officerApproval(Action.MarkDefault, LOAN, bytes32(0));
         vm.prank(operatorAddr);
@@ -342,7 +342,7 @@ contract KoperasiPoolServicingTest is Fixture {
     }
 
     function test_markDefault_succeedsAtDay91() public {
-        vm.warp(START_TIME + 7 days + 91 days);
+        vm.warp(START_TIME + 30 days + 91 days);
         vm.expectEmit(true, false, false, true);
         emit LoanDefaulted(LOAN, 91);
         _markDefault(LOAN);
@@ -354,9 +354,9 @@ contract KoperasiPoolServicingTest is Fixture {
     }
 
     function test_markDefault_worksForRestructuredLoanAndWhilePaused() public {
-        vm.warp(START_TIME + 10 days);
+        vm.warp(START_TIME + 33 days);
         _restructure(LOAN, 4, REASON);
-        vm.warp(vm.getBlockTimestamp() + 7 days + 91 days);
+        vm.warp(vm.getBlockTimestamp() + 30 days + 91 days);
         vm.prank(pauserAddr);
         koperasiPool.pause();
         _markDefault(LOAN);
@@ -364,7 +364,7 @@ contract KoperasiPoolServicingTest is Fixture {
     }
 
     function test_markDefault_revertsForNonOperatorAndWrongStatus() public {
-        vm.warp(START_TIME + 7 days + 91 days);
+        vm.warp(START_TIME + 30 days + 91 days);
         SignedApproval memory a = _officerApproval(Action.MarkDefault, LOAN, bytes32(0));
         vm.expectRevert(KoperasiPool.NotOperator.selector);
         koperasiPool.markDefault(LOAN, a);
@@ -444,7 +444,7 @@ contract KoperasiPoolServicingTest is Fixture {
         _useFeePool();
         bytes32 loanId = keccak256("loan-fee");
         _activate(loanId);
-        vm.warp(START_TIME + 7 days + 91 days);
+        vm.warp(START_TIME + 30 days + 91 days);
         _markDefault(loanId);
 
         // 300M recovers principal only; the status stays Defaulted
@@ -455,11 +455,11 @@ contract KoperasiPoolServicingTest is Fixture {
         assertEq(koperasiPool.outstandingPrincipal(), PRINCIPAL - 300_000_000);
         assertEq(uint8(koperasiPool.getLoan(loanId).status), uint8(LoanStatus.Defaulted));
 
-        // the remaining 209_129_600: 200M principal, 9_129_600 surplus; still no fee
+        // the remaining 219_888_000: 200M principal, 19_888_000 surplus; still no fee
         bytes32 ref2 = keccak256("rec-2");
         vm.expectEmit(true, false, false, true);
-        emit LoanRepaid(loanId, 209_129_600, 200_000_000, 9_129_600, 0, ref2);
-        repay(loanId, 209_129_600, ref2);
+        emit LoanRepaid(loanId, 219_888_000, 200_000_000, 19_888_000, 0, ref2);
+        repay(loanId, 219_888_000, ref2);
         assertEq(koperasiPool.outstandingPrincipal(), 0);
         assertEq(token.balanceOf(feeRecipientAddr), 0);
         assertEq(koperasiPool.idleCash(), POOL_FUNDS - PRINCIPAL + TOTAL_DUE);
@@ -499,17 +499,17 @@ contract KoperasiPoolServicingTest is Fixture {
         deposit(POOL_FUNDS, keccak256("deposit-fee-pool"));
     }
 
-    /// @dev Originates and disburses a Rp5 million, grade B, 8-week loan in the fixture pool.
+    /// @dev Originates and disburses a Rp5 million, grade B, 8-month loan in the fixture pool.
     function _activate(bytes32 loanId) private {
         originate(loanId, Grade.B, PRINCIPAL, PRINCIPAL, 8);
         vm.prank(operatorAddr);
         koperasiPool.disburse(loanId, keccak256(abi.encode("payout", loanId)));
-        assertEq(koperasiPool.getLoan(loanId).weeklyInstallment, INSTALLMENT);
+        assertEq(koperasiPool.getLoan(loanId).monthlyInstallment, INSTALLMENT);
         assertEq(koperasiPool.getLoan(loanId).totalDue, TOTAL_DUE);
     }
 
     function _defaultLoan(bytes32 loanId) private {
-        vm.warp(START_TIME + 7 days + 91 days);
+        vm.warp(START_TIME + 30 days + 91 days);
         _markDefault(loanId);
     }
 
@@ -520,18 +520,18 @@ contract KoperasiPoolServicingTest is Fixture {
             );
     }
 
-    function _restructureHash(uint8 newWeeks, bytes32 reason) private pure returns (bytes32) {
-        return keccak256(abi.encode(newWeeks, reason));
+    function _restructureHash(uint8 newMonths, bytes32 reason) private pure returns (bytes32) {
+        return keccak256(abi.encode(newMonths, reason));
     }
 
     function _amountHash(uint256 amount) private pure returns (bytes32) {
         return keccak256(abi.encode(amount));
     }
 
-    function _restructure(bytes32 loanId, uint8 newWeeks, bytes32 reason) private {
-        SignedApproval memory a = _officerApproval(Action.Restructure, loanId, _restructureHash(newWeeks, reason));
+    function _restructure(bytes32 loanId, uint8 newMonths, bytes32 reason) private {
+        SignedApproval memory a = _officerApproval(Action.Restructure, loanId, _restructureHash(newMonths, reason));
         vm.prank(operatorAddr);
-        koperasiPool.restructure(loanId, newWeeks, reason, a);
+        koperasiPool.restructure(loanId, newMonths, reason, a);
     }
 
     function _markDefault(bytes32 loanId) private {

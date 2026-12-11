@@ -41,7 +41,7 @@ async function apply(ekycName?: string): Promise<string> {
     businessName: "Warung Bu Sari",
     purpose: "Tambah stok dagangan",
     amount: 5_000_000,
-    tenorDays: 28,
+    termMonths: 4,
   });
   expect(response.status).toBe(201);
   return ((await response.json()) as { id: string }).id;
@@ -392,7 +392,7 @@ describe("a slow pasted link", () => {
       businessName: "Warung Bu Sari",
       purpose: "Tambah stok dagangan",
       amount: 5_000_000,
-      tenorDays: 28,
+      termMonths: 4,
     });
     return ((await response.json()) as { id: string }).id;
   }

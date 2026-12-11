@@ -54,8 +54,8 @@ const mandate = {
   minAprBps: 900,
   grades: ["A", "B"],
   maxPerLoan: 20 * JT,
-  minTenorDays: 14,
-  maxTenorDays: 365,
+  minTenorDays: 90,
+  maxTenorDays: 1_080,
   allocation: 100 * JT,
   mode: "auto",
   accepted: true,
@@ -84,7 +84,7 @@ async function offered(maxAprBps = 1_000, amount = 5 * JT): Promise<Loan> {
     businessName: "Warung Bu Sari",
     purpose: "Tambah stok dagangan",
     amount,
-    tenorDays: 28,
+    termMonths: 3,
     maxAprBps,
   });
   expect(response.status).toBe(201);
@@ -204,13 +204,25 @@ describe("matching", () => {
     });
   });
 
-  it("lists at the grade's rate within the limit when nobody fits, and stays open to browsing", async () => {
+  it("lists with no rate when nobody fits, for the first lender to name one within the limit", async () => {
     const loan = await offered(1_000);
     await accept(loan.id);
     expect(await borrowerLoan(loan.id)).toMatchObject({
       status: "open",
-      aprBps: 900,
+      aprBps: null,
+      rateBounds: { min: 750, max: 1_000 },
     });
+    // A lender browsing may not name more than the borrower can pay.
+    await demoIdentity(t, "did:privy:browser");
+    await giveMoney(t, "did:privy:browser", 5 * JT);
+    const tooHigh = await t.call(
+      "did:privy:browser",
+      "POST",
+      `/direct-loans/${loan.id}/fund`,
+      { amount: 1 * JT, riskAccepted: true, aprBps: 1_100 },
+    );
+    expect(tooHigh.status).toBe(422);
+    expect(await json(tooHigh)).toMatchObject({ error: "RATE_OUT_OF_RANGE" });
     // A mandate saved later is matched against the waiting request.
     await lender("did:privy:late", { minAprBps: 850 });
     expect(await borrowerLoan(loan.id)).toMatchObject({ status: "active" });

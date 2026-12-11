@@ -28,7 +28,7 @@ contract KoperasiPoolOriginationTest is Fixture {
 
     event LoanSubmitted(bytes32 indexed loanId, bytes32 applicationCommitment, bytes32 consentCommitment);
     event ReviewStarted(bytes32 indexed loanId);
-    event LoanApproved(bytes32 indexed loanId, uint256 principal, uint8 termWeeks, uint16 aprBps, bool isOverride);
+    event LoanApproved(bytes32 indexed loanId, uint256 principal, uint8 termMonths, uint16 aprBps, bool isOverride);
     event LoanRejected(bytes32 indexed loanId, bytes32 decisionCommitment);
     event ReverificationRequested(bytes32 indexed loanId, bytes32 reasonCommitment);
     event TermsConfirmed(bytes32 indexed loanId, bytes32 termsCommitment);
@@ -66,13 +66,13 @@ contract KoperasiPoolOriginationTest is Fixture {
 
         Draft memory d = _draft(LOAN, FIVE_MILLION, 8, Grade.B);
         vm.expectEmit(true, false, false, true);
-        emit LoanApproved(LOAN, FIVE_MILLION, 8, 2100, false);
+        emit LoanApproved(LOAN, FIVE_MILLION, 8, 1050, false);
         _approve(d);
         Loan memory loan = koperasiPool.getLoan(LOAN);
         assertEq(uint8(loan.status), uint8(LoanStatus.Approved));
         assertEq(uint8(loan.grade), uint8(Grade.B));
-        assertEq(loan.aprBps, 2100);
-        assertEq(loan.termWeeks, 8);
+        assertEq(loan.aprBps, 1050);
+        assertEq(loan.termMonths, 8);
         assertEq(loan.principal, FIVE_MILLION);
         assertEq(loan.recommendedLimit, FIVE_MILLION);
         assertEq(loan.featureCommitment, d.score.featureCommitment);
@@ -87,19 +87,19 @@ contract KoperasiPoolOriginationTest is Fixture {
         assertEq(koperasiPool.getLoan(LOAN).termsCommitment, keccak256("terms"));
 
         vm.expectEmit(true, false, false, true);
-        emit LoanDisbursed(LOAN, FIVE_MILLION, 509_129_600, OFF_RAMP_REF);
+        emit LoanDisbursed(LOAN, FIVE_MILLION, 519_888_000, OFF_RAMP_REF);
         vm.prank(operatorAddr);
         koperasiPool.disburse(LOAN, OFF_RAMP_REF);
 
         loan = koperasiPool.getLoan(LOAN);
         assertEq(uint8(loan.status), uint8(LoanStatus.Active));
-        assertEq(loan.totalDue, 509_129_600);
-        assertEq(loan.weeklyInstallment, 509_129_600 / 8);
-        assertEq(loan.totalInterest, 509_129_600 - FIVE_MILLION);
+        assertEq(loan.totalDue, 519_888_000);
+        assertEq(loan.monthlyInstallment, 519_888_000 / 8);
+        assertEq(loan.totalInterest, 519_888_000 - FIVE_MILLION);
         assertEq(loan.disbursedAt, START_TIME);
         assertEq(loan.scheduleStart, START_TIME);
-        assertEq(loan.scheduleWeeks, 8);
-        assertEq(loan.scheduleDue, 509_129_600);
+        assertEq(loan.scheduleMonths, 8);
+        assertEq(loan.scheduleDue, 519_888_000);
         assertEq(koperasiPool.idleCash(), 4_500_000_000);
         assertEq(koperasiPool.outstandingPrincipal(), FIVE_MILLION);
         assertEq(koperasiPool.poolValue(), POOL_FUNDS);
@@ -111,7 +111,7 @@ contract KoperasiPoolOriginationTest is Fixture {
         originate(LOAN, Grade.A, FIVE_MILLION, FIVE_MILLION, 4);
         Loan memory loan = koperasiPool.getLoan(LOAN);
         assertEq(uint8(loan.status), uint8(LoanStatus.Approved));
-        assertEq(loan.aprBps, 1800);
+        assertEq(loan.aprBps, 900);
         assertEq(loan.termsCommitment, keccak256("terms"));
     }
 
@@ -120,7 +120,7 @@ contract KoperasiPoolOriginationTest is Fixture {
         Draft memory d = _draft(LOAN, 600_000_000, 8, Grade.C);
         d.score.recommendedLimit = FIVE_MILLION;
         vm.expectEmit(true, false, false, true);
-        emit LoanApproved(LOAN, 600_000_000, 8, 2400, true);
+        emit LoanApproved(LOAN, 600_000_000, 8, 1200, true);
         _approve(d);
     }
 
@@ -245,17 +245,17 @@ contract KoperasiPoolOriginationTest is Fixture {
 
     function test_approve_revertsOnTermOutsideRange() public {
         _submitAndReview(LOAN);
-        Draft memory d = _draft(LOAN, FIVE_MILLION, 1, Grade.B);
-        _expectApproveRevert(d, _approvals(d), KoperasiPool.InvalidTermWeeks.selector);
-        d = _draft(LOAN, FIVE_MILLION, 13, Grade.B);
-        _expectApproveRevert(d, _approvals(d), KoperasiPool.InvalidTermWeeks.selector);
+        Draft memory d = _draft(LOAN, FIVE_MILLION, 2, Grade.B);
+        _expectApproveRevert(d, _approvals(d), KoperasiPool.InvalidTermMonths.selector);
+        d = _draft(LOAN, FIVE_MILLION, 37, Grade.B);
+        _expectApproveRevert(d, _approvals(d), KoperasiPool.InvalidTermMonths.selector);
     }
 
     function test_approve_acceptsTermBounds() public {
         _submitAndReview(LOAN);
         _submitAndReview(keccak256("loan-2"));
-        _approve(_draft(LOAN, FIVE_MILLION, 2, Grade.B));
-        _approve(_draft(keccak256("loan-2"), FIVE_MILLION, 12, Grade.B));
+        _approve(_draft(LOAN, FIVE_MILLION, 3, Grade.B));
+        _approve(_draft(keccak256("loan-2"), FIVE_MILLION, 36, Grade.B));
     }
 
     function test_approve_revertsOnPrincipalOutsideRange() public {
@@ -701,16 +701,17 @@ contract KoperasiPoolOriginationTest is Fixture {
     }
 
     /// @dev A valid draft: fresh attestation for `loanId`, score recommending exactly `principal`.
-    function _draft(bytes32 loanId, uint256 principal, uint8 termWeeks, Grade grade) private returns (Draft memory d) {
+    function _draft(bytes32 loanId, uint256 principal, uint8 termMonths, Grade grade) private returns (Draft memory d) {
         d.loanId = loanId;
         d.ids = new bytes32[](1);
-        d.ids[0] = recordAttestation(loanId, keccak256(abi.encode("nullifier", loanId, principal, termWeeks)));
-        d.input = ApproveInput({principal: principal, termWeeks: termWeeks, decisionCommitment: keccak256("decision")});
+        d.ids[0] = recordAttestation(loanId, keccak256(abi.encode("nullifier", loanId, principal, termMonths)));
+        d.input =
+            ApproveInput({principal: principal, termMonths: termMonths, decisionCommitment: keccak256("decision")});
         d.score = Score({
             applicationRef: loanId,
             grade: grade,
             recommendedLimit: principal,
-            recommendedWeeks: termWeeks,
+            recommendedMonths: termMonths,
             featureCommitment: keccak256("features"),
             attestationsHash: keccak256(abi.encodePacked(d.ids)),
             rulesVersion: keccak256("rules-v1"),
@@ -721,7 +722,7 @@ contract KoperasiPoolOriginationTest is Fixture {
 
     function _paramsHash(Draft memory d) private view returns (bytes32) {
         return keccak256(
-            abi.encode(d.input.principal, d.input.termWeeks, d.input.decisionCommitment, factory.scoreDigest(d.score))
+            abi.encode(d.input.principal, d.input.termMonths, d.input.decisionCommitment, factory.scoreDigest(d.score))
         );
     }
 

@@ -47,7 +47,7 @@ export async function enroll(
   personaId: PersonaId,
   application: {
     amount: number;
-    tenorWeeks: number;
+    tenorMonths: number;
     segment?: "micro" | "small";
     tenorDays?: number;
   },
@@ -90,7 +90,7 @@ export async function enroll(
       koperasiId: koperasi.koperasiId,
       applicationRef: `app-ref-${Math.random().toString(36).slice(2, 12)}`,
       amount: application.amount,
-      tenorWeeks: application.tenorWeeks,
+      tenorMonths: application.tenorMonths,
       segment: application.segment ?? "micro",
       tenorDays: application.tenorDays ?? null,
       purpose: "stok barang",

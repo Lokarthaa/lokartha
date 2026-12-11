@@ -7,6 +7,7 @@ import {
   GUARANTORS_MIN,
   IcsResultSchema,
   IDR_PER_USDC,
+  LOAN_MONTHS,
   QRIS_INSTALLMENT_BPS,
   SEGMENT_PARAMS,
   SENIOR_RATE_BPS,
@@ -98,25 +99,42 @@ const Decision = z.strictObject({
     .default({}),
 });
 
+/**
+ * The new term of a 3R action: whole months for a monthly loan, days for a bullet one. Which of
+ * the two the loan needs is checked against its repayment (422 `TERM_UNIT_MISMATCH`).
+ */
+const TERM = {
+  termMonths: z
+    .number()
+    .int()
+    .min(LOAN_MONTHS.min)
+    .max(LOAN_MONTHS.max)
+    .optional(),
+  tenorDays: z.number().int().min(7).max(180).optional(),
+};
+const hasOneTerm = (body: { termMonths?: number; tenorDays?: number }) =>
+  (body.termMonths === undefined) !== (body.tenorDays === undefined);
+const TERM_ISSUE = { message: "give exactly one of termMonths and tenorDays" };
+
 const Action = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("reminder"), note: Note.optional() }),
   z.strictObject({ kind: z.literal("field_visit"), note: Note }),
-  z.strictObject({
-    kind: z.literal("reschedule"),
-    note: Note,
-    tenorDays: z.number().int().min(7).max(180),
-  }),
+  z
+    .strictObject({ kind: z.literal("reschedule"), note: Note, ...TERM })
+    .refine(hasOneTerm, TERM_ISSUE),
   z.strictObject({
     kind: z.literal("recondition"),
     note: Note,
     waiveInstallments: z.number().int().min(1).max(8),
   }),
-  z.strictObject({
-    kind: z.literal("restructure"),
-    note: Note,
-    tenorDays: z.number().int().min(7).max(180),
-    repayment: z.enum(["weekly", "bullet"]),
-  }),
+  z
+    .strictObject({
+      kind: z.literal("restructure"),
+      note: Note,
+      ...TERM,
+      repayment: z.enum(["monthly", "bullet"]),
+    })
+    .refine(hasOneTerm, TERM_ISSUE),
   z.strictObject({ kind: z.literal("default"), note: Note }),
 ]);
 

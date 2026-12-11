@@ -1,7 +1,9 @@
 import {
   buildSchedule,
+  DAYS_PER_MONTH,
   GRADE_APR_BPS,
   type Installment,
+  LOAN_MONTHS,
   type PricedGrade,
   SEGMENT_PARAMS,
   type Segment,
@@ -41,13 +43,28 @@ export function simulate(
   tenorDays: number,
 ): Simulation {
   const aprBps = GRADE_APR_BPS[grade];
-  const schedule = buildSchedule({
-    principal,
-    aprBps,
-    tenorDays,
-    repayment: SEGMENT_PARAMS[segment].repayment,
-    startDate: new Date().toISOString().slice(0, 10),
-  });
+  const repayment = SEGMENT_PARAMS[segment].repayment;
+  const startDate = new Date().toISOString().slice(0, 10);
+  const schedule = buildSchedule(
+    repayment === "monthly"
+      ? {
+          principal,
+          aprBps,
+          repayment: "monthly",
+          termMonths: Math.min(
+            LOAN_MONTHS.max,
+            Math.max(LOAN_MONTHS.min, Math.ceil(tenorDays / DAYS_PER_MONTH)),
+          ),
+          startDate,
+        }
+      : {
+          principal,
+          aprBps,
+          repayment: "bullet",
+          tenorDays,
+          startDate,
+        },
+  );
   const totalDue = schedule.reduce((sum, row) => sum + row.amount, 0);
   return { aprBps, schedule, totalDue, totalInterest: totalDue - principal };
 }

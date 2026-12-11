@@ -11,8 +11,9 @@
  */
 import {
   BORROWER_MAX_APR_BPS,
-  DIRECT_TENOR_DAYS,
+  DAYS_PER_MONTH,
   LENDER_MIN_APR_BPS,
+  LOAN_MONTHS,
   lenderNetBps,
   MATCH_APPROVAL_MS,
   type MatchMandate,
@@ -40,7 +41,29 @@ import type { JobHandler } from "../relayer/handlers";
 import { enqueue } from "../relayer/jobs";
 import { audit } from "./audit";
 import type { DirectChain } from "./direct-chain";
-import { fundDirectLoan, MIN_CONTRIBUTION } from "./direct-loans";
+import { fundDirectLoan, MIN_CONTRIBUTION, reservedRate } from "./direct-loans";
+
+/** A mandate's terms, in days: whole months, as loans run. */
+const MANDATE_TENOR_DAYS = {
+  min: LOAN_MONTHS.min * DAYS_PER_MONTH,
+  max: LOAN_MONTHS.max * DAYS_PER_MONTH,
+} as const;
+
+/**
+ * The rate a matched share names when it funds: a cash-flow loan's agreed
+ * rate. An invoice is priced by its grade and names none.
+ */
+async function matchedRate(
+  db: Db,
+  match: Pick<MatchRow, "loanId" | "aprBps">,
+): Promise<{ aprBps?: number }> {
+  const [loan] = await db
+    .select({ product: directLoans.product })
+    .from(directLoans)
+    .where(eq(directLoans.id, match.loanId));
+  return loan?.product === "invoice" ? {} : { aprBps: match.aprBps };
+}
+
 import {
   isPricedGrade,
   LIVE_MATCH,
@@ -109,7 +132,7 @@ export interface MandateView {
 export const MANDATE_LIMITS = {
   minAprBps: LENDER_MIN_APR_BPS,
   borrowerMaxAprBps: BORROWER_MAX_APR_BPS,
-  tenorDays: DIRECT_TENOR_DAYS,
+  tenorDays: MANDATE_TENOR_DAYS,
   minShare: MIN_CONTRIBUTION,
   approvalHours: MATCH_APPROVAL_MS / 3_600_000,
 };
@@ -173,8 +196,8 @@ function checkMandate(input: MandateInput): void {
     input.grades.length === 0 ||
     maxPerLoan < MIN_CONTRIBUTION ||
     allocation < maxPerLoan ||
-    input.minTenorDays < DIRECT_TENOR_DAYS.min ||
-    input.maxTenorDays > DIRECT_TENOR_DAYS.max ||
+    input.minTenorDays < MANDATE_TENOR_DAYS.min ||
+    input.maxTenorDays > MANDATE_TENOR_DAYS.max ||
     input.minTenorDays > input.maxTenorDays
   ) {
     throw new InvalidRequest();
@@ -423,6 +446,13 @@ export async function runMatching(
     const open =
       loan.principal - Number(funded?.total ?? 0) - Number(waiting?.total ?? 0);
     if (open <= 0) return [];
+    // Listed with a rate (or a lender's wallet reservation holds one): later
+    // mandates must accept it. Without one, matching sets the clearing rate.
+    const fixed =
+      loan.aprBps ??
+      (loan.product === "invoice"
+        ? null
+        : await reservedRate(tx, loan.id, deps.nowMs, loan.borrowerUserId));
     const result = matchRequest(
       {
         borrowerUserId: loan.borrowerUserId,
@@ -430,14 +460,21 @@ export async function runMatching(
         tenorDays: loan.tenorDays,
         open,
         maxAprBps: limitOf(loan),
-        // Listed: the rate is set, later mandates must accept it.
-        fixedAprBps: loan.aprBps,
+        fixedAprBps: fixed,
         minShare: MIN_CONTRIBUTION,
         lenders: await lendersSeen(tx, loan.id),
       },
       mandates,
     );
-    if (result.allocations.length === 0) return [];
+    if (result.allocations.length === 0 || result.aprBps === null) return [];
+    const aprBps = result.aprBps;
+    if (loan.aprBps === null && loan.product !== "invoice") {
+      // The first funding will set it on the book; the matched shares name it.
+      await tx
+        .update(directLoans)
+        .set({ aprBps })
+        .where(eq(directLoans.id, loan.id));
+    }
     const rows = await tx
       .insert(directMatches)
       .values(
@@ -446,7 +483,7 @@ export async function runMatching(
           mandateId: a.mandateId,
           lenderUserId: a.lenderUserId,
           amount: a.amount,
-          aprBps: loan.aprBps,
+          aprBps,
           minAprBps: a.minAprBps,
           mode: a.mode,
           status: a.mode === "auto" ? "funding" : "pending",
@@ -464,7 +501,7 @@ export async function runMatching(
       objectType: "direct_loan",
       objectId: loan.id,
       meta: {
-        aprBps: loan.aprBps,
+        aprBps,
         matched: rows.reduce((total, row) => total + row.amount, 0),
         mandates: rows.map(
           (row) => `${row.mandateId}:${row.mode}:${row.amount}`,
@@ -493,6 +530,7 @@ async function fundAutoMatch(
         loanId: match.loanId,
         userId: match.lenderUserId,
         amount: match.amount,
+        ...(await matchedRate(db, match)),
         riskAccepted: true,
         nowMs: deps.nowMs,
         chain: deps.chain,
@@ -721,8 +759,11 @@ export async function lenderMatches(
 }
 
 export interface MatchPreviewView {
-  /** The rate the request would be listed at; at most the borrower's limit. */
-  aprBps: number;
+  /**
+   * The rate the request would be listed at; at most the borrower's limit.
+   * Null when no mandate fits: the first lender names it.
+   */
+  aprBps: number | null;
   maxAprBps: number;
   /** How much the mandates that fit would put in now, and how many lenders. */
   filled: number;
@@ -754,7 +795,7 @@ export async function matchPreview(
   );
   const grade = isPricedGrade(loan.grade) ? loan.grade : null;
   return {
-    aprBps: Math.min(result?.aprBps ?? loan.aprBps, limit),
+    aprBps: result?.aprBps ?? loan.aprBps,
     maxAprBps: limit,
     filled: result?.filled ?? 0,
     lenders: result?.allocations.length ?? 0,
@@ -818,6 +859,7 @@ export function matchFundedHandler(
         loanId: match.loanId,
         userId: match.lenderUserId,
         amount,
+        ...(await matchedRate(db, match)),
         riskAccepted: true,
         nowMs: clock.nowMs(),
         fromChain: true,
@@ -855,6 +897,7 @@ export async function approveMatchFromSaldo(
     loanId: match.loanId,
     userId: input.userId,
     amount: match.amount,
+    ...(await matchedRate(db, match)),
     riskAccepted: true,
     nowMs: deps.nowMs,
     chain: deps.chain,

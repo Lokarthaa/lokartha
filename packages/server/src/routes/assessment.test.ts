@@ -147,7 +147,7 @@ async function enroll(
       koperasiId: koperasi.koperasiId,
       applicationRef: `app-ref-${Math.random().toString(36).slice(2, 12)}`,
       amount: 2_000_000,
-      tenorWeeks: 8,
+      tenorMonths: 3,
       purpose: "stok barang",
       applicationDate: PERSONA_APPLICATION_DATE,
       status: "submitted",
@@ -644,13 +644,13 @@ describe("POST /applications/:id/scores", () => {
     const enrolled = await enroll(await koperasi(), WARUNG);
     const result = await scored(enrolled, lancar);
     expect(result.grade).toBe("A");
-    expect(result.rulesVersion).toBe("ics-1.1.0");
+    expect(result.rulesVersion).toBe("ics-1.2.0");
     expect(result).toEqual(direct(lancar));
 
     const [row] = await t.db.select().from(creditScores);
     expect(row).toMatchObject({
       applicationId: enrolled.application.id,
-      rulesVersion: "ics-1.1.0",
+      rulesVersion: "ics-1.2.0",
       rulesHash: result.versions.rulesHash,
     });
     expect(row?.result).toEqual(result);
@@ -663,7 +663,7 @@ describe("POST /applications/:id/scores", () => {
       .where(eq(auditLog.action, "score.computed"));
     expect(entry?.meta).toEqual({
       applicationId: enrolled.application.id,
-      rulesVersion: "ics-1.1.0",
+      rulesVersion: "ics-1.2.0",
     });
   });
 
@@ -946,7 +946,7 @@ describe("with a separate ICS connection", () => {
           koperasiId: seeded.koperasiId,
           applicationRef: "app-ref-split-0001",
           amount: 2_000_000,
-          tenorWeeks: 8,
+          tenorMonths: 3,
           purpose: "stok barang",
           applicationDate: PERSONA_APPLICATION_DATE,
           status: "submitted",

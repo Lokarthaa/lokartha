@@ -81,7 +81,7 @@ A broadcast writes `contracts/deployments/<chainId>.json`.
 | `AttestationRegistry` | Records attestations of verified cash-flow evidence as salted commitments; no personal data on-chain    |
 | `MockIDRX`            | Test token mirroring the Rupiah escrow balance; only the bridge role can mint into a pool               |
 
-Tokens leave a pool only to the koperasi-approved off-ramp or to the fixed fee recipient. Interest is effective (annuity) with equal weekly installments.
+Tokens leave a pool only to the koperasi-approved off-ramp or to the fixed fee recipient. Interest is effective (annuity) with equal monthly installments.
 
 ## Project structure
 

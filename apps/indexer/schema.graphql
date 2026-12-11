@@ -78,7 +78,7 @@ type Loan {
   reverificationCommitment: String
   reverificationCount: Int!
   principal: BigInt!
-  termWeeks: Int
+  termMonths: Int
   aprBps: Int
   isOverride: Boolean!
   totalDue: BigInt! # principal plus interest over the original schedule
@@ -86,7 +86,7 @@ type Loan {
   outstanding: BigInt! # totalDue - totalPaid, what is still owed
   principalRepaid: BigInt!
   outstandingPrincipal: BigInt! # principal - principalRepaid - writtenDown
-  scheduleWeeks: Int
+  scheduleMonths: Int
   scheduleDue: BigInt!
   offRampRef: String
   daysPastDue: BigInt
@@ -248,9 +248,12 @@ type BookLoan {
   # expired (invoice raise that ran out of time)
   status: String!
   principal: BigInt! # the loan's principal or the invoice's advance
-  totalDue: BigInt!
-  aprBps: Int!
-  termDays: Int! # a direct loan's weeks times seven
+  # A direct loan has no rate or total due until its first lender funds it
+  # (RateSet), so both are null until then. An invoice has them from the start.
+  totalDue: BigInt
+  aprBps: Int
+  rateSetBy: String # direct loans: the lender whose rate it is
+  termDays: Int! # a direct loan's months times 30
   fundingEnds: BigInt!
   funded: BigInt!
   repaid: BigInt!
@@ -267,7 +270,7 @@ type BookEvent {
   chainId: Int!
   book: String!
   loan_id: String! # BookLoan id; empty for an invoice claim with an unknown token
-  kind: String! # created, funded, activated, repaid, closed, defaulted, ...
+  kind: String! # created, rate (amount: total due), funded, activated, repaid, ...
   account: String # lender, borrower, payer, holder or recipient
   amount: BigInt
   tokenId: BigInt # invoices: the lender's position

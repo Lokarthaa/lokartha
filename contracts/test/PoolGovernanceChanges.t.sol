@@ -262,6 +262,18 @@ contract PoolGovernanceChangesTest is Fixture {
         );
 
         p = defaultParams();
+        p.aprBps[1] = 700;
+        _expectProposeReverts(
+            ChangeKind.SetParams, abi.encode(p), abi.encodePacked(PoolGovernance.InvalidParams.selector)
+        );
+
+        p = defaultParams();
+        p.aprBps[1] = 1300;
+        _expectProposeReverts(
+            ChangeKind.SetParams, abi.encode(p), abi.encodePacked(PoolGovernance.InvalidParams.selector)
+        );
+
+        p = defaultParams();
         p.maxLoanBps = 0;
         _expectProposeReverts(
             ChangeKind.SetParams, abi.encode(p), abi.encodePacked(PoolGovernance.InvalidParams.selector)
@@ -344,13 +356,13 @@ contract PoolGovernanceChangesTest is Fixture {
 
     function test_executeChange_setParams() public {
         PoolParams memory p = defaultParams();
-        p.aprBps = [uint16(1500), 2000, 2500];
+        p.aprBps = [uint16(800), 1000, 1150];
         p.withdrawDelay = 1 hours;
         _proposeAndExecute(ChangeKind.SetParams, abi.encode(p));
 
         PoolParams memory got = gov.getParams();
-        assertEq(got.aprBps[0], 1500);
-        assertEq(got.aprBps[2], 2500);
+        assertEq(got.aprBps[0], 800);
+        assertEq(got.aprBps[2], 1150);
         assertEq(got.withdrawDelay, 1 hours);
         assertEq(got.maxLoanBps, p.maxLoanBps);
     }

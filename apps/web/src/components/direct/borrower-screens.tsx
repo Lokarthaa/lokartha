@@ -2,9 +2,7 @@
 
 import {
   BORROWER_MAX_APR_BPS,
-  buildSchedule,
   ICS_RULES_V1,
-  installmentCount,
   PAYOUT_DESTINATION_CODES,
   PAYOUT_DESTINATIONS,
 } from "@lokartha/shared";
@@ -44,9 +42,11 @@ import {
   AMOUNT,
   type DirectLoan,
   INVOICE_CLOSES_DAYS,
+  installmentCount,
   lamaPinjam,
   type MatchPreview,
   perCicilan,
+  planSchedule,
   TENOR_DAYS,
   tiapCicilan,
   WEEKS,
@@ -2274,7 +2274,7 @@ export function ApplyForm({
               <span>{t("% per tahun", "% a year")}</span>
             </div>
             <div className="chip-baris cepat">
-              {[900, 1_000, 1_200, 1_500].map((bps) => (
+              {[800, 900, 1_000, 1_200].map((bps) => (
                 <button
                   key={bps}
                   type="button"
@@ -2628,17 +2628,18 @@ export function OfferCard({
       batal = true;
     };
   }, [call, loan.id, loan.invoice]);
-  const bunga = cocok?.aprBps ?? loan.aprBps;
+  // No rate until a lender sets one: show the most it can be.
+  const pasti = cocok?.aprBps ?? loan.aprBps ?? null;
+  const bunga = pasti ?? loan.maxAprBps ?? BORROWER_MAX_APR_BPS.max;
   const tiap = loan.everyDays ?? 7;
   // The dates are fixed when the money is paid out, so the list shows the
   // order and the amounts, computed with the system's own schedule.
   const rows = loan.invoice
     ? []
-    : buildSchedule({
+    : planSchedule({
         principal: loan.amount,
         aprBps: bunga,
         tenorDays: loan.tenorDays,
-        repayment: "weekly",
         everyDays: tiap,
         startDate: todayIso(),
       });
@@ -2781,8 +2782,16 @@ export function OfferCard({
         <div className="kartu p isi-tumpuk rapat bunga-cocok">
           <p className="kk redup">{t("Bunga", "Interest")}</p>
           <p className="b">
-            {t(`${formatBps(bunga)} per tahun`, `${formatBps(bunga)} a year`)}
-            {loan.maxAprBps ? (
+            {pasti === null
+              ? t(
+                  `Paling tinggi ${formatBps(bunga)} per tahun`,
+                  `At most ${formatBps(bunga)} a year`,
+                )
+              : t(
+                  `${formatBps(bunga)} per tahun`,
+                  `${formatBps(bunga)} a year`,
+                )}
+            {pasti !== null && loan.maxAprBps ? (
               <span className="kk redup">
                 {" "}
                 ·{" "}
@@ -2802,8 +2811,8 @@ export function OfferCard({
                     `${cocok.lenders} lender${cocok.lenders === 1 ? "" : "s"} fit and will fund ${formatRupiah(Math.min(cocok.filled, loan.amount))} as soon as you agree. Every lender gets the same rate, and you pay this one number.`,
                   )
                 : t(
-                    "Belum ada pendana yang cocok sekarang. Pengajuanmu tetap ditawarkan ke pendana selama 7 hari dengan bunga ini.",
-                    "No lender fits right now. Your application stays open to lenders for 7 days at this rate.",
+                    "Belum ada pendana yang cocok sekarang. Pengajuanmu tetap ditawarkan ke pendana selama 7 hari. Bunganya ditentukan pendana pertama, tidak lebih dari angka ini.",
+                    "No lender fits right now. Your application stays open to lenders for 7 days. The first lender sets the rate, never above this number.",
                   )}
           </p>
         </div>

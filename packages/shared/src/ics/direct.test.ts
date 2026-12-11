@@ -1,7 +1,9 @@
 /** Level 1 score from the PRD §4 variables a bank statement can prove. */
 import { describe, expect, it } from "vitest";
 import { externalCheckOf } from "../credit/external-check";
+import { monthlyInstallmentUnits } from "../economics";
 import { addDays, extractHistory, RuleBasedExtractor } from "../features";
+import { toUnits } from "../money";
 import { generatePersona, type PersonaId, sixMonthHistory } from "../personas";
 import { DIRECT_RULES, qrisMonths, scoreDirect, utilityMonths } from "./direct";
 
@@ -21,7 +23,16 @@ function evidence(
   return { statement, features };
 }
 
-const ask = { requested: 5_000_000, tenorDays: 28, defaultedBefore: false };
+const ask = { requested: 5_000_000, termMonths: 6, defaultedBefore: false };
+
+describe("rules version", () => {
+  it("is l1-3.0.0: monthly terms and sizing at the 12% ceiling changed the result of the same input", () => {
+    expect(DIRECT_RULES.version).toBe("l1-3.0.0");
+    expect(
+      scoreDirect({ ...evidence("warung_qris_lancar"), ...ask }).rulesVersion,
+    ).toBe("l1-3.0.0");
+  });
+});
 
 describe("weights (PRD §4.1)", () => {
   it("keeps the PRD weights of the variables level 1 can measure", () => {
@@ -106,6 +117,103 @@ describe("DSCR (PRD §4.1, minimum 1,3x)", () => {
       principal: 0,
       rejectReason: "DSCR_TOO_LOW",
     });
+  });
+});
+
+describe("a lender sets the rate, so the loan is sized at the highest one", () => {
+  const sum = (values: readonly number[]) => values.reduce((a, b) => a + b, 0);
+  /** Free cash flow and existing debt service per month, as scoreDirect reads them. */
+  function cashflow(shop: ReturnType<typeof evidence>) {
+    const { features } = shop;
+    const months = DIRECT_RULES.months;
+    return {
+      free: Math.max(
+        0,
+        sum(features.inferred.monthlyIncome) / months -
+          sum(features.observed.weeklyOut) / months,
+      ),
+      debt:
+        sum(
+          features.creditObservations
+            .filter((tx) => tx.direction === "out")
+            .map((tx) => tx.amount),
+        ) / months,
+    };
+  }
+  const installmentAtMax = (principal: number, termMonths: number) =>
+    Number(monthlyInstallmentUnits(toUnits(principal), 1200, termMonths)) / 100;
+
+  it("has no rate in its result, granted or refused", () => {
+    const granted = scoreDirect({ ...evidence("warung_qris_lancar"), ...ask });
+    const refused = scoreDirect({
+      ...evidence("warung_qris_lancar"),
+      ...ask,
+      defaultedBefore: true,
+    });
+    expect(granted.principal).toBeGreaterThan(0);
+    expect("aprBps" in granted).toBe(false);
+    expect("aprBps" in refused).toBe(false);
+  });
+
+  it("measures DSCR at 12% for a 12-month term", () => {
+    const shop = evidence("warung_qris_lancar");
+    const result = scoreDirect({ ...shop, ...ask, termMonths: 12 });
+    const { free, debt } = cashflow(shop);
+    expect(result.principal).toBe(5_000_000);
+    expect(result.dscr).toBeCloseTo(
+      free / (debt + installmentAtMax(result.principal, 12)),
+      9,
+    );
+  });
+
+  /** A shop whose costs leave so little free cash flow that debt service, not revenue, limits the loan. */
+  function stretched(id: PersonaId) {
+    const shop = evidence(id);
+    return {
+      ...shop,
+      features: {
+        ...shop.features,
+        observed: {
+          ...shop.features.observed,
+          weeklyOut: shop.features.observed.weeklyOut.map((v) => v * 1.33),
+        },
+      },
+    };
+  }
+  const lent = (shop: ReturnType<typeof stretched>, termMonths: number) =>
+    scoreDirect({ ...shop, ...ask, requested: 25_000_000, termMonths });
+
+  it("lends the largest step that still covers 1,3x at 12%", () => {
+    const shop = stretched("warung_qris_lancar");
+    const { free, debt } = cashflow(shop);
+    const dscr = (principal: number, months: number) =>
+      free / (debt + installmentAtMax(principal, months));
+    for (const termMonths of [3, 12, 36]) {
+      const result = lent(shop, termMonths);
+      expect(result.principal).toBeGreaterThan(0);
+      expect(dscr(result.principal, termMonths)).toBeGreaterThanOrEqual(
+        DIRECT_RULES.minDscr,
+      );
+    }
+    // Over 3 months debt service is what limits the loan: one more step would break 1,3x.
+    const short = lent(shop, 3).principal;
+    expect(short).toBeLessThan(25_000_000);
+    expect(dscr(short + DIRECT_RULES.principalStep, 3)).toBeLessThan(
+      DIRECT_RULES.minDscr,
+    );
+  });
+
+  it("lends more over a longer term, since the monthly installment is smaller", () => {
+    const shop = stretched("warung_qris_lancar");
+    expect(lent(shop, 12).principal).toBeGreaterThan(lent(shop, 3).principal);
+    expect(lent(shop, 36).principal).toBeGreaterThan(lent(shop, 12).principal);
+  });
+
+  it("throws RangeError for a term outside 3..36 months", () => {
+    const shop = { ...evidence("warung_qris_lancar"), ...ask };
+    for (const termMonths of [0, 2, 37, 6.5]) {
+      expect(() => scoreDirect({ ...shop, termMonths })).toThrow(RangeError);
+    }
   });
 });
 

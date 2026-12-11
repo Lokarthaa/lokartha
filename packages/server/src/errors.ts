@@ -136,6 +136,9 @@ export const API_ERROR_CODES = [
   "QUOTE_EXPIRED",
   "QUOTE_USED",
   "RATE_LIMITED",
+  // A direct loan's yearly rate: another than the one its first lender set, or outside 750 to 1200 bps.
+  "RATE_MISMATCH",
+  "RATE_OUT_OF_RANGE",
   "RATE_UNAVAILABLE",
   "RESERVATION_REQUIRED",
   "SCORE_LOCKED",
@@ -150,6 +153,7 @@ export const API_ERROR_CODES = [
   "TX_NOT_YOURS",
   "TX_REVERTED",
   "UNAUTHENTICATED",
+  "TERM_UNIT_MISMATCH",
   "UNSUPPORTED_MEDIA_TYPE",
   "USDC_KEPT_IN_SALDO",
   "USDC_SWAP_FAILED",

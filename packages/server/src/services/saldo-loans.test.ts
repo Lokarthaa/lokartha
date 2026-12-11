@@ -5,7 +5,6 @@
  * the borrower's signed transfer is mined, and ledger credits after the
  * cutover are sent on from custody.
  */
-import { GRADE_APR_BPS } from "@lokartha/shared";
 import { asc, eq, like, or } from "drizzle-orm";
 import { getAddress } from "viem";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -40,6 +39,8 @@ import { relayRepayment, saldoRepaidHandler } from "./saldo-repay";
 import { credit } from "./wallet";
 
 const NOW_MS = Date.UTC(2026, 11, 4, 9);
+/** The yearly rate the lender of these tests names. */
+const RATE = 900;
 const chain = {
   ...(directChainOf({ ...testConfig, directOnchain: true }) as DirectChain),
   saldoOnchain: true,
@@ -83,10 +84,10 @@ beforeEach(async () => {
     { userId: borrower, status: "verified" },
     { userId: lender, status: "verified" },
   ]);
-  loanId = await scoredLoan(28);
+  loanId = await scoredLoan(4);
 });
 
-async function scoredLoan(tenorDays: number): Promise<string> {
+async function scoredLoan(months: number): Promise<string> {
   const [row] = await t.admin
     .insert(directLoans)
     .values({
@@ -95,10 +96,12 @@ async function scoredLoan(tenorDays: number): Promise<string> {
       purpose: "Tambah stok",
       requested: 5_000_000,
       principal: 5_000_000,
-      aprBps: GRADE_APR_BPS.A,
-      tenorDays,
+      // No rate: the first lender names it.
+      aprBps: null,
+      tenorDays: months * 30,
+      installmentDays: 30,
       status: "verifying",
-      incomeClaimId: `claim-${tenorDays}`,
+      incomeClaimId: `claim-${months}`,
       score: 88,
       grade: "A",
       rulesVersion: "test",
@@ -167,6 +170,7 @@ async function activeFromSaldoWallet() {
     loanId,
     userId: lender,
     amount: 5_000_000,
+    aprBps: RATE,
     riskAccepted: true,
     nowMs: NOW_MS,
   });
@@ -215,7 +219,7 @@ describe("opening a loan", () => {
 
   it("refuses a loan the book cannot hold, instead of leaving it off chain", async () => {
     await t.admin.delete(directLoans).where(eq(directLoans.id, loanId));
-    loanId = await scoredLoan(7);
+    loanId = await scoredLoan(2);
     await expect(accept()).rejects.toMatchObject({
       code: "LOAN_NOT_ONCHAIN_FIT",
     });
@@ -229,8 +233,9 @@ describe("opening a loan", () => {
         userId: borrower,
         businessName: "Warung",
         purpose: "Stok",
-        amount: 5_000_000,
-        tenorDays: 180,
+        // Below what the book takes: the contract would refuse it.
+        amount: 1_500_000,
+        termMonths: 6,
         nowMs: NOW_MS,
         onchainOnly: true,
       }),
@@ -539,6 +544,7 @@ describe("funding a request off the book from the saldo wallet", () => {
         loanId,
         userId: lender,
         amount: rupiah,
+        aprBps: RATE,
         riskAccepted: true,
         authorization: { ...authorization, nonce },
         nowMs: NOW_MS,
@@ -598,6 +604,7 @@ describe("funding a request off the book from the saldo wallet", () => {
         loanId,
         userId: lender,
         amount: 1_000_000,
+        aprBps: RATE,
         riskAccepted: true,
         authorization: { ...authorization, nonce: `0x${"02".repeat(32)}` },
         nowMs: NOW_MS,
@@ -647,5 +654,104 @@ describe("funding a request off the book from the saldo wallet", () => {
     await expect(send(1_000_000, `0x${"04".repeat(32)}`)).rejects.toMatchObject(
       { code: "LOAN_ON_CHAIN" },
     );
+  });
+
+  describe("the rate the lender signed off on", () => {
+    const sendAt = (aprBps: number | undefined, nonce: `0x${string}`) =>
+      relayCustodyFunding(
+        t.db,
+        { token: chain.idrx, custody: chain.custody },
+        {
+          loanId,
+          userId: lender,
+          amount: 1_000_000,
+          ...(aprBps === undefined ? {} : { aprBps }),
+          riskAccepted: true,
+          authorization: { ...authorization, nonce },
+          nowMs: NOW_MS,
+        },
+      );
+    const mine = (value: string) => ({
+      blockNumber: 1,
+      status: "success" as const,
+      logs: [
+        {
+          address: chain.idrx,
+          eventName: "Transfer",
+          args: { from: LENDER_WALLET, to: chain.custody, value },
+        },
+      ],
+    });
+
+    it("carries it to the handler, which fixes the loan's rate with the share", async () => {
+      await legacyOpen();
+      const { jobId } = await sendAt(1_050, `0x${"05".repeat(32)}`);
+      const [job] = await t.admin
+        .select()
+        .from(relayerJobs)
+        .where(eq(relayerJobs.id, jobId));
+      expect(job?.idempotencyKey).toMatch(/:r1050:/);
+      expect((await loan()).aprBps).toBeNull();
+      await t.db.transaction((tx) =>
+        funded(tx, job as JobRow, mine("100000000")),
+      );
+      expect((await loan()).aprBps).toBe(1_050);
+      expect(
+        await t.admin
+          .select()
+          .from(directContributions)
+          .where(eq(directContributions.loanId, loanId)),
+      ).toHaveLength(1);
+    });
+
+    it("sends the money back when another lender fixed a different rate meanwhile", async () => {
+      await legacyOpen();
+      const { jobId } = await sendAt(1_050, `0x${"06".repeat(32)}`);
+      await t.admin
+        .update(directLoans)
+        .set({ aprBps: 900 })
+        .where(eq(directLoans.id, loanId));
+      const [job] = await t.admin
+        .select()
+        .from(relayerJobs)
+        .where(eq(relayerJobs.id, jobId));
+      await t.db.transaction((tx) =>
+        funded(tx, job as JobRow, mine("100000000")),
+      );
+      expect(
+        await t.admin
+          .select()
+          .from(directContributions)
+          .where(eq(directContributions.loanId, loanId)),
+      ).toEqual([]);
+      expect((await loan()).aprBps).toBe(900);
+      const [back] = await t.admin
+        .select()
+        .from(relayerJobs)
+        .where(eq(relayerJobs.idempotencyKey, `saldo-fund-back:${jobId}`));
+      expect(back?.args).toEqual([LENDER_WALLET, "100000000"]);
+    });
+
+    it("refuses a rate before anything is signed or sent", async () => {
+      await legacyOpen();
+      for (const aprBps of [700, 1_201, 900.5, undefined]) {
+        await expect(
+          sendAt(aprBps, `0x${"08".repeat(32)}`),
+        ).rejects.toMatchObject({ status: 422, code: "RATE_OUT_OF_RANGE" });
+      }
+      await t.admin
+        .update(directLoans)
+        .set({ aprBps: 900 })
+        .where(eq(directLoans.id, loanId));
+      await expect(sendAt(1_000, `0x${"09".repeat(32)}`)).rejects.toMatchObject(
+        { status: 409, code: "RATE_MISMATCH" },
+      );
+      expect(
+        await t.admin
+          .select()
+          .from(relayerJobs)
+          .where(like(relayerJobs.idempotencyKey, "wallet:%")),
+      ).toEqual([]);
+    });
   });
 });

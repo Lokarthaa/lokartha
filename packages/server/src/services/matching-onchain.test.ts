@@ -3,7 +3,6 @@
  * permit for its allocation, custody pulls each match from the lender's saldo
  * wallet within it, and funds the request like any saldo share.
  */
-import { GRADE_APR_BPS } from "@lokartha/shared";
 import { eq, like } from "drizzle-orm";
 import { getAddress } from "viem";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -75,8 +74,8 @@ const mandate = {
   minAprBps: 900,
   grades: ["A", "B"] as ("A" | "B" | "C")[],
   maxPerLoan: 20 * JT,
-  minTenorDays: 14,
-  maxTenorDays: 84,
+  minTenorDays: 90,
+  maxTenorDays: 360,
   allocation: 100 * JT,
   mode: "auto" as const,
   active: true,
@@ -118,9 +117,10 @@ beforeEach(async () => {
       purpose: "Tambah stok",
       requested: 5 * JT,
       principal: 5 * JT,
-      aprBps: 1_000,
+      aprBps: null,
       maxAprBps: 1_000,
-      tenorDays: 28,
+      tenorDays: 90,
+      installmentDays: 30,
       status: "verifying",
       incomeClaimId: "claim-1",
       score: 88,
@@ -220,8 +220,8 @@ describe("auto mandate with the saldo on chain", () => {
     await permitted();
     await listOnBook();
     expect(await matches()).toEqual([]);
-    // Listed at the grade's rate within the borrower's limit.
-    expect((await loan()).aprBps).toBe(GRADE_APR_BPS.A);
+    // Listed with no rate: the first lender names it, within the limit.
+    expect((await loan()).aprBps).toBeNull();
   });
 
   it("pulls the match from the saldo wallet, then records the share on the book", async () => {
@@ -268,8 +268,11 @@ describe("auto mandate with the saldo on chain", () => {
       [lender, 5 * JT],
     ]);
     expect((await loan()).status).toBe("active");
-    // Custody funds the book with it, like any saldo share.
-    await jobByKey(`direct:${loanId}:fund:0`);
+    // Custody funds the book with it, like any saldo share, at the matched rate.
+    const fund = await jobByKey(
+      `direct:${loanId}:fund:0:${shares[0]?.id ?? ""}`,
+    );
+    expect((fund.args as unknown[])[2]).toBe(900);
   });
 
   it("fails a pull the chain refused, so the room can go to someone else", async () => {

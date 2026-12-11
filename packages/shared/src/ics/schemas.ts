@@ -6,6 +6,7 @@ import {
   hasUniqueCodes,
 } from "../features/schemas";
 import { WINDOW_WEEKS } from "../features/window";
+import { LENDER_APR_BPS, LOAN_MONTHS } from "../lending/params";
 import { rupiah } from "../money";
 import { REASON_CODES } from "./types";
 
@@ -49,7 +50,7 @@ export const IcsInputSchema = z
   .strict();
 
 const subscore = z.number().min(0).max(100);
-const apr = z.number().int().nonnegative();
+const apr = z.number().int().min(LENDER_APR_BPS.min).max(LENDER_APR_BPS.max);
 
 export const IcsResultSchema = z.object({
   score: z.number().int().min(0).max(100),
@@ -67,7 +68,13 @@ export const IcsResultSchema = z.object({
     "reject",
   ]),
   limit: rupiah.refine((v) => v % 100_000 === 0, "not a multiple of Rp100.000"),
-  termWeeks: z.number().int().min(0).max(12),
+  recommendedMonths: z
+    .number()
+    .int()
+    .refine(
+      (v) => v === 0 || (v >= LOAN_MONTHS.min && v <= LOAN_MONTHS.max),
+      "not 0 or a term from 3 to 36 months",
+    ),
   confidenceBand: z.object({
     lower: rupiah,
     upper: rupiah,

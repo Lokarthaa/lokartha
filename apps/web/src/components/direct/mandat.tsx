@@ -19,8 +19,8 @@ const GRADE_KATA: Record<Grade, { id: string; en: string }> = {
 };
 
 /** Shortest and longest terms to offer, in days; `null` is "any". */
-const PALING_SINGKAT = [14, 30, 90, 180] as const;
-const PALING_LAMA = [90, 180, 365, null] as const;
+const PALING_SINGKAT = [90, 180, 360] as const;
+const PALING_LAMA = [180, 360, 720, null] as const;
 
 function lamaKata(days: number): { id: string; en: string } {
   if (days % 30 === 0 && days >= 30) {
@@ -95,7 +95,7 @@ export function MandatForm({
   const [perUsaha, setPerUsaha] = useState(awal?.maxPerLoan ?? 5 * JT);
   const [alokasi, setAlokasi] = useState(awal?.allocation ?? 20 * JT);
   const [singkat, setSingkat] = useState(
-    Math.max(awal?.minTenorDays ?? 14, limits.tenorDays.min),
+    Math.max(awal?.minTenorDays ?? 90, limits.tenorDays.min),
   );
   const [lama, setLama] = useState<number | null>(
     awal && awal.maxTenorDays < limits.tenorDays.max ? awal.maxTenorDays : null,

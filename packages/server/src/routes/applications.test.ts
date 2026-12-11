@@ -63,7 +63,7 @@ const credit = {
 const loan = (koperasiId: string, over: Record<string, unknown> = {}) => ({
   koperasiId,
   amount: 2_000_000,
-  tenorWeeks: 8,
+  tenorMonths: 3,
   purpose: "stok barang",
   ...over,
 });
@@ -129,7 +129,7 @@ describe("POST /applications", () => {
     expect(row).toMatchObject({
       koperasiId,
       amount: 2_000_000,
-      tenorWeeks: 8,
+      tenorMonths: 3,
       purpose: "stok barang",
       status: "submitted",
     });
@@ -189,7 +189,7 @@ describe("POST /applications", () => {
             amount: 2_000_000,
             applicationId: created.id,
             purposeHash: sha256Hex("stok barang"),
-            tenorWeeks: 8,
+            tenorMonths: 3,
           }),
         ),
       ),
@@ -288,8 +288,19 @@ describe("POST /applications", () => {
   });
 
   it.each([
-    ["tenor 1", { tenorWeeks: 1 }],
-    ["tenor 13", { tenorWeeks: 13 }],
+    ["2 months", { tenorMonths: 2 }],
+    ["37 months", { tenorMonths: 37 }],
+    ["1.5 months", { tenorMonths: 1.5 }],
+    ["the old tenorWeeks field", { tenorMonths: undefined, tenorWeeks: 4 }],
+    ["both months and days", { tenorDays: 90 }],
+    ["neither months nor days", { tenorMonths: undefined }],
+    [
+      "days that are not whole months for micro",
+      { tenorMonths: undefined, tenorDays: 100 },
+    ],
+    ["89 days for micro", { tenorMonths: undefined, tenorDays: 89 }],
+    ["1081 days for micro", { tenorMonths: undefined, tenorDays: 1_081 }],
+    ["months for the small segment", { segment: "small" }],
     ["amount 0", { amount: 0 }],
     ["amount 1.5", { amount: 1.5 }],
     ["negative amount", { amount: -5 }],
@@ -307,7 +318,7 @@ describe("POST /applications", () => {
     await ready();
     const missing = await t.call(WARUNG, "POST", "/applications", {
       amount: 1000,
-      tenorWeeks: 4,
+      tenorMonths: 3,
       purpose: "x",
     });
     expect(missing.status).toBe(400);
@@ -345,6 +356,55 @@ describe("POST /applications", () => {
   });
 });
 
+describe("POST /applications terms", () => {
+  it.each([3, 25, 36])("accepts %s months and stores them", async (months) => {
+    const { koperasiId } = await ready();
+    const response = await apply(WARUNG, koperasiId, { tenorMonths: months });
+    expect(response.status).toBe(201);
+    const { id } = (await response.json()) as { id: string };
+    const [row] = await t.db
+      .select()
+      .from(applications)
+      .where(eq(applications.id, id));
+    expect(row).toMatchObject({ tenorMonths: months, tenorDays: null });
+  });
+
+  it("takes a micro term in days when it is whole months", async () => {
+    const { koperasiId } = await ready();
+    const response = await apply(WARUNG, koperasiId, {
+      tenorMonths: undefined,
+      tenorDays: 360,
+    });
+    expect(response.status).toBe(201);
+    const { id } = (await response.json()) as { id: string };
+    const [row] = await t.db
+      .select()
+      .from(applications)
+      .where(eq(applications.id, id));
+    expect(row).toMatchObject({ tenorMonths: 12, tenorDays: 360 });
+  });
+
+  it("keeps the days of a small-segment invoice term and floors its months at 3", async () => {
+    const { koperasiId } = await ready();
+    const response = await apply(WARUNG, koperasiId, {
+      segment: "small",
+      tenorMonths: undefined,
+      tenorDays: 45,
+    });
+    expect(response.status).toBe(201);
+    const { id } = (await response.json()) as { id: string };
+    const [row] = await t.db
+      .select()
+      .from(applications)
+      .where(eq(applications.id, id));
+    expect(row).toMatchObject({
+      segment: "small",
+      tenorMonths: 3,
+      tenorDays: 45,
+    });
+  });
+});
+
 describe("GET /applications/:id", () => {
   async function created(did = WARUNG): Promise<{
     id: string;
@@ -365,7 +425,7 @@ describe("GET /applications/:id", () => {
       applicationRef: expect.stringMatching(REF),
       koperasiId: koperasi.koperasiId,
       amount: 2_000_000,
-      tenorWeeks: 8,
+      tenorMonths: 3,
       segment: "micro",
       tenorDays: null,
       purpose: "stok barang",
@@ -477,7 +537,7 @@ describe("GET /applications", () => {
         koperasiId: alpha.koperasiId,
         applicationRef: `bulk-ref-${String(i).padStart(4, "0")}`,
         amount: 1000,
-        tenorWeeks: 4,
+        tenorMonths: 3,
         purpose: "bulk",
         applicationDate: "2026-11-01",
         status: "submitted",

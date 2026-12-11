@@ -109,8 +109,7 @@ describe("POOL_ONCHAIN off", () => {
     });
     const enrolled = await enroll(t, koperasi, BORROWER, "warung_qris_lancar", {
       amount: 2_000_000,
-      tenorWeeks: 4,
-      tenorDays: 28,
+      tenorMonths: 3,
     });
     await score(t, enrolled);
     await t.call(
@@ -248,8 +247,7 @@ describe.skipIf(skip)("the koperasi loan cycle on KoperasiPool", () => {
     });
     const enrolled = await enroll(t, koperasi, BORROWER, "warung_qris_lancar", {
       amount: 2_000_000,
-      tenorWeeks: 4,
-      tenorDays: 28,
+      tenorMonths: 3,
     });
     // The application's `submit`, as POST /applications queues it.
     const chainLoanId = loanIdOf(enrolled.applicationRef);
@@ -428,7 +426,7 @@ describe.skipIf(skip)("the koperasi loan cycle on KoperasiPool", () => {
     expect(active.status).toBe(ON.active);
     expect(active.principal).toBe(toUnits(2_000_000));
     expect(active.aprBps).toBe(900);
-    expect(active.termWeeks).toBe(4);
+    expect(active.termMonths).toBe(3);
     expect(await view(s)).toMatchObject({
       state: "active",
       next: null,
@@ -593,12 +591,13 @@ describe.skipIf(skip)("the koperasi loan cycle on KoperasiPool", () => {
       t.call(s.koperasi.officerDid, "POST", `/demo/loans/${s.loanId}/shift`, {
         days,
       });
-    expect((await shift(40)).status).toBe(200);
+    // The first installment fell due on day 30: 40 days late on day 70.
+    expect((await shift(70)).status).toBe(200);
     const rescheduled = await t.call(
       s.koperasi.officerDid,
       "POST",
       `/loans/${s.loanId}/actions`,
-      { kind: "reschedule", note: "usaha sepi", tenorDays: 56 },
+      { kind: "reschedule", note: "usaha sepi", termMonths: 6 },
     );
     expect(rescheduled.status).toBe(201);
     expect(await view(s)).toMatchObject({
@@ -616,10 +615,12 @@ describe.skipIf(skip)("the koperasi loan cycle on KoperasiPool", () => {
     await relayClean();
     const restructured = await onChain(s);
     expect(restructured.status).toBe(ON.restructured);
-    expect(restructured.scheduleWeeks).toBe(8);
+    expect(restructured.scheduleMonths).toBe(6);
     expect(await view(s)).toMatchObject({ state: "active", next: null });
 
+    // The new plan's first installment fell due 30 days after it began: 95 days late.
     expect((await shift(100)).status).toBe(200);
+    expect((await shift(25)).status).toBe(200);
     const defaulted = await t.call(
       s.koperasi.managerDid,
       "POST",
@@ -627,7 +628,7 @@ describe.skipIf(skip)("the koperasi loan cycle on KoperasiPool", () => {
       { kind: "default", note: "tidak tertagih" },
     );
     expect(defaulted.status).toBe(201);
-    await passDays(100);
+    await passDays(125);
     expect(await view(s)).toMatchObject({ next: "default" });
     expect(
       await t.db

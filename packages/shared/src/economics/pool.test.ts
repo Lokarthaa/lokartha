@@ -7,8 +7,8 @@ describe("projectPoolYield", () => {
     poolValue: 10_000_000_000n,
     utilizationBps: 5000,
     lossRateBps: 0,
-    aprBps: 2100,
-    termWeeks: 8,
+    aprBps: 900,
+    termMonths: 8,
     serviceFeeBps: 0,
   };
 
@@ -18,7 +18,7 @@ describe("projectPoolYield", () => {
     expect(r.feePaid).toBe(0n);
     expect(r.netReturn).toBe(r.interestEarned);
     expect(r.interestEarned).toBe(
-      loanTotals(5_000_000_000n, 2100, 8).totalInterest,
+      loanTotals(5_000_000_000n, 900, 8).totalInterest,
     );
   });
 
@@ -28,7 +28,7 @@ describe("projectPoolYield", () => {
       lossRateBps: 200,
       serviceFeeBps: 1000,
     });
-    const interest = loanTotals(5_000_000_000n, 2100, 8).totalInterest;
+    const interest = loanTotals(5_000_000_000n, 900, 8).totalInterest;
     expect(r.feePaid).toBe((interest * 1000n) / 10_000n);
     expect(r.lossWrittenDown).toBe(100_000_000n);
     expect(r.netReturn).toBe(interest - r.feePaid - r.lossWrittenDown);

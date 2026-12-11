@@ -480,12 +480,17 @@ contract PoolGovernance is IPoolGovernance, Initializable, EIP712 {
     /// @dev Reverts unless every parameter is within its {Limits} bound.
     function _validateParams(PoolParams memory params) internal pure {
         if (
-            params.aprBps[0] > Limits.MAX_APR_BPS || params.aprBps[1] > Limits.MAX_APR_BPS
-                || params.aprBps[2] > Limits.MAX_APR_BPS || params.maxLoanBps == 0
-                || params.maxLoanBps > Limits.MAX_MAX_LOAN_BPS || params.maxOverrideBps < Limits.MIN_MAX_OVERRIDE_BPS
+            !_isLoanRate(params.aprBps[0]) || !_isLoanRate(params.aprBps[1]) || !_isLoanRate(params.aprBps[2])
+                || params.maxLoanBps == 0 || params.maxLoanBps > Limits.MAX_MAX_LOAN_BPS
+                || params.maxOverrideBps < Limits.MIN_MAX_OVERRIDE_BPS
                 || params.withdrawDelay < Limits.MIN_WITHDRAW_DELAY || params.serviceFeeBps > Limits.MAX_SERVICE_FEE_BPS
                 || params.singleApprovalLimit == 0
         ) revert InvalidParams();
+    }
+
+    /// @dev Whether `aprBps` is a rate a loan may carry: {Limits.MIN_APR_BPS} to {Limits.MAX_APR_BPS}.
+    function _isLoanRate(uint16 aprBps) private pure returns (bool) {
+        return aprBps >= Limits.MIN_APR_BPS && aprBps <= Limits.MAX_APR_BPS;
     }
 
     /// @dev Registers `accounts` under `role`, keeping the per-role array and the role mapping.

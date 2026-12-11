@@ -16,7 +16,7 @@ import {
   it,
   vi,
 } from "vitest";
-import { walletTransfers } from "../db/schema";
+import { directLoans, walletTransfers } from "../db/schema";
 import type { SignedAuthorization, UsdcGateway } from "../integrations/usdc";
 import { type TestApp, testApp } from "../test/app";
 import { TEST_NOW_MS } from "../test/auth";
@@ -40,6 +40,8 @@ const chain = {
   balance: 1_000_000_000n,
   receipt: "success" as "success" | "reverted" | null,
   submitted: [] as SignedAuthorization[],
+  /** Runs while the swap is being sent: another lender gets in first. */
+  onSubmit: null as (() => Promise<void>) | null,
 };
 const gateway: UsdcGateway = {
   chainId: 84532,
@@ -49,6 +51,7 @@ const gateway: UsdcGateway = {
   async submit(authorization, record) {
     await record(HASH);
     chain.submitted.push(authorization);
+    await chain.onSubmit?.();
   },
   receipt: async () => chain.receipt,
 };
@@ -68,6 +71,7 @@ beforeEach(async () => {
     balance: 1_000_000_000n,
     receipt: "success",
     submitted: [],
+    onSubmit: null,
   });
 });
 afterEach(() => {
@@ -81,7 +85,7 @@ async function listed(): Promise<string> {
     businessName: "Warung Bu Sari",
     purpose: "Tambah stok dagangan",
     amount: 5_000_000,
-    tenorDays: 28,
+    termMonths: 4,
   });
   expect(response.status).toBe(201);
   const { id } = (await response.json()) as { id: string };
@@ -132,8 +136,10 @@ async function signedQuote(id: string, amount: number) {
   };
 }
 
+/** Funds at 9% unless the body names another rate. */
 const fundUsdc = (id: string, body: object) =>
   t.call(LENDER, "POST", `/direct-loans/${id}/fund-usdc`, {
+    aprBps: 900,
     ...body,
     riskAccepted: true,
   });
@@ -195,6 +201,87 @@ describe("funding a loan with USDC", () => {
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({ error: "FUNDING_EXCEEDED" });
     expect(chain.submitted).toHaveLength(0);
+  });
+
+  describe("the rate of the share", () => {
+    it.each([
+      ["below the range", { aprBps: 700 }],
+      ["above the range", { aprBps: 1_201 }],
+      ["a fraction", { aprBps: 900.5 }],
+    ])("moves no USDC for a first share %s", async (_name, rate) => {
+      const id = await listed();
+      const terms = await signedQuote(id, 1_000_000);
+      const response = await fundUsdc(id, {
+        ...terms,
+        ...rate,
+        amount: 1_000_000,
+      });
+      expect(response.status).toBe(422);
+      expect(await response.json()).toEqual({ error: "RATE_OUT_OF_RANGE" });
+      expect(chain.submitted).toHaveLength(0);
+      expect(await saldo()).toBe(0);
+    });
+
+    it("moves no USDC for a first share that names no rate", async () => {
+      const id = await listed();
+      const terms = await signedQuote(id, 1_000_000);
+      const response = await t.call(
+        LENDER,
+        "POST",
+        `/direct-loans/${id}/fund-usdc`,
+        { ...terms, amount: 1_000_000, riskAccepted: true },
+      );
+      expect(response.status).toBe(422);
+      expect(chain.submitted).toHaveLength(0);
+    });
+
+    it("keeps the swapped Rupiah in the saldo when the rate is fixed meanwhile", async () => {
+      const id = await listed();
+      const terms = await signedQuote(id, 1_000_000);
+      // The rate was free when the swap began; another lender fixes 10% during it.
+      chain.onSubmit = async () => {
+        await t.admin
+          .update(directLoans)
+          .set({ aprBps: 1_000 })
+          .where(eq(directLoans.id, id));
+      };
+      const response = await fundUsdc(id, {
+        ...terms,
+        aprBps: 900,
+        amount: 1_000_000,
+      });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({ error: "USDC_KEPT_IN_SALDO" });
+      expect(chain.submitted).toHaveLength(1);
+      expect(await saldo()).toBe(1_000_000);
+      const [row] = await t.admin
+        .select()
+        .from(directLoans)
+        .where(eq(directLoans.id, id));
+      expect(row?.aprBps).toBe(1_000);
+    });
+
+    it("moves no USDC for a rate other than the one the loan was fixed at", async () => {
+      const id = await listed();
+      const first = await signedQuote(id, 1_000_000);
+      expect(
+        (await fundUsdc(id, { ...first, aprBps: 900, amount: 1_000_000 }))
+          .status,
+      ).toBe(200);
+      expect(chain.submitted).toHaveLength(1);
+
+      const later = await signedQuote(id, 1_000_000);
+      const response = await fundUsdc(id, {
+        ...later,
+        aprBps: 1_000,
+        amount: 1_000_000,
+      });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({ error: "RATE_MISMATCH" });
+      // The first swap was the only one that happened.
+      expect(chain.submitted).toHaveLength(1);
+      expect(await saldo()).toBe(0);
+    });
   });
 
   it("tells the lender when the swap failed and funds nothing", async () => {

@@ -4,11 +4,11 @@
  * money, so the loan service can price a request without importing it back.
  */
 import {
-  listingRate,
   type MatchMandate,
   type MatchResult,
   matchRequest,
   type PricedGrade,
+  rateCeiling,
 } from "@lokartha/shared";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { getAddress } from "viem";
@@ -137,9 +137,12 @@ export async function matchMandates(
   return out;
 }
 
-/** The borrower's limit; a request from before limits existed keeps its rate. */
+/**
+ * The highest rate a request may get: the rate it already has, else the
+ * borrower's limit within the book's range.
+ */
 export const limitOf = (loan: Pick<LoanRow, "maxAprBps" | "aprBps">): number =>
-  loan.maxAprBps ?? loan.aprBps;
+  loan.aprBps ?? rateCeiling(loan.maxAprBps);
 
 /**
  * What matching would do for a scored request now: the clearing rate and who
@@ -167,18 +170,19 @@ export async function previewMatch(
 
 /**
  * The rate a cash-flow request is listed at when the borrower says yes: the
- * clearing rate of the mandates that would fill it, else its grade's rate,
- * never above the borrower's limit. Lenders who join later get the same rate.
+ * clearing rate of the mandates that would fill it. Null when none would: the
+ * first lender who funds names one, at most the borrower's limit. Lenders who
+ * join later get the same rate.
  */
 export async function priceAtListing(
   db: Db,
   money: MandateMoney,
   loan: LoanRow,
   minShare: number,
-): Promise<number> {
-  if (!isPricedGrade(loan.grade)) return loan.aprBps;
+): Promise<number | null> {
+  if (loan.aprBps !== null || !isPricedGrade(loan.grade)) return loan.aprBps;
   const result = await previewMatch(db, money, loan, minShare);
-  return listingRate(result ?? { aprBps: null }, loan.grade, limitOf(loan));
+  return result?.aprBps ?? null;
 }
 
 /**

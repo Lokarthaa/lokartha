@@ -3,7 +3,7 @@
  * DirectLoanBook, claims returns and takes a refund there. The database learns
  * about it only from verified receipts. The chain is faked.
  */
-import { GRADE_APR_BPS } from "@lokartha/shared";
+import { GRADE_APR_BPS, loanTotals, toUnits } from "@lokartha/shared";
 import { and, eq, isNull } from "drizzle-orm";
 import { type Address, getAddress, type Hex } from "viem";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -153,7 +153,8 @@ beforeEach(async () => {
       requested: PRINCIPAL,
       principal: PRINCIPAL,
       aprBps: GRADE_APR_BPS.A,
-      tenorDays: 28,
+      tenorDays: 120,
+      installmentDays: 30,
       status: "open",
       incomeClaimId: "claim-1",
       score: 88,
@@ -360,7 +361,7 @@ describe("returns of a wallet share", () => {
       SALDO_LENDER,
       "POST",
       `/direct-loans/${loanId}/fund`,
-      { amount: 3_000_000, riskAccepted: true },
+      { amount: 3_000_000, aprBps: GRADE_APR_BPS.A, riskAccepted: true },
     );
     expect(response.status).toBe(200);
     expect(((await response.json()) as { status: string }).status).toBe(
@@ -511,11 +512,12 @@ describe("drift between the book and the database", () => {
     await fundWallet(funded(50, 1_000_000));
     fake.loan = {
       status: 1,
-      termWeeks: 4,
+      termMonths: 4,
+      aprBps: GRADE_APR_BPS.A,
       startedAt: 0n,
       principal: units(PRINCIPAL),
       funded: units(600_000),
-      totalDue: 0n,
+      totalDue: units(5_300_000),
       repaid: 0n,
     };
     await reconcileDirectChain(t.db, chain, book, TEST_NOW_MS);
@@ -544,6 +546,7 @@ describe("holding room for a wallet before it sends (race 1 and 2)", () => {
   const reserve = (amount: number, did = LENDER) =>
     t.call(did, "POST", `/direct-loans/${loanId}/fund-wallet/reserve`, {
       amount,
+      aprBps: GRADE_APR_BPS.A,
     });
   const saldoFund = async (amount: number, nowMs = TEST_NOW_MS) => {
     const [row] = await t.db
@@ -554,6 +557,7 @@ describe("holding room for a wallet before it sends (race 1 and 2)", () => {
       loanId,
       userId: row?.id ?? "",
       amount,
+      aprBps: GRADE_APR_BPS.A,
       riskAccepted: true,
       nowMs,
     });
@@ -679,6 +683,18 @@ describe("an invoice share from the wallet (stage 3)", () => {
       { amount: 20_000_000 },
     );
     expect(held.status).toBe(201);
+  });
+
+  it("takes no rate, being priced by its grade", async () => {
+    const response = await t.call(
+      LENDER,
+      "POST",
+      `/direct-loans/${loanId}/fund-wallet/reserve`,
+      { amount: 20_000_000, aprBps: 900 },
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "INVALID_REQUEST" });
+    expect(await t.db.select().from(directWalletReservations)).toEqual([]);
   });
 
   it("records the share with the token the wallet got", async () => {
@@ -816,3 +832,301 @@ describe("an invoice share from the wallet (stage 3)", () => {
     expect(entry).toMatchObject({ kind: "refunded", tokenId: "43" });
   });
 });
+
+describe("the rate of a wallet share", () => {
+  /** The request as it is before any lender names a rate. */
+  const unrated = () =>
+    t.db
+      .update(directLoans)
+      .set({ aprBps: null })
+      .where(eq(directLoans.id, loanId));
+  const rateSet = (aprBps: number, extra: Partial<BookEvent> = {}) => ({
+    eventName: "RateSet" as const,
+    aprBps,
+    ...extra,
+  });
+  const reserve = (amount: number, aprBps: number | undefined, did = LENDER) =>
+    t.call(did, "POST", `/direct-loans/${loanId}/fund-wallet/reserve`, {
+      amount,
+      ...(aprBps === undefined ? {} : { aprBps }),
+    });
+
+  it("takes the rate from the chain for a first share, from its RateSet", async () => {
+    await unrated();
+    const tx = mined(70, [
+      rateSet(1_100),
+      { eventName: "Funded", amount: units(1_000_000) },
+    ]);
+    const response = await fundWallet(tx);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      aprBps: 1_100,
+      rateBounds: null,
+    });
+    const row = await loanRow();
+    expect(row.aprBps).toBe(1_100);
+    expect(row.chainError).toBeNull();
+  });
+
+  it("asks the book when the receipt has no RateSet", async () => {
+    await unrated();
+    fake.loan = {
+      status: 1,
+      termMonths: 4,
+      aprBps: 1_000,
+      startedAt: 0n,
+      principal: units(PRINCIPAL),
+      funded: units(1_000_000),
+      totalDue: units(5_300_000),
+      repaid: 0n,
+    };
+    expect((await fundWallet(funded(71, 1_000_000))).status).toBe(200);
+    expect((await loanRow()).aprBps).toBe(1_000);
+  });
+
+  it("fixes the schedule at the chain's rate when the first share fills the loan", async () => {
+    await unrated();
+    const tx = mined(72, [
+      rateSet(1_100),
+      { eventName: "Funded", amount: units(PRINCIPAL) },
+      { eventName: "Activated", lender: null, amount: units(PRINCIPAL) },
+    ]);
+    const response = await fundWallet(tx);
+    const view = (await response.json()) as {
+      status: string;
+      aprBps: number;
+      totalDue: number;
+      installments: Array<{ principal: number; interest: number }>;
+    };
+    expect(view).toMatchObject({ status: "active", aprBps: 1_100 });
+    expect(view.installments).toHaveLength(4);
+    const due = Number(
+      loanTotals(toUnits(PRINCIPAL), 1_100, 4).totalDue / 100n,
+    );
+    expect(
+      view.installments.reduce((a, r) => a + r.principal + r.interest, 0),
+    ).toBe(due);
+    expect(view.totalDue).toBe(due);
+  });
+
+  it("refuses a first share when the book cannot say what rate it has", async () => {
+    await unrated();
+    fake.loan = {
+      status: 1,
+      termMonths: 4,
+      aprBps: 0,
+      startedAt: 0n,
+      principal: units(PRINCIPAL),
+      funded: 0n,
+      totalDue: 0n,
+      repaid: 0n,
+    };
+    const response = await fundWallet(funded(73, 1_000_000));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "CHAIN_STATE_MISMATCH" });
+    expect(await loanRowShares()).toBe(0);
+  });
+
+  it("records a share whose rate differs from the database's, says drift, and takes the book's rate", async () => {
+    // The database says 9%; the book was fixed at 10% by the first wallet.
+    const tx = mined(74, [
+      rateSet(1_000),
+      { eventName: "Funded", amount: units(1_000_000) },
+    ]);
+    const response = await fundWallet(tx);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ aprBps: 1_000 });
+    const row = await loanRow();
+    // The loan is still collecting: nobody is asked for a rate the book refuses.
+    expect(row.aprBps).toBe(1_000);
+    expect(row.chainError).toBe(
+      "drift: rate 900 in the database, 1000 on chain",
+    );
+    expect(await loanRowShares()).toBe(1);
+  });
+
+  it("leaves a started loan's schedule at its own rate, with the note", async () => {
+    const tx = mined(78, [
+      rateSet(1_000),
+      { eventName: "Funded", amount: units(PRINCIPAL) },
+      { eventName: "Activated", lender: null, amount: units(PRINCIPAL) },
+    ]);
+    // Another share filled it in the database first.
+    await t.db
+      .update(directLoans)
+      .set({ status: "active", fundedAt: new Date(TEST_NOW_MS) })
+      .where(eq(directLoans.id, loanId));
+    expect((await fundWallet(tx)).status).toBe(200);
+    const row = await loanRow();
+    expect(row.aprBps).toBe(900);
+    expect(row.chainError).toMatch(/rate 900 in the database, 1000 on chain/);
+  });
+
+  it("asks of the next lender the rate the book has now", async () => {
+    await fundWallet(
+      mined(79, [
+        rateSet(1_000),
+        { eventName: "Funded", amount: units(1_000_000) },
+      ]),
+    );
+    expect((await reserve(1_000_000, 900, OTHER)).status).toBe(409);
+    expect((await reserve(1_000_000, 1_000, OTHER)).status).toBe(201);
+  });
+
+  it("finds that drift in the book too, when the receipt has no RateSet", async () => {
+    fake.loan = {
+      status: 1,
+      termMonths: 4,
+      aprBps: 1_000,
+      startedAt: 0n,
+      principal: units(PRINCIPAL),
+      funded: units(1_000_000),
+      totalDue: units(5_300_000),
+      repaid: 0n,
+    };
+    expect((await fundWallet(funded(75, 1_000_000))).status).toBe(200);
+    expect(await loanRow()).toMatchObject({ aprBps: 1_000 });
+    expect((await loanRow()).chainError).toMatch(
+      /^drift: rate 900 in the database, 1000 on chain/,
+    );
+  });
+
+  it("says nothing when both agree", async () => {
+    fake.loan = {
+      status: 1,
+      termMonths: 4,
+      aprBps: 900,
+      startedAt: 0n,
+      principal: units(PRINCIPAL),
+      funded: units(1_000_000),
+      totalDue: units(5_300_000),
+      repaid: 0n,
+    };
+    expect((await fundWallet(funded(76, 1_000_000))).status).toBe(200);
+    expect((await loanRow()).chainError).toBeNull();
+  });
+
+  describe("held by a reservation", () => {
+    it("shows the rate it holds to the others, and only that", async () => {
+      await unrated();
+      await reserve(1_000_000, 1_000);
+      const seen = async (did: string) =>
+        (
+          (await (await t.call(did, "GET", "/direct-loans")).json()) as {
+            open: Array<Record<string, unknown>>;
+          }
+        ).open[0];
+      const other = await seen(OTHER);
+      expect(other).toMatchObject({ aprBps: null, heldAprBps: 1_000 });
+      expect(JSON.stringify(other)).not.toContain(WALLET);
+      // The holder is not "another lender".
+      expect(await seen(LENDER)).toMatchObject({ heldAprBps: null });
+      // Once it lapses it holds nothing.
+      await t.db
+        .update(directWalletReservations)
+        .set({ expiresAt: new Date(TEST_NOW_MS - 1) });
+      expect(await seen(OTHER)).toMatchObject({ heldAprBps: null });
+    });
+
+    it("is kept on the reservation and does not set the loan's rate", async () => {
+      await unrated();
+      const held = await reserve(1_000_000, 1_000);
+      expect(held.status).toBe(201);
+      expect(await held.json()).toMatchObject({
+        amount: 1_000_000,
+        aprBps: 1_000,
+      });
+      const [row] = await t.db.select().from(directWalletReservations);
+      expect(row?.aprBps).toBe(1_000);
+      expect((await loanRow()).aprBps).toBeNull();
+    });
+
+    it("binds every other lender while it is live", async () => {
+      await unrated();
+      await reserve(1_000_000, 1_000);
+      const other = await reserve(1_000_000, 1_100, OTHER);
+      expect(other.status).toBe(409);
+      expect(await other.json()).toEqual({ error: "RATE_MISMATCH" });
+      expect((await reserve(1_000_000, undefined, OTHER)).status).toBe(409);
+      expect((await reserve(1_000_000, 1_000, OTHER)).status).toBe(201);
+    });
+
+    it("lets the holder name another rate when they ask again", async () => {
+      await unrated();
+      await reserve(1_000_000, 1_000);
+      expect((await reserve(1_000_000, 1_100)).status).toBe(201);
+    });
+
+    it("lets go of the rate when it lapses unused", async () => {
+      await unrated();
+      await reserve(1_000_000, 1_000);
+      await t.db
+        .update(directWalletReservations)
+        .set({ expiresAt: new Date(TEST_NOW_MS - 1) });
+      expect((await loanRow()).aprBps).toBeNull();
+      expect((await reserve(1_000_000, 800, OTHER)).status).toBe(201);
+    });
+
+    it("lets go of the rate once its share is recorded at the book's own", async () => {
+      await unrated();
+      await reserve(1_000_000, 1_000);
+      const tx = mined(77, [
+        rateSet(1_000),
+        { eventName: "Funded", amount: units(1_000_000) },
+      ]);
+      expect((await fundWallet(tx)).status).toBe(200);
+      expect((await loanRow()).aprBps).toBe(1_000);
+      // The loan has the rate now: later reservations must name it.
+      expect((await reserve(1_000_000, 900, OTHER)).status).toBe(409);
+      expect((await reserve(1_000_000, 1_000, OTHER)).status).toBe(201);
+    });
+
+    it("needs a rate in range from whoever names it first", async () => {
+      await unrated();
+      for (const aprBps of [700, 1_201, undefined]) {
+        const response = await reserve(1_000_000, aprBps);
+        expect(response.status).toBe(422);
+        expect(await response.json()).toEqual({ error: "RATE_OUT_OF_RANGE" });
+      }
+      expect(await t.db.select().from(directWalletReservations)).toEqual([]);
+    });
+
+    it("must name the loan's own rate once it has one", async () => {
+      expect(await (await reserve(1_000_000, 1_000)).json()).toEqual({
+        error: "RATE_MISMATCH",
+      });
+      expect((await reserve(1_000_000, 900)).status).toBe(201);
+    });
+
+    it("binds a saldo share, which would set the loan's rate in the same breath", async () => {
+      await unrated();
+      const saldoLender = await account(SALDO_LENDER, "lender", null);
+      await credit(t.db, {
+        userId: saldoLender,
+        kind: "topup",
+        amount: 2_000_000,
+      });
+      await reserve(1_000_000, 1_000);
+      const fundSaldo = (aprBps: number) =>
+        t.call(SALDO_LENDER, "POST", `/direct-loans/${loanId}/fund`, {
+          amount: 1_000_000,
+          aprBps,
+          riskAccepted: true,
+        });
+      expect(await (await fundSaldo(1_100)).json()).toEqual({
+        error: "RATE_MISMATCH",
+      });
+      expect((await fundSaldo(1_000)).status).toBe(200);
+      expect((await loanRow()).aprBps).toBe(1_000);
+    });
+  });
+});
+
+async function loanRowShares(): Promise<number> {
+  return (
+    await t.db
+      .select()
+      .from(directContributions)
+      .where(eq(directContributions.loanId, loanId))
+  ).length;
+}

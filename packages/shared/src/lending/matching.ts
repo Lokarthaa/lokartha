@@ -1,4 +1,4 @@
-import { GRADE_APR_BPS, type PricedGrade } from "./params";
+import { LENDER_APR_BPS, type PricedGrade } from "./params";
 import { PLATFORM_FEE_BPS } from "./servicing";
 
 /** What a lender receives of a loan rate, after the platform's part. */
@@ -15,7 +15,8 @@ export function lenderNetBps(aprBps: number): number {
  * every cost: the platform keeps 1,5 points of it (`PLATFORM_FEE_BPS`), so a
  * lender at 9% receives 7,5%. Cheaper mandates fill first; the rate everybody
  * gets is the highest minimum among the mandates used, a clearing rate. It
- * never goes above the borrower's limit.
+ * never goes above the borrower's limit. Every rate stays in the range a
+ * lender may set on the book (`LENDER_APR_BPS`, 7,5% to 12%).
  */
 
 /** A manual-approval lender has this long to say yes before the room moves on. */
@@ -23,17 +24,21 @@ export const MATCH_APPROVAL_MS = 24 * 60 * 60_000;
 
 /** The highest rate a borrower may set as their limit, everything included. */
 export const BORROWER_MAX_APR_BPS = {
-  min: 500,
-  max: 2_400,
-  /** The top grade rate: what a request was priced at before limits existed. */
-  default: GRADE_APR_BPS.C,
+  min: LENDER_APR_BPS.min,
+  max: LENDER_APR_BPS.max,
+  /** The top rate: what a request may cost when the borrower names no limit. */
+  default: LENDER_APR_BPS.max,
 } as const;
 
-/** The lowest rate a lender may ask for: it must leave them something after the fee. */
+/** The lowest rate a lender may ask for: the book's range. */
 export const LENDER_MIN_APR_BPS = {
-  min: PLATFORM_FEE_BPS + 100,
-  max: BORROWER_MAX_APR_BPS.max,
+  min: LENDER_APR_BPS.min,
+  max: LENDER_APR_BPS.max,
 } as const;
+
+/** The highest rate a request may get: the borrower's limit, within the book's range. */
+export const rateCeiling = (maxAprBps: number | null | undefined): number =>
+  Math.min(maxAprBps ?? LENDER_APR_BPS.max, LENDER_APR_BPS.max);
 
 export type MandateMode = "auto" | "manual";
 
@@ -181,16 +186,4 @@ export function matchRequest(
     unmatched,
     filled: request.open - left,
   };
-}
-
-/**
- * The rate a request is listed at when it is accepted: the clearing rate of
- * what matched, else the grade's rate, never above the borrower's limit.
- */
-export function listingRate(
-  result: Pick<MatchResult, "aprBps">,
-  grade: PricedGrade,
-  maxAprBps: number,
-): number {
-  return Math.min(result.aprBps ?? GRADE_APR_BPS[grade], maxAprBps);
 }

@@ -54,8 +54,11 @@ const request = {
   businessName: "Warung Bu Sari",
   purpose: "Tambah stok dagangan",
   amount: 5_000_000,
-  tenorDays: 28,
+  termMonths: 4,
 };
+
+/** What a first lender names; everyone after joins at it. */
+const RATE = 900;
 
 interface Loan {
   id: string;
@@ -63,7 +66,9 @@ interface Loan {
   amount: number;
   requested: number;
   funded: number;
-  aprBps: number;
+  aprBps: number | null;
+  rateBounds: { min: number; max: number } | null;
+  termMonths: number | null;
   totalDue: number;
   lenderDue: number;
   lateFee: number;
@@ -122,6 +127,7 @@ const fund = async (id: string, amount: number, did = LENDER) => {
   await demoIdentity(t, did);
   return t.call(did, "POST", `/direct-loans/${id}/fund`, {
     amount,
+    aprBps: RATE,
     riskAccepted: true,
   });
 };
@@ -252,8 +258,9 @@ describe("asking for a loan", () => {
     ["too little", { amount: 1_999_999 }],
     ["too much", { amount: 25_000_001 }],
     ["fractions of a Rupiah", { amount: 5_000_000.5 }],
-    ["too short", { tenorDays: 13 }],
-    ["a mistyped term of more than ten years", { tenorDays: 3_651 }],
+    ["too short", { termMonths: 2 }],
+    ["a mistyped term of more than three years", { termMonths: 37 }],
+    ["a term in days", { termMonths: undefined, tenorDays: 360 }],
     ["no business name", { businessName: "  " }],
     ["no purpose", { purpose: "" }],
   ])("refuses %s", async (_name, patch) => {
@@ -265,14 +272,17 @@ describe("asking for a loan", () => {
     );
   });
 
-  it("takes a term of any length, such as a year paid monthly", async () => {
+  it("takes a term of any whole number of months, such as a year", async () => {
     await verifyIdentity(t, WARUNG);
     const response = await t.call(WARUNG, "POST", "/direct-loans", {
       ...request,
-      tenorDays: 365,
-      everyDays: 30,
+      termMonths: 12,
     });
     expect(response.status).toBe(201);
+    expect(await json<Loan>(response)).toMatchObject({
+      termMonths: 12,
+      tenorDays: 360,
+    });
   });
 
   it("allows one request being prepared or collecting at a time", async () => {
@@ -315,12 +325,15 @@ describe("asking for a loan", () => {
 });
 
 describe("proof of income and score", () => {
-  it("scores the request by the PRD rules and lists it at its grade's rate", async () => {
+  it("scores the request by the PRD rules and lists it with no rate yet", async () => {
     const scored = await listed();
     expect(scored).toMatchObject({
       status: "open",
       grade: "A",
-      aprBps: 900,
+      // The first lender names the rate; the grade no longer prices it.
+      aprBps: null,
+      rateBounds: { min: 750, max: 1200 },
+      termMonths: 4,
       amount: request.amount,
       rejectReason: null,
     });
@@ -484,12 +497,8 @@ describe("funding by one or more lenders", () => {
     expect((await fund(loan.id, 1_000_000, SECOND)).status).not.toBe(200);
   });
 
-  it("splits the loan by the spacing the borrower chose", async () => {
-    const { id } = await apply(WARUNG, {
-      ...request,
-      tenorDays: 60,
-      everyDays: 30,
-    });
+  it("splits the loan into one installment a month, 30 days apart", async () => {
+    const { id } = await apply(WARUNG, { ...request, termMonths: 3 });
     const loan = (await proveIncome(t, id)) as unknown as Loan & {
       everyDays: number;
     };
@@ -497,7 +506,7 @@ describe("funding by one or more lenders", () => {
     await giveMoney(t, LENDER, loan.amount);
     const full = await json<Loan>(await fund(loan.id, loan.amount));
     expect(full.status).toBe("active");
-    expect(full.installments).toHaveLength(2);
+    expect(full.installments).toHaveLength(3);
     const [row] = await t.db
       .select({ days: directLoans.installmentDays })
       .from(directLoans)
@@ -694,7 +703,9 @@ describe("repaying", () => {
     });
 
     it("declares default after 90 days, and clears the flag once paid off", async () => {
-      const loan = await overdue(91);
+      // Months apart: the later installments are late for less, so go far enough
+      // back that the fee reaches its cap.
+      const loan = await overdue(150);
       expect(loan.status).toBe("defaulted");
       // Default changes the status only: the lenders are still owed their interest.
       expect(loan.outstanding).toBe(loan.totalDue);
@@ -742,7 +753,7 @@ describe("agreeing before anything happens", () => {
     const rows = await t.admin.select().from(auditLog);
     expect(
       rows.find((row) => row.action === "direct_loan.offer_accepted")?.meta,
-    ).toMatchObject({ grade: "A", aprBps: 900, tenorDays: 28 });
+    ).toMatchObject({ grade: "A", aprBps: null, tenorDays: 120 });
   });
 
   it("lets the borrower turn the offer down", async () => {

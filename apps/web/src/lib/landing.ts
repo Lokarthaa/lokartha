@@ -5,7 +5,6 @@
  */
 import {
   BPS,
-  buildSchedule,
   DIRECT_RULES,
   LATE_FEE_CAP_BPS,
   LATE_FEE_PER_DAY_BPS,
@@ -14,6 +13,7 @@ import type { Bahasa } from "./bahasa";
 import {
   AMOUNT,
   MIN_CONTRIBUTION,
+  planSchedule,
   RATES,
   simulateLoan,
   TENOR_DAYS,
@@ -107,11 +107,10 @@ export function heroQuote(
   if (!amountInRange(amount)) return null;
   const tenorDays = plan?.tenorDays ?? weeks * 7;
   const everyDays = plan?.everyDays ?? 7;
-  const schedule = buildSchedule({
+  const schedule = planSchedule({
     principal: amount,
     aprBps: plan?.aprBps ?? RATES.worst,
     tenorDays,
-    repayment: "weekly",
     everyDays,
     startDate: today,
   });
