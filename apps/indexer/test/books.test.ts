@@ -1,7 +1,14 @@
 import { readFileSync } from "node:fs";
 import { createTestIndexer } from "envio";
 import { describe, expect, it } from "vitest";
-import { bytes32, CHAIN_B, type Item, run, T0 } from "./helpers.ts";
+import {
+  bytes32,
+  CHAIN_B,
+  type Indexer,
+  type Item,
+  run,
+  T0,
+} from "./helpers.ts";
 
 // The books only index their deployed addresses.
 const deployment = JSON.parse(
@@ -30,33 +37,32 @@ const ev =
 const direct = ev("DirectLoanBook", DIRECT);
 const invoice = ev("InvoiceBook", INVOICE);
 
+const OTHER = "0x00000000000000000000000000000000000e00a2";
+const created = (id = ID) =>
+  direct("LoanCreated", {
+    id,
+    borrower: BORROWER,
+    principal: 1_000n,
+    termMonths: 6n,
+    fundingEnds: 1_800_000_000n,
+  });
+const rateSet = (lender = LENDER, id = ID) =>
+  direct("RateSet", { id, lender, aprBps: 900n, totalDue: 1_050n });
+const funded = (lender: string, amount: bigint, total: bigint) =>
+  direct("Funded", { id: ID, lender, amount, funded: total });
+const loanOf = (indexer: Indexer) =>
+  indexer.BookLoan.getOrThrow(`${CHAIN_B}-${DIRECT}-${ID}`);
+
 describe("direct loan book", () => {
   it("follows a loan from raising to closed", async () => {
     const indexer = createTestIndexer();
     await run(
       indexer,
       [
-        direct("LoanCreated", {
-          id: ID,
-          borrower: BORROWER,
-          principal: 1_000n,
-          totalDue: 1_050n,
-          aprBps: 2400n,
-          termWeeks: 4n,
-          fundingEnds: 1_800_000_000n,
-        }),
-        direct("Funded", {
-          id: ID,
-          lender: LENDER,
-          amount: 600n,
-          funded: 600n,
-        }),
-        direct("Funded", {
-          id: ID,
-          lender: LENDER,
-          amount: 400n,
-          funded: 1_000n,
-        }),
+        created(),
+        rateSet(),
+        funded(LENDER, 600n, 600n),
+        funded(OTHER, 400n, 1_000n),
         direct("Activated", { id: ID, borrower: BORROWER, principal: 1_000n }),
         direct("Repaid", {
           id: ID,
@@ -68,10 +74,7 @@ describe("direct loan book", () => {
       ],
       CHAIN_B,
     );
-    const loan = await indexer.BookLoan.getOrThrow(
-      `${CHAIN_B}-${DIRECT}-${ID}`,
-    );
-    expect(loan).toMatchObject({
+    expect(await loanOf(indexer)).toMatchObject({
       book: "direct",
       borrower: BORROWER,
       status: "closed",
@@ -79,8 +82,10 @@ describe("direct loan book", () => {
       funded: 1_000n,
       repaid: 1_050n,
       lenderCount: 2,
-      termDays: 28,
-      aprBps: 2400,
+      termDays: 180,
+      aprBps: 900,
+      totalDue: 1_050n,
+      rateSetBy: LENDER,
     });
     const kinds = (await indexer.BookEvent.getAll())
       .filter((row) => row.book === "direct")
@@ -88,6 +93,7 @@ describe("direct loan book", () => {
     expect(kinds).toEqual(
       expect.arrayContaining([
         "created",
+        "rate",
         "funded",
         "activated",
         "repaid",
@@ -96,27 +102,101 @@ describe("direct loan book", () => {
     );
   });
 
+  it("leaves the rate and total due null until a lender sets them", async () => {
+    const indexer = createTestIndexer();
+    await run(indexer, [created()], CHAIN_B);
+    const loan = await loanOf(indexer);
+    expect(loan).toMatchObject({ status: "open", termDays: 180 });
+    expect(loan.aprBps).toBeUndefined();
+    expect(loan.totalDue).toBeUndefined();
+    expect(loan.rateSetBy).toBeUndefined();
+  });
+
+  it("takes the rate and total due from the first funding", async () => {
+    const indexer = createTestIndexer();
+    await run(
+      indexer,
+      [created(), rateSet(), funded(LENDER, 600n, 600n)],
+      CHAIN_B,
+    );
+    expect(await loanOf(indexer)).toMatchObject({
+      aprBps: 900,
+      totalDue: 1_050n,
+      rateSetBy: LENDER,
+      funded: 600n,
+    });
+    const rate = (await indexer.BookEvent.getAll()).find(
+      (row) => row.kind === "rate",
+    );
+    expect(rate).toMatchObject({
+      loan_id: `${CHAIN_B}-${DIRECT}-${ID}`,
+      account: LENDER,
+      amount: 1_050n,
+    });
+  });
+
+  it("keeps the first rate when a second lender funds", async () => {
+    const indexer = createTestIndexer();
+    await run(
+      indexer,
+      [
+        created(),
+        rateSet(),
+        funded(LENDER, 600n, 600n),
+        funded(OTHER, 400n, 1_000n),
+      ],
+      CHAIN_B,
+    );
+    expect(await loanOf(indexer)).toMatchObject({
+      aprBps: 900,
+      totalDue: 1_050n,
+      rateSetBy: LENDER,
+      lenderCount: 2,
+    });
+    const rates = (await indexer.BookEvent.getAll()).filter(
+      (row) => row.kind === "rate",
+    );
+    expect(rates).toHaveLength(1);
+  });
+
+  it("ignores a second RateSet for a loan that already has a rate", async () => {
+    const indexer = createTestIndexer();
+    await run(
+      indexer,
+      [
+        created(),
+        rateSet(),
+        direct("RateSet", {
+          id: ID,
+          lender: OTHER,
+          aprBps: 1_200n,
+          totalDue: 1_100n,
+        }),
+      ],
+      CHAIN_B,
+    );
+    expect(await loanOf(indexer)).toMatchObject({
+      aprBps: 900,
+      totalDue: 1_050n,
+      rateSetBy: LENDER,
+    });
+  });
+
   it("marks a default with what was paid", async () => {
     const indexer = createTestIndexer();
     await run(
       indexer,
       [
-        direct("LoanCreated", {
-          id: ID,
-          borrower: BORROWER,
-          principal: 1_000n,
-          totalDue: 1_050n,
-          aprBps: 2400n,
-          termWeeks: 4n,
-          fundingEnds: 1_800_000_000n,
-        }),
+        created(),
+        rateSet(),
         direct("Defaulted", { id: ID, repaid: 300n, totalDue: 1_050n }),
       ],
       CHAIN_B,
     );
-    expect(
-      await indexer.BookLoan.getOrThrow(`${CHAIN_B}-${DIRECT}-${ID}`),
-    ).toMatchObject({ status: "defaulted", repaid: 300n });
+    expect(await loanOf(indexer)).toMatchObject({
+      status: "defaulted",
+      repaid: 300n,
+    });
   });
 });
 

@@ -52,8 +52,9 @@ contract DirectLoanBookTest is Test {
     uint256 internal refs;
 
     uint16 internal constant APR = 900;
-    uint8 internal constant WEEKS = 4;
+    uint8 internal constant MONTHS = 4;
 
+    event RateSet(bytes32 indexed id, address indexed lender, uint16 aprBps, uint256 totalDue);
     event Funded(bytes32 indexed id, address indexed lender, uint256 amount, uint256 funded);
     event Activated(bytes32 indexed id, address indexed borrower, uint256 principal);
     event Cancelled(bytes32 indexed id);
@@ -90,21 +91,26 @@ contract DirectLoanBookTest is Test {
         token.approve(address(book), type(uint256).max);
     }
 
-    /// @dev What the annuity formula allows: the most `create` accepts.
-    function ceilingDue(uint256 principal) internal pure returns (uint256) {
-        return LoanMath.weeklyInstallment(principal, APR, WEEKS) * WEEKS;
+    /// @dev What the annuity formula gives at `apr`: the total due once the first lender sets that rate.
+    function dueAt(uint256 principal, uint16 apr) internal pure returns (uint256) {
+        return LoanMath.monthlyInstallment(principal, apr, MONTHS) * MONTHS;
     }
 
+    /// @dev Opens a request (no rate yet). Returns the total due it will have once funded at {APR}.
     function open(uint256 principal) internal returns (uint256 due) {
-        due = ceilingDue(principal);
         vm.prank(operator);
-        book.create(ID, borrower, principal, APR, WEEKS, due, ATT);
+        book.create(ID, borrower, principal, MONTHS, ATT);
+        due = dueAt(principal, APR);
     }
 
     function fund(address lender, uint256 amount) internal {
+        fundAt(lender, amount, APR);
+    }
+
+    function fundAt(address lender, uint256 amount, uint16 apr) internal {
         give(lender, amount);
         vm.prank(lender);
-        book.fund(ID, amount);
+        book.fund(ID, amount, apr);
     }
 
     /// @dev Rp5.000.000 loan, funded Rp3.000.000 by A and Rp2.000.000 by B, so it is paid out.
@@ -122,87 +128,82 @@ contract DirectLoanBookTest is Test {
 
     // ------------------------------------------------------------------ create
 
-    function test_create_storesTheLoan() public {
-        uint256 due = open(rp(5_000_000));
+    function test_create_storesTheLoanWithoutARate() public {
+        open(rp(5_000_000));
         DirectLoanBook.Loan memory loan = book.loanOf(ID);
         assertEq(loan.borrower, borrower);
         assertEq(uint8(loan.status), uint8(DirectLoanBook.Status.Open));
         assertEq(loan.principal, rp(5_000_000));
-        assertEq(loan.totalDue, due);
-        assertEq(loan.aprBps, APR);
-        assertEq(loan.termWeeks, WEEKS);
+        assertEq(loan.termMonths, MONTHS);
         assertEq(loan.fundingEnds, block.timestamp + 7 days);
-        assertGt(due, rp(5_000_000));
+        // The first lender sets the rate, so there is neither a rate nor a total due yet.
+        assertEq(loan.aprBps, 0);
+        assertEq(loan.totalDue, 0);
     }
 
     function test_create_onlyOperator() public {
         vm.prank(stranger);
         vm.expectRevert(DirectLoanBook.NotOperator.selector);
-        book.create(ID, borrower, rp(5_000_000), APR, WEEKS, rp(5_100_000), ATT);
+        book.create(ID, borrower, rp(5_000_000), MONTHS, ATT);
     }
 
     function test_create_idIsUnique() public {
         open(rp(5_000_000));
         vm.prank(operator);
         vm.expectRevert(DirectLoanBook.LoanExists.selector);
-        book.create(ID, borrower, rp(5_000_000), APR, WEEKS, rp(5_100_000), ATT);
+        book.create(ID, borrower, rp(5_000_000), MONTHS, ATT);
     }
 
     function test_create_rejectsZeroBorrower() public {
         vm.prank(operator);
         vm.expectRevert(DirectLoanBook.ZeroAddress.selector);
-        book.create(ID, address(0), rp(5_000_000), APR, WEEKS, rp(5_100_000), ATT);
+        book.create(ID, address(0), rp(5_000_000), MONTHS, ATT);
     }
 
     function test_create_principalMustBeInRangeAndWholeRupiah() public {
         vm.startPrank(operator);
         vm.expectRevert(DirectLoanBook.InvalidAmount.selector);
-        book.create(ID, borrower, rp(1_999_999), APR, WEEKS, rp(2_100_000), ATT);
+        book.create(ID, borrower, rp(1_999_999), MONTHS, ATT);
         vm.expectRevert(DirectLoanBook.InvalidAmount.selector);
-        book.create(ID, borrower, rp(25_000_001), APR, WEEKS, rp(26_000_000), ATT);
+        book.create(ID, borrower, rp(25_000_001), MONTHS, ATT);
         vm.expectRevert(DirectLoanBook.InvalidAmount.selector);
-        book.create(ID, borrower, rp(5_000_000) + 1, APR, WEEKS, rp(5_100_000), ATT);
+        book.create(ID, borrower, rp(5_000_000) + 1, MONTHS, ATT);
         vm.stopPrank();
     }
 
-    function test_create_totalDueIsBoundedByTheFormula() public {
-        uint256 principal = rp(5_000_000);
-        uint256 ceiling = ceilingDue(principal);
+    function test_create_termIsChecked() public {
         vm.startPrank(operator);
-        vm.expectRevert(DirectLoanBook.InvalidAmount.selector);
-        book.create(ID, borrower, principal, APR, WEEKS, principal - Limits.RUPIAH, ATT);
-        vm.expectRevert(DirectLoanBook.InvalidAmount.selector);
-        book.create(ID, borrower, principal, APR, WEEKS, ceiling + Limits.RUPIAH, ATT);
-        vm.expectRevert(DirectLoanBook.InvalidAmount.selector);
-        book.create(ID, borrower, principal, APR, WEEKS, ceiling - 1, ATT);
-        // The off-chain schedule rounds each installment to the Rupiah, so it may be a bit under the ceiling.
-        book.create(ID, borrower, principal, APR, WEEKS, ceiling - 300, ATT);
+        vm.expectRevert(LoanMath.InvalidTerm.selector);
+        book.create(ID, borrower, rp(5_000_000), 2, ATT);
+        vm.expectRevert(LoanMath.InvalidTerm.selector);
+        book.create(ID, borrower, rp(5_000_000), 37, ATT);
+        vm.expectRevert(LoanMath.InvalidTerm.selector);
+        book.create(ID, borrower, rp(5_000_000), 0, ATT);
         vm.stopPrank();
     }
 
-    function test_create_termAndRateAreChecked() public {
+    function test_create_acceptsTheTermAndPrincipalBounds() public {
+        attestations.set(ATT, ID);
         vm.startPrank(operator);
-        vm.expectRevert(LoanMath.InvalidTerm.selector);
-        book.create(ID, borrower, rp(5_000_000), APR, 1, rp(5_100_000), ATT);
-        vm.expectRevert(LoanMath.InvalidTerm.selector);
-        book.create(ID, borrower, rp(5_000_000), APR, 13, rp(5_100_000), ATT);
-        vm.expectRevert(LoanMath.InvalidApr.selector);
-        book.create(ID, borrower, rp(5_000_000), 3601, WEEKS, rp(5_100_000), ATT);
+        book.create(ID, borrower, Limits.MIN_PRINCIPAL, Limits.MIN_MONTHS, ATT);
+        bytes32 id2 = keccak256("loan-2");
+        attestations.set(keccak256("att-2"), id2);
+        book.create(id2, borrower, Limits.MAX_PRINCIPAL, Limits.MAX_MONTHS, keccak256("att-2"));
         vm.stopPrank();
+        assertEq(book.loanOf(id2).termMonths, 36);
     }
 
     function test_create_needsAFreshAttestationForThisRequest() public {
-        uint256 due = ceilingDue(rp(5_000_000));
         vm.startPrank(operator);
         vm.expectRevert(DirectLoanBook.NoAttestation.selector);
-        book.create(ID, borrower, rp(5_000_000), APR, WEEKS, due, keccak256("other"));
+        book.create(ID, borrower, rp(5_000_000), MONTHS, keccak256("other"));
         vm.stopPrank();
 
         // An attestation recorded for another request does not count.
         attestations.set(keccak256("elsewhere"), keccak256("loan-2"));
         vm.prank(operator);
         vm.expectRevert(DirectLoanBook.NoAttestation.selector);
-        book.create(ID, borrower, rp(5_000_000), APR, WEEKS, due, keccak256("elsewhere"));
+        book.create(ID, borrower, rp(5_000_000), MONTHS, keccak256("elsewhere"));
     }
 
     function test_create_remembersTheAttestation() public {
@@ -218,7 +219,7 @@ contract DirectLoanBookTest is Test {
         vm.expectEmit(true, true, false, true, address(book));
         emit Funded(ID, lenderA, rp(2_000_000), rp(2_000_000));
         vm.prank(lenderA);
-        book.fund(ID, rp(2_000_000));
+        book.fund(ID, rp(2_000_000), APR);
 
         assertEq(book.shareOf(ID, lenderA), rp(2_000_000));
         assertEq(token.balanceOf(address(book)), rp(2_000_000));
@@ -234,7 +235,7 @@ contract DirectLoanBookTest is Test {
         vm.expectEmit(true, true, false, true, address(book));
         emit Activated(ID, borrower, rp(5_000_000));
         vm.prank(lenderB);
-        book.fund(ID, rp(2_000_000));
+        book.fund(ID, rp(2_000_000), APR);
 
         DirectLoanBook.Loan memory loan = book.loanOf(ID);
         assertEq(uint8(loan.status), uint8(DirectLoanBook.Status.Active));
@@ -248,10 +249,10 @@ contract DirectLoanBookTest is Test {
         give(lenderA, rp(2_000_000));
         vm.startPrank(lenderA);
         vm.expectRevert(DirectLoanBook.BelowMinimum.selector);
-        book.fund(ID, rp(99_999));
-        book.fund(ID, rp(1_950_000));
+        book.fund(ID, rp(99_999), APR);
+        book.fund(ID, rp(1_950_000), APR);
         // Rp50.000 is under the minimum but it is exactly what is left.
-        book.fund(ID, rp(50_000));
+        book.fund(ID, rp(50_000), APR);
         vm.stopPrank();
         assertEq(uint8(book.loanOf(ID).status), uint8(DirectLoanBook.Status.Active));
     }
@@ -261,10 +262,181 @@ contract DirectLoanBookTest is Test {
         give(lenderA, rp(3_000_000));
         vm.startPrank(lenderA);
         vm.expectRevert(DirectLoanBook.ExceedsRemaining.selector);
-        book.fund(ID, rp(2_000_001));
+        book.fund(ID, rp(2_000_001), APR);
         vm.expectRevert(DirectLoanBook.ExceedsRemaining.selector);
-        book.fund(ID, 0);
+        book.fund(ID, 0, APR);
         vm.stopPrank();
+    }
+
+    // ------------------------------------------------------------------ the first lender sets the rate
+
+    function test_fund_firstLenderSetsTheRateAndTheTotalDue() public {
+        open(rp(5_000_000));
+        uint256 expectedDue = dueAt(rp(5_000_000), 750);
+        give(lenderA, rp(2_000_000));
+        vm.expectEmit(true, true, false, true, address(book));
+        emit RateSet(ID, lenderA, 750, expectedDue);
+        vm.prank(lenderA);
+        book.fund(ID, rp(2_000_000), 750);
+
+        DirectLoanBook.Loan memory loan = book.loanOf(ID);
+        assertEq(loan.aprBps, 750);
+        assertEq(loan.totalDue, expectedDue);
+        assertEq(uint8(loan.status), uint8(DirectLoanBook.Status.Open));
+    }
+
+    function test_fund_totalDueIsTheAnnuityOfTheLendersRate() public {
+        open(rp(5_000_000));
+        fundAt(lenderA, rp(5_000_000), 1200);
+        // 1% a month over 4 months, rounded up to the Rupiah each month.
+        assertEq(book.loanOf(ID).totalDue, dueAt(rp(5_000_000), 1200));
+        assertGt(dueAt(rp(5_000_000), 1200), dueAt(rp(5_000_000), 750));
+    }
+
+    function test_fund_aLaterLenderMustJoinAtTheFirstLendersRate() public {
+        open(rp(5_000_000));
+        fundAt(lenderA, rp(2_000_000), 750);
+
+        give(lenderB, rp(3_000_000));
+        vm.startPrank(lenderB);
+        vm.expectRevert(DirectLoanBook.RateMismatch.selector);
+        book.fund(ID, rp(1_000_000), 900);
+        vm.expectRevert(DirectLoanBook.RateMismatch.selector);
+        book.fund(ID, rp(1_000_000), 1200);
+        // A zero rate is not "whatever the first lender chose".
+        vm.expectRevert(DirectLoanBook.RateMismatch.selector);
+        book.fund(ID, rp(1_000_000), 0);
+        book.fund(ID, rp(3_000_000), 750);
+        vm.stopPrank();
+
+        DirectLoanBook.Loan memory loan = book.loanOf(ID);
+        assertEq(loan.aprBps, 750);
+        assertEq(loan.totalDue, dueAt(rp(5_000_000), 750));
+        assertEq(uint8(loan.status), uint8(DirectLoanBook.Status.Active));
+    }
+
+    function test_fund_theSameLenderCannotChangeTheRateEither() public {
+        open(rp(5_000_000));
+        fundAt(lenderA, rp(1_000_000), 750);
+        give(lenderA, rp(1_000_000));
+        vm.prank(lenderA);
+        vm.expectRevert(DirectLoanBook.RateMismatch.selector);
+        book.fund(ID, rp(1_000_000), 800);
+    }
+
+    function test_fund_firstRateOutsideTheRangeReverts() public {
+        open(rp(5_000_000));
+        give(lenderA, rp(1_000_000));
+        vm.startPrank(lenderA);
+        vm.expectRevert(LoanMath.InvalidApr.selector);
+        book.fund(ID, rp(1_000_000), 749);
+        vm.expectRevert(LoanMath.InvalidApr.selector);
+        book.fund(ID, rp(1_000_000), 1201);
+        vm.expectRevert(LoanMath.InvalidApr.selector);
+        book.fund(ID, rp(1_000_000), 0);
+        vm.stopPrank();
+
+        // Nothing was recorded.
+        DirectLoanBook.Loan memory loan = book.loanOf(ID);
+        assertEq(loan.aprBps, 0);
+        assertEq(loan.totalDue, 0);
+        assertEq(loan.funded, 0);
+    }
+
+    function test_fund_acceptsBothEndsOfTheRateRange() public {
+        open(rp(5_000_000));
+        fundAt(lenderA, rp(1_000_000), 750);
+        assertEq(book.loanOf(ID).aprBps, 750);
+
+        bytes32 second = keccak256("loan-2");
+        attestations.set(keccak256("att-2"), second);
+        vm.prank(operator);
+        book.create(second, borrower, rp(5_000_000), MONTHS, keccak256("att-2"));
+        give(lenderB, rp(1_000_000));
+        vm.prank(lenderB);
+        book.fund(second, rp(1_000_000), 1200);
+        assertEq(book.loanOf(second).aprBps, 1200);
+    }
+
+    function test_fund_theRateIsPerLoan() public {
+        open(rp(5_000_000));
+        fundAt(lenderA, rp(1_000_000), 750);
+
+        bytes32 second = keccak256("loan-2");
+        attestations.set(keccak256("att-2"), second);
+        vm.prank(operator);
+        book.create(second, borrower, rp(5_000_000), MONTHS, keccak256("att-2"));
+        give(lenderA, rp(1_000_000));
+        vm.prank(lenderA);
+        book.fund(second, rp(1_000_000), 1100);
+        assertEq(book.loanOf(second).aprBps, 1100);
+        assertEq(book.loanOf(ID).aprBps, 750);
+    }
+
+    function test_fund_aRevertedFirstFundingLeavesTheRateUnset() public {
+        open(rp(5_000_000));
+        give(lenderA, rp(99_999));
+        vm.prank(lenderA);
+        vm.expectRevert(DirectLoanBook.BelowMinimum.selector);
+        book.fund(ID, rp(99_999), 750);
+        assertEq(book.loanOf(ID).aprBps, 0);
+
+        // The next lender is then the one who sets it.
+        fundAt(lenderB, rp(1_000_000), 1000);
+        assertEq(book.loanOf(ID).aprBps, 1000);
+    }
+
+    function test_lendersDue_isZeroBeforeAnyFunding() public {
+        open(rp(5_000_000));
+        assertEq(book.lendersDue(ID), 0);
+        assertEq(book.platformClaimable(ID), 0);
+        assertEq(book.claimable(ID, lenderA), 0);
+    }
+
+    function test_repay_atTheRateALenderSetSplitsByShareAndPaysThePlatformLast() public {
+        uint256 principal = rp(5_000_000);
+        open(principal);
+        fundAt(lenderA, rp(3_000_000), 750);
+        fundAt(lenderB, rp(2_000_000), 750);
+
+        uint256 due = dueAt(principal, 750);
+        uint256 interest = due - principal;
+        // 1,5 of the 7,5% rate goes to the platform, so lenders net about 6%.
+        uint256 platformPart = (interest * 150 + 375) / 750;
+        assertEq(book.lendersDue(ID), due - platformPart);
+
+        repay(borrower, due);
+        assertEq(uint8(book.loanOf(ID).status), uint8(DirectLoanBook.Status.Repaid));
+        assertEq(book.claimable(ID, lenderA), ((due - platformPart) * 3) / 5);
+        assertEq(book.claimable(ID, lenderB), ((due - platformPart) * 2) / 5);
+        assertEq(book.platformClaimable(ID), platformPart);
+
+        vm.prank(lenderA);
+        book.claim(ID);
+        vm.prank(lenderB);
+        book.claim(ID);
+        book.claimPlatform(ID);
+        assertEq(token.balanceOf(platform), platformPart);
+        assertLe(token.balanceOf(address(book)), 2);
+    }
+
+    function testFuzz_anyRateInRangeKeepsTheLoanSolvent(uint16 apr, uint256 shareA) public {
+        apr = uint16(bound(apr, Limits.MIN_APR_BPS, Limits.MAX_APR_BPS));
+        uint256 principal = rp(5_000_000);
+        open(principal);
+        shareA = bound(shareA, book.MIN_CONTRIBUTION(), principal - book.MIN_CONTRIBUTION());
+        shareA -= shareA % Limits.RUPIAH;
+        fundAt(lenderA, shareA, apr);
+        fundAt(lenderB, principal - shareA, apr);
+
+        uint256 due = dueAt(principal, apr);
+        assertEq(book.loanOf(ID).totalDue, due);
+        repay(borrower, due);
+        uint256 a = book.claimable(ID, lenderA);
+        uint256 b = book.claimable(ID, lenderB);
+        assertLe(a + b, book.lendersDue(ID));
+        assertGe(a + b + 2, book.lendersDue(ID));
+        assertLe(a + b + book.platformClaimable(ID), due);
     }
 
     function test_fund_borrowerCannotFundTheirOwnLoan() public {
@@ -272,7 +444,7 @@ contract DirectLoanBookTest is Test {
         give(borrower, rp(2_000_000));
         vm.prank(borrower);
         vm.expectRevert(DirectLoanBook.SelfFunding.selector);
-        book.fund(ID, rp(2_000_000));
+        book.fund(ID, rp(2_000_000), APR);
     }
 
     function test_fund_closesAfterSevenDays() public {
@@ -280,11 +452,11 @@ contract DirectLoanBookTest is Test {
         give(lenderA, rp(2_000_000));
         vm.warp(block.timestamp + 7 days);
         vm.prank(lenderA);
-        book.fund(ID, rp(100_000)); // the last second still counts
+        book.fund(ID, rp(100_000), APR); // the last second still counts
         vm.warp(block.timestamp + 1);
         vm.prank(lenderA);
         vm.expectRevert(DirectLoanBook.FundingClosed.selector);
-        book.fund(ID, rp(100_000));
+        book.fund(ID, rp(100_000), APR);
     }
 
     function test_fund_onlyWhileOpen() public {
@@ -292,12 +464,12 @@ contract DirectLoanBookTest is Test {
         give(lenderA, rp(100_000));
         vm.prank(lenderA);
         vm.expectRevert(abi.encodeWithSelector(DirectLoanBook.WrongStatus.selector, DirectLoanBook.Status.Active));
-        book.fund(ID, rp(100_000));
+        book.fund(ID, rp(100_000), APR);
 
         bytes32 unknown = keccak256("nope");
         vm.prank(lenderA);
         vm.expectRevert(abi.encodeWithSelector(DirectLoanBook.WrongStatus.selector, DirectLoanBook.Status.None));
-        book.fund(unknown, rp(100_000));
+        book.fund(unknown, rp(100_000), APR);
     }
 
     // ------------------------------------------------------------------ cancelling
@@ -380,7 +552,7 @@ contract DirectLoanBookTest is Test {
         give(lenderA, rp(100_000));
         vm.startPrank(lenderA);
         vm.expectRevert(abi.encodeWithSelector(DirectLoanBook.WrongStatus.selector, DirectLoanBook.Status.Cancelled));
-        book.fund(ID, rp(100_000));
+        book.fund(ID, rp(100_000), APR);
         vm.expectRevert(abi.encodeWithSelector(DirectLoanBook.WrongStatus.selector, DirectLoanBook.Status.Cancelled));
         book.repay(ID, rp(100_000));
         vm.stopPrank();
@@ -518,12 +690,12 @@ contract DirectLoanBookTest is Test {
     function test_markDefault_onlyAfterNinetyDaysLate() public {
         active();
         uint256 start = block.timestamp;
-        // The first installment is due after a week; ninety days late is a week plus ninety days.
-        vm.warp(start + 7 days + 90 days);
+        // The first installment is due after a month (30 days); ninety days late is a month plus ninety days.
+        vm.warp(start + 30 days + 90 days);
         vm.expectRevert(DirectLoanBook.NotInDefault.selector);
         book.markDefault(ID);
 
-        vm.warp(start + 7 days + 91 days);
+        vm.warp(start + 30 days + 91 days);
         vm.expectEmit(true, false, false, true, address(book));
         emit Defaulted(ID, 0, book.loanOf(ID).totalDue);
         vm.prank(stranger);
@@ -534,9 +706,9 @@ contract DirectLoanBookTest is Test {
     function test_markDefault_aLoanThatIsPayingIsNotInDefault() public {
         uint256 due = active();
         uint256 start = block.timestamp;
-        // Two installments paid: the third falls due at three weeks.
+        // Two installments paid: the third falls due at three months (90 days).
         repay(borrower, (due * 2) / 4);
-        vm.warp(start + 3 weeks + 30 days);
+        vm.warp(start + 90 days + 30 days);
         vm.expectRevert(DirectLoanBook.NotInDefault.selector);
         book.markDefault(ID);
     }
@@ -549,7 +721,7 @@ contract DirectLoanBookTest is Test {
 
     function test_default_whatIsRepaidLaterIsStillSharedAndCanCloseTheLoan() public {
         uint256 due = active();
-        vm.warp(block.timestamp + 7 days + 91 days);
+        vm.warp(block.timestamp + 30 days + 91 days);
         book.markDefault(ID);
 
         uint256 part = due / 2 - ((due / 2) % Limits.RUPIAH);

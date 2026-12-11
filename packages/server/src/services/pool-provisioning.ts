@@ -38,7 +38,7 @@ import { audit } from "./audit";
  * the withdrawal delay in seconds and the service fee.
  */
 export const DEFAULT_POOL_PARAMS = {
-  aprBps: [1800, 2100, 2400],
+  aprBps: [GRADE_APR_BPS.A, GRADE_APR_BPS.B, GRADE_APR_BPS.C],
   maxLoanBps: 2000,
   singleApprovalLimit: toUnits(10_000_000),
   maxOverrideBps: 12_000,

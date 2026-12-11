@@ -109,7 +109,7 @@ async function overdue(days: number): Promise<string> {
     businessName: "Warung Bu Sari",
     purpose: "Tambah stok dagangan",
     amount: 5_000_000,
-    tenorDays: 28,
+    termMonths: 4,
   });
   const { id } = await json<{ id: string }>(created);
   await proveIncome(t, id);
@@ -117,6 +117,7 @@ async function overdue(days: number): Promise<string> {
   await demoIdentity(t, LENDER);
   const funded = await t.call(LENDER, "POST", `/direct-loans/${id}/fund`, {
     amount: 5_000_000,
+    aprBps: 900,
     riskAccepted: true,
   });
   expect(funded.status).toBe(200);

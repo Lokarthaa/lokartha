@@ -76,7 +76,7 @@ function realisticEvents(): Item[] {
   ) =>
     pool(
       "LoanApproved",
-      { loanId, principal, termWeeks: 4n, aprBps: 2400n, isOverride },
+      { loanId, principal, termMonths: 6n, aprBps: 2400n, isOverride },
       block,
     );
   const disburse = (loanId: string, block: number, principal: bigint) => {
@@ -179,7 +179,7 @@ function realisticEvents(): Item[] {
     "LoanRestructured",
     {
       loanId: loanD,
-      newWeeks: 8n,
+      newMonths: 12n,
       scheduleDue: 1_925_000n,
       reasonCommitment: bytes32(0xa6),
     },
@@ -372,12 +372,16 @@ function realisticEvents(): Item[] {
       id: L1,
       borrower: STRANGER,
       principal: 1_000n,
-      totalDue: 1_050n,
-      aprBps: 2400n,
-      termWeeks: 4n,
+      termMonths: 6n,
       fundingEnds: 1_800_000_000n,
     },
     70,
+  );
+  book(
+    "DirectLoanBook",
+    "RateSet",
+    { id: L1, lender: FEE, aprBps: 900n, totalDue: 1_050n },
+    71,
   );
   book(
     "DirectLoanBook",

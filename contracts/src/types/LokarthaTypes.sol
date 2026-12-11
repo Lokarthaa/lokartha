@@ -87,7 +87,7 @@ struct Score {
     bytes32 applicationRef;
     Grade grade;
     uint256 recommendedLimit;
-    uint8 recommendedWeeks;
+    uint8 recommendedMonths;
     bytes32 featureCommitment;
     bytes32 attestationsHash;
     bytes32 rulesVersion;
@@ -129,12 +129,17 @@ library Limits {
     /// @dev Principal bounds: Rp2.000.000 to Rp25.000.000.
     uint256 internal constant MIN_PRINCIPAL = 200_000_000;
     uint256 internal constant MAX_PRINCIPAL = 2_500_000_000;
-    /// @dev Loan term bounds in weeks.
-    uint8 internal constant MIN_WEEKS = 2;
-    uint8 internal constant MAX_WEEKS = 12;
+    /// @dev Loan term bounds in months.
+    uint8 internal constant MIN_MONTHS = 3;
+    uint8 internal constant MAX_MONTHS = 36;
+    /// @dev Length of one repayment month: installment k is due `k * DAYS_PER_MONTH` days after the schedule starts.
+    uint256 internal constant DAYS_PER_MONTH = 30;
+
+    /// @dev Yearly rate bounds in bps (7.5% to 12%) for a loan, whether a pool grade sets it or a direct lender does.
+    uint16 internal constant MIN_APR_BPS = 750;
+    uint16 internal constant MAX_APR_BPS = 1200;
 
     /// @dev Parameter bounds.
-    uint16 internal constant MAX_APR_BPS = 3600;
     uint16 internal constant MAX_SERVICE_FEE_BPS = 2000;
     uint32 internal constant MIN_WITHDRAW_DELAY = 5 minutes;
     uint16 internal constant MIN_MAX_OVERRIDE_BPS = 10_000;
@@ -158,9 +163,9 @@ library Limits {
     uint256 internal constant MAX_SIGNERS_PER_ROLE = 10;
 
     /// @dev Default parameters for a new pool.
-    uint16 internal constant DEFAULT_APR_A_BPS = 1800;
-    uint16 internal constant DEFAULT_APR_B_BPS = 2100;
-    uint16 internal constant DEFAULT_APR_C_BPS = 2400;
+    uint16 internal constant DEFAULT_APR_A_BPS = 900;
+    uint16 internal constant DEFAULT_APR_B_BPS = 1050;
+    uint16 internal constant DEFAULT_APR_C_BPS = 1200;
     uint16 internal constant DEFAULT_MAX_LOAN_BPS = 2000;
     uint256 internal constant DEFAULT_SINGLE_APPROVAL_LIMIT = 1_000_000_000;
     uint16 internal constant DEFAULT_MAX_OVERRIDE_BPS = 12_000;

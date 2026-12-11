@@ -1526,7 +1526,7 @@ export const koperasiPoolAbi = [
         internalType: "struct ApproveInput",
         components: [
           { name: "principal", type: "uint256", internalType: "uint256" },
-          { name: "termWeeks", type: "uint8", internalType: "uint8" },
+          { name: "termMonths", type: "uint8", internalType: "uint8" },
           {
             name: "decisionCommitment",
             type: "bytes32",
@@ -1546,7 +1546,7 @@ export const koperasiPoolAbi = [
             type: "uint256",
             internalType: "uint256",
           },
-          { name: "recommendedWeeks", type: "uint8", internalType: "uint8" },
+          { name: "recommendedMonths", type: "uint8", internalType: "uint8" },
           {
             name: "featureCommitment",
             type: "bytes32",
@@ -1679,8 +1679,8 @@ export const koperasiPoolAbi = [
         components: [
           { name: "status", type: "uint8", internalType: "enum LoanStatus" },
           { name: "grade", type: "uint8", internalType: "enum Grade" },
-          { name: "termWeeks", type: "uint8", internalType: "uint8" },
-          { name: "scheduleWeeks", type: "uint8", internalType: "uint8" },
+          { name: "termMonths", type: "uint8", internalType: "uint8" },
+          { name: "scheduleMonths", type: "uint8", internalType: "uint8" },
           { name: "restructureCount", type: "uint8", internalType: "uint8" },
           { name: "aprBps", type: "uint16", internalType: "uint16" },
           {
@@ -1716,7 +1716,7 @@ export const koperasiPoolAbi = [
           },
           { name: "principal", type: "uint256", internalType: "uint256" },
           {
-            name: "weeklyInstallment",
+            name: "monthlyInstallment",
             type: "uint256",
             internalType: "uint256",
           },
@@ -1928,7 +1928,7 @@ export const koperasiPoolAbi = [
     name: "restructure",
     inputs: [
       { name: "loanId", type: "bytes32", internalType: "bytes32" },
-      { name: "newWeeks", type: "uint8", internalType: "uint8" },
+      { name: "newMonths", type: "uint8", internalType: "uint8" },
       { name: "reasonCommitment", type: "bytes32", internalType: "bytes32" },
       {
         name: "officer",
@@ -2066,7 +2066,7 @@ export const koperasiPoolAbi = [
         internalType: "uint256",
       },
       {
-        name: "termWeeks",
+        name: "termMonths",
         type: "uint8",
         indexed: false,
         internalType: "uint8",
@@ -2230,7 +2230,7 @@ export const koperasiPoolAbi = [
         internalType: "bytes32",
       },
       {
-        name: "newWeeks",
+        name: "newMonths",
         type: "uint8",
         indexed: false,
         internalType: "uint8",
@@ -2474,7 +2474,7 @@ export const koperasiPoolAbi = [
     ],
   },
   { type: "error", name: "InvalidTerm", inputs: [] },
-  { type: "error", name: "InvalidTermWeeks", inputs: [] },
+  { type: "error", name: "InvalidTermMonths", inputs: [] },
   { type: "error", name: "LoanExceedsPoolShare", inputs: [] },
   { type: "error", name: "NoAttestations", inputs: [] },
   { type: "error", name: "NotAdmin", inputs: [] },
@@ -2618,7 +2618,7 @@ export const koperasiPoolFactoryAbi = [
             type: "uint256",
             internalType: "uint256",
           },
-          { name: "recommendedWeeks", type: "uint8", internalType: "uint8" },
+          { name: "recommendedMonths", type: "uint8", internalType: "uint8" },
           {
             name: "featureCommitment",
             type: "bytes32",
@@ -2819,7 +2819,7 @@ export const koperasiPoolFactoryAbi = [
             type: "uint256",
             internalType: "uint256",
           },
-          { name: "recommendedWeeks", type: "uint8", internalType: "uint8" },
+          { name: "recommendedMonths", type: "uint8", internalType: "uint8" },
           {
             name: "featureCommitment",
             type: "bytes32",
@@ -3225,9 +3225,7 @@ export const directLoanBookAbi = [
       { name: "id", type: "bytes32", internalType: "bytes32" },
       { name: "borrower", type: "address", internalType: "address" },
       { name: "principal", type: "uint256", internalType: "uint256" },
-      { name: "aprBps", type: "uint16", internalType: "uint16" },
-      { name: "termWeeks", type: "uint8", internalType: "uint8" },
-      { name: "totalDue", type: "uint256", internalType: "uint256" },
+      { name: "termMonths", type: "uint8", internalType: "uint8" },
       { name: "attestationId", type: "bytes32", internalType: "bytes32" },
     ],
     outputs: [],
@@ -3253,9 +3251,21 @@ export const directLoanBookAbi = [
     inputs: [
       { name: "id", type: "bytes32", internalType: "bytes32" },
       { name: "amount", type: "uint256", internalType: "uint256" },
+      { name: "aprBps", type: "uint16", internalType: "uint16" },
     ],
     outputs: [],
     stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    name: "fundNonce",
+    inputs: [
+      { name: "id", type: "bytes32", internalType: "bytes32" },
+      { name: "aprBps", type: "uint16", internalType: "uint16" },
+      { name: "salt", type: "bytes32", internalType: "bytes32" },
+    ],
+    outputs: [{ name: "", type: "bytes32", internalType: "bytes32" }],
+    stateMutability: "view",
   },
   {
     type: "function",
@@ -3264,6 +3274,7 @@ export const directLoanBookAbi = [
       { name: "id", type: "bytes32", internalType: "bytes32" },
       { name: "lender", type: "address", internalType: "address" },
       { name: "amount", type: "uint256", internalType: "uint256" },
+      { name: "aprBps", type: "uint16", internalType: "uint16" },
       {
         name: "auth",
         type: "tuple",
@@ -3313,7 +3324,7 @@ export const directLoanBookAbi = [
             type: "uint8",
             internalType: "enum DirectLoanBook.Status",
           },
-          { name: "termWeeks", type: "uint8", internalType: "uint8" },
+          { name: "termMonths", type: "uint8", internalType: "uint8" },
           { name: "aprBps", type: "uint16", internalType: "uint16" },
           { name: "fundingEnds", type: "uint64", internalType: "uint64" },
           { name: "startedAt", type: "uint64", internalType: "uint64" },
@@ -3536,19 +3547,7 @@ export const directLoanBookAbi = [
         internalType: "uint256",
       },
       {
-        name: "totalDue",
-        type: "uint256",
-        indexed: false,
-        internalType: "uint256",
-      },
-      {
-        name: "aprBps",
-        type: "uint16",
-        indexed: false,
-        internalType: "uint16",
-      },
-      {
-        name: "termWeeks",
+        name: "termMonths",
         type: "uint8",
         indexed: false,
         internalType: "uint8",
@@ -3570,6 +3569,32 @@ export const directLoanBookAbi = [
       { name: "to", type: "address", indexed: true, internalType: "address" },
       {
         name: "amount",
+        type: "uint256",
+        indexed: false,
+        internalType: "uint256",
+      },
+    ],
+    anonymous: false,
+  },
+  {
+    type: "event",
+    name: "RateSet",
+    inputs: [
+      { name: "id", type: "bytes32", indexed: true, internalType: "bytes32" },
+      {
+        name: "lender",
+        type: "address",
+        indexed: true,
+        internalType: "address",
+      },
+      {
+        name: "aprBps",
+        type: "uint16",
+        indexed: false,
+        internalType: "uint16",
+      },
+      {
+        name: "totalDue",
         type: "uint256",
         indexed: false,
         internalType: "uint256",
@@ -3638,6 +3663,7 @@ export const directLoanBookAbi = [
   { type: "error", name: "NotInDefault", inputs: [] },
   { type: "error", name: "NotOperator", inputs: [] },
   { type: "error", name: "NothingToClaim", inputs: [] },
+  { type: "error", name: "RateMismatch", inputs: [] },
   { type: "error", name: "ReentrancyGuardReentrantCall", inputs: [] },
   {
     type: "error",

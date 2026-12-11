@@ -1,6 +1,7 @@
-import { weeklyInstallmentUnits } from "../economics";
+import { monthlyInstallmentUnits } from "../economics";
 import type { ExtractedFeatures } from "../features";
 import { roundConfidence } from "../features";
+import { GRADE_APR_BPS } from "../lending/params";
 import { toUnits } from "../money";
 import { makeReason } from "./reasons";
 import { ICS_RULES_HASH, ICS_RULES_VERSION, ICS_RULES_V1 as R } from "./rules";
@@ -24,11 +25,8 @@ import type {
 
 type PricedGrade = "A" | "B" | "C";
 
-const DEFAULT_APR_BPS: Record<PricedGrade, number> = {
-  A: 1800,
-  B: 2100,
-  C: 2400,
-};
+/** The koperasi pool's grade rates; they sit inside the 7,5% to 12% range of `LoanMath`. */
+const DEFAULT_APR_BPS: Record<PricedGrade, number> = GRADE_APR_BPS;
 const GRADE_RANK: Record<Grade, number> = { A: 0, B: 1, C: 2, D: 3 };
 const RECOMMENDATION: Record<Grade, Recommendation> = {
   A: "approve",
@@ -90,8 +88,8 @@ function floorToStep(rupiah: number): number {
   return Math.floor(rupiah / R.limit.step) * R.limit.step;
 }
 
-/** Largest Rp100.000 step in 0..maxSteps whose 12-week installment fits the cap. */
-function largestStepFitting12Weeks(
+/** Largest Rp100.000 step in 0..maxSteps whose longest-term installment fits the cap. */
+function largestStepFittingLongestTerm(
   maxSteps: number,
   aprBps: number,
   capUnits: bigint,
@@ -100,10 +98,10 @@ function largestStepFitting12Weeks(
   let hi = maxSteps;
   while (lo < hi) {
     const mid = Math.ceil((lo + hi) / 2);
-    const installment = weeklyInstallmentUnits(
+    const installment = monthlyInstallmentUnits(
       toUnits(mid * R.limit.step),
       aprBps,
-      R.term.maxWeeks,
+      R.term.maxMonths,
     );
     if (installment <= capUnits) lo = mid;
     else hi = mid - 1;
@@ -117,15 +115,15 @@ function smallestFittingTerm(
   capUnits: bigint,
 ): number | null {
   const principal = toUnits(limit);
-  for (let t = R.term.minWeeks; t <= R.term.maxWeeks; t++) {
-    if (weeklyInstallmentUnits(principal, aprBps, t) <= capUnits) return t;
+  for (let t = R.term.minMonths; t <= R.term.maxMonths; t++) {
+    if (monthlyInstallmentUnits(principal, aprBps, t) <= capUnits) return t;
   }
   return null;
 }
 
 interface Sizing {
   limit: number;
-  termWeeks: number;
+  recommendedMonths: number;
   desired: number;
   reduced: boolean;
   capped: boolean;
@@ -143,28 +141,28 @@ function sizeLoan(
   const capped = uncapped > R.limit.max;
   const desired = floorToStep(Math.min(uncapped, R.limit.max));
 
-  const netWeekly = Math.max(
+  // Net cash flow of the window, scaled to a 30-day month like the confidence band.
+  const netMonthly = Math.max(
     0,
-    Math.floor(
-      (input.incomeConfident - input.businessExpense - input.otherDebits) /
-        R.window.weeks,
+    monthlyFromWindow(
+      input.incomeConfident - input.businessExpense - input.otherDebits,
     ),
   );
   const capPercent = Math.round(R.cashflowCapShare * 100);
-  const capUnits = (toUnits(netWeekly) * BigInt(capPercent)) / 100n;
+  const capUnits = (toUnits(netMonthly) * BigInt(capPercent)) / 100n;
 
   const fitting = smallestFittingTerm(desired, aprBps, capUnits);
   if (fitting !== null || desired === 0) {
     return {
       limit: desired,
-      termWeeks: fitting ?? 0,
+      recommendedMonths: fitting ?? 0,
       desired,
       reduced: false,
       capped,
     };
   }
 
-  const steps = largestStepFitting12Weeks(
+  const steps = largestStepFittingLongestTerm(
     desired / R.limit.step,
     aprBps,
     capUnits,
@@ -172,10 +170,10 @@ function sizeLoan(
   const limit = steps * R.limit.step;
   return {
     limit,
-    termWeeks:
+    recommendedMonths:
       limit === 0
         ? 0
-        : (smallestFittingTerm(limit, aprBps, capUnits) ?? R.term.maxWeeks),
+        : (smallestFittingTerm(limit, aprBps, capUnits) ?? R.term.maxMonths),
     desired,
     reduced: true,
     capped,
@@ -311,7 +309,7 @@ export function scoreIcs(raw: IcsInput, opts: IcsOptions = {}): IcsResult {
       grade,
       recommendation: "reject",
       limit: 0,
-      termWeeks: 0,
+      recommendedMonths: 0,
       reasons,
     };
   }
@@ -343,7 +341,7 @@ export function scoreIcs(raw: IcsInput, opts: IcsOptions = {}): IcsResult {
       grade,
       recommendation: "reject",
       limit: 0,
-      termWeeks: 0,
+      recommendedMonths: 0,
       reasons,
     };
   }
@@ -352,7 +350,7 @@ export function scoreIcs(raw: IcsInput, opts: IcsOptions = {}): IcsResult {
     grade,
     recommendation: RECOMMENDATION[grade],
     limit: sizing.limit,
-    termWeeks: sizing.termWeeks,
+    recommendedMonths: sizing.recommendedMonths,
     reasons,
   };
 }

@@ -28,10 +28,13 @@
 import { randomBytes } from "node:crypto";
 import {
   attestationRegistryAbi,
+  DAYS_PER_MONTH,
   fromUnits,
   GRADE_APR_BPS,
   IcsResultSchema,
   koperasiPoolAbi,
+  LOAN_MONTHS,
+  loanTotals,
   poolGovernanceAbi,
   toUnits,
 } from "@lokartha/shared";
@@ -79,7 +82,7 @@ import {
 } from "../relayer/jobs";
 import { audit } from "./audit";
 import { commit } from "./commitments";
-import { chainInstallment, queue } from "./direct-chain";
+import { queue } from "./direct-chain";
 
 type LoanRow = typeof loans.$inferSelect;
 type MirrorRow = typeof poolLoans.$inferSelect;
@@ -88,8 +91,6 @@ type RequestRow = typeof poolSignatureRequests.$inferSelect;
 /** How long a signature stays good: it must outlast the wait for the relayer. */
 export const SIGNATURE_TTL_S = 3 * 86_400;
 const ZERO32: Hex = `0x${"00".repeat(32)}`;
-const MIN_WEEKS = 2;
-const MAX_WEEKS = 12;
 const MIN_PRINCIPAL = 2_000_000;
 const MAX_PRINCIPAL = 25_000_000;
 const DEFAULT_AFTER_DAYS = 90;
@@ -164,7 +165,7 @@ export function chainPaymentUnits(input: {
   totalDue: bigint;
   /** Units already queued or booked for this loan. */
   committed: bigint;
-  termWeeks: number;
+  termMonths: number;
   closing: boolean;
 }): bigint {
   const remaining = input.totalDue - input.committed;
@@ -174,7 +175,7 @@ export function chainPaymentUnits(input: {
   if (
     input.closing &&
     gap > 0n &&
-    gap <= toUnits(2) * BigInt(input.termWeeks)
+    gap <= toUnits(2) * BigInt(input.termMonths)
   ) {
     amount = remaining;
   }
@@ -198,8 +199,11 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 // ---------------------------------------------------------------- the contract's shape of a loan
 
-/** The weeks a loan has on chain: the database's original term, before any reschedule. */
-function originalWeeks(
+/**
+ * The months a loan has on chain: the database's original term (its days over a 30-day month),
+ * before any reschedule. A reschedule's `tenorDays` is what it added to the loan's days.
+ */
+function originalMonths(
   loan: Pick<LoanRow, "tenorDays">,
   events: { kind: string; params: unknown }[],
 ): number {
@@ -215,30 +219,31 @@ function originalWeeks(
       days -= event.params.tenorDays;
     }
   }
-  return Math.ceil(days / 7);
+  return Math.ceil(days / DAYS_PER_MONTH);
 }
 
 /** Why the loan cannot be copied, or null. */
 export function unsupportedReason(
   loan: Pick<LoanRow, "segment" | "principal" | "repayment">,
-  weeks: number,
+  months: number,
 ): string | null {
-  if (loan.segment !== "micro" || loan.repayment !== "weekly") {
+  if (loan.segment !== "micro" || loan.repayment !== "monthly") {
     return "BULLET_NOT_SUPPORTED";
   }
   if (
     loan.principal < MIN_PRINCIPAL ||
     loan.principal > MAX_PRINCIPAL ||
-    weeks < MIN_WEEKS ||
-    weeks > MAX_WEEKS
+    months < LOAN_MONTHS.min ||
+    months > LOAN_MONTHS.max
   ) {
     return "OUT_OF_CONTRACT_RANGE";
   }
   return null;
 }
 
-const chainTotalDue = (loan: LoanRow, weeks: number): bigint =>
-  chainInstallment(toUnits(loan.principal), loan.aprBps, weeks) * BigInt(weeks);
+/** What `KoperasiPool.disburse` books: the rounded-up installment times the months. */
+const chainTotalDue = (loan: LoanRow, months: number): bigint =>
+  loanTotals(toUnits(loan.principal), loan.aprBps, months).totalDue;
 
 // ---------------------------------------------------------------- jobs
 
@@ -370,7 +375,7 @@ interface Slot {
 
 interface ApproveCall {
   startReview: boolean;
-  input: { principal: string; termWeeks: number; decisionCommitment: Hex };
+  input: { principal: string; termMonths: number; decisionCommitment: Hex };
   score: Record<string, string | number>;
   scoreSig: Hex;
   attestationIds: Hex[];
@@ -382,7 +387,7 @@ interface Payload {
   governance: Address;
   chainId: number;
   chainLoanId: Hex;
-  termWeeks: number;
+  termMonths: number;
   totalDueUnits: string;
   slots: Slot[];
   call: Record<string, unknown>;
@@ -408,7 +413,7 @@ const SCORE_TYPES = {
     { name: "applicationRef", type: "bytes32" },
     { name: "grade", type: "uint8" },
     { name: "recommendedLimit", type: "uint256" },
-    { name: "recommendedWeeks", type: "uint8" },
+    { name: "recommendedMonths", type: "uint8" },
     { name: "featureCommitment", type: "bytes32" },
     { name: "attestationsHash", type: "bytes32" },
     { name: "rulesVersion", type: "bytes32" },
@@ -656,7 +661,7 @@ async function syncPayments(
       paid: payment.amount,
       totalDue,
       committed,
-      termWeeks: mirror.termWeeks,
+      termMonths: mirror.termMonths,
       closing: loan.status === "repaid" && index === payments.length - 1,
     });
     if (units === 0n) continue;
@@ -976,7 +981,7 @@ async function derive(db: Db, loan: LoanRow, nowS: number): Promise<Derived> {
   let next: Derived["next"] = null;
   let blocker: string | null = null;
 
-  const weeks = originalWeeks(loan, events);
+  const months = originalMonths(loan, events);
   if (!mirror) {
     if (["under_review", "awaiting_funding"].includes(loan.status)) {
       blocker = "waiting";
@@ -987,7 +992,7 @@ async function derive(db: Db, loan: LoanRow, nowS: number): Promise<Derived> {
     } else if (!pool?.address || !pool.governance) {
       blocker = "POOL_NOT_READY";
     } else {
-      blocker = unsupportedReason(loan, weeks);
+      blocker = unsupportedReason(loan, months);
     }
     if (!blocker) next = { kind: "approve" };
   } else if (["review", "funding", "approving"].includes(mirror.stage)) {
@@ -1008,11 +1013,13 @@ async function derive(db: Db, loan: LoanRow, nowS: number): Promise<Derived> {
           row.status !== "replaced",
       );
       const params = isRecord(last.params) ? last.params : {};
-      const newWeeks = Math.ceil(Number(params.tenorDays ?? 0) / 7);
+      // Only a monthly plan, whose term is in months, can be copied: an older event has none.
+      const newMonths = Number(params.termMonths ?? 0);
       const expressible =
-        params.repayment !== "bullet" &&
-        newWeeks >= MIN_WEEKS &&
-        newWeeks <= MAX_WEEKS;
+        params.repayment === "monthly" &&
+        Number.isInteger(newMonths) &&
+        newMonths >= LOAN_MONTHS.min &&
+        newMonths <= LOAN_MONTHS.max;
       if (!covered && !expressible) {
         notes.push({ code: "RESTRUCTURE_NOT_EXPRESSIBLE" });
       } else if (!covered) {
@@ -1304,7 +1311,7 @@ export async function preparePoolRequest(
     governance,
     chainId: chain.chainId,
     chainLoanId,
-    termWeeks: originalWeeks(loan, d.events),
+    termMonths: originalMonths(loan, d.events),
     totalDueUnits: "0",
   };
   let payload: Payload;
@@ -1386,9 +1393,9 @@ async function prepareApprove(
   if (grade < 0 || read.params.aprBps[grade] !== loan.aprBps) {
     throw new ApiError(409, "CHAIN_APR_MISMATCH");
   }
-  const weeks = base.termWeeks;
+  const months = base.termMonths;
   const principal = toUnits(loan.principal);
-  const totalDue = chainTotalDue(loan, weeks);
+  const totalDue = chainTotalDue(loan, months);
 
   const [scored] = await db
     .select()
@@ -1469,14 +1476,14 @@ async function prepareApprove(
       decisionMode: loan.decisionMode,
       grade: loan.grade,
       principal: loan.principal,
-      termWeeks: weeks,
+      termMonths: months,
     },
   );
   const termsCommitment = await commit(db, chain, loan.applicationId, "terms", {
     loanId: loan.id,
     principal: loan.principal,
     aprBps: loan.aprBps,
-    termWeeks: weeks,
+    termMonths: months,
     totalDue: totalDue.toString(),
   });
 
@@ -1484,7 +1491,7 @@ async function prepareApprove(
     applicationRef: base.chainLoanId,
     grade: grade,
     recommendedLimit: toUnits(loan.creditLine),
-    recommendedWeeks: weeks,
+    recommendedMonths: months,
     featureCommitment,
     attestationsHash: keccak256(encodePacked(["bytes32[]"], [attestationIds])),
     rulesVersion: keccak256(stringToBytes(scored.rulesVersion)),
@@ -1520,7 +1527,7 @@ async function prepareApprove(
         { type: "bytes32" },
         { type: "bytes32" },
       ],
-      [principal, weeks, decisionCommitment, scoreDigest],
+      [principal, months, decisionCommitment, scoreDigest],
     ),
   );
   const slots: Slot[] = [];
@@ -1559,7 +1566,7 @@ async function prepareApprove(
     startReview,
     input: {
       principal: principal.toString(),
-      termWeeks: weeks,
+      termMonths: months,
       decisionCommitment,
     },
     score: {
@@ -1576,7 +1583,7 @@ async function prepareApprove(
   };
   return {
     ...base,
-    termWeeks: weeks,
+    termMonths: months,
     totalDueUnits: totalDue.toString(),
     slots,
     call: call as unknown as Record<string, unknown>,
@@ -1640,17 +1647,17 @@ async function prepareRestructure(
   }
   const event = d.events.find((row) => row.id === d.next?.eventId);
   const params = isRecord(event?.params) ? event.params : {};
-  const newWeeks = Math.ceil(Number(params.tenorDays ?? 0) / 7);
+  const newMonths = Number(params.termMonths ?? 0);
   const salt = newSalt();
   const reason = saltedCommitment(salt, {
     loanId: loan.id,
     eventId: event?.id,
-    newWeeks,
+    newMonths,
   });
   const paramsHash = keccak256(
     encodeAbiParameters(
       [{ type: "uint8" }, { type: "bytes32" }],
-      [newWeeks, reason],
+      [newMonths, reason],
     ),
   );
   void db;
@@ -1667,7 +1674,7 @@ async function prepareRestructure(
       ),
     ],
     call: {
-      newWeeks,
+      newMonths,
       reasonCommitment: reason,
       saltEnc: encryptJson(chain.columnKey, salt),
     },
@@ -1857,7 +1864,7 @@ async function submitRequest(
       poolAddress: payload.pool,
       governanceAddress: payload.governance,
       chainLoanId: payload.chainLoanId,
-      termWeeks: payload.termWeeks,
+      termMonths: payload.termMonths,
       totalDueUnits: payload.totalDueUnits,
       stage: call.startReview ? ("review" as const) : ("funding" as const),
       updatedAt: new Date(),
@@ -1886,13 +1893,13 @@ async function submitRequest(
   const mirror = await mirrorOf(tx, loan.id);
   if (!mirror) throw new Error("no mirror for a restructure or default");
   if (request.kind === "restructure") {
-    const call = payload.call as { newWeeks: number; reasonCommitment: Hex };
+    const call = payload.call as { newMonths: number; reasonCommitment: Hex };
     await ensureJob(
       tx,
       keyOf(loan.id, `restructure:${request.id}`),
       relayerCall(loan, mirror, "restructure", [
         payload.chainLoanId,
-        call.newWeeks,
+        call.newMonths,
         call.reasonCommitment,
         approval("restructure"),
       ]),

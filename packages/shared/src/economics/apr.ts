@@ -1,4 +1,4 @@
-const WEEKS_PER_YEAR = 52;
+const MONTHS_PER_YEAR = 12;
 const PRECISION = 1e-12;
 const MAX_ITERATIONS = 200;
 
@@ -10,23 +10,23 @@ export function nominalAnnualRate(aprBps: number): number {
 export interface Cashflow {
   principal: bigint;
   installment: bigint;
-  termWeeks: number;
+  termMonths: number;
 }
 
 /**
- * Effective annual rate of the actual installment cashflow (rounding included): the weekly IRR
- * `r` solving `sum(installment / (1 + r)^k) = principal`, compounded as `(1 + r)^52 - 1`.
+ * Effective annual rate of the actual installment cashflow (rounding included): the monthly IRR
+ * `r` solving `sum(installment / (1 + r)^k) = principal`, compounded as `(1 + r)^12 - 1`.
  * Display only; the contract never uses it.
  */
 export function effectiveAnnualRate(cashflow: Cashflow): number {
-  const { principal, installment, termWeeks } = cashflow;
+  const { principal, installment, termMonths } = cashflow;
   if (principal <= 0n || installment <= 0n) {
     throw new RangeError("principal and installment must be positive");
   }
-  if (!Number.isInteger(termWeeks) || termWeeks < 1) {
-    throw new RangeError("termWeeks must be a positive integer");
+  if (!Number.isInteger(termMonths) || termMonths < 1) {
+    throw new RangeError("termMonths must be a positive integer");
   }
-  if (installment * BigInt(termWeeks) < principal) {
+  if (installment * BigInt(termMonths) < principal) {
     throw new RangeError("installments return less than the principal");
   }
 
@@ -34,13 +34,13 @@ export function effectiveAnnualRate(cashflow: Cashflow): number {
   const ratio = Number(installment) / Number(principal);
   const presentValue = (r: number): number => {
     let sum = 0;
-    for (let k = 1; k <= termWeeks; k++) {
+    for (let k = 1; k <= termMonths; k++) {
       sum += ratio / (1 + r) ** k;
     }
     return sum;
   };
 
-  if (installment * BigInt(termWeeks) === principal) return 0;
+  if (installment * BigInt(termMonths) === principal) return 0;
 
   let lo = 0;
   let hi = 1;
@@ -50,6 +50,6 @@ export function effectiveAnnualRate(cashflow: Cashflow): number {
     if (presentValue(mid) > 1) lo = mid;
     else hi = mid;
   }
-  const weekly = (lo + hi) / 2;
-  return (1 + weekly) ** WEEKS_PER_YEAR - 1;
+  const monthly = (lo + hi) / 2;
+  return (1 + monthly) ** MONTHS_PER_YEAR - 1;
 }

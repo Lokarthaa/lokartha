@@ -52,7 +52,12 @@ const MESSAGES: Record<string, string> = {
   LOAN_ON_CHAIN:
     "Pendanaan ini lewat jalur lain. Muat ulang halaman lalu coba lagi.",
   LOAN_NOT_ONCHAIN_FIT:
-    "Pinjaman bisa Rp2–25 juta selama 2–12 minggu, dibayar tiap minggu. Ubah jumlah atau lamanya.",
+    "Pinjaman bisa Rp2–25 juta selama 3–36 bulan, dibayar tiap bulan. Ubah jumlah atau lamanya.",
+  RATE_OUT_OF_RANGE:
+    "Bunga harus bilangan bulat antara 7,5% sampai 12% per tahun.",
+  RATE_MISMATCH:
+    "Pendana lain sudah lebih dulu menentukan bunga. Muat ulang halaman lalu coba lagi.",
+  TERM_UNIT_MISMATCH: "Satuan jangka waktu belum sesuai dengan jenis pinjaman.",
   TRANSFER_LIMIT:
     "Jumlahnya di luar batas tujuan ini. Cek minimal dan maksimalnya.",
   QRIS_INVALID: "Kode QR ini bukan QRIS yang bisa dibaca. Coba scan lagi.",
@@ -138,7 +143,11 @@ const MESSAGES_EN: Record<string, string> = {
   LOAN_ON_CHAIN:
     "This funding goes another way. Reload the page and try again.",
   LOAN_NOT_ONCHAIN_FIT:
-    "Loans can be Rp2–25 million over 2–12 weeks, paid weekly. Change the amount or the length.",
+    "Loans can be Rp2–25 million over 3–36 months, paid monthly. Change the amount or the length.",
+  RATE_OUT_OF_RANGE: "The yearly rate must be a whole number from 7.5% to 12%.",
+  RATE_MISMATCH:
+    "Another lender already set the rate. Reload the page and try again.",
+  TERM_UNIT_MISMATCH: "The term unit doesn't match this loan type.",
   TRANSFER_LIMIT:
     "That amount is outside this destination's limits. Check the minimum and maximum.",
   QRIS_INVALID:

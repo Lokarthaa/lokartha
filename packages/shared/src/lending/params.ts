@@ -9,13 +9,23 @@ export type Segment = (typeof SEGMENTS)[number];
 
 export type PricedGrade = "A" | "B" | "C";
 
+/** Whole months a loan may run, one installment a month. Mirrors `Limits.MIN_MONTHS` and `MAX_MONTHS`. */
+export const LOAN_MONTHS = { min: 3, max: 36 } as const;
+/**
+ * The rate a lender may set on a direct loan, per year in bps (the first lender sets it, later
+ * lenders join at it). Mirrors `Limits.MIN_APR_BPS` and `MAX_APR_BPS`.
+ */
+export const LENDER_APR_BPS = { min: 750, max: 1_200 } as const;
+/** A month is 30 days: installment `k` falls due `k * 30` days after the start. Mirrors `Limits.DAYS_PER_MONTH`. */
+export const DAYS_PER_MONTH = 30;
+
 export interface SegmentParams {
   minPrincipal: number;
   maxPrincipal: number;
   minTenorDays: number;
   maxTenorDays: number;
-  /** Micro repays in weekly installments; small repays once, at the end of the invoice term. */
-  repayment: "weekly" | "bullet";
+  /** Micro repays in monthly installments; small repays once, at the end of the invoice term. */
+  repayment: "monthly" | "bullet";
   /** Koperasi first-loss share of each loan (§5.1: 10–20%). */
   juniorBps: number;
   /** Share of the invoice value paid out (small segment, §6.2). */
@@ -26,9 +36,9 @@ export const SEGMENT_PARAMS: Record<Segment, SegmentParams> = {
   micro: {
     minPrincipal: 2_000_000,
     maxPrincipal: 25_000_000,
-    minTenorDays: 14,
-    maxTenorDays: 90,
-    repayment: "weekly",
+    minTenorDays: LOAN_MONTHS.min * DAYS_PER_MONTH,
+    maxTenorDays: LOAN_MONTHS.max * DAYS_PER_MONTH,
+    repayment: "monthly",
     juniorBps: 2_000,
     advanceBps: null,
   },
@@ -69,13 +79,3 @@ export const GUARANTORS_MAX = 5;
 
 export const BPS = 10_000;
 export const DAYS_PER_YEAR = 365;
-
-/**
- * How long a level 1 (direct) loan may run, in days. The borrower picks freely;
- * the top only guards against a mistyped number. A term past the loan book's
- * 12 weeks still works, it is just not copied on-chain.
- */
-export const DIRECT_TENOR_DAYS = {
-  min: SEGMENT_PARAMS.micro.minTenorDays,
-  max: 3_650,
-};

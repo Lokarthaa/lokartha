@@ -24,7 +24,7 @@ import {InitialRoles, PoolParams, Roles, Score, Signers} from "./types/LokarthaT
 contract KoperasiPoolFactory is AccessControl, EIP712, IKoperasiPoolFactory {
     /// @dev EIP-712 typehash of a credit score.
     bytes32 private constant SCORE_TYPEHASH = keccak256(
-        "Score(bytes32 applicationRef,uint8 grade,uint256 recommendedLimit,uint8 recommendedWeeks,bytes32 featureCommitment,bytes32 attestationsHash,bytes32 rulesVersion,uint256 nonce,uint256 deadline)"
+        "Score(bytes32 applicationRef,uint8 grade,uint256 recommendedLimit,uint8 recommendedMonths,bytes32 featureCommitment,bytes32 attestationsHash,bytes32 rulesVersion,uint256 nonce,uint256 deadline)"
     );
 
     /// @notice KoperasiPool implementation that is cloned.
@@ -227,7 +227,7 @@ contract KoperasiPoolFactory is AccessControl, EIP712, IKoperasiPoolFactory {
                     s.applicationRef,
                     uint8(s.grade),
                     s.recommendedLimit,
-                    s.recommendedWeeks,
+                    s.recommendedMonths,
                     s.featureCommitment,
                     s.attestationsHash,
                     s.rulesVersion,

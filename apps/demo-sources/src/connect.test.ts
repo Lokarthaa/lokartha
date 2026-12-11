@@ -322,7 +322,7 @@ describe("what each account condition leads to", () => {
       statement,
       features,
       requested: 5_000_000,
-      tenorDays: 28,
+      termMonths: 3,
       defaultedBefore: false,
       externalCheck: externalCheckOf(credit),
       qrisMonths: monthsOf(data),

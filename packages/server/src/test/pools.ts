@@ -24,7 +24,7 @@ export function snapshot(over: Partial<PoolSnapshot> = {}): PoolSnapshot {
     poolValue: 0n,
     paused: false,
     params: {
-      aprBps: [1800, 2100, 2400],
+      aprBps: [900, 1050, 1200],
       maxLoanBps: 2000,
       singleApprovalLimit: 1_000_000_000n,
       withdrawDelaySeconds: 172_800,
@@ -102,7 +102,7 @@ export async function seedBook(
       koperasiId: kop.id,
       applicationRef: newRef(),
       amount: 4_000_000,
-      tenorWeeks: 2,
+      tenorMonths: 3,
       purpose: BORROWER_BUSINESS,
       applicationDate: "2026-11-01",
       status: "active",
@@ -122,9 +122,9 @@ export async function seedBook(
       requested: 4_000_000,
       creditLine: 4_000_000,
       principal: 4_000_000,
-      aprBps: 1800,
-      tenorDays: 14,
-      repayment: "weekly",
+      aprBps: 900,
+      tenorDays: 90,
+      repayment: "monthly",
       juniorBps: 2500,
       juniorAmount: 1_000_000,
       seniorAmount: 3_000_000,
@@ -138,7 +138,7 @@ export async function seedBook(
     {
       loanId: loan.id,
       seq: 1,
-      dueDate: "2026-11-08",
+      dueDate: "2026-12-01",
       principal: 2_000_000,
       interest: 12_000,
       paid: 2_012_000,
@@ -147,7 +147,7 @@ export async function seedBook(
     {
       loanId: loan.id,
       seq: 2,
-      dueDate: "2026-11-15",
+      dueDate: "2026-12-31",
       principal: 2_000_000,
       interest: 6_000,
       // Interest is covered first, so this leaves the whole principal out.

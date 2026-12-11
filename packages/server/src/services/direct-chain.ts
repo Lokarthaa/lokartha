@@ -67,6 +67,7 @@ import {
   ATTESTATION_TYPES,
 } from "./attestations";
 import { audit } from "./audit";
+import { monthsOf } from "./direct-terms";
 import { credit, lockWallet } from "./wallet";
 
 type LoanRow = typeof directLoans.$inferSelect;
@@ -122,72 +123,25 @@ export const units = (rupiah: number): bigint =>
 /** Limits of DirectLoanBook (contracts/src/types/LokarthaTypes.sol). */
 const MIN_PRINCIPAL = 2_000_000;
 const MAX_PRINCIPAL = 25_000_000;
-const MIN_WEEKS = 2;
-const MAX_WEEKS = 12;
-const MAX_APR_BPS = 3_600;
 const DEFAULT_AFTER_DAYS = 90;
-const WAD = 10n ** 18n;
-const BPS_TIMES_WEEKS = 520_000n;
+/** A month is 30 days, on the book and in the database alike. */
+const SECONDS_PER_MONTH = 30n * 86_400n;
 
 const ceilDiv = (a: bigint, b: bigint): bigint => (a + b - 1n) / b;
 
-/** `LoanMath.weeklyInstallment`, the same integer steps: the cap `create` checks. */
-export function chainInstallment(
-  principalUnits: bigint,
-  aprBps: number,
-  termWeeks: number,
-): bigint {
-  if (termWeeks < MIN_WEEKS || termWeeks > MAX_WEEKS) {
-    throw new Error("term out of range");
-  }
-  if (aprBps < 0 || aprBps > MAX_APR_BPS) throw new Error("apr out of range");
-  let raw: bigint;
-  if (aprBps === 0) {
-    raw = ceilDiv(principalUnits, BigInt(termWeeks));
-  } else {
-    const r = (BigInt(aprBps) * WAD) / BPS_TIMES_WEEKS;
-    const growth = WAD + r;
-    let pow = WAD;
-    for (let i = 0; i < termWeeks; i++) pow = (pow * growth) / WAD;
-    raw = ceilDiv(principalUnits * (r * pow), (pow - WAD) * WAD);
-  }
-  return ceilDiv(raw, UNITS_PER_RUPIAH) * UNITS_PER_RUPIAH;
-}
-
-/** What `create` accepts: from the principal up to the on-chain annuity. */
-export function totalDueFits(
-  principal: bigint,
-  totalDue: bigint,
-  aprBps: number,
-  termWeeks: number,
-): boolean {
-  const cap =
-    chainInstallment(principal, aprBps, termWeeks) * BigInt(termWeeks);
-  return (
-    totalDue >= principal &&
-    totalDue <= cap &&
-    totalDue % UNITS_PER_RUPIAH === 0n
-  );
-}
-
 export type MirrorPlan =
-  | {
-      ok: true;
-      principal: bigint;
-      totalDue: bigint;
-      aprBps: number;
-      termWeeks: number;
-    }
+  | { ok: true; principal: bigint; termMonths: number }
   | { ok: false; reason: string };
 
 /**
  * What `create` will be called with, or why the loan cannot be mirrored. The
- * total is the database schedule's own, so both sides owe the same.
+ * request has no rate: the first lender names it when they fund, and the book
+ * works out what is owed then.
  */
 export function mirrorPlan(
   loan: Pick<
     LoanRow,
-    "product" | "principal" | "aprBps" | "tenorDays" | "installmentDays"
+    "product" | "principal" | "tenorDays" | "installmentDays"
   >,
 ): MirrorPlan {
   if (loan.product !== "cashflow") {
@@ -196,35 +150,16 @@ export function mirrorPlan(
   if (loan.principal < MIN_PRINCIPAL || loan.principal > MAX_PRINCIPAL) {
     return { ok: false, reason: "PRINCIPAL_OUT_OF_RANGE" };
   }
-  const termWeeks = Math.ceil(loan.tenorDays / 7);
-  if (termWeeks < MIN_WEEKS || termWeeks > MAX_WEEKS) {
-    return { ok: false, reason: "TERM_OUT_OF_RANGE" };
-  }
-  if (loan.aprBps < 0 || loan.aprBps > MAX_APR_BPS) {
-    return { ok: false, reason: "APR_OUT_OF_RANGE" };
-  }
-  const schedule = buildSchedule({
-    principal: loan.principal,
-    aprBps: loan.aprBps,
-    tenorDays: loan.tenorDays,
-    repayment: "weekly",
-    // The book caps the total at the weekly annuity; a slower plan that owes
-    // more is left off the chain (TOTAL_DUE_OUT_OF_RANGE).
-    everyDays: loan.installmentDays,
-    // The amounts do not depend on the start date.
-    startDate: "2026-01-05",
-  });
-  const principal = units(loan.principal);
-  const totalDue = units(schedule.reduce((a, row) => a + row.amount, 0));
-  if (!totalDueFits(principal, totalDue, loan.aprBps, termWeeks)) {
-    return { ok: false, reason: "TOTAL_DUE_OUT_OF_RANGE" };
-  }
-  return { ok: true, principal, totalDue, aprBps: loan.aprBps, termWeeks };
+  const termMonths = monthsOf(loan);
+  if (termMonths === null) return { ok: false, reason: "TERM_OUT_OF_RANGE" };
+  return { ok: true, principal: units(loan.principal), termMonths };
 }
 
 /** Limits of InvoiceBook: the advance is 70% of a Rp25m to Rp150m invoice. */
 const MIN_ADVANCE = 17_500_000;
 const MAX_ADVANCE = 105_000_000;
+/** InvoiceBook's own ceiling on the rate (level 2 is priced by grade). */
+const MAX_INVOICE_APR_BPS = 3_600;
 const MIN_TERM_DAYS = 30;
 const MAX_TERM_DAYS = 180;
 const BPS_TIMES_DAYS_PER_YEAR = 3_650_000n;
@@ -283,7 +218,11 @@ export function invoicePlan(
   if (termDays < MIN_TERM_DAYS || termDays > MAX_TERM_DAYS) {
     return { ok: false, reason: "TERM_OUT_OF_RANGE" };
   }
-  if (loan.aprBps < 0 || loan.aprBps > MAX_APR_BPS) {
+  if (
+    loan.aprBps === null ||
+    loan.aprBps < 0 ||
+    loan.aprBps > MAX_INVOICE_APR_BPS
+  ) {
     return { ok: false, reason: "APR_OUT_OF_RANGE" };
   }
   const [row] = buildSchedule({
@@ -428,6 +367,21 @@ async function bridgeCall(
   });
 }
 
+/**
+ * The arguments of custody's `fund`. DirectLoanBook takes the loan's rate: the
+ * first share named it, so it always has one by now, and a share that names
+ * another rate would be refused (`RateMismatch`). InvoiceBook has no rate.
+ */
+function fundArgs(
+  loan: Pick<LoanRow, "product" | "aprBps">,
+  chainLoanId: string,
+  amount: bigint,
+): unknown[] {
+  if (loan.product === "invoice") return [chainLoanId, amount];
+  if (loan.aprBps === null) throw new Error("a share on a loan with no rate");
+  return [chainLoanId, amount, loan.aprBps];
+}
+
 /** Statuses in which the request exists on chain (its `create` is confirmed). */
 const ON_CHAIN: readonly DirectChainStatus[] = ["open", "active", "defaulted"];
 
@@ -447,7 +401,7 @@ export async function mirrorOpened(
   const book = bookFor(chain, { ...loan, chainBook: null });
   const plan:
     | { ok: false; reason: string }
-    | { ok: true; args: unknown[]; totalDue: bigint } = (() => {
+    | { ok: true; args: unknown[]; totalDue: bigint | null } = (() => {
     if (book.invoice) {
       const p = invoicePlan(loan, invoice, nowMs);
       return p.ok
@@ -462,8 +416,8 @@ export async function mirrorOpened(
     return p.ok
       ? {
           ok: true as const,
-          totalDue: p.totalDue,
-          args: [p.principal, p.aprBps, p.termWeeks, p.totalDue],
+          totalDue: null,
+          args: [p.principal, p.termMonths],
         }
       : p;
   })();
@@ -537,7 +491,8 @@ export async function mirrorOpened(
       address: book.address,
       abi: book.abi,
       functionName: "create",
-      // (id, borrower, principal or advance, apr, weeks or days, total, attestation)
+      // DirectLoanBook: (id, borrower, principal, months, attestation), no rate yet.
+      // InvoiceBook: (id, borrower, advance, apr, days, total, attestation).
       args: [loanId, borrower, ...plan.args, nullifier],
     });
     await sp
@@ -545,7 +500,7 @@ export async function mirrorOpened(
       .set({
         chainLoanId: loanId,
         chainBook: book.address,
-        chainTotalDue: plan.totalDue.toString(),
+        chainTotalDue: plan.totalDue === null ? null : plan.totalDue.toString(),
         chainToken: book.invoice ? chain.creditSft : null,
         chainStatus: "opening",
         chainError: null,
@@ -557,13 +512,20 @@ export async function mirrorOpened(
 }
 
 /**
- * A lender's share went in. `fundedBefore` (Rupiah) makes the key unique per
- * share. Before `create` is confirmed nothing is queued: its handler catches up.
+ * A lender's share went in. The key carries the share's own id: a share the
+ * book refused is given back, and the room it held can be filled again by a
+ * new share at the same `fundedBefore`, whose job must not be the refused one.
+ * Before `create` is confirmed nothing is queued: its handler catches up.
  */
 export async function mirrorFunded(
   tx: Db,
   chain: DirectChain | undefined,
-  input: { loanId: string; amount: number; fundedBefore: number },
+  input: {
+    loanId: string;
+    shareId: string;
+    amount: number;
+    fundedBefore: number;
+  },
 ): Promise<string | null> {
   if (!chain) return null;
   const loan = await loanRow(tx, input.loanId);
@@ -580,12 +542,17 @@ export async function mirrorFunded(
       .where(eq(directLoans.id, loan.id));
     return null;
   }
-  const step = `fund:${input.fundedBefore}`;
+  const step = `fund:${input.fundedBefore}:${input.shareId}`;
   const queued = await safely(tx, loan.id, "fund", (sp) =>
-    bridgeCall(sp, chain, bookFor(chain, loan), loan.id, step, "fund", [
-      chainLoanId,
-      units(input.amount),
-    ]),
+    bridgeCall(
+      sp,
+      chain,
+      bookFor(chain, loan),
+      loan.id,
+      step,
+      "fund",
+      fundArgs(loan, chainLoanId, units(input.amount)),
+    ),
   );
   // The key of custody's job, so a refused one can give the share back.
   return queued ? keyOf(loan.id, step) : null;
@@ -923,10 +890,15 @@ export function directChainHandlers(chain: {
       .where(custodyShares);
     const funded = sum(shares.map((row) => row.amount));
     if (funded > 0) {
-      await bridgeCall(db, chain, book, loan.id, "fund:catchup", "fund", [
-        chainLoanId,
-        units(funded),
-      ]);
+      await bridgeCall(
+        db,
+        chain,
+        book,
+        loan.id,
+        "fund:catchup",
+        "fund",
+        fundArgs(loan, chainLoanId, units(funded)),
+      );
       await db
         .update(directContributions)
         .set({ chainJobKey: keyOf(loan.id, "fund:catchup") })
@@ -1096,6 +1068,8 @@ interface ChainView {
   comparable: boolean;
   /** Whether the book would accept `markDefault` now. */
   defaultable: boolean;
+  /** The yearly rate the book holds (0 until its first lender sets it); null for an invoice. */
+  aprBps: number | null;
 }
 
 function loanView(loan: ChainLoan, nowS: number): ChainView {
@@ -1105,6 +1079,7 @@ function loanView(loan: ChainLoan, nowS: number): ChainView {
     funded: loan.funded,
     comparable: status !== null,
     defaultable: chainDaysPastDue(loan, nowS) > DEFAULT_AFTER_DAYS,
+    aprBps: loan.aprBps,
   };
 }
 
@@ -1131,6 +1106,7 @@ function invoiceView(inv: ChainInvoice, nowS: number): ChainView {
     defaultable:
       inv.startedAt > 0n &&
       BigInt(nowS) > dueS + BigInt(DEFAULT_AFTER_DAYS) * 86_400n,
+    aprBps: null,
   };
 }
 
@@ -1146,7 +1122,9 @@ const CHAIN_STATUS_BY_INDEX: readonly (DirectChainStatus | null)[] = [
 
 export interface ChainLoan {
   status: number;
-  termWeeks: number;
+  termMonths: number;
+  /** The yearly rate in bps; 0 until the first lender sets it. */
+  aprBps: number;
   startedAt: bigint;
   principal: bigint;
   funded: bigint;
@@ -1158,7 +1136,7 @@ export interface ChainLoan {
 export interface BookEvent {
   /** The contract that emitted it. */
   address: Address;
-  eventName: "Funded" | "Activated" | "Claimed" | "Refunded";
+  eventName: "Funded" | "Activated" | "Claimed" | "Refunded" | "RateSet";
   /** The loan's chain id; null for InvoiceBook's `Claimed`, which names only the token. */
   id: Hex | null;
   /** The lender or token holder (Funded, Claimed, Refunded); null for Activated. */
@@ -1167,6 +1145,8 @@ export interface BookEvent {
   amount: bigint;
   /** InvoiceBook's share token (Funded, Claimed, Refunded); null on DirectLoanBook. */
   tokenId: bigint | null;
+  /** The yearly rate the first lender set (`RateSet`); null for every other event. */
+  aprBps?: number | null;
 }
 
 /** An invoice as InvoiceBook keeps it (`invoiceOf`). */
@@ -1208,7 +1188,13 @@ export interface DirectBookGateway {
   tokenClaimable(book: Address, tokenId: bigint): Promise<bigint>;
 }
 
-const BOOK_EVENTS = new Set(["Funded", "Activated", "Claimed", "Refunded"]);
+const BOOK_EVENTS = new Set([
+  "Funded",
+  "Activated",
+  "Claimed",
+  "Refunded",
+  "RateSet",
+]);
 
 export function directBookGateway(
   client: Pick<PublicClient, "readContract" | "getTransactionReceipt">,
@@ -1223,7 +1209,8 @@ export function directBookGateway(
       });
       return {
         status: Number(loan.status),
-        termWeeks: Number(loan.termWeeks),
+        termMonths: Number(loan.termMonths),
+        aprBps: Number(loan.aprBps),
         startedAt: BigInt(loan.startedAt),
         principal: BigInt(loan.principal),
         funded: BigInt(loan.funded),
@@ -1333,6 +1320,10 @@ export function directBookGateway(
             args.tokenId === undefined
               ? null
               : BigInt(args.tokenId as bigint | number),
+          aprBps:
+            log.eventName === "RateSet" && args.aprBps !== undefined
+              ? Number(args.aprBps)
+              : null,
         });
       }
       return {
@@ -1431,16 +1422,8 @@ export async function reverseRefusedCustodyShares(
   return reversed;
 }
 
-/**
- * Whether the book and the database disagree on how much went in: "drift: …",
- * or null. Not judged while custody still has a `fund` on its way.
- */
-async function fundingDrift(
-  db: Db,
-  loanId: string,
-  onChain: { funded: bigint; comparable: boolean },
-): Promise<string | null> {
-  if (!onChain.comparable) return null;
+/** Whether custody still has a `fund` on its way for the loan. */
+async function custodyFundPending(db: Db, loanId: string): Promise<boolean> {
   const [pending] = await db
     .select({ id: relayerJobs.id })
     .from(relayerJobs)
@@ -1451,7 +1434,69 @@ async function fundingDrift(
       ),
     )
     .limit(1);
-  if (pending) return null;
+  return pending !== undefined;
+}
+
+/**
+ * The rate a cash-flow loan should have, judged by the book's. While open, the
+ * book is the truth: where it holds a rate the loan takes it, so no lender is
+ * asked for one the book refuses. Where it holds none and nothing of the
+ * database's is on its way there (no share left, no custody `fund` pending),
+ * the loan has none either. Once started, its schedule stays and a mismatch is
+ * only noted. `note` is set whenever a rate the loan had disagrees with the book.
+ */
+async function rateByBook(
+  db: Db,
+  loan: Pick<LoanRow, "id" | "product" | "status" | "aprBps">,
+  bookRate: number | null,
+): Promise<{ aprBps: number | null; note: string | null }> {
+  const keep = { aprBps: loan.aprBps, note: null };
+  if (loan.product !== "cashflow" || bookRate === null) return keep;
+  if (loan.status !== "open") {
+    if (bookRate > 0 && loan.aprBps !== null && loan.aprBps !== bookRate) {
+      return {
+        aprBps: loan.aprBps,
+        note: `drift: rate ${loan.aprBps} in the database, ${bookRate} on chain`,
+      };
+    }
+    return keep;
+  }
+  if (bookRate > 0) {
+    if (loan.aprBps === bookRate) return keep;
+    return {
+      aprBps: bookRate,
+      note:
+        loan.aprBps === null
+          ? null
+          : `drift: rate ${loan.aprBps} in the database, ${bookRate} on chain`,
+    };
+  }
+  if (loan.aprBps === null) return keep;
+  const [share] = await db
+    .select({ id: directContributions.id })
+    .from(directContributions)
+    .where(
+      and(
+        eq(directContributions.loanId, loan.id),
+        isNull(directContributions.reversedAt),
+      ),
+    )
+    .limit(1);
+  if (share || (await custodyFundPending(db, loan.id))) return keep;
+  return { aprBps: null, note: null };
+}
+
+/**
+ * Whether the book and the database disagree on how much went in: "drift: …",
+ * or null. Not judged while custody still has a `fund` on its way.
+ */
+async function fundingDrift(
+  db: Db,
+  loanId: string,
+  onChain: { funded: bigint; comparable: boolean },
+): Promise<string | null> {
+  if (!onChain.comparable) return null;
+  if (await custodyFundPending(db, loanId)) return null;
   const shares = await db
     .select({ amount: directContributions.amount })
     .from(directContributions)
@@ -1468,13 +1513,13 @@ async function fundingDrift(
     : `drift: funded ${inDb} in the database, ${onChain.funded} on chain`;
 }
 
-/** `LoanMath.daysPastDue` of the on-chain loan. */
+/** `LoanMath.daysPastDue` of the on-chain loan: installment `k` is due `k * 30` days after the start. */
 export function chainDaysPastDue(loan: ChainLoan, nowS: number): number {
-  if (loan.totalDue === 0n || loan.termWeeks === 0) return 0;
-  const weeks = BigInt(loan.termWeeks);
-  const k = (loan.repaid * weeks) / loan.totalDue + 1n;
-  if (k > weeks) return 0;
-  const dueTs = loan.startedAt + k * 7n * 86_400n;
+  if (loan.totalDue === 0n || loan.termMonths === 0) return 0;
+  const months = BigInt(loan.termMonths);
+  const k = (loan.repaid * months) / loan.totalDue + 1n;
+  if (k > months) return 0;
+  const dueTs = loan.startedAt + k * SECONDS_PER_MONTH;
   const now = BigInt(nowS);
   return now > dueTs ? Number((now - dueTs) / 86_400n) : 0;
 }
@@ -1528,6 +1573,16 @@ export async function reconcileDirectChain(
         loanId: candidate.id,
         reason: messageOf(error),
       });
+      // A request the database closed is still cancelled on the book it is
+      // on, even if that book cannot be read (a book from before a redeploy).
+      if (
+        (candidate.status === "cancelled" || candidate.status === "rejected") &&
+        candidate.chainStatus === "open"
+      ) {
+        await db.transaction((tx) =>
+          mirrorCancelled(tx as unknown as Db, chain, candidate.id),
+        );
+      }
       continue;
     }
     const [problem] = await db
@@ -1556,8 +1611,13 @@ export async function reconcileDirectChain(
         onChain.status ??
         // Not created yet: still on its way.
         loan.chainStatus;
-      // Reported, never fixed by itself: someone has to look at it.
+      // The rate follows the book's, so a refused custody share (or a wallet
+      // that fixed another rate first) cannot leave the loan asking lenders
+      // for a rate the book refuses.
+      const rate = await rateByBook(tx as unknown as Db, loan, onChain.aprBps);
+      // Reported: someone has to look at what went wrong.
       const reasons = [
+        rate.note,
         drift,
         problem
           ? `${problem.functionName}: ${problem.lastError ?? "reverted"}`
@@ -1567,11 +1627,17 @@ export async function reconcileDirectChain(
         reasons.length > 0
           ? reasons.join("; ").slice(0, MAX_ERROR)
           : loan.chainError;
-      const dirty = status !== loan.chainStatus || error !== loan.chainError;
+      const rateChanged = rate.aprBps !== loan.aprBps;
+      const dirty =
+        status !== loan.chainStatus || error !== loan.chainError || rateChanged;
       if (dirty) {
         await tx
           .update(directLoans)
-          .set({ chainStatus: status, chainError: error })
+          .set({
+            chainStatus: status,
+            chainError: error,
+            ...(rateChanged ? { aprBps: rate.aprBps } : {}),
+          })
           .where(eq(directLoans.id, loan.id));
       }
       const tdb = tx as unknown as Db;

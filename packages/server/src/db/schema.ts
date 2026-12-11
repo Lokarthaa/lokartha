@@ -333,10 +333,14 @@ export const applications = pgTable(
       .references(() => koperasi.id),
     applicationRef: text("application_ref").notNull().unique(),
     amount: bigint("amount", { mode: "number" }).notNull(),
-    tenorWeeks: integer("tenor_weeks").notNull(),
+    /**
+     * Whole months, one installment a month (3 to 36). A small-segment (bullet) application
+     * keeps the days of its invoice term in `tenor_days`; its months are only a floor of 3.
+     */
+    tenorMonths: integer("tenor_months").notNull(),
     /** PRD segment: micro (cash-flow loan) or small (invoice financing). */
     segment: text("segment").notNull().default("micro"),
-    /** Tenor in days (PRD §2); older rows only carry `tenor_weeks`. */
+    /** Tenor in days (PRD §2): 30 * months for micro (90 to 1080), 30 to 180 for small. */
     tenorDays: integer("tenor_days"),
     purpose: text("purpose").notNull(),
     applicationDate: date("application_date", { mode: "string" }).notNull(),
@@ -345,13 +349,13 @@ export const applications = pgTable(
   },
   (t) => [
     check(
-      "applications_tenor_weeks_check",
-      sql`${t.tenorWeeks} between 2 and 26`,
+      "applications_tenor_months_check",
+      sql`${t.tenorMonths} between 3 and 36`,
     ),
     check("applications_segment_check", inList("segment", SEGMENTS)),
     check(
       "applications_tenor_days_check",
-      sql`${t.tenorDays} is null or ${t.tenorDays} between 14 and 180`,
+      sql`${t.tenorDays} is null or ${t.tenorDays} between 14 and 1080`,
     ),
     check("applications_amount_check", sql`${t.amount} > 0`),
     check(
@@ -658,6 +662,7 @@ export const loans = pgTable(
     principal: money("principal").notNull(),
     aprBps: integer("apr_bps").notNull(),
     tenorDays: integer("tenor_days").notNull(),
+    /** `monthly` (micro, 30-day months) or `bullet` (small, one payment at the end). */
     repayment: text("repayment").notNull(),
     juniorBps: integer("junior_bps").notNull(),
     juniorAmount: money("junior_amount").notNull(),
@@ -947,10 +952,15 @@ export const directLoans = pgTable(
     /** What the borrower asked for; `principal` is what the score allows. */
     requested: money("requested").notNull(),
     principal: money("principal").notNull(),
-    /** The top rate until scored, then the grade's rate (PRD §4.2). */
-    aprBps: integer("apr_bps").notNull(),
+    /**
+     * A cash-flow loan has no rate until its first lender names one (750 to
+     * 1200 bps a year); every later lender joins at it. An invoice loan is
+     * priced by its grade when scored (PRD §4.2).
+     */
+    aprBps: integer("apr_bps"),
+    /** A cash-flow loan: 30 days a month of its term. An invoice: the days to its due date. */
     tenorDays: integer("tenor_days").notNull(),
-    /** Days between installments the borrower chose: 1 daily, 7 weekly, 30 monthly, any other. */
+    /** Days between installments: 30 for a cash-flow loan (monthly); older loans may differ. */
     installmentDays: integer("installment_days").notNull().default(7),
     status: text("status").notNull().default("verifying"),
     /** Random references a proof must carry, so it cannot serve another request. */
@@ -1114,6 +1124,12 @@ export const directWalletReservations = pgTable(
       .notNull()
       .references(() => users.id),
     amount: money("amount").notNull(),
+    /**
+     * The yearly rate the wallet funds at, as the lender chose it or as the
+     * loan already has it; null for an invoice. It never sets the loan's own
+     * rate: only a recorded share does.
+     */
+    aprBps: integer("apr_bps"),
     expiresAt: at("expires_at").notNull(),
     consumedAt: at("consumed_at"),
     createdAt: createdAt(),
@@ -1490,7 +1506,7 @@ export const poolLoans = pgTable(
     governanceAddress: text("governance_address").notNull(),
     chainLoanId: text("chain_loan_id").notNull(),
     stage: text("stage").notNull(),
-    termWeeks: integer("term_weeks").notNull(),
+    termMonths: integer("term_months").notNull(),
     totalDueUnits: text("total_due_units").notNull(),
     createdAt: createdAt(),
     updatedAt: at("updated_at").notNull().defaultNow(),

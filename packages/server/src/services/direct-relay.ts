@@ -38,6 +38,7 @@ import {
   boundWalletOf,
   type FundingWallet,
   fundingWalletOf,
+  unfilled,
 } from "./direct-loans";
 
 /** MockIDRX has 2 decimals. */
@@ -54,22 +55,43 @@ const INTENTS = {
   },
 } as const;
 
-/** The nonce the book derives in `intentNonce(FUND_INTENT, id, salt)`. */
+/**
+ * The nonce a signed funding must carry. DirectLoanBook derives it in
+ * `fundNonce(id, aprBps, salt)`: the rate is part of it, so a signature made
+ * for one rate cannot be sent with another. InvoiceBook has no rate:
+ * `intentNonce(FUND_INTENT, id, salt)`.
+ */
 export function fundNonce(
   product: "cashflow" | "invoice",
   book: Address,
   chainLoanId: Hex,
+  aprBps: number | null,
   salt: Hex,
 ): Hex {
+  if (product === "invoice") {
+    return keccak256(
+      encodeAbiParameters(
+        [
+          { type: "bytes32" },
+          { type: "address" },
+          { type: "bytes32" },
+          { type: "bytes32" },
+        ],
+        [INTENTS.invoice.fund, book, chainLoanId, salt],
+      ),
+    );
+  }
+  if (aprBps === null) throw new Error("a cash-flow funding needs its rate");
   return keccak256(
     encodeAbiParameters(
       [
         { type: "bytes32" },
         { type: "address" },
         { type: "bytes32" },
+        { type: "uint16" },
         { type: "bytes32" },
       ],
-      [INTENTS[product].fund, book, chainLoanId, salt],
+      [INTENTS.cashflow.fund, book, chainLoanId, aprBps, salt],
     ),
   );
 }
@@ -80,6 +102,8 @@ const productOf = (raw: string): Product =>
 
 /** EIP-712 typed data for `eth_signTypedData_v4`; integers as decimal strings. */
 export interface FundingPermit {
+  /** The yearly rate it funds at, part of the nonce; null for an invoice. */
+  aprBps: number | null;
   salt: Hex;
   validAfter: number;
   validBefore: number;
@@ -120,13 +144,22 @@ async function onBookLoan(db: Db, loanId: string) {
   };
 }
 
-/** The caller's live reservation of exactly `amount` on the loan, or a 409. */
+/**
+ * The caller's live reservation of exactly `amount` on the loan, or a 409. A
+ * cash-flow reservation names the rate to fund at; if the loan was fixed at
+ * another one since, it is refused (`RATE_MISMATCH`) before anything is signed.
+ */
 async function requireReservation(
   db: Db,
+  loan: { product: string; aprBps: number | null },
   input: { loanId: string; userId: string; amount: number; nowMs: number },
-) {
+): Promise<{ aprBps: number | null; expiresAtS: number }> {
   const [row] = await db
-    .select({ amount: directWalletReservations.amount })
+    .select({
+      amount: directWalletReservations.amount,
+      aprBps: directWalletReservations.aprBps,
+      expiresAt: directWalletReservations.expiresAt,
+    })
     .from(directWalletReservations)
     .where(
       and(
@@ -139,6 +172,15 @@ async function requireReservation(
   if (row?.amount !== input.amount) {
     throw new ApiError(409, "RESERVATION_REQUIRED");
   }
+  const expiresAtS = Math.floor(row.expiresAt.getTime() / 1000);
+  if (productOf(loan.product) === "invoice") {
+    return { aprBps: null, expiresAtS };
+  }
+  if (row.aprBps === null) throw new ApiError(409, "RESERVATION_REQUIRED");
+  if (loan.aprBps !== null && loan.aprBps !== row.aprBps) {
+    throw new ApiError(409, "RATE_MISMATCH");
+  }
+  return { aprBps: row.aprBps, expiresAtS };
 }
 
 /**
@@ -161,17 +203,24 @@ export async function fundingPermit(
   if (loan.borrowerUserId === input.userId) {
     throw new ApiError(409, "OWN_LOAN");
   }
-  if (loan.status !== "open" || loan.chainStatus !== "open") {
+  if (
+    loan.status !== "open" ||
+    loan.chainStatus !== "open" ||
+    unfilled(loan, input.nowMs)
+  ) {
     throw new ApiError(409, "LOAN_NOT_OPEN");
   }
-  await requireReservation(db, input);
+  const { aprBps, expiresAtS } = await requireReservation(db, loan, input);
   const wallet = await fundingWalletOf(db, input.userId, input.via);
   const salt = toHex(randomBytes(32));
   const nowS = Math.floor(input.nowMs / 1000);
   const validAfter = nowS - 60;
-  const validBefore = nowS + SIGNATURE_TTL_S;
+  // Never outlives the room held for it: a signature still good after its
+  // reservation lapsed could be sent at a rate another lender has since fixed.
+  const validBefore = Math.min(nowS + SIGNATURE_TTL_S, expiresAtS);
   const value = (BigInt(input.amount) * UNITS).toString();
   return {
+    aprBps,
     salt,
     validAfter,
     validBefore,
@@ -210,6 +259,7 @@ export async function fundingPermit(
           productOf(loan.product),
           loan.chainBook,
           loan.chainLoanId,
+          aprBps,
           salt,
         ),
       },
@@ -248,12 +298,20 @@ export async function relayWalletFunding(
   if (loan.borrowerUserId === input.userId) {
     throw new ApiError(409, "OWN_LOAN");
   }
-  if (loan.status !== "open" || loan.chainStatus !== "open") {
+  if (
+    loan.status !== "open" ||
+    loan.chainStatus !== "open" ||
+    unfilled(loan, input.nowMs)
+  ) {
     throw new ApiError(409, "LOAN_NOT_OPEN");
   }
-  await requireReservation(db, input);
+  const { aprBps, expiresAtS } = await requireReservation(db, loan, input);
   if (input.validBefore * 1000 <= input.nowMs) {
     throw new ApiError(409, "CHAIN_SIGNATURE_EXPIRED");
+  }
+  // A signature that outlives its reservation is not sent: see `fundingPermit`.
+  if (input.validBefore > expiresAtS) {
+    throw new ApiError(409, "RESERVATION_REQUIRED");
   }
   const wallet = await fundingWalletOf(db, input.userId, input.via);
   const product = productOf(loan.product);
@@ -268,6 +326,8 @@ export async function relayWalletFunding(
       loan.chainLoanId,
       wallet,
       BigInt(input.amount) * UNITS,
+      // The rate the lender signed for: the nonce commits to it.
+      ...(aprBps === null ? [] : [aprBps]),
       {
         validAfter: BigInt(input.validAfter),
         validBefore: BigInt(input.validBefore),

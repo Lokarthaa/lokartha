@@ -51,6 +51,8 @@ export interface InvoiceScore
   extends Omit<DirectScore, "rejectReason" | "rulesVersion"> {
   /** Days from today to the invoice's due date. */
   termDays: number;
+  /** The grade's rate: an invoice is priced by grade, no lender sets it. */
+  aprBps: number;
   rejectReason: InvoiceRejectReason | null;
   rulesVersion: string;
 }

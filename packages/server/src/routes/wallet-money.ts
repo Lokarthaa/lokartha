@@ -138,6 +138,12 @@ const FundingQuote = z.strictObject({ from: Holder, amount: Contribution });
 
 const UsdcFunding = Swap.extend({
   amount: Contribution,
+  /**
+   * The yearly rate in bps the share lends at, as for `POST /direct-loans/:id/fund`:
+   * the first lender names it (750 to 1200), a later one the loan's own. Checked
+   * before any USDC moves.
+   */
+  aprBps: z.number().optional(),
   riskAccepted: z.literal(true),
 });
 
@@ -409,10 +415,12 @@ export const walletMoneyRoutes = ({
             role: "lender",
             nowMs,
           });
+          // A quote is for the money only: the rate is judged when it is spent.
           await checkDirectFunding(c.var.db, {
             loanId: id,
             userId: c.var.user.id,
             amount,
+            checkRate: false,
             nowMs,
           });
           const short = amount - (await walletBalance(c.var.db, c.var.user.id));
@@ -430,18 +438,19 @@ export const walletMoneyRoutes = ({
         swapLimiter,
         async (c) => {
           const id = loanIdOf(c.req.param("id"));
-          const { amount, riskAccepted, ...terms } = await parseBody(
+          const { amount, aprBps, riskAccepted, ...terms } = await parseBody(
             c,
             UsdcFunding,
           );
           const nowMs = clock.nowMs();
           const userId = c.var.user.id;
           await requireRole(c.var.db, { userId, role: "lender", nowMs });
-          // Refused before any USDC moves.
+          // Refused before any USDC moves, a rate that does not fit included.
           await checkDirectFunding(c.var.db, {
             loanId: id,
             userId,
             amount,
+            aprBps,
             nowMs,
           });
           const swap = await executeSwap(swapDeps(c.var.db), {
@@ -462,6 +471,7 @@ export const walletMoneyRoutes = ({
               loanId: id,
               userId,
               amount,
+              aprBps,
               riskAccepted,
               nowMs: clock.nowMs(),
               chain: directChainOf(config),

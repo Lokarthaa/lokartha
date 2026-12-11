@@ -5,22 +5,22 @@ import {Grade, LoanStatus, MintKind, Score, SignedApproval} from "../types/Lokar
 
 /// @notice Terms the cooperative approves for a loan.
 /// @param principal Approved principal, in token units.
-/// @param termWeeks Number of weekly installments, 2 to 12.
+/// @param termMonths Number of monthly installments, 3 to 36.
 /// @param decisionCommitment Salted commitment over the off-chain decision record, nonzero.
 struct ApproveInput {
     uint256 principal;
-    uint8 termWeeks;
+    uint8 termMonths;
     bytes32 decisionCommitment;
 }
 
 /// @notice On-chain record of a loan. Holds only commitments and amounts, never personal data.
-/// @dev Amounts are token units. `weeklyInstallment`, `totalDue` and `totalInterest` are set at disbursement.
+/// @dev Amounts are token units. `monthlyInstallment`, `totalDue` and `totalInterest` are set at disbursement.
 ///      `approvedAt` is the approval timestamp; the loan must be disbursed within {Limits.APPROVAL_TTL} of it.
 struct Loan {
     LoanStatus status;
     Grade grade;
-    uint8 termWeeks;
-    uint8 scheduleWeeks;
+    uint8 termMonths;
+    uint8 scheduleMonths;
     uint8 restructureCount;
     uint16 aprBps;
     bytes32 applicationCommitment;
@@ -31,7 +31,7 @@ struct Loan {
     bytes32 termsCommitment;
     uint256 recommendedLimit;
     uint256 principal;
-    uint256 weeklyInstallment;
+    uint256 monthlyInstallment;
     uint256 totalDue;
     uint256 totalInterest;
     uint256 paid;
@@ -142,14 +142,14 @@ interface IKoperasiPool {
     /// @param offRampRef Off-chain payout reference, for reconciliation.
     function disburse(bytes32 loanId, bytes32 offRampRef) external;
 
-    /// @notice Gives a late loan a new schedule over `newWeeks` for what is still owed. OPERATOR only.
+    /// @notice Gives a late loan a new schedule over `newMonths` for what is still owed. OPERATOR only.
     /// @dev Allowed while 1 to 90 days past due, at most twice per loan. `totalDue` does not change.
     ///      Works while paused: it moves no funds.
     /// @param loanId Loan identifier.
-    /// @param newWeeks Number of weekly installments of the new schedule, 2 to 12.
+    /// @param newMonths Number of monthly installments of the new schedule, 3 to 36.
     /// @param reasonCommitment Salted commitment over the reason, nonzero.
     /// @param officer `Restructure` approval from an Officer.
-    function restructure(bytes32 loanId, uint8 newWeeks, bytes32 reasonCommitment, SignedApproval calldata officer)
+    function restructure(bytes32 loanId, uint8 newMonths, bytes32 reasonCommitment, SignedApproval calldata officer)
         external;
 
     /// @notice Declares a loan more than 90 days past due as defaulted. OPERATOR only.

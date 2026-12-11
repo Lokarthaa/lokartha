@@ -16,7 +16,7 @@ function facility(overrides: Partial<IdebFacility> = {}): IdebFacility {
 const base = {
   facilities: [facility()],
   loanDebitsInWindow: 0,
-  newWeeklyInstallment: 400_000,
+  newMonthlyInstallment: 1_733_334,
   monthlyIncomeLower: 8_000_000,
   limitBps: 3500,
 };
@@ -26,6 +26,13 @@ describe("computeDsr", () => {
     expect(monthlyInstallments(base)).toEqual({
       existingMonthly: 1_000_000,
       newMonthly: 1_733_334,
+    });
+    // The new installment is monthly now: it is taken as given, never rescaled.
+    expect(
+      monthlyInstallments({ ...base, newMonthlyInstallment: 400_000 }),
+    ).toEqual({
+      existingMonthly: 1_000_000,
+      newMonthly: 400_000,
     });
     expect(computeDsr(base)).toEqual({ dsrBps: 3417, flags: [] });
   });

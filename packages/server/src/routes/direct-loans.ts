@@ -1,7 +1,6 @@
 import {
   DevProofVerifier,
-  DIRECT_TENOR_DAYS,
-  INSTALLMENT_EVERY,
+  LOAN_MONTHS,
   SEGMENT_PARAMS,
   VIRTUAL_ACCOUNT_BANKS,
 } from "@lokartha/shared";
@@ -79,7 +78,6 @@ import { proveSourceLink } from "../services/source-link";
 import { timed } from "../services/timing";
 
 const { minPrincipal, maxPrincipal } = SEGMENT_PARAMS.micro;
-const { min: minTenorDays, max: maxTenorDays } = DIRECT_TENOR_DAYS;
 
 const Business = {
   businessName: z.string().trim().min(1).max(120),
@@ -92,20 +90,25 @@ const NewLoan = z.union([
     ...Business,
     product: z.literal("cashflow").default("cashflow"),
     amount: z.number().int().min(minPrincipal).max(maxPrincipal),
-    tenorDays: z.number().int().min(minTenorDays).max(maxTenorDays),
-    /** Days between installments: 1 daily, 7 weekly, 30 monthly, or any spacing. */
-    everyDays: z
-      .number()
-      .int()
-      .min(INSTALLMENT_EVERY.min)
-      .max(maxTenorDays)
-      .default(INSTALLMENT_EVERY.default),
+    /** Whole months, 3 to 36: one installment a month, 30 days apart. */
+    termMonths: z.number().int().min(LOAN_MONTHS.min).max(LOAN_MONTHS.max),
   }),
   // An invoice sets its own amount and term.
   z.strictObject({ ...Business, product: z.literal("invoice") }),
 ]);
 
 const Payment = z.strictObject({ amount: z.number().int().positive() });
+/**
+ * The yearly rate in bps a share lends at. The first lender of a request
+ * names it (750 to 1200: `422 RATE_OUT_OF_RANGE` otherwise); every later one
+ * must name the loan's own (`409 RATE_MISMATCH`). Left to the service to judge,
+ * so any number reaches it; an invoice takes none.
+ */
+const AprBps = z.number().optional();
+const CustodyPermit = z.strictObject({
+  amount: z.number().int().positive(),
+  aprBps: AprBps,
+});
 const SignedPayment = z.strictObject({
   amount: z.number().int().positive(),
   authorization: z.strictObject({
@@ -123,6 +126,7 @@ const SignedPayment = z.strictObject({
 });
 const SignedCustodyFunding = SignedPayment.extend({
   riskAccepted: z.literal(true),
+  aprBps: AprBps,
 });
 const Proof = z.strictObject({
   proof: z.unknown(),
@@ -179,6 +183,7 @@ const IdentitySession = z.strictObject({
 });
 const Contribution = z.strictObject({
   amount: z.number().int().positive(),
+  aprBps: AprBps,
   riskAccepted: z.boolean().optional(),
 });
 
@@ -210,9 +215,16 @@ const RelayTake = z.strictObject({
     .regex(/^\d{1,78}$/)
     .optional(),
 });
+/** The room a wallet holds, at the rate it will fund at. */
 const Reservation = z.strictObject({
   amount: z.number().int().positive(),
+  aprBps: AprBps,
   /** Which wallet funds: the lender's own (default) or their saldo wallet. */
+  via: z.enum(["own", "saldo"]).optional(),
+});
+/** What the wallet signs: the rate is the one its reservation holds. */
+const PermitRequest = z.strictObject({
+  amount: z.number().int().positive(),
   via: z.enum(["own", "saldo"]).optional(),
 });
 
@@ -629,7 +641,10 @@ export const directLoanRoutes = ({
       })
       .post("/direct-loans/:id/fund", limitBody(), limiter, async (c) => {
         const id = loanId(c.req.param("id"));
-        const { amount, riskAccepted } = await parseBody(c, Contribution);
+        const { amount, aprBps, riskAccepted } = await parseBody(
+          c,
+          Contribution,
+        );
         // With the saldo on chain, a saldo share is the saldo wallet's own
         // signed funding (`fund-wallet` with `via: "saldo"`).
         if (config.saldoOnchain) throw new ApiError(409, "SIGNATURE_REQUIRED");
@@ -643,6 +658,7 @@ export const directLoanRoutes = ({
             loanId: id,
             userId: c.var.user.id,
             amount,
+            aprBps,
             riskAccepted: riskAccepted === true,
             nowMs: clock.nowMs(),
             chain,
@@ -656,7 +672,7 @@ export const directLoanRoutes = ({
         limiter,
         async (c) => {
           const id = loanId(c.req.param("id"));
-          const { amount, via } = await parseBody(c, Reservation);
+          const { amount, aprBps, via } = await parseBody(c, Reservation);
           await requireRole(c.var.db, {
             userId: c.var.user.id,
             role: "lender",
@@ -667,6 +683,7 @@ export const directLoanRoutes = ({
               loanId: id,
               userId: c.var.user.id,
               amount,
+              aprBps,
               nowMs: clock.nowMs(),
               ...(via ? { via } : {}),
             }),
@@ -682,7 +699,7 @@ export const directLoanRoutes = ({
         async (c) => {
           if (!chain) throw new ApiError(409, "LOAN_NOT_ON_CHAIN");
           const id = loanId(c.req.param("id"));
-          const { amount, via } = await parseBody(c, Reservation);
+          const { amount, via } = await parseBody(c, PermitRequest);
           await requireRole(c.var.db, {
             userId: c.var.user.id,
             role: "lender",
@@ -978,7 +995,7 @@ export const directLoanRoutes = ({
             throw new ApiError(409, "SALDO_NOT_ONCHAIN");
           }
           const id = loanId(c.req.param("id"));
-          const { amount } = await parseBody(c, Payment);
+          const { amount, aprBps } = await parseBody(c, CustodyPermit);
           await requireRole(c.var.db, {
             userId: c.var.user.id,
             role: "lender",
@@ -993,6 +1010,7 @@ export const directLoanRoutes = ({
                 loanId: id,
                 userId: c.var.user.id,
                 amount,
+                aprBps,
                 nowMs: clock.nowMs(),
               },
             ),
@@ -1023,6 +1041,7 @@ export const directLoanRoutes = ({
                 loanId: id,
                 userId: c.var.user.id,
                 amount: body.amount,
+                aprBps: body.aprBps,
                 riskAccepted: body.riskAccepted,
                 authorization: body.authorization,
                 nowMs: clock.nowMs(),

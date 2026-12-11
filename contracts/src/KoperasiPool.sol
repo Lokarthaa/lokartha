@@ -86,10 +86,10 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     /// @notice A loan was approved.
     /// @param loanId Loan identifier.
     /// @param principal Approved principal, in token units.
-    /// @param termWeeks Number of weekly installments.
+    /// @param termMonths Number of monthly installments.
     /// @param aprBps Effective annual rate fixed for this loan, in basis points.
     /// @param isOverride Whether the principal exceeds the scored recommended limit.
-    event LoanApproved(bytes32 indexed loanId, uint256 principal, uint8 termWeeks, uint16 aprBps, bool isOverride);
+    event LoanApproved(bytes32 indexed loanId, uint256 principal, uint8 termMonths, uint16 aprBps, bool isOverride);
     /// @notice A loan was rejected.
     /// @param loanId Loan identifier.
     /// @param decisionCommitment Salted commitment over the decision record.
@@ -132,10 +132,10 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     event LoanFullyRepaid(bytes32 indexed loanId);
     /// @notice A late loan received a new schedule.
     /// @param loanId Loan identifier.
-    /// @param newWeeks Number of weekly installments of the new schedule.
+    /// @param newMonths Number of monthly installments of the new schedule.
     /// @param scheduleDue Amount due over the new schedule, in token units.
     /// @param reasonCommitment Salted commitment over the reason.
-    event LoanRestructured(bytes32 indexed loanId, uint8 newWeeks, uint256 scheduleDue, bytes32 reasonCommitment);
+    event LoanRestructured(bytes32 indexed loanId, uint8 newMonths, uint256 scheduleDue, bytes32 reasonCommitment);
     /// @notice A loan was declared defaulted.
     /// @param loanId Loan identifier.
     /// @param daysPastDue Days past due at the time.
@@ -192,8 +192,8 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     /// @notice The attestation is unknown, expired or belongs to another application.
     /// @param id The attestation id.
     error AttestationInvalid(bytes32 id);
-    /// @notice The term is outside 2 to 12 weeks.
-    error InvalidTermWeeks();
+    /// @notice The term is outside 3 to 36 months.
+    error InvalidTermMonths();
     /// @notice The principal is outside Rp2 million to Rp25 million.
     error PrincipalOutOfRange();
     /// @notice The principal exceeds the recommended limit by more than the override allowance.
@@ -361,7 +361,7 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
         bool isOverride = input.principal > score.recommendedLimit;
         loan.status = LoanStatus.Approved;
         loan.grade = score.grade;
-        loan.termWeeks = input.termWeeks;
+        loan.termMonths = input.termMonths;
         loan.aprBps = aprBps;
         loan.featureCommitment = score.featureCommitment;
         loan.attestationsHash = score.attestationsHash;
@@ -370,7 +370,7 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
         loan.principal = input.principal;
         loan.approvedAt = block.timestamp;
         // forge-lint: disable-next-line(reentrancy-events)
-        emit LoanApproved(loanId, input.principal, input.termWeeks, aprBps, isOverride);
+        emit LoanApproved(loanId, input.principal, input.termMonths, aprBps, isOverride);
     }
 
     /// @inheritdoc IKoperasiPool
@@ -442,17 +442,17 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
         // Both sides scaled by BPS so no division rounds in the borrower's favour.
         if (principal * Limits.BPS > poolValue() * _governance.getParams().maxLoanBps) revert LoanExceedsPoolShare();
 
-        uint8 termWeeks = loan.termWeeks;
-        uint256 installment = LoanMath.weeklyInstallment(principal, loan.aprBps, termWeeks);
-        uint256 totalDue = installment * termWeeks;
+        uint8 termMonths = loan.termMonths;
+        uint256 installment = LoanMath.monthlyInstallment(principal, loan.aprBps, termMonths);
+        uint256 totalDue = installment * termMonths;
 
         loan.status = LoanStatus.Active;
-        loan.weeklyInstallment = installment;
+        loan.monthlyInstallment = installment;
         loan.totalDue = totalDue;
         loan.totalInterest = totalDue - principal;
         loan.disbursedAt = block.timestamp;
         loan.scheduleStart = block.timestamp;
-        loan.scheduleWeeks = termWeeks;
+        loan.scheduleMonths = termMonths;
         loan.scheduleDue = totalDue;
         _idleCash -= principal;
         _outstandingPrincipal += principal;
@@ -463,7 +463,7 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
     }
 
     /// @inheritdoc IKoperasiPool
-    function restructure(bytes32 loanId, uint8 newWeeks, bytes32 reasonCommitment, SignedApproval calldata officer)
+    function restructure(bytes32 loanId, uint8 newMonths, bytes32 reasonCommitment, SignedApproval calldata officer)
         external
         nonReentrant
         onlyOperator
@@ -471,7 +471,7 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
         Loan storage loan = _loans[loanId];
         LoanStatus status = loan.status;
         if (status != LoanStatus.Active && status != LoanStatus.Restructured) revert InvalidStatus(status);
-        if (newWeeks < Limits.MIN_WEEKS || newWeeks > Limits.MAX_WEEKS) revert InvalidTermWeeks();
+        if (newMonths < Limits.MIN_MONTHS || newMonths > Limits.MAX_MONTHS) revert InvalidTermMonths();
         if (reasonCommitment == bytes32(0)) revert ZeroCommitment();
         if (loan.restructureCount >= Limits.MAX_RESTRUCTURES) revert RestructureLimitReached();
         uint256 pastDue = _daysPastDue(loan);
@@ -481,18 +481,18 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
         // forge-lint: disable-next-line(block-timestamp)
         if (pastDue == 0 || pastDue > Limits.DEFAULT_AFTER_DAYS) revert RestructureNotAllowed(pastDue);
         // slither-disable-end incorrect-equality
-        _verifyOfficer(Action.Restructure, loanId, keccak256(abi.encode(newWeeks, reasonCommitment)), officer);
+        _verifyOfficer(Action.Restructure, loanId, keccak256(abi.encode(newMonths, reasonCommitment)), officer);
 
         uint256 scheduleDue = loan.totalDue - loan.paid;
         loan.status = LoanStatus.Restructured;
         loan.restructureCount += 1;
         loan.scheduleStart = block.timestamp;
         loan.scheduleDue = scheduleDue;
-        loan.scheduleWeeks = newWeeks;
+        loan.scheduleMonths = newMonths;
         loan.paidSinceSchedule = 0;
-        loan.weeklyInstallment = Math.ceilDiv(Math.ceilDiv(scheduleDue, newWeeks), Limits.RUPIAH) * Limits.RUPIAH;
+        loan.monthlyInstallment = Math.ceilDiv(Math.ceilDiv(scheduleDue, newMonths), Limits.RUPIAH) * Limits.RUPIAH;
         // forge-lint: disable-next-line(reentrancy-events)
-        emit LoanRestructured(loanId, newWeeks, scheduleDue, reasonCommitment);
+        emit LoanRestructured(loanId, newMonths, scheduleDue, reasonCommitment);
     }
 
     /// @inheritdoc IKoperasiPool
@@ -710,7 +710,7 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
         LoanStatus status = loan.status;
         if (status != LoanStatus.Active && status != LoanStatus.Restructured) return 0;
         return LoanMath.daysPastDue(
-            loan.scheduleStart, loan.scheduleDue, loan.scheduleWeeks, loan.paidSinceSchedule, block.timestamp
+            loan.scheduleStart, loan.scheduleDue, loan.scheduleMonths, loan.paidSinceSchedule, block.timestamp
         );
     }
 
@@ -806,7 +806,7 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
 
     /// @dev Term and principal bounds, the override allowance and the share of the pool value.
     function _checkTerms(ApproveInput calldata input, uint256 recommendedLimit, PoolParams memory params) private view {
-        if (input.termWeeks < Limits.MIN_WEEKS || input.termWeeks > Limits.MAX_WEEKS) revert InvalidTermWeeks();
+        if (input.termMonths < Limits.MIN_MONTHS || input.termMonths > Limits.MAX_MONTHS) revert InvalidTermMonths();
         uint256 principal = input.principal;
         if (principal < Limits.MIN_PRINCIPAL || principal > Limits.MAX_PRINCIPAL) revert PrincipalOutOfRange();
         if (principal > recommendedLimit * params.maxOverrideBps / Limits.BPS) revert ExceedsOverrideLimit();
@@ -825,7 +825,7 @@ contract KoperasiPool is IKoperasiPool, Initializable, ReentrancyGuardTransient 
         required[0] = SignerRole.Officer;
         if (required.length == 2) required[1] = SignerRole.Manager;
         bytes32 paramsHash =
-            keccak256(abi.encode(input.principal, input.termWeeks, input.decisionCommitment, scoreDigest));
+            keccak256(abi.encode(input.principal, input.termMonths, input.decisionCommitment, scoreDigest));
         // Governance is this pool's own trusted clone; every caller is also nonReentrant.
         // slither-disable-next-line reentrancy-no-eth
         _governance.verifyApprovals(Action.Approve, loanId, paramsHash, approvals, required);

@@ -36,7 +36,7 @@ export async function seedApplication(db: Db): Promise<SeededApplication> {
       koperasiId: kop.id,
       applicationRef: newRef(),
       amount: 2_000_000,
-      tenorWeeks: 8,
+      tenorMonths: 3,
       purpose: "stok barang",
       applicationDate: "2026-11-01",
       status: "submitted",

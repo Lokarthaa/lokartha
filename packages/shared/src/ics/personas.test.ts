@@ -20,10 +20,10 @@ interface Expected {
   grade: Grade;
   score: number;
   limit: number;
-  termWeeks: number;
+  recommendedMonths: number;
 }
 
-// Seed 1. Score, limit and term were re-derived by hand from the extracted aggregates.
+// Seed 1. Score, limit and term were re-derived by hand from the extracted aggregates (the term with an independent bigint reimplementation of LoanMath).
 // warung_transfer_berputar scores 90 (grade A) before the CIRCULAR_TRANSFER cap lowers it to C.
 const TABLE: readonly Expected[] = [
   {
@@ -31,56 +31,56 @@ const TABLE: readonly Expected[] = [
     grade: "A",
     score: 98,
     limit: 15_300_000,
-    termWeeks: 12,
+    recommendedMonths: 3,
   },
   {
     id: "warung_kol3_arus_kas_bagus",
     grade: "A",
     score: 98,
-    limit: 14_700_000,
-    termWeeks: 12,
+    limit: 15_000_000,
+    recommendedMonths: 3,
   },
   {
     id: "warung_tanpa_qris",
     grade: "B",
     score: 71,
-    limit: 6_000_000,
-    termWeeks: 12,
+    limit: 10_400_000,
+    recommendedMonths: 5,
   },
   {
     id: "warung_pinjol_tersembunyi",
     grade: "B",
     score: 75,
-    limit: 6_200_000,
-    termWeeks: 12,
+    limit: 10_000_000,
+    recommendedMonths: 5,
   },
   {
     id: "pekerja_informal_bergaji",
     grade: "B",
     score: 68,
     limit: 3_400_000,
-    termWeeks: 5,
+    recommendedMonths: 3,
   },
   {
     id: "warung_celah_10_hari",
     grade: "C",
     score: 59,
     limit: 6_100_000,
-    termWeeks: 12,
+    recommendedMonths: 3,
   },
   {
     id: "warung_transfer_berputar",
     grade: "C",
     score: 90,
     limit: 6_500_000,
-    termWeeks: 9,
+    recommendedMonths: 3,
   },
   {
     id: "rekening_dipakai_dua_pemohon",
     grade: "D",
     score: 98,
     limit: 0,
-    termWeeks: 0,
+    recommendedMonths: 0,
   },
 ];
 
@@ -91,15 +91,15 @@ describe("persona test table (F-09)", () => {
   });
 
   it.each(TABLE)(
-    "$id scores $score, grade $grade, limit $limit, term $termWeeks",
-    ({ id, grade, score, limit, termWeeks }) => {
+    "$id scores $score, grade $grade, limit $limit, term $recommendedMonths",
+    ({ id, grade, score, limit, recommendedMonths }) => {
       const result = scoreIcs(toIcsInput(extract(id)));
       expect({
         grade: result.grade,
         score: result.score,
         limit: result.limit,
-        termWeeks: result.termWeeks,
-      }).toStrictEqual({ grade, score, limit, termWeeks });
+        recommendedMonths: result.recommendedMonths,
+      }).toStrictEqual({ grade, score, limit, recommendedMonths });
     },
   );
 

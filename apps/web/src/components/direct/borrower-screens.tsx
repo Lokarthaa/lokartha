@@ -1,10 +1,8 @@
 "use client";
 
 import {
-  buildSchedule,
   GRADE_APR_BPS,
   ICS_RULES_V1,
-  installmentCount,
   PAYOUT_DESTINATION_CODES,
   PAYOUT_DESTINATIONS,
 } from "@lokartha/shared";
@@ -44,8 +42,10 @@ import {
   AMOUNT,
   type DirectLoan,
   INVOICE_CLOSES_DAYS,
+  installmentCount,
   lamaPinjam,
   perCicilan,
+  planSchedule,
   TENOR_DAYS,
   tiapCicilan,
   WEEKS,
@@ -2550,11 +2550,10 @@ export function OfferCard({
   // order and the amounts, computed with the system's own schedule.
   const rows = loan.invoice
     ? []
-    : buildSchedule({
+    : planSchedule({
         principal: loan.amount,
         aprBps: loan.aprBps,
         tenorDays: loan.tenorDays,
-        repayment: "weekly",
         everyDays: tiap,
         startDate: todayIso(),
       });

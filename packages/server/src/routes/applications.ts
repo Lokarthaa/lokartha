@@ -1,4 +1,9 @@
-import { SEGMENT_PARAMS, SEGMENTS } from "@lokartha/shared";
+import {
+  DAYS_PER_MONTH,
+  LOAN_MONTHS,
+  SEGMENT_PARAMS,
+  SEGMENTS,
+} from "@lokartha/shared";
 import { z } from "zod";
 import {
   requireActiveBorrower,
@@ -25,22 +30,38 @@ const CreateApplication = z
   .strictObject({
     koperasiId: z.uuid(),
     amount: z.number().int().min(1).max(MAX_AMOUNT),
-    tenorWeeks: z.number().int().min(2).max(12).optional(),
-    /** PRD tenor in days; the segment bounds it (micro 14–90, small 30–180). */
-    tenorDays: z.number().int().min(14).max(180).optional(),
+    /** Whole months, one installment a month: the micro segment's way to ask for a term. */
+    tenorMonths: z
+      .number()
+      .int()
+      .min(LOAN_MONTHS.min)
+      .max(LOAN_MONTHS.max)
+      .optional(),
+    /**
+     * PRD tenor in days, bounded by the segment: whole months of 30 days for micro (90 to 1080),
+     * 30 to 180 for small. Exactly one of `tenorMonths` and `tenorDays`.
+     */
+    tenorDays: z.number().int().min(14).max(1_080).optional(),
     segment: z.enum(SEGMENTS).optional(),
     purpose: z.string().trim().min(1).max(200),
   })
   .refine(
     (body) =>
-      (body.tenorWeeks === undefined) !== (body.tenorDays === undefined),
+      (body.tenorMonths === undefined) !== (body.tenorDays === undefined),
+  )
+  // A small (invoice) loan has one payment: its term is in days, never months.
+  .refine(
+    (body) =>
+      body.tenorMonths === undefined || (body.segment ?? "micro") === "micro",
   )
   .refine((body) => {
     if (body.tenorDays === undefined) return true;
-    const params = SEGMENT_PARAMS[body.segment ?? "micro"];
+    const segment = body.segment ?? "micro";
+    const params = SEGMENT_PARAMS[segment];
     return (
       body.tenorDays >= params.minTenorDays &&
-      body.tenorDays <= params.maxTenorDays
+      body.tenorDays <= params.maxTenorDays &&
+      (segment !== "micro" || body.tenorDays % DAYS_PER_MONTH === 0)
     );
   });
 
@@ -49,7 +70,7 @@ interface ApplicationView {
   applicationRef: string;
   koperasiId: string;
   amount: number;
-  tenorWeeks: number;
+  tenorMonths: number;
   segment: string;
   tenorDays: number | null;
   purpose: string;
@@ -63,13 +84,25 @@ function view(row: ApplicationView): ApplicationView {
     applicationRef: row.applicationRef,
     koperasiId: row.koperasiId,
     amount: row.amount,
-    tenorWeeks: row.tenorWeeks,
+    tenorMonths: row.tenorMonths,
     segment: row.segment,
     tenorDays: row.tenorDays,
     purpose: row.purpose,
     applicationDate: row.applicationDate,
     status: row.status,
   };
+}
+
+/**
+ * The months a body asks for. A term in days rounds up to whole 30-day months, and a small
+ * (bullet) application, whose invoice term can be shorter than 3 months, is floored at the minimum.
+ */
+function tenorMonthsOf(
+  months: number | undefined,
+  days: number | undefined,
+): number {
+  if (months !== undefined) return months;
+  return Math.max(LOAN_MONTHS.min, Math.ceil((days ?? 0) / DAYS_PER_MONTH));
 }
 
 /** Loan applications: created behind eKYC and consent, read by owner and staff. */
@@ -99,7 +132,7 @@ export function applicationRoutes(deps: {
           nowMs: clock.nowMs(),
           application: {
             ...rest,
-            tenorWeeks: rest.tenorWeeks ?? Math.ceil((tenorDays ?? 14) / 7),
+            tenorMonths: tenorMonthsOf(rest.tenorMonths, tenorDays),
             ...(segment ? { segment } : {}),
             ...(tenorDays ? { tenorDays } : {}),
           },

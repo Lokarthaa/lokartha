@@ -152,7 +152,7 @@
             "internalType": "uint256"
           },
           {
-            "name": "recommendedWeeks",
+            "name": "recommendedMonths",
             "type": "uint8",
             "internalType": "uint8"
           },
@@ -595,7 +595,7 @@
             "internalType": "uint256"
           },
           {
-            "name": "recommendedWeeks",
+            "name": "recommendedMonths",
             "type": "uint8",
             "internalType": "uint8"
           },

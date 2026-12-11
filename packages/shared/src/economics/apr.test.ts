@@ -9,21 +9,32 @@ describe("nominalAnnualRate", () => {
 });
 
 describe("effectiveAnnualRate", () => {
-  it("includes the compounding and rounding effect for 21% over 8 weeks", () => {
+  it("includes the compounding and rounding effect for 12% over 12 months", () => {
     const rate = effectiveAnnualRate({
-      principal: 500_000_000n,
-      installment: 63_641_200n,
-      termWeeks: 8,
+      principal: 1_000_000_000n,
+      installment: 88_848_800n,
+      termMonths: 12,
     });
-    expect(rate).toBeGreaterThan(0.2328);
-    expect(rate).toBeLessThan(0.24);
+    // 1% a month compounds to 12.68% a year; rounding the installment up adds a little.
+    expect(rate).toBeGreaterThan(0.1268);
+    expect(rate).toBeLessThan(0.1275);
+  });
+
+  it("compounds the monthly rate twelve times, not fifty-two", () => {
+    const rate = effectiveAnnualRate({
+      principal: 1_000_000_000n,
+      installment: 88_848_800n,
+      termMonths: 12,
+    });
+    expect(rate).toBeGreaterThan(nominalAnnualRate(1200));
+    expect(rate).toBeCloseTo(1.01 ** 12 - 1, 3);
   });
 
   it("is 0 when the installments only repay the principal", () => {
     const rate = effectiveAnnualRate({
-      principal: 500_000_000n,
-      installment: 62_500_000n,
-      termWeeks: 8,
+      principal: 600_000_000n,
+      installment: 50_000_000n,
+      termMonths: 12,
     });
     expect(rate).toBeCloseTo(0, 9);
   });
@@ -33,7 +44,7 @@ describe("effectiveAnnualRate", () => {
       effectiveAnnualRate({
         principal: 500_000_000n,
         installment: 1n,
-        termWeeks: 8,
+        termMonths: 8,
       }),
     ).toThrow(RangeError);
   });

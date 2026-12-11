@@ -107,7 +107,7 @@ struct ApprovalSeen {
 /// @dev Terms the handler wants for a loan.
 struct Terms {
     Grade grade;
-    uint8 termWeeks;
+    uint8 termMonths;
     uint256 rec;
     uint256 principal;
 }
@@ -341,7 +341,7 @@ contract PoolHandler is Fixture {
         uint256 remaining = loan.totalDue - loan.paid;
         uint256 mode = modeSeed % 6;
         uint256 amount;
-        if (mode == 0) amount = loan.weeklyInstallment < remaining ? loan.weeklyInstallment : remaining;
+        if (mode == 0) amount = loan.monthlyInstallment < remaining ? loan.monthlyInstallment : remaining;
         else if (mode == 1 || mode == 3) amount = bound(amountSeed, 1, remaining);
         else if (mode == 2 || mode == 4) amount = remaining;
         else amount = remaining + 1;
@@ -388,11 +388,11 @@ contract PoolHandler is Fixture {
         uint256 gradeSeed,
         uint256 recSeed,
         uint256 principalSeed,
-        uint256 weeksSeed,
+        uint256 monthsSeed,
         uint256 modeSeed
     ) external {
         uint256 i = poolSeed % 2;
-        (Terms memory t, bool feasible) = _terms(i, gradeSeed, recSeed, principalSeed, weeksSeed);
+        (Terms memory t, bool feasible) = _terms(i, gradeSeed, recSeed, principalSeed, monthsSeed);
         if (!feasible) return _skip();
 
         _begin();
@@ -412,10 +412,10 @@ contract PoolHandler is Fixture {
         uint256 gradeSeed,
         uint256 recSeed,
         uint256 principalSeed,
-        uint256 weeksSeed
+        uint256 monthsSeed
     ) external {
         uint256 i = poolSeed % 2;
-        (Terms memory t, bool feasible) = _terms(i, gradeSeed, recSeed, principalSeed, weeksSeed);
+        (Terms memory t, bool feasible) = _terms(i, gradeSeed, recSeed, principalSeed, monthsSeed);
         if (!feasible) return _skip();
         uint256[21] memory flaws = [uint256(1), 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22];
         uint256 flaw = flaws[flawSeed % 21];
@@ -541,7 +541,7 @@ contract PoolHandler is Fixture {
     // =============================================================================================
 
     /// @notice Restructure a late loan (time is moved into the 1 to 90 days window first), or try it out of window.
-    function restructure(uint256 poolSeed, uint256 loanSeed, uint256 weeksSeed, uint256 modeSeed) external {
+    function restructure(uint256 poolSeed, uint256 loanSeed, uint256 monthsSeed, uint256 modeSeed) external {
         uint256 i = poolSeed % 2;
         _begin();
         bytes32 id = _pickOrPrepare(i, loanSeed, MASK_LIVE, 2, modeSeed);
@@ -549,28 +549,28 @@ contract PoolHandler is Fixture {
             _end(i, 0);
             return _skip();
         }
-        if (modeSeed % 3 != 0) _warpIntoWindow(i, id, weeksSeed);
-        _runRestructure(i, id, uint8(bound(weeksSeed, 0, 14)), modeSeed);
+        if (modeSeed % 3 != 0) _warpIntoWindow(i, id, monthsSeed);
+        _runRestructure(i, id, uint8(bound(monthsSeed, 0, 40)), modeSeed);
         _end(i, 0);
     }
 
-    function _runRestructure(uint256 i, bytes32 id, uint8 newWeeks, uint256 modeSeed) internal {
+    function _runRestructure(uint256 i, bytes32 id, uint8 newMonths, uint256 modeSeed) internal {
         Loan memory loan = pools[i].getLoan(id);
         bytes32 reason = keccak256(abi.encode("reason", ++refCounter));
         uint256 pastDue = pools[i].daysPastDue(id);
         bool eligible = loan.restructureCount < Limits.MAX_RESTRUCTURES && pastDue >= 1
-            && pastDue <= Limits.DEFAULT_AFTER_DAYS && newWeeks >= Limits.MIN_WEEKS && newWeeks <= Limits.MAX_WEEKS;
+            && pastDue <= Limits.DEFAULT_AFTER_DAYS && newMonths >= Limits.MIN_MONTHS && newMonths <= Limits.MAX_MONTHS;
         (SignedApproval memory ap, bytes4 asel) =
-            _officerApproval(i, Action.Restructure, id, keccak256(abi.encode(newWeeks, reason)), _flawOf(modeSeed / 3));
+            _officerApproval(i, Action.Restructure, id, keccak256(abi.encode(newMonths, reason)), _flawOf(modeSeed / 3));
         bool ok = _officerOp(
             "restructure",
             i,
             _actorFor(modeSeed / 5),
-            abi.encodeCall(KoperasiPool.restructure, (id, newWeeks, reason, ap)),
+            abi.encodeCall(KoperasiPool.restructure, (id, newMonths, reason, ap)),
             eligible,
             asel,
             _a(
-                KoperasiPool.InvalidTermWeeks.selector,
+                KoperasiPool.InvalidTermMonths.selector,
                 KoperasiPool.RestructureLimitReached.selector,
                 KoperasiPool.RestructureNotAllowed.selector
             )
@@ -1297,7 +1297,7 @@ contract PoolHandler is Fixture {
         PoolParams memory params = govs[i].getParams();
         t.grade = Grade(bound(g, 0, 2));
         t.rec = bound(r, Limits.MIN_PRINCIPAL, Limits.MAX_PRINCIPAL);
-        t.termWeeks = uint8(bound(w, Limits.MIN_WEEKS, Limits.MAX_WEEKS));
+        t.termMonths = uint8(bound(w, Limits.MIN_MONTHS, Limits.MAX_MONTHS));
         uint256 cap = t.rec * params.maxOverrideBps / Limits.BPS;
         uint256 poolCap = pools[i].poolValue() * params.maxLoanBps / Limits.BPS;
         if (poolCap < cap) cap = poolCap;
@@ -1370,7 +1370,7 @@ contract PoolHandler is Fixture {
         ApproveCall memory c;
         c.input = ApproveInput({
             principal: t.principal,
-            termWeeks: t.termWeeks,
+            termMonths: t.termMonths,
             decisionCommitment: flaw == 16 ? bytes32(0) : keccak256(abi.encode("decision", id))
         });
         (c.score, c.ids) = _buildScore(id, t, flaw);
@@ -1426,7 +1426,7 @@ contract PoolHandler is Fixture {
             t.principal = t.rec * p.maxOverrideBps / Limits.BPS + 1;
             return t.principal <= Limits.MAX_PRINCIPAL;
         }
-        if (flaw == 17) t.termWeeks = 13;
+        if (flaw == 17) t.termMonths = Limits.MAX_MONTHS + 1;
         if (flaw == 18) t.principal = Limits.MIN_PRINCIPAL - 1;
         if (flaw == 19) t.principal = Limits.MAX_PRINCIPAL + 1;
         return true;
@@ -1444,7 +1444,7 @@ contract PoolHandler is Fixture {
             applicationRef: flaw == 15 ? keccak256(abi.encode("other-application", id)) : id,
             grade: flaw == 6 ? Grade.D : t.grade,
             recommendedLimit: t.rec,
-            recommendedWeeks: t.termWeeks,
+            recommendedMonths: t.termMonths,
             featureCommitment: keccak256("features"),
             attestationsHash: keccak256(abi.encodePacked(ids)),
             rulesVersion: keccak256("rules-v1"),
@@ -1465,7 +1465,7 @@ contract PoolHandler is Fixture {
         bytes32 ph = keccak256(
             abi.encode(
                 flaw == 5 ? c.input.principal + 1 : c.input.principal,
-                c.input.termWeeks,
+                c.input.termMonths,
                 c.input.decisionCommitment,
                 factory.scoreDigest(c.score)
             )
@@ -1506,7 +1506,7 @@ contract PoolHandler is Fixture {
         if (flaw == 14) return KoperasiPool.AttestationInvalid.selector;
         if (flaw == 15) return KoperasiPool.ScoreApplicationMismatch.selector;
         if (flaw == 16) return KoperasiPool.ZeroCommitment.selector;
-        if (flaw == 17) return KoperasiPool.InvalidTermWeeks.selector;
+        if (flaw == 17) return KoperasiPool.InvalidTermMonths.selector;
         if (flaw == 18 || flaw == 19) return KoperasiPool.PrincipalOutOfRange.selector;
         if (flaw == 3) return PoolGovernance.ApprovalCountMismatch.selector;
         return KoperasiPool.InvalidStatus.selector; // flaw 21: approve a loan that is not under review
@@ -1650,7 +1650,11 @@ contract PoolHandler is Fixture {
         uint256 h = uint256(keccak256(abi.encode("params", seed)));
         PoolParams memory p;
         // The casts take a few bits of a hash that were reduced below the target type's range first.
-        p.aprBps = [uint16(invalid ? 3601 : h % 3601), uint16((h >> 16) % 3601), uint16((h >> 32) % 3601)];
+        p.aprBps = [
+            uint16(invalid ? Limits.MAX_APR_BPS + 1 : Limits.MIN_APR_BPS + h % 451),
+            uint16(Limits.MIN_APR_BPS + (h >> 16) % 451),
+            uint16(Limits.MIN_APR_BPS + (h >> 32) % 451)
+        ];
         p.maxLoanBps = uint16(1000 + (h >> 48) % 9001);
         p.singleApprovalLimit = 1 + (h >> 64) % 3_000_000_000;
         p.maxOverrideBps = uint16(10_000 + (h >> 96) % 10_001);
@@ -1789,10 +1793,10 @@ contract PoolHandler is Fixture {
     }
 
     function _dueTs(Loan memory loan) internal pure returns (uint256) {
-        if (loan.scheduleDue == 0 || loan.scheduleWeeks == 0) return 0;
-        uint256 k = (loan.paidSinceSchedule * loan.scheduleWeeks) / loan.scheduleDue + 1;
-        if (k > loan.scheduleWeeks) return 0;
-        return loan.scheduleStart + k * 7 days;
+        if (loan.scheduleDue == 0 || loan.scheduleMonths == 0) return 0;
+        uint256 k = (loan.paidSinceSchedule * loan.scheduleMonths) / loan.scheduleDue + 1;
+        if (k > loan.scheduleMonths) return 0;
+        return loan.scheduleStart + k * Limits.DAYS_PER_MONTH * 1 days;
     }
 
     /// @dev Moves time so the loan is 1 to 61 days past due, when it is not late yet.

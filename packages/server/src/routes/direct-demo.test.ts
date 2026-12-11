@@ -20,7 +20,7 @@ describe("demo bank proof", () => {
       businessName: "Warung Bu Sari",
       purpose: "Tambah stok dagangan",
       amount: 5_000_000,
-      tenorDays: 28,
+      termMonths: 4,
     });
     expect(created.status).toBe(201);
     const loan = (await created.json()) as { id: string };
@@ -66,7 +66,7 @@ describe("demo bank proof", () => {
       businessName: "Kios Pak Budi",
       purpose: "Tambah stok",
       amount: 5_000_000,
-      tenorDays: 28,
+      termMonths: 4,
     });
     const loan = (await created.json()) as { id: string };
     const binding = (await (
@@ -111,7 +111,7 @@ describe("permission to read the data", () => {
       businessName: "Warung",
       purpose: "Stok",
       amount: 5_000_000,
-      tenorDays: 28,
+      termMonths: 4,
     });
     const { id } = (await created.json()) as { id: string };
     const response = await t.call(
@@ -134,7 +134,7 @@ describe("demo credit history check", () => {
       businessName: "Warung",
       purpose: "Stok",
       amount: 5_000_000,
-      tenorDays: 28,
+      termMonths: 4,
     });
     const { id } = (await created.json()) as { id: string };
     const binding = (await (

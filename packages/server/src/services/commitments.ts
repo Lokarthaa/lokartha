@@ -19,18 +19,18 @@ type CommitmentConfig = Pick<ApiConfig, "columnKey">;
 export function applicationPreimage(application: {
   id: string;
   amount: number;
-  tenorWeeks: number;
+  tenorMonths: number;
   purpose: string;
 }): {
   applicationId: string;
   amount: number;
-  tenorWeeks: number;
+  tenorMonths: number;
   purposeHash: string;
 } {
   return {
     applicationId: application.id,
     amount: application.amount,
-    tenorWeeks: application.tenorWeeks,
+    tenorMonths: application.tenorMonths,
     purposeHash: sha256Hex(application.purpose),
   };
 }
