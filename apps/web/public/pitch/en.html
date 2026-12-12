@@ -262,9 +262,12 @@ body.tampil.catatan .panggung{right:0}
 #s7 .rel{position:absolute;left:14px;right:14px;top:14px;height:3px;border-radius:3px;background:rgba(255,255,255,.35)}
 #s7 .rel i{display:block;height:100%;width:0;border-radius:3px;background:#fff;transition:width 1.6s cubic-bezier(.2,.7,.2,1) .7s}
 #s7.main .rel i{width:6%}
-.web{position:absolute;z-index:4;display:inline-flex;align-items:center;height:64px;padding:0 28px;border-radius:999px;background:#fff;color:var(--tinta);font-size:32px;font-weight:800;letter-spacing:-.02em;text-decoration:none;box-shadow:0 20px 40px -20px rgba(10,30,90,.6)}
-#s0 .web{left:84px;top:722px}
-#s7 .web{left:204px;top:126px}
+.tautan{position:absolute;z-index:4;display:flex;gap:16px}
+.web{display:inline-flex;align-items:center;gap:14px;height:64px;padding:0 28px;border-radius:999px;background:#fff;color:var(--tinta);font-size:32px;font-weight:800;letter-spacing:-.02em;text-decoration:none;box-shadow:0 20px 40px -20px rgba(10,30,90,.6)}
+#s0 .tautan{left:84px;top:722px}
+#s7 .tautan{left:204px;top:126px}
+.web svg{width:32px;height:32px;flex:none}
+.web.ikon{width:64px;padding:0;justify-content:center}
 #s7 .fase{position:absolute;top:0;width:420px}
 #s7 .fase .bul{width:30px;height:30px;border-radius:50%;background:#fff;box-shadow:0 0 0 8px rgba(255,255,255,.22)}
 #s7 .fase.x .bul{background:transparent;border:3px solid #fff;box-shadow:none}
@@ -375,8 +378,12 @@ body.catatan .samping{display:flex}
   <div class="mata" data-a="1"><span class="pil">Graduation Day · Kelas Rutin Batch 5</span></div>
   <div class="tanda" data-a="2"><svg viewBox="0 0 64 64" data-mark></svg></div>
   <div class="nama ts" data-a="3">Lokartha<i>.</i></div>
-  <p class="sub ts" data-a="4">Matching small businesses and lenders<br>through recorded turnover.</p>
-  <a class="web" href="https://lokartha.web.id" target="_blank" rel="noopener" data-a="4">lokartha.web.id</a>
+  <p class="sub ts" data-a="4">Bridging small businesses and<br>the people who believe in them.</p>
+  <div class="tautan" data-a="4">
+    <a class="web" href="https://lokartha.web.id" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2c3 3 4 6.500 4 10s-1 7-4 10c-3-3-4-6.500-4-10s1-7 4-10z"/></svg>lokartha.web.id</a>
+    <a class="web ikon" href="https://github.com/Lokarthaa/lokartha" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.1.79-.25.79-.56v-1.97c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.75 2.69 1.25 3.35.95.1-.74.4-1.25.73-1.53-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18a10.9 10.9 0 0 1 5.76 0c2.19-1.49 3.15-1.18 3.15-1.18.63 1.58.23 2.75.12 3.04.74.81 1.18 1.83 1.18 3.09 0 4.42-2.69 5.39-5.25 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg></a>
+    <a class="web ikon" href="https://claude.ai/artifact/Vm6UhzgsL4bSn7ecmyrFph#page-dcb81aee8d83" target="_blank" rel="noopener" aria-label="UI design" title="UI design"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a10 10 0 1 0 0 20c1.300 0 2-.9 2-1.900 0-1.300-1-1.600-1-2.700 0-.9.7-1.600 1.700-1.600H17a5 5 0 0 0 5-5C22 5.900 17.500 2 12 2z"/><g fill="currentColor" stroke="none"><circle cx="6.800" cy="12" r="1.500"/><circle cx="9" cy="7.500" r="1.500"/><circle cx="14" cy="6.500" r="1.500"/><circle cx="17.700" cy="10" r="1.500"/></g></svg></a>
+  </div>
   <div class="kaki"><span>12 Dec 2026</span></div>
   <aside class="notes">
     <h5>When</h5><p>On screen while waiting to be called. Not part of the 7 minutes. Start the timer (T) when moving to slide 01.</p>
@@ -521,7 +528,11 @@ body.catatan .samping{display:flex}
 <!-- 07 CLOSE -->
 <section class="slide langit butir" id="s7" data-label="Close" data-t="6:20–7:00" data-w="380,420">
   <div class="tanda" data-a="1"><svg viewBox="0 0 64 64" data-mark></svg></div>
-  <a class="web" href="https://lokartha.web.id" target="_blank" rel="noopener" data-a="1">lokartha.web.id</a>
+  <div class="tautan" data-a="1">
+    <a class="web" href="https://lokartha.web.id" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2c3 3 4 6.500 4 10s-1 7-4 10c-3-3-4-6.500-4-10s1-7 4-10z"/></svg>lokartha.web.id</a>
+    <a class="web ikon" href="https://github.com/Lokarthaa/lokartha" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.1.79-.25.79-.56v-1.97c-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.75 2.69 1.25 3.35.95.1-.74.4-1.25.73-1.53-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18a10.9 10.9 0 0 1 5.76 0c2.19-1.49 3.15-1.18 3.15-1.18.63 1.58.23 2.75.12 3.04.74.81 1.18 1.83 1.18 3.09 0 4.42-2.69 5.39-5.25 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg></a>
+    <a class="web ikon" href="https://claude.ai/artifact/Vm6UhzgsL4bSn7ecmyrFph#page-dcb81aee8d83" target="_blank" rel="noopener" aria-label="UI design" title="UI design"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a10 10 0 1 0 0 20c1.300 0 2-.9 2-1.900 0-1.300-1-1.600-1-2.700 0-.9.7-1.600 1.700-1.600H17a5 5 0 0 0 5-5C22 5.900 17.500 2 12 2z"/><g fill="currentColor" stroke="none"><circle cx="6.800" cy="12" r="1.500"/><circle cx="9" cy="7.500" r="1.500"/><circle cx="14" cy="6.500" r="1.500"/><circle cx="17.700" cy="10" r="1.500"/></g></svg></a>
+  </div>
   <p class="ucap ts" data-a="2">Business data meets<br><span>lender preferences.</span></p>
   <div class="garis ts" data-a="3">
     <div class="rel"><i></i></div>
